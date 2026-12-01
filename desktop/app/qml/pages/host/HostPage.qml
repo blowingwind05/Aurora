@@ -17,6 +17,10 @@ Item {
 
     function finishSettings(callback) { sunshineEditor.finish(callback, true) }
 
+    function confirmServiceRestart() {
+        sunshineEditor.finish(function() { restartDialog.open() }, false)
+    }
+
     SunshineEditor {
         id: sunshineEditor
         state: page.hostState.sunshine || ({})
@@ -30,6 +34,7 @@ Item {
     readonly property bool busy: hostState.busy === true
     readonly property bool allowed: hostState.allowed === true
     readonly property bool running: hostState.status === "running"
+    readonly property bool restartInCommonSettings: running && sunshineEditor.ready
     readonly property bool canToggle: hostState.toggleAvailable === true && !busy
 
     function statusText(status) {
@@ -371,7 +376,7 @@ Item {
                     AuroraButton {
                         anchors.right: parent.right
                         objectName: "hostRetry"
-                        visible: page.hostState.retryAvailable === true
+                        visible: page.hostState.retryAvailable === true && page.hostState.permissionsAvailable !== true
                         enabled: page.hostState.refreshAvailable === true && !page.busy
                         primary: true
                         text: qsTr("重试启动")
@@ -405,7 +410,9 @@ Item {
                     }
                     HostText {
                         width: parent.width
-                        text: qsTr("请在系统设置中为 Aurora Host 开启屏幕录制和辅助功能。修改权限后，重新启动被控服务使其生效。重启会断开正在进行的远控。")
+                        text: page.restartInCommonSettings
+                            ? qsTr("请在系统设置中为 Aurora Host 开启屏幕录制和辅助功能。修改权限后，在「常用设置」中重启被控服务。")
+                            : qsTr("请在系统设置中为 Aurora Host 开启屏幕录制和辅助功能。修改权限后，重新启动被控服务使其生效。")
                         color: AuroraTheme.muted
                         wrapMode: Text.Wrap
                     }
@@ -417,12 +424,18 @@ Item {
                     }
                     AuroraButton {
                         objectName: "hostContinuePermissions"
+                        visible: !page.restartInCommonSettings
                         primary: true
                         enabled: page.hostState.refreshAvailable === true && !page.busy
                             && !page.hostState.refreshing && !page.hostState.permissionsRetrying && !sunshineEditor.continuation
                         text: page.hostState.permissionsRetrying ? qsTr("正在重新启动…")
                             : page.hostState.status === "running" ? qsTr("重启被控服务") : qsTr("授权后重试启动")
-                        onClicked: sunshineEditor.finish(function() { page.actionRequested("hostContinuePermissions") }, false)
+                        onClicked: {
+                            if (page.running)
+                                page.confirmServiceRestart()
+                            else
+                                sunshineEditor.finish(function() { page.actionRequested("hostContinuePermissions") }, false)
+                        }
                     }
                     HostText {
                         objectName: "hostPermissionsFeedback"
@@ -443,7 +456,8 @@ Item {
                 inset: page.panelInset
                 editor: sunshineEditor
                 onAdvancedRequested: page.advanced = true
-                onRestartRequested: sunshineEditor.finish(function() { restartDialog.open() }, false)
+                showRestart: page.restartInCommonSettings
+                onRestartRequested: page.confirmServiceRestart()
             }
 
             HostText {
@@ -460,10 +474,17 @@ Item {
     SunshineConfirm {
         id: restartDialog
         objectName: "sunshineRestartDialog"
-        heading: qsTr("要重启 Sunshine 吗？")
-        message: qsTr("重启 Sunshine 会断开正在进行的远控会话。")
+        heading: qsTr("要重启被控服务吗？")
+        message: qsTr("重启被控服务会断开正在进行的远控会话。")
         action: qsTr("确认重启")
-        onAccepted: sunshineEditor.command("sunshineRestart")
+        onAccepted: {
+            if (!page.running || page.busy)
+                return
+            if (page.hostState.permissionsAvailable === true)
+                page.actionRequested("hostContinuePermissions")
+            else
+                sunshineEditor.command("sunshineRestart")
+        }
     }
 
     SunshineConfirm {

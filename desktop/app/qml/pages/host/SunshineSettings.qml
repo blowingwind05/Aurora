@@ -9,6 +9,7 @@ Column {
     property var editor
     property int inset: 14
     property bool active: false
+    property bool showRestart: false
     readonly property var pending: editor.state.pairingRequests || []
     readonly property bool creating: editor.state.status === "setup"
     property string selectedPairing: ""
@@ -106,8 +107,9 @@ Column {
                 id: restart
                 objectName: "sunshineRestart"
                 anchors.right: parent.right
+                visible: settings.showRestart
                 enabled: !settings.editor.state.busy && !settings.editor.continuation
-                text: qsTr("重启 Sunshine")
+                text: qsTr("重启被控服务")
                 implicitWidth: implicitContentWidth + 20
                 background: Rectangle {
                     radius: 7

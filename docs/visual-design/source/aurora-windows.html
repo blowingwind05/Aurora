@@ -280,7 +280,7 @@
             <label class="setting-row"><span>被控电脑显示名</span><input class="field" type="text" value="书房电脑"></label>
             <label class="setting-row"><span>将本机声音发送到主控端</span><input type="checkbox" class="switch" role="switch" checked></label>
             <div class="settings-actions">
-              <div class="push"><button type="button" class="button" data-restart>重启 Sunshine</button></div>
+              <div class="push"><button type="button" class="button" data-restart>重启被控服务</button></div>
             </div>
             </section>
             <section class="panel settings host-display-settings" aria-labelledby="aurora-host-display-heading">
@@ -307,7 +307,7 @@
             <button type="button" class="button quiet-button" data-open-host-original hidden>打开 Sunshine 原版设置</button>
           </div>
           <div class="inline-confirm" data-confirm hidden>
-            <p>重启 Sunshine 会断开正在进行的会话。</p>
+            <p>重启被控服务 会断开正在进行的会话。</p>
             <button type="button" class="button" data-restart-cancel>取消</button><button type="button" class="button primary" data-result="restart">确认重启</button>
           </div>
           <div class="feedback-slot">
@@ -2070,7 +2070,7 @@
   function saveSunshinePreview(page) {
     clearTimeout(sunshineSaveTimers.get(page));
     sunshineSaveTimers.delete(page);
-    say(page, "已保存。重启 Sunshine 后生效。");
+    say(page, "已保存。重启被控服务 后生效。");
   }
 
   function bindSunshineAutosave(panel, page) {
