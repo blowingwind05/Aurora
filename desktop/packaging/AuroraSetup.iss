@@ -46,6 +46,7 @@ const
   PrivacyTask = 'privacyoverlay';
   PrivacyHelper = 'AuroraPrivacyOverlay.exe';
   PrivacyDirectory = '{commonpf64}\Aurora Privacy';
+  PrivacyAddOnDirectory = '{commonpf64}\Aurora Privacy Add-on';
   ProtectedInstallerDirectory = '{commonpf64}\Aurora Installer';
   ProtectedUninstallerSetting = 'ProtectedPrivacyUninstaller';
 
@@ -74,43 +75,7 @@ begin
     SetPreviousData(PreviousDataKey, ProtectedUninstallerSetting, '1');
 end;
 
-function SetProcessEnvironment(Name, Value: String): Boolean;
-  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
-
-function PrivacyCommand: String;
-begin
-#include AuroraPrivacyCommandInclude
-end;
-
-function RunPrivacyProvisioning(const Mode, PayloadDirectory: String): Boolean;
-var
-  Code: Integer;
-  AppDirectory: String;
-begin
-  Result := False;
-  try
-    AppDirectory := '';
-    if Mode = 'Prepare' then AppDirectory := WizardDirValue;
-    if not SetProcessEnvironment('AURORA_PRIVACY_SETUP_MODE', Mode) or
-       not SetProcessEnvironment('AURORA_PRIVACY_SETUP_PAYLOAD', PayloadDirectory) or
-       not SetProcessEnvironment('AURORA_PRIVACY_SETUP_APP', AppDirectory) then
-      RaiseException('Could not prepare the privacy overlay installer environment.');
-    if ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoLogo -NoProfile -NonInteractive -EncodedCommand ' + PrivacyCommand,
-      ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code, nil) then
-    begin
-      Result := Code = 0;
-      Log(Format('Privacy overlay %s returned %d.', [Mode, Code]));
-    end
-    else
-      Log('Could not start the privacy overlay installer: ' + SysErrorMessage(Code));
-  except
-    Log('Privacy overlay installer: ' + GetExceptionMessage);
-  end;
-  SetProcessEnvironment('AURORA_PRIVACY_SETUP_MODE', '');
-  SetProcessEnvironment('AURORA_PRIVACY_SETUP_PAYLOAD', '');
-  SetProcessEnvironment('AURORA_PRIVACY_SETUP_APP', '');
-end;
+#include "PrivacyOverlaySetup.issinc"
 
 function HasExplicitTaskOptions: Boolean;
 var
@@ -164,9 +129,10 @@ begin
   ProtectedUninstaller := False;
   AppPath := Lowercase(AddBackslash(WizardDirValue));
   if (Pos(Lowercase(AddBackslash(ExpandConstant(ProtectedInstallerDirectory))), AppPath) = 1) or
-     (Pos(Lowercase(AddBackslash(ExpandConstant(PrivacyDirectory))), AppPath) = 1) then
+     (Pos(Lowercase(AddBackslash(ExpandConstant(PrivacyDirectory))), AppPath) = 1) or
+     (Pos(Lowercase(AddBackslash(ExpandConstant(PrivacyAddOnDirectory))), AppPath) = 1) then
   begin
-    Result := 'Choose an application folder outside Aurora Installer and Aurora Privacy.';
+    Result := 'Choose an application folder outside the protected Aurora installer and privacy overlay directories.';
     Exit;
   end;
   ExistingProtectedInstall := FoundInstalledPrivacyOverlay or (GetPreviousData(ProtectedUninstallerSetting, '') = '1');
@@ -228,25 +194,14 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
-var
-  Payload: String;
 begin
   if CurStep <> ssPostInstall then Exit;
   if PrivacyWarning <> '' then Log(PrivacyWarning);
   if not ProtectedUninstaller then Exit;
   if WizardIsTaskSelected(PrivacyTask) then
   begin
-    try
-      ExtractTemporaryFile(PrivacyHelper);
-      Payload := ExpandConstant('{tmp}\' + PrivacyHelper);
-      if CompareText(GetSHA256OfFile(Payload), '{#AuroraPrivacyOverlaySha256}') <> 0 then
-        RaiseException('The bundled privacy overlay failed SHA-256 verification.');
-      if not RunPrivacyProvisioning('Install', ExpandConstant('{tmp}')) then
-        RaiseException('Windows could not provision the enhanced privacy overlay.');
-    except
-      Log('Privacy overlay: ' + GetExceptionMessage);
+    if not InstallPrivacyOverlay then
       PrivacyWarning := 'Setup could not enable the enhanced privacy overlay. Standard privacy mode is available.';
-    end;
   end
   else if DirExists(ExpandConstant(PrivacyDirectory)) then
   begin

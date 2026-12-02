@@ -20,6 +20,8 @@ macOS 使用内置 Tailscale。Windows 可在「Tailscale 账户」选择内置�
 
 在 Windows 被控端使用远程手柄需要 ViGEmBus。安装器会在驱动缺失时安装它。使用便携包时，可从 `Components/ViGEmBus` 运行随包附带的安装程序。
 
+Windows 便携版可通过同一构建中的 `AuroraPrivacySetup.exe` 安装高级隐私屏保。请在被控电脑上运行该安装器，确认管理员提示，然后从串流控制中心开启屏保。 [高级隐私屏保](desktop/runtime/host/PrivacyScreensaver.md)
+
 ## 开发与设计
 
 - [开发交接](docs/handoff.md) 记录默认检出提交、上游锁定版本以及 Windows 和 macOS 的构建与验收入口。

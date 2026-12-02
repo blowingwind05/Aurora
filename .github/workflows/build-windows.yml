@@ -222,6 +222,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $portable = Get-Item -LiteralPath 'dist/Aurora-0.8-source-integrated'
           $setup = 'dist/Aurora-0.8-source-integrated-setup/AuroraSetup.exe'
+          $privacySetup = 'dist/Aurora-0.8-source-integrated-setup/AuroraPrivacySetup.exe'
           $entry = Join-Path $portable.FullName 'ui/desktop/app/qml/Main.qml'
           if (!(Test-Path -LiteralPath $entry -PathType Leaf)) { throw 'The packaged Aurora QML entry point is missing.' }
           $streamer = Join-Path $portable.FullName 'Components/Moonlight'
@@ -248,6 +249,7 @@ jobs:
 
           ./desktop/packaging/Artifact-Checksums.ps1 -Path $portable.FullName -Verify
           ./desktop/packaging/Artifact-Checksums.ps1 -Path $setup -Verify
+          ./desktop/packaging/Artifact-Checksums.ps1 -Path $privacySetup -Verify
           $zip = Join-Path (Resolve-Path -LiteralPath 'dist').Path 'Aurora-Windows-x64-portable.zip'
           [IO.Compression.ZipFile]::CreateFromDirectory($portable.FullName, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
           ./desktop/packaging/Artifact-Checksums.ps1 -Path $zip
@@ -284,6 +286,8 @@ jobs:
             dist/Aurora-Windows-x64-portable.zip.sha256
             dist/Aurora-0.8-source-integrated-setup/AuroraSetup.exe
             dist/Aurora-0.8-source-integrated-setup/AuroraSetup.exe.sha256
+            dist/Aurora-0.8-source-integrated-setup/AuroraPrivacySetup.exe
+            dist/Aurora-0.8-source-integrated-setup/AuroraPrivacySetup.exe.sha256
           if-no-files-found: error
           compression-level: 0
 
@@ -309,3 +313,4 @@ jobs:
           subject-path: |
             artifacts/Aurora-Windows-x64-portable.zip
             artifacts/Aurora-0.8-source-integrated-setup/AuroraSetup.exe
+            artifacts/Aurora-0.8-source-integrated-setup/AuroraPrivacySetup.exe

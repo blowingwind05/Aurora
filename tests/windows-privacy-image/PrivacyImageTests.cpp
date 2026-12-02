@@ -79,12 +79,17 @@ bool check_overlay_choice(const std::filesystem::path &root)
     const auto programFiles = root / L"Program Files";
     const auto profile = root / L"profile";
     const auto standard = programFiles / L"Aurora Privacy" / L"AuroraPrivacyOverlay.exe";
+    const auto addOn = programFiles / L"Aurora Privacy Add-on" / L"AuroraPrivacyOverlay.exe";
     const auto developer = programFiles / L"Aurora Developer" / L"AuroraPrivacyOverlay.exe";
     const auto marker = profile / L"privacy-uiaccess-test";
     std::filesystem::create_directories(profile);
     std::filesystem::create_directories(developer.parent_path());
     std::ofstream{developer}.put('x');
     if (!privacy_uiaccess_executable(programFiles, profile).empty()) return false;
+
+    std::filesystem::create_directories(addOn.parent_path());
+    std::ofstream{addOn}.put('x');
+    if (privacy_uiaccess_executable(programFiles, profile) != addOn) return false;
 
     std::filesystem::create_directories(standard.parent_path());
     std::ofstream{standard}.put('x');
@@ -95,6 +100,8 @@ bool check_overlay_choice(const std::filesystem::path &root)
     std::filesystem::remove(developer);
     if (privacy_uiaccess_executable(programFiles, profile) != standard) return false;
     std::filesystem::remove(standard);
+    if (privacy_uiaccess_executable(programFiles, profile) != addOn) return false;
+    std::filesystem::remove(addOn);
     return privacy_uiaccess_executable(programFiles, profile).empty();
 }
 

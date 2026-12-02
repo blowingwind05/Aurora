@@ -1,6 +1,7 @@
 # Embedded in the installer and uninstaller. Only the installer can supply a payload.
 param(
     [Parameter(Mandatory)][ValidateSet('Prepare', 'Probe', 'Install', 'Remove')][string] $Mode,
+    [ValidateSet('Application', 'AddOn')][string] $Scope = 'Application',
     [string] $PayloadDirectory,
     [ValidatePattern('^[0-9A-F]{64}$')][string] $PayloadHash
 )
@@ -17,12 +18,15 @@ $privateAcl = 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
 $publicAcl = "$privateAcl(A;OICI;GRGX;;;BU)"
 $privateFileAcl = 'O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)'
 $programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
-$directory = [IO.Path]::Combine($programFiles, 'Aurora Privacy')
+$applicationDirectory = [IO.Path]::Combine($programFiles, 'Aurora Privacy')
+$addOnDirectory = [IO.Path]::Combine($programFiles, 'Aurora Privacy Add-on')
+$directory = if ($Scope -eq 'AddOn') { $addOnDirectory } else { $applicationDirectory }
 $helperName = 'AuroraPrivacyOverlay.exe'
 $helper = [IO.Path]::Combine($directory, $helperName)
 $recordPattern = '^signer-([0-9A-F]{40})\.txt$'
 $stagePattern = '^\.stage-([0-9a-f]{32})$'
-$subjectPrefix = 'CN=Aurora Privacy Overlay '
+$subjectPrefix = if ($Scope -eq 'AddOn') { 'CN=Aurora Privacy Add-on ' } else { 'CN=Aurora Privacy Overlay ' }
+$keyPrefix = if ($Scope -eq 'AddOn') { 'Aurora-Privacy-AddOn-' } else { 'Aurora-Privacy-Overlay-' }
 $codeSigningOid = '1.3.6.1.5.5.7.3.3'
 $keyProvider = [Security.Cryptography.CngProvider]::MicrosoftSoftwareKeyStorageProvider
 $machineKey = [Security.Cryptography.CngKeyOpenOptions]::MachineKey
@@ -178,7 +182,7 @@ function Remove-SignerRecord($Root, $Record) {
 }
 
 function Clear-SigningKey([string] $Id) {
-    $name = "Aurora-Privacy-Overlay-$Id"
+    $name = "$keyPrefix$Id"
     if ([Security.Cryptography.CngKey]::Exists($name, $keyProvider, $machineKey)) {
         $key = [Security.Cryptography.CngKey]::Open($name, $keyProvider, $machineKey)
         try { $key.Delete() } finally { $key.Dispose() }
@@ -223,7 +227,7 @@ function Publish-Overlay([byte[]] $Bytes, $Root, $Prior) {
             FriendlyName = 'Aurora Privacy Overlay'
             CertStoreLocation = 'Cert:\LocalMachine\My'
             Provider = $keyProvider.Provider
-            Container = "Aurora-Privacy-Overlay-$id"
+            Container = "$keyPrefix$id"
             SecurityDescriptor = $keyAcl
             KeyAlgorithm = 'RSA'
             KeyLength = 3072
@@ -303,11 +307,16 @@ function Publish-Overlay([byte[]] $Bytes, $Root, $Prior) {
 function Invoke-PrivacySetup {
     Assert-ProgramFiles
     if ($Mode -eq 'Prepare') {
-        $uninstaller = [IO.Path]::Combine($programFiles, 'Aurora Installer')
         $appPath = [IO.Path]::GetFullPath($env:AURORA_PRIVACY_SETUP_APP).TrimEnd('\')
-        foreach ($reserved in @($uninstaller, $directory)) {
-            if ($appPath -eq $reserved -or $appPath.StartsWith("$reserved\", [StringComparison]::OrdinalIgnoreCase)) {
-                throw 'Choose an Aurora application directory outside the protected installer and overlay directories.'
+        if ($Scope -eq 'AddOn') {
+            if ($appPath -ne $directory) { throw 'The privacy add-on requires its fixed Program Files directory.' }
+            $uninstaller = $directory
+        } else {
+            $uninstaller = [IO.Path]::Combine($programFiles, 'Aurora Installer')
+            foreach ($reserved in @($uninstaller, $applicationDirectory, $addOnDirectory)) {
+                if ($appPath -eq $reserved -or $appPath.StartsWith("$reserved\", [StringComparison]::OrdinalIgnoreCase)) {
+                    throw 'Choose an Aurora application directory outside the protected installer and overlay directories.'
+                }
             }
         }
         # Refuse aliases that can make separate installer and application paths overlap.
