@@ -36,6 +36,8 @@ jobs:
         architecture: ${{ fromJSON(inputs.architecture == 'both' && '["arm64","x64"]' || inputs.architecture == 'x64' && '["x64"]' || '["arm64"]') }}
     env:
       AURORA_ARCHITECTURE: ${{ matrix.architecture }}
+      CCACHE_MAXSIZE: 768M
+      CCACHE_COMPILERCHECK: content
 
     steps:
       - uses: actions/checkout@v4
@@ -47,6 +49,42 @@ jobs:
           go-version: '1.27.4'
           cache: false
 
+      - name: Identify native build inputs
+        id: native-inputs
+        run: |
+          toolchain="$({ xcodebuild -version; xcrun --sdk macosx --show-sdk-build-version; } | shasum -a 256 | cut -d ' ' -f 1)"
+          sunshine="$(git rev-parse HEAD:desktop/upstream/sunshine-aurora)"
+          printf 'toolchain=%s\nsunshine=%s\n' "$toolchain" "$sunshine" >> "$GITHUB_OUTPUT"
+          printf 'AURORA_MACOS_WORK_ROOT=%s/aurora-native\nCCACHE_DIR=%s/aurora-ccache\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: desktop/obj/aurora-tsnet/modules
+          key: aurora-go-modules-macos-${{ matrix.architecture }}-${{ hashFiles('desktop/tailnet/Build-Tailnet.ps1') }}
+
+      - name: Cache Go build results
+        uses: actions/cache@v4
+        with:
+          path: desktop/obj/aurora-tsnet/cache
+          key: aurora-go-build-macos-${{ matrix.architecture }}-${{ hashFiles('desktop/tailnet/Build-Tailnet.ps1') }}-${{ hashFiles('desktop/tailnet/*.go') }}
+          restore-keys: |
+            aurora-go-build-macos-${{ matrix.architecture }}-${{ hashFiles('desktop/tailnet/Build-Tailnet.ps1') }}-
+
+      - name: Cache native compiler results
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: aurora-ccache-macos-v1-${{ matrix.architecture }}-${{ steps.native-inputs.outputs.toolchain }}-${{ github.sha }}
+          restore-keys: |
+            aurora-ccache-macos-v1-${{ matrix.architecture }}-${{ steps.native-inputs.outputs.toolchain }}-
+
+      - name: Cache the Sunshine Boost download
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.AURORA_MACOS_WORK_ROOT }}/sunshine/build/_deps/boost-subbuild/boost-populate-prefix/src/boost-*-cmake.tar.xz
+          key: aurora-boost-archive-macos-${{ steps.native-inputs.outputs.sunshine }}
+
       - uses: jurplel/install-qt-action@v4
         with:
           version: '6.6.3'
@@ -54,14 +92,17 @@ jobs:
           target: desktop
           arch: clang_64
           modules: qtimageformats
+          cache: true
+          cache-key-prefix: aurora-macos-qt-${{ matrix.architecture }}
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
       - name: Install Sunshine build dependencies
+        id: native-dependencies
         run: |
-          brew install cmake pkgconf icu4c@78 openssl@3 opus
+          brew install cmake ccache pkgconf icu4c@78 openssl@3 opus
           python -m venv "$RUNNER_TEMP/aurora-host-python"
           "$RUNNER_TEMP/aurora-host-python/bin/python" -m pip install 'Jinja2==3.1.6'
           echo "$RUNNER_TEMP/aurora-host-python/bin" >> "$GITHUB_PATH"
@@ -80,9 +121,19 @@ jobs:
       - name: Build and sign Aurora.app
         env:
           AURORA_VERIFY_COCOA_TOOLBAR: '1'
+          AURORA_MACOS_QMAKE_CCACHE: '1'
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+          CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
         run: |
+          ccache --zero-stats
           pwsh -NoProfile -File ./desktop/tailnet/Build-Tailnet.ps1 -Runtime "osx-$AURORA_ARCHITECTURE" -OutputDirectory "$RUNNER_TEMP/aurora-tailnet" -RunTests
           pwsh -NoProfile -File ./desktop/packaging/Build-Mac.ps1 -Architecture "$AURORA_ARCHITECTURE" -Qmake "$QT_ROOT_DIR/bin/qmake" -TailscaleDirectory "$RUNNER_TEMP/aurora-tailnet"
+
+      - name: Report native compiler cache statistics
+        if: ${{ always() && steps.native-dependencies.outcome == 'success' }}
+        run: ccache --show-stats
 
       - name: Verify the packaged launcher and runtimes
         run: |

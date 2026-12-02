@@ -24,8 +24,15 @@ qt_version="$("$qmake" -query QT_VERSION)"
 qt_bin="$("$qmake" -query QT_HOST_BINS)"
 [[ -x "$qt_bin/macdeployqt" ]] || { echo 'The selected Qt must provide macdeployqt.' >&2; exit 1; }
 
-# The upstream qmake project expects a source and build path without spaces.
-work="$(mktemp -d /tmp/aurora-streamer.XXXXXXXX)"
+# A fixed path lets CI reuse debug-enabled qmake objects across runners.
+if [[ -n "${AURORA_MACOS_WORK_ROOT:-}" ]]; then
+  work="$AURORA_MACOS_WORK_ROOT/streamer"
+  mkdir -p "$AURORA_MACOS_WORK_ROOT"
+  mkdir "$work"
+else
+  # The upstream qmake project expects source and build paths without spaces.
+  work="$(mktemp -d /tmp/aurora-streamer.XXXXXXXX)"
+fi
 # CMake's generated MOC includes must use the physical path behind macOS /tmp.
 work="$(cd "$work" && pwd -P)"
 source="$work/moonlight"
@@ -79,7 +86,11 @@ mkdir "$build"
   cd "$build"
   "$qmake" "$source/moonlight-qt.pro" "QMAKE_APPLE_DEVICE_ARCHS=$native_arch" \
     'DEFINES+=AURORA_STREAM_RUNTIME'
-  make -j"$(sysctl -n hw.logicalcpu)" release
+  make_args=(-j"$(sysctl -n hw.logicalcpu)" release)
+  if [[ "${AURORA_MACOS_QMAKE_CCACHE:-0}" == 1 ]]; then
+    make_args+=("CC=ccache $(xcrun --sdk macosx --find clang)" "CXX=ccache $(xcrun --sdk macosx --find clang++)")
+  fi
+  make "${make_args[@]}"
 )
 stage="$build/app/Moonlight.app/Contents"
 
