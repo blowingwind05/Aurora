@@ -62,30 +62,12 @@ func (n *relayTestNode) Dial(ctx context.Context, network, address string) (net.
 
 func bindSunshineFixture(t *testing.T) (*gameStreamBindings, int) {
 	t.Helper()
-	for attempt := 0; attempt < 32; attempt++ {
-		http, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		base := http.Addr().(*net.TCPAddr).Port
-		if !validGameStreamBase(base) {
-			http.Close()
-			continue
-		}
-		bindings, err := bindGameStream(gameStreamLoopback, base,
-			func(network, address string) (net.Listener, error) {
-				if address == http.Addr().String() {
-					return http, nil
-				}
-				return net.Listen(network, address)
-			}, net.ListenPacket)
-		if err == nil {
-			t.Cleanup(bindings.close)
-			return bindings, base
-		}
+	bindings, base, err := reserveLoopbackGameStream(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("could not reserve Sunshine test cluster")
-	return nil, 0
+	t.Cleanup(bindings.close)
+	return bindings, base
 }
 
 func TestGameStreamRelayRoundTrip(t *testing.T) {
