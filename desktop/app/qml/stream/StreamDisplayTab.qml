@@ -26,6 +26,7 @@ Item {
 
     Canvas {
         id: silhouette
+        objectName: tab.selected ? "activeDisplayTabShape" : ""
         x: tab.selected ? -11 : 0
         width: tab.width - 2 * x
         height: parent.height
