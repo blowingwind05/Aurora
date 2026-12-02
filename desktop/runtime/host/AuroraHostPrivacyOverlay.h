@@ -23,7 +23,10 @@ inline std::filesystem::path privacy_uiaccess_executable(const std::filesystem::
         if (std::filesystem::is_regular_file(test, error)) return test;
     }
     const auto installed = programFiles / L"Aurora Privacy" / L"AuroraPrivacyOverlay.exe";
-    return std::filesystem::is_regular_file(installed, error) ? installed : std::filesystem::path{};
+    if (std::filesystem::is_regular_file(installed, error)) return installed;
+
+    const auto addOn = programFiles / L"Aurora Privacy Add-on" / L"AuroraPrivacyOverlay.exe";
+    return std::filesystem::is_regular_file(addOn, error) ? addOn : std::filesystem::path{};
 }
 
 inline std::filesystem::path privacy_uiaccess_executable(const std::filesystem::path &profile)

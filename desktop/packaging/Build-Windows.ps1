@@ -128,7 +128,6 @@ $checksums = Join-Path $PSScriptRoot 'Artifact-Checksums.ps1'
 if ($Setup) {
     $setupOutput = $output + '-setup'
     $icon = Join-Path $desktop 'Assets/Aurora.ico'
-    $script = Join-Path $PSScriptRoot 'AuroraSetup.iss'
     $overlaySource = Join-Path $desktop 'runtime/host/privacy-overlay'
     $overlayBuild = Join-Path $build 'privacy-overlay'
     $overlayBin = Join-Path $overlayBuild 'bin'
@@ -154,25 +153,31 @@ $data = [IO.MemoryStream]::new([Convert]::FromBase64String('__SCRIPT__'))
 $zip = [IO.Compression.GZipStream]::new($data, [IO.Compression.CompressionMode]::Decompress)
 $reader = [IO.StreamReader]::new($zip)
 try { $program = $reader.ReadToEnd() } finally { $reader.Dispose() }
-& ([scriptblock]::Create($program)) -Mode $env:AURORA_PRIVACY_SETUP_MODE `
+& ([scriptblock]::Create($program)) -Mode $env:AURORA_PRIVACY_SETUP_MODE -Scope '__SCOPE__' `
     -PayloadDirectory $env:AURORA_PRIVACY_SETUP_PAYLOAD -PayloadHash '__PAYLOAD_HASH__'
 '@
     $bootstrap = $bootstrap.Replace('__SCRIPT__', $data).Replace('__PAYLOAD_HASH__', $overlayHash)
-    $command = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstrap))
-    if ($command.Length -gt 29000) { throw 'The privacy overlay installer command exceeds the Windows command line limit.' }
-    $include = Join-Path $overlayBuild 'PrivacyOverlayCommand.iss'
-    # Keep each Pascal string literal short for Inno's compiler.
-    $chunks = for ($offset = 0; $offset -lt $command.Length; $offset += 200) {
-        "'" + $command.Substring($offset, [Math]::Min(200, $command.Length - $offset)) + "'"
-    }
-    [IO.File]::WriteAllText($include, '  Result := ' + ($chunks -join " +`r`n    ") + ";`r`n", [Text.Encoding]::ASCII)
+    $installerScopes = [ordered]@{ AuroraSetup = 'Application'; AuroraPrivacySetup = 'AddOn' }
+    $setupPackages = foreach ($installer in $installerScopes.GetEnumerator()) {
+        $program = $bootstrap.Replace('__SCOPE__', $installer.Value)
+        $command = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($program))
+        if ($command.Length -gt 29000) { throw 'The privacy overlay installer command exceeds the Windows command line limit.' }
+        $include = Join-Path $overlayBuild "$($installer.Key)PrivacyCommand.iss"
+        # Keep each Pascal string literal short for Inno's compiler.
+        $chunks = for ($offset = 0; $offset -lt $command.Length; $offset += 200) {
+            "'" + $command.Substring($offset, [Math]::Min(200, $command.Length - $offset)) + "'"
+        }
+        [IO.File]::WriteAllText($include, '  Result := ' + ($chunks -join " +`r`n    ") + ";`r`n", [Text.Encoding]::ASCII)
 
-    & $InnoSetupCompiler "/DAuroraSourceDir=$output" "/DAuroraIcon=$icon" "/DAuroraVersion=$auroraVersion" `
-        "/DAuroraPrivacyOverlay=$overlay" "/DAuroraPrivacyOverlaySha256=$overlayHash" `
-        "/DAuroraPrivacyCommandInclude=$include" "/O$setupOutput" $script
-    if ($LASTEXITCODE -ne 0) { throw "Aurora Setup compilation failed ($LASTEXITCODE)." }
-    $setupPackage = Join-Path $setupOutput 'AuroraSetup.exe'
-    & $checksums -Path $setupPackage | Out-Null
+        $script = Join-Path $PSScriptRoot "$($installer.Key).iss"
+        & $InnoSetupCompiler "/DAuroraSourceDir=$output" "/DAuroraIcon=$icon" "/DAuroraVersion=$auroraVersion" `
+            "/DAuroraPrivacyOverlay=$overlay" "/DAuroraPrivacyOverlaySha256=$overlayHash" `
+            "/DAuroraPrivacyCommandInclude=$include" "/O$setupOutput" $script | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "$($installer.Key) compilation failed ($LASTEXITCODE)." }
+        $setupPackage = Join-Path $setupOutput "$($installer.Key).exe"
+        & $checksums -Path $setupPackage | Out-Null
+        Get-Item -LiteralPath $setupPackage
+    }
 }
 Get-Item -LiteralPath (Join-Path $output 'Aurora.exe')
-if ($Setup) { Get-Item -LiteralPath $setupPackage }
+if ($Setup) { $setupPackages }

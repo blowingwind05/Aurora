@@ -1,0 +1,53 @@
+function SetProcessEnvironment(Name, Value: String): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+function PrivacyCommand: String;
+begin
+#include AuroraPrivacyCommandInclude
+end;
+
+function RunPrivacyProvisioning(const Mode, PayloadDirectory: String): Boolean;
+var
+  Code: Integer;
+  AppDirectory: String;
+begin
+  Result := False;
+  try
+    AppDirectory := '';
+    if Mode = 'Prepare' then AppDirectory := WizardDirValue;
+    if not SetProcessEnvironment('AURORA_PRIVACY_SETUP_MODE', Mode) or
+       not SetProcessEnvironment('AURORA_PRIVACY_SETUP_PAYLOAD', PayloadDirectory) or
+       not SetProcessEnvironment('AURORA_PRIVACY_SETUP_APP', AppDirectory) then
+      RaiseException('Could not prepare the privacy overlay installer environment.');
+    if ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoLogo -NoProfile -NonInteractive -EncodedCommand ' + PrivacyCommand,
+      ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code, nil) then
+    begin
+      Result := Code = 0;
+      Log(Format('Privacy overlay %s returned %d.', [Mode, Code]));
+    end
+    else
+      Log('Could not start the privacy overlay installer: ' + SysErrorMessage(Code));
+  except
+    Log('Privacy overlay installer: ' + GetExceptionMessage);
+  end;
+  SetProcessEnvironment('AURORA_PRIVACY_SETUP_MODE', '');
+  SetProcessEnvironment('AURORA_PRIVACY_SETUP_PAYLOAD', '');
+  SetProcessEnvironment('AURORA_PRIVACY_SETUP_APP', '');
+end;
+
+function InstallPrivacyOverlay: Boolean;
+var
+  Payload: String;
+begin
+  Result := False;
+  try
+    ExtractTemporaryFile(PrivacyHelper);
+    Payload := ExpandConstant('{tmp}\' + PrivacyHelper);
+    if CompareText(GetSHA256OfFile(Payload), '{#AuroraPrivacyOverlaySha256}') <> 0 then
+      RaiseException('The bundled privacy overlay failed SHA-256 verification.');
+    Result := RunPrivacyProvisioning('Install', ExpandConstant('{tmp}'));
+  except
+    Log('Privacy overlay: ' + GetExceptionMessage);
+  end;
+end;

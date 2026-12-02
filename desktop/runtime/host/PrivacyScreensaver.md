@@ -4,7 +4,9 @@
 
 ## Windows 实现与本机开关
 
-Windows 安装器提供可选的「高级隐私屏保」。用户选择后，安装器在被控机本地签名，部署到 `%ProgramFiles%\Aurora Privacy\AuroraPrivacyOverlay.exe`。随后在控制中心开启隐私屏保时，宿主自动使用已安装的高级组件。便携版没有安装此组件时使用标准遮罩。 [Windows 安装器](../../packaging/AuroraSetup.iss) · [签名说明](../../../docs/signing.md)
+Windows 安装器提供可选的「高级隐私屏保」。使用便携版时，可在被控 Windows 上单独运行同一构建中的 `AuroraPrivacySetup.exe`。确认管理员提示后，安装器在本机签署组件，将它部署到 `%ProgramFiles%\Aurora Privacy Add-on`。运行新版便携 Aurora 后，从控制中心开启隐私屏保即可使用高级模式。更新组件时运行新版独立安装器。卸载时，可从 Windows「已安装的应用」移除 Aurora Enhanced Privacy。 [独立安装器](../../packaging/AuroraPrivacySetup.iss) · [签名说明](../../../docs/signing.md)
+
+完整安装器将自己的组件部署到 `%ProgramFiles%\Aurora Privacy`。两种组件均存在时，宿主优先使用完整安装器的组件。各自卸载时只清理本安装器部署的组件与证书。没有已安装的高级组件时使用标准遮罩。 [Windows 安装器](../../packaging/AuroraSetup.iss)
 
 标准模式使用 WGC 和具备 `WDA_EXCLUDEFROMCAPTURE` 的本机遮罩，校验遮罩覆盖和排除能力。普通置顶遮罩会受到任务视图、虚拟桌面切换和更高层级窗口影响，本地桌面可能露出。高级遮罩通过 UIAccess 获得更高的窗口层级，也依赖 WGC。已安装的组件若启动失败、令牌不合格或未报告就绪，宿主拒绝本次屏保请求。UAC 安全桌面、锁屏和显示器拓扑变化需分别实测。 [Windows 宿主实现](../../upstream/sunshine-aurora/src/display_device.cpp) · [组件启动与令牌校验](AuroraHostPrivacyOverlay.h)
 

@@ -2,12 +2,13 @@
 
 ## 桌面构建
 
-Windows 安装器和便携 ZIP、macOS ZIP 都附带同名的 `.sha256` 文件。Windows 从源码构建的便携目录另有一份 `SHA256SUMS.txt`，包含目录内每个文件的摘要。摘要可用于确认下载或复制后的文件与发布的版本一致。
+Windows 安装器、独立高级屏保安装器和便携 ZIP，以及 macOS ZIP 都附带同名的 `.sha256` 文件。Windows 从源码构建的便携目录另有一份 `SHA256SUMS.txt`，包含目录内每个文件的摘要。摘要可用于确认下载或复制后的文件与发布的版本一致。
 
 从 GitHub Actions 下载时，先解开 Actions 的外层归档，再校验其中的 Aurora 安装器或 ZIP。公开仓库的 Windows 和 macOS 构建流程为这些文件出具来源证明，可用已登录的 GitHub CLI 核验。来源证明绑定仓库、构建流程、提交和文件摘要。Windows 的 Authenticode 和 Apple 的公证是独立的系统信任机制。[GitHub 构建来源证明](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
 
 ```sh
 gh attestation verify AuroraSetup.exe --repo blowingwind05/Aurora
+gh attestation verify AuroraPrivacySetup.exe --repo blowingwind05/Aurora
 gh attestation verify Aurora-macOS-arm64-integrated.zip --repo blowingwind05/Aurora
 ```
 
