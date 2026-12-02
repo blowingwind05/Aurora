@@ -6,7 +6,9 @@ param(
     [string] $Qmake = 'qmake',
     [string] $TailscaleDirectory,
     [switch] $WithoutStreamer,
-    [switch] $WithoutHost
+    [switch] $WithoutHost,
+    [string] $StreamerContents,
+    [string] $HostApp
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,7 +29,16 @@ if ($TailscaleDirectory) {
     }
 }
 
-$qmakePath = (Get-Command $Qmake -CommandType Application -TotalCount 1).Source
+if ($WithoutStreamer -and ($StreamerContents -or $HostApp)) {
+    throw 'A shell-only package cannot use a prebuilt streamer or host.'
+}
+if ($WithoutHost -and $HostApp) { throw 'A controller package cannot use a prebuilt host.' }
+if ($StreamerContents) { $StreamerContents = (Resolve-Path -LiteralPath $StreamerContents).Path }
+if ($HostApp) { $HostApp = (Resolve-Path -LiteralPath $HostApp).Path }
+
+if (-not $StreamerContents) {
+    $qmakePath = (Get-Command $Qmake -CommandType Application -TotalCount 1).Source
+}
 $desktop = Split-Path -Parent $PSScriptRoot
 $repository = Split-Path -Parent $desktop
 $variant = if ($WithoutStreamer) { 'shell' } elseif ($WithoutHost) { 'controller' } else { 'integrated' }
@@ -61,16 +72,22 @@ try {
         $assemble += @('--without-streamer', '--qt-bin', $qtBin, '--launcher', (Join-Path $launcherBuild 'bin/Aurora'))
     }
     else {
-        $streamerContents = Join-Path $work 'Streamer.app/Contents'
-        $null = New-Item -ItemType Directory -Force -Path (Join-Path $streamerContents 'MacOS')
-        Copy-Item -LiteralPath $plist -Destination $streamerContents
-        Invoke-Native /bin/bash (Join-Path $PSScriptRoot 'Build-Mac-Streamer.sh') `
-            $Architecture $streamerContents $qmakePath
-        $assemble += @('--streamer-contents', $streamerContents)
+        if (-not $StreamerContents) {
+            $StreamerContents = Join-Path $work 'Streamer.app/Contents'
+            $null = New-Item -ItemType Directory -Force -Path (Join-Path $StreamerContents 'MacOS')
+            Copy-Item -LiteralPath $plist -Destination $StreamerContents
+            Invoke-Native /bin/bash (Join-Path $PSScriptRoot 'Build-Mac-Streamer.sh') `
+                $Architecture $StreamerContents $qmakePath
+        }
+        $assemble += @('--streamer-contents', $StreamerContents)
         if (-not $WithoutHost) {
-            Invoke-Native /bin/bash (Join-Path $PSScriptRoot 'Build-Mac-Sunshine.sh') `
-                $Architecture $streamerContents
-            $assemble += @('--host-app', (Join-Path $streamerContents 'Helpers/AuroraHost.app'))
+            if (-not $HostApp) {
+                $hostStage = Join-Path $work 'Host'
+                Invoke-Native /bin/bash (Join-Path $PSScriptRoot 'Build-Mac-Sunshine.sh') `
+                    $Architecture $hostStage
+                $HostApp = Join-Path $hostStage 'Helpers/AuroraHost.app'
+            }
+            $assemble += @('--host-app', $HostApp)
         }
     }
 

@@ -36,6 +36,10 @@ jobs:
         architecture: ${{ fromJSON(inputs.architecture == 'both' && '["arm64","x64"]' || inputs.architecture == 'x64' && '["x64"]' || '["arm64"]') }}
     env:
       AURORA_ARCHITECTURE: ${{ matrix.architecture }}
+      AURORA_GO_VERSION: '1.27.4'
+      AURORA_MACOS_PRIVACY_PREVIEW: 'ON'
+      AURORA_QT_VERSION: '6.6.3'
+      AURORA_QT_ARCHIVES: qtbase qtdeclarative qtsvg qtimageformats
       CCACHE_MAXSIZE: 768M
       CCACHE_COMPILERCHECK: content
 
@@ -44,26 +48,150 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.4'
-          cache: false
-
       - name: Identify native build inputs
         id: native-inputs
         run: |
           toolchain="$({ xcodebuild -version; xcrun --sdk macosx --show-sdk-build-version; } | shasum -a 256 | cut -d ' ' -f 1)"
+          image="$(printf '%s\n' "${ImageOS:-macos-15}" "${ImageVersion:-$(sw_vers -buildVersion)}" | shasum -a 256 | cut -d ' ' -f 1)"
           sunshine="$(git rev-parse HEAD:desktop/upstream/sunshine-aurora)"
-          printf 'toolchain=%s\nsunshine=%s\n' "$toolchain" "$sunshine" >> "$GITHUB_OUTPUT"
+          streamer="$(git rev-parse HEAD:desktop/upstream/moonlight-aurora)"
+          qt_archives="$(printf '%s\n' "$AURORA_QT_ARCHIVES" | shasum -a 256 | cut -d ' ' -f 1)"
+          printf 'toolchain=%s\nimage=%s\nsunshine=%s\nstreamer=%s\nqt-archives=%s\n' \
+            "$toolchain" "$image" "$sunshine" "$streamer" "$qt_archives" >> "$GITHUB_OUTPUT"
           printf 'AURORA_MACOS_WORK_ROOT=%s/aurora-native\nCCACHE_DIR=%s/aurora-ccache\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'AURORA_MACOS_COMPONENTS=%s/aurora-components\nQT_ROOT_DIR=%s/aurora-qt/Qt/%s/macos\n' \
+            "$RUNNER_TEMP" "$RUNNER_TEMP" "$AURORA_QT_VERSION" >> "$GITHUB_ENV"
+
+      - name: Restore Qt SDK
+        id: qt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/aurora-qt/Qt
+          key: aurora-macos-qt-sdk-v1-${{ matrix.architecture }}-${{ env.AURORA_QT_VERSION }}-${{ steps.native-inputs.outputs.qt-archives }}
+
+      - name: Check restored Qt SDK
+        id: qt-ready
+        run: |
+          if [[ -x "$QT_ROOT_DIR/bin/qmltestrunner" && -x "$QT_ROOT_DIR/libexec/qmlimportscanner" &&
+                -f "$QT_ROOT_DIR/plugins/imageformats/libqwebp.dylib" ]] &&
+             [[ "$("$QT_ROOT_DIR/bin/qmake" -query QT_VERSION)" == "$AURORA_QT_VERSION" ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            rm -rf -- "$RUNNER_TEMP/aurora-qt"
+          fi
+
+      - name: Install Qt SDK on a cache miss
+        if: steps.qt-ready.outputs.ready != 'true'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.AURORA_QT_VERSION }}
+          host: mac
+          target: desktop
+          arch: clang_64
+          modules: qtimageformats
+          archives: ${{ env.AURORA_QT_ARCHIVES }}
+          dir: ${{ runner.temp }}/aurora-qt
+          set-env: false
+
+      - name: Validate Qt SDK and remove debug symbols before caching
+        run: |
+          test "$("$QT_ROOT_DIR/bin/qmake" -query QT_VERSION)" = "$AURORA_QT_VERSION"
+          test -x "$QT_ROOT_DIR/bin/qmltestrunner"
+          test -x "$QT_ROOT_DIR/libexec/qmlimportscanner"
+          if [[ "${{ steps.qt-ready.outputs.ready }}" != true ]]; then
+            find "$QT_ROOT_DIR" -type d -name '*.dSYM' -prune -exec rm -rf -- '{}' +
+          fi
+
+      - name: Save Qt SDK
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/aurora-qt/Qt
+          key: ${{ steps.qt-cache.outputs.cache-primary-key }}
+
+      - name: Identify Qt deployment imports
+        id: qml-imports
+        shell: bash
+        run: |
+          "$QT_ROOT_DIR/libexec/qmlimportscanner" \
+            -rootPath "$GITHUB_WORKSPACE/desktop/app/qml" -importPath "$QT_ROOT_DIR/qml" |
+            python3 -c 'import hashlib, json, sys; print("digest=" + hashlib.sha256(json.dumps(json.load(sys.stdin), sort_keys=True).encode()).hexdigest())' \
+            >> "$GITHUB_OUTPUT"
+
+      # The native Cocoa fixture reads the stream and common QML folders. Include
+      # these in the key so changes to the native controls also rerun that test.
+      - name: Restore AuroraStream and launcher
+        id: streamer-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.AURORA_MACOS_COMPONENTS }}/streamer
+          key: aurora-macos-streamer-v1-${{ matrix.architecture }}-${{ env.AURORA_QT_VERSION }}-${{ steps.native-inputs.outputs.qt-archives }}-${{ steps.native-inputs.outputs.toolchain }}-${{ steps.native-inputs.outputs.image }}-${{ steps.native-inputs.outputs.streamer }}-${{ steps.qml-imports.outputs.digest }}-${{ hashFiles('desktop/CMakeLists.txt', 'desktop/app/CMakeLists.txt', 'desktop/app/src/**', 'desktop/Assets/**', 'desktop/runtime/stream/**', 'desktop/protocol/**', 'desktop/app/qml/stream/**', 'desktop/app/qml/common/**', 'desktop/packaging/Build-Mac-Streamer.sh', 'desktop/packaging/Build-NativeDesktop.py', 'desktop/packaging/Info.plist', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', 'tests/qt-macos-stream-toolbar/**', 'tests/qt-native-instance/**', '.gitmodules') }}
+
+      - name: Restore AuroraHost
+        id: host-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.AURORA_MACOS_COMPONENTS }}/host
+          key: aurora-macos-host-v1-${{ matrix.architecture }}-privacy-${{ env.AURORA_MACOS_PRIVACY_PREVIEW }}-${{ steps.native-inputs.outputs.toolchain }}-${{ steps.native-inputs.outputs.image }}-${{ steps.native-inputs.outputs.sunshine }}-${{ hashFiles('desktop/runtime/host/**', 'desktop/protocol/bitrate/HostControl.h', 'desktop/protocol/identity/ClientProof.h', 'desktop/Assets/Aurora-mac-Dock-77.icns', 'desktop/packaging/Build-Mac-Sunshine.sh', 'desktop/packaging/Mac-Privacy-SOURCE.txt', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
+
+      - name: Restore AuroraTailnet
+        id: tailnet-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.AURORA_MACOS_COMPONENTS }}/tailnet
+          key: aurora-macos-tailnet-v1-${{ matrix.architecture }}-${{ env.AURORA_GO_VERSION }}-${{ hashFiles('desktop/tailnet/Build-Tailnet.ps1', 'desktop/tailnet/*.go') }}
+
+      - name: Verify restored macOS components
+        id: components
+        env:
+          STREAMER_HIT: ${{ steps.streamer-cache.outputs.cache-hit }}
+          HOST_HIT: ${{ steps.host-cache.outputs.cache-hit }}
+          TAILNET_HIT: ${{ steps.tailnet-cache.outputs.cache-hit }}
+        run: |
+          native_arch="$(uname -m)"
+          root="${AURORA_MACOS_COMPONENTS:?Expected the component cache directory}"
+          mkdir -p "$root"
+          streamer="$root/streamer"
+          host="$root/host/Helpers/AuroraHost.app"
+          tailnet="$root/tailnet"
+          check_arch() { [[ "$(lipo -archs "$1")" == "$native_arch" ]]; }
+
+          if [[ "$STREAMER_HIT" == true && -f "$streamer/PlugIns/imageformats/libqwebp.dylib" ]] &&
+             check_arch "$streamer/MacOS/Aurora" && check_arch "$streamer/MacOS/AuroraStream" &&
+             python3 desktop/upstream/Prepare-EngineSource.py verify moonlight "$streamer/Resources/ThirdParty/Moonlight/SOURCE.txt"; then
+            echo 'streamer=true' >> "$GITHUB_OUTPUT"
+          else
+            rm -rf -- "$streamer"
+          fi
+          if [[ "$HOST_HIT" == true ]] && check_arch "$host/Contents/MacOS/AuroraHost" &&
+             codesign --verify --deep --strict "$host" &&
+             python3 desktop/upstream/Prepare-EngineSource.py verify sunshine "$host/Contents/Resources/licenses/SOURCE.txt"; then
+            echo 'host=true' >> "$GITHUB_OUTPUT"
+          else
+            rm -rf -- "$root/host"
+          fi
+          if [[ "$TAILNET_HIT" == true && -f "$tailnet/licenses/SOURCE.txt" ]] && check_arch "$tailnet/AuroraTailnet" &&
+             grep -Fx "SHA-256: $(shasum -a 256 "$tailnet/AuroraTailnet" | cut -d ' ' -f 1)" "$tailnet/licenses/SOURCE.txt"; then
+            echo 'tailnet=true' >> "$GITHUB_OUTPUT"
+          else
+            rm -rf -- "$tailnet"
+          fi
+
+      - uses: actions/setup-go@v5
+        if: steps.components.outputs.tailnet != 'true'
+        with:
+          go-version: ${{ env.AURORA_GO_VERSION }}
+          cache: false
 
       - name: Cache Go modules
+        if: steps.components.outputs.tailnet != 'true'
         uses: actions/cache@v4
         with:
           path: desktop/obj/aurora-tsnet/modules
           key: aurora-go-modules-macos-${{ matrix.architecture }}-${{ hashFiles('desktop/tailnet/Build-Tailnet.ps1') }}
 
       - name: Cache Go build results
+        if: steps.components.outputs.tailnet != 'true'
         uses: actions/cache@v4
         with:
           path: desktop/obj/aurora-tsnet/cache
@@ -72,6 +200,7 @@ jobs:
             aurora-go-build-macos-${{ matrix.architecture }}-${{ hashFiles('desktop/tailnet/Build-Tailnet.ps1') }}-
 
       - name: Cache native compiler results
+        if: steps.components.outputs.streamer != 'true' || steps.components.outputs.host != 'true'
         uses: actions/cache@v4
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -80,32 +209,30 @@ jobs:
             aurora-ccache-macos-v1-${{ matrix.architecture }}-${{ steps.native-inputs.outputs.toolchain }}-
 
       - name: Cache the Sunshine Boost download
+        if: steps.components.outputs.host != 'true'
         uses: actions/cache@v4
         with:
           path: ${{ env.AURORA_MACOS_WORK_ROOT }}/sunshine/build/_deps/boost-subbuild/boost-populate-prefix/src/boost-*-cmake.tar.xz
           key: aurora-boost-archive-macos-${{ steps.native-inputs.outputs.sunshine }}
 
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.6.3'
-          host: mac
-          target: desktop
-          arch: clang_64
-          modules: qtimageformats
-          cache: true
-          cache-key-prefix: aurora-macos-qt-${{ matrix.architecture }}
-
       - uses: actions/setup-python@v5
+        if: steps.components.outputs.host != 'true'
         with:
           python-version: '3.12'
 
-      - name: Install Sunshine build dependencies
+      - name: Install native build dependencies
+        if: steps.components.outputs.streamer != 'true' || steps.components.outputs.host != 'true'
         id: native-dependencies
         run: |
-          brew install cmake ccache pkgconf icu4c@78 openssl@3 opus
-          python -m venv "$RUNNER_TEMP/aurora-host-python"
-          "$RUNNER_TEMP/aurora-host-python/bin/python" -m pip install 'Jinja2==3.1.6'
-          echo "$RUNNER_TEMP/aurora-host-python/bin" >> "$GITHUB_PATH"
+          packages=(cmake ccache)
+          if [[ "${{ steps.components.outputs.host }}" != true ]]; then
+            packages+=(pkgconf icu4c@78 openssl@3 opus)
+            python -m venv "$RUNNER_TEMP/aurora-host-python"
+            "$RUNNER_TEMP/aurora-host-python/bin/python" -m pip install 'Jinja2==3.1.6'
+            echo "$RUNNER_TEMP/aurora-host-python/bin" >> "$GITHUB_PATH"
+          fi
+          brew install "${packages[@]}"
+          ccache --zero-stats
 
       - name: Verify Qt session chrome
         env:
@@ -119,7 +246,20 @@ jobs:
           "$QT_ROOT_DIR/bin/qmltestrunner" -input tests/qt-ui/tst_PrivacyScreensaverEditor.qml -o -,txt
           "$QT_ROOT_DIR/bin/qmltestrunner" -input tests/qt-ui/tst_HostRestart.qml -o -,txt
 
-      - name: Build and sign Aurora.app
+      - name: Build and test AuroraTailnet
+        if: steps.components.outputs.tailnet != 'true'
+        run: |
+          pwsh -NoProfile -File ./desktop/tailnet/Build-Tailnet.ps1 -Runtime "osx-$AURORA_ARCHITECTURE" -OutputDirectory "$AURORA_MACOS_COMPONENTS/tailnet" -RunTests
+
+      - name: Save tested AuroraTailnet
+        if: steps.components.outputs.tailnet != 'true' && steps.tailnet-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.AURORA_MACOS_COMPONENTS }}/tailnet
+          key: ${{ steps.tailnet-cache.outputs.cache-primary-key }}
+
+      - name: Build and test AuroraStream and launcher
+        if: steps.components.outputs.streamer != 'true'
         env:
           AURORA_VERIFY_COCOA_TOOLBAR: '1'
           AURORA_MACOS_QMAKE_CCACHE: '1'
@@ -128,13 +268,47 @@ jobs:
           CMAKE_OBJC_COMPILER_LAUNCHER: ccache
           CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
         run: |
-          ccache --zero-stats
-          pwsh -NoProfile -File ./desktop/tailnet/Build-Tailnet.ps1 -Runtime "osx-$AURORA_ARCHITECTURE" -OutputDirectory "$RUNNER_TEMP/aurora-tailnet" -RunTests
-          pwsh -NoProfile -File ./desktop/packaging/Build-Mac.ps1 -Architecture "$AURORA_ARCHITECTURE" -Qmake "$QT_ROOT_DIR/bin/qmake" -TailscaleDirectory "$RUNNER_TEMP/aurora-tailnet"
+          streamer="$AURORA_MACOS_COMPONENTS/streamer"
+          mkdir -p "$streamer/MacOS"
+          cp desktop/packaging/Info.plist "$streamer/Info.plist"
+          bash desktop/packaging/Build-Mac-Streamer.sh "$AURORA_ARCHITECTURE" "$streamer" "$QT_ROOT_DIR/bin/qmake"
+          # Assembly stages fresh UI from this checkout. Retain the deployed Qt
+          # modules and binaries in the cache.
+          rm -rf -- "$streamer/Resources/ui"
+
+      - name: Save tested AuroraStream and launcher
+        if: steps.components.outputs.streamer != 'true' && steps.streamer-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.AURORA_MACOS_COMPONENTS }}/streamer
+          key: ${{ steps.streamer-cache.outputs.cache-primary-key }}
+
+      - name: Build and sign AuroraHost
+        if: steps.components.outputs.host != 'true'
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+          CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
+        run: bash desktop/packaging/Build-Mac-Sunshine.sh "$AURORA_ARCHITECTURE" "$AURORA_MACOS_COMPONENTS/host"
+
+      - name: Save verified AuroraHost
+        if: steps.components.outputs.host != 'true' && steps.host-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.AURORA_MACOS_COMPONENTS }}/host
+          key: ${{ steps.host-cache.outputs.cache-primary-key }}
 
       - name: Report native compiler cache statistics
         if: ${{ always() && steps.native-dependencies.outcome == 'success' }}
         run: ccache --show-stats
+
+      - name: Assemble and sign Aurora.app
+        run: |
+          pwsh -NoProfile -File ./desktop/packaging/Build-Mac.ps1 -Architecture "$AURORA_ARCHITECTURE" \
+            -StreamerContents "$AURORA_MACOS_COMPONENTS/streamer" \
+            -HostApp "$AURORA_MACOS_COMPONENTS/host/Helpers/AuroraHost.app" \
+            -TailscaleDirectory "$AURORA_MACOS_COMPONENTS/tailnet"
 
       - name: Verify the packaged launcher and runtimes
         run: |
