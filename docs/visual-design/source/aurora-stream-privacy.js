@@ -70,7 +70,7 @@ function renderEditor() {
   const image = editor.querySelector('[data-privacy-image]');
   image.src = draft.url;
   editor.querySelector('[data-privacy-apply-rule]').textContent = mode === 'screensaver'
-    ? '被控端当前已遮挡。保存确认后将换用这张图片。'
+    ? '被控端当前已遮挡。保存后会尝试更新当前屏保。'
     : '保存样式后，下次开启隐私屏保时使用。';
   fileName.hidden = !draft.custom;
   fileName.textContent = draft.custom ? draft.title : '';

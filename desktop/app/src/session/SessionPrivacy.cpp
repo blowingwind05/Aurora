@@ -200,9 +200,11 @@ void SessionSupervisor::privacyFinished(const QUuid &token, const Control::Resul
             state = QStringLiteral("ready");
             privacyAppearance_.insert(QStringLiteral("image"), result.appearanceImage.isEmpty() ? QString() :
                 QStringLiteral("data:image/png;base64,") + QString::fromLatin1(result.appearanceImage));
-        } else if (result.status == Control::Status::Accepted) {
+        } else if (result.status == Control::Status::Accepted || result.status == Control::Status::AppearanceRefreshQueued) {
             state = QStringLiteral("saved");
-            message = tr("样式已保存，下次开启隐私屏保时生效。");
+            message = result.status == Control::Status::AppearanceRefreshQueued
+                ? tr("样式已保存，正在更新当前屏保。")
+                : tr("样式已保存，下次开启隐私屏保时生效。");
         } else if (result.status == Control::Status::CapabilityUnavailable) {
             state = QStringLiteral("unsupported");
             message = tr("被控端暂不支持自定义屏保。");

@@ -46,6 +46,11 @@ int main(int argc, char **argv)
         }
         return 0;
     }
+    if (args.size() == 5 && args.first() == "--aurora-runtime" &&
+        args.at(1) == "privacy-appearance" && args.last() == "reset") {
+        std::puts(mode == "appearance-live" ? "saved-live" : "saved");
+        return 0;
+    }
     if (args.size() != 5 || args.first() != "--aurora-runtime" ||
         (args.at(1) != "power" && args.at(1) != "privacy"))
         return 71;
