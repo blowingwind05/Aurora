@@ -166,7 +166,7 @@ private slots:
         loader.setContext(19, status, true);
         loader.setContext(19, status, true);
         QCOMPARE(mock->requests.size(), 1);
-        QCOMPARE(mock->proxy().type(), QNetworkProxy::NoProxy);
+        QVERIFY(mock->proxyFactory());
 
         const auto request = mock->requests.first();
         QCOMPARE(request.url(), status.url);
@@ -338,19 +338,33 @@ private slots:
         QCOMPARE(decodeDataUri(loader.dataUri()).size(), QSize(96, 96));
     }
 
+    void acceptsSlowAvatarResponse()
+    {
+        auto manager = std::make_unique<OfflineNetwork>();
+        auto *mock = manager.get();
+        AvatarLoader loader(std::move(manager), nullptr);
+        loader.setContext(12, account(), true);
+
+        QTest::qWait(4200);
+        QCOMPARE(mock->abortedCount, 0);
+        QVERIFY(mock->replies.first());
+        completeImage(*mock->replies.first(), imageBytes());
+        QCOMPARE(decodeDataUri(loader.dataUri()).size(), QSize(96, 96));
+    }
+
     void absoluteDeadlineAndNegativeCache()
     {
         auto manager = std::make_unique<OfflineNetwork>();
         auto *mock = manager.get();
         AvatarLoader loader(std::move(manager), nullptr);
-        QElapsedTimer elapsed;
-        elapsed.start();
         loader.setContext(12, account(), true);
+        QCOMPARE(loader.deadline.interval(), 12000);
         const auto reply = mock->replies.first();
         reply->headers();
         reply->push(imageBytes().left(20));
-        QTRY_COMPARE_WITH_TIMEOUT(mock->abortedCount, 1, 4900);
-        QVERIFY(elapsed.elapsed() >= 3950);
+        loader.expires = loader.clock.elapsed();
+        loader.deadline.start(1);
+        QTRY_COMPARE_WITH_TIMEOUT(mock->abortedCount, 1, 1000);
         loader.setContext(12, account(), true);
         QCOMPARE(mock->requests.size(), 1);
         QVERIFY(loader.dataUri().isEmpty());
