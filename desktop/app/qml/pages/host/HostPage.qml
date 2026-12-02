@@ -410,17 +410,29 @@ Item {
                     }
                     HostText {
                         width: parent.width
-                        text: page.restartInCommonSettings
-                            ? qsTr("在系统设置中为 Aurora（或 Aurora Host）开启设备控制（辅助功能）和录屏。两项都开启后，再到「常用设置」重启被控服务一次。")
-                            : qsTr("在系统设置中为 Aurora（或 Aurora Host）开启设备控制（辅助功能）和录屏。两项都开启后，再重启被控服务一次。")
+                        text: qsTr("在下面两个页面给 Aurora 授权。如果列表里没有 Aurora，点「＋」添加当前运行的 Aurora.app。")
                         color: AuroraTheme.muted
                         wrapMode: Text.Wrap
                     }
                     SunshineLink {
-                        objectName: "hostOpenPermissions"
+                        objectName: "hostOpenScreenRecording"
                         enabled: !page.busy && !page.hostState.refreshing
-                        text: qsTr("打开 macOS 隐私设置")
-                        onClicked: page.actionRequested("hostOpenPermissions")
+                        text: qsTr("录屏与系统录音")
+                        onClicked: page.actionRequested("hostOpenScreenRecording")
+                    }
+                    SunshineLink {
+                        objectName: "hostOpenAccessibility"
+                        enabled: !page.busy && !page.hostState.refreshing
+                        text: qsTr("设备控制和数据访问（辅助功能）")
+                        onClicked: page.actionRequested("hostOpenAccessibility")
+                    }
+                    HostText {
+                        width: parent.width
+                        text: page.restartInCommonSettings
+                            ? qsTr("两项都开启后，再到「常用设置」重启被控服务一次。")
+                            : qsTr("两项都开启后，再重启被控服务一次。")
+                        color: AuroraTheme.muted
+                        wrapMode: Text.Wrap
                     }
                     AuroraButton {
                         objectName: "hostContinuePermissions"

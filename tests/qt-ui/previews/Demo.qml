@@ -105,7 +105,8 @@ AuroraMainWindow {
         case "hostCopyTailnet":
             demoHostFeedback = qsTr("演示 · 已请求复制地址。")
             break
-        case "hostOpenPermissions":
+        case "hostOpenAccessibility":
+        case "hostOpenScreenRecording":
         case "hostOpenSettings":
             demoHostFeedback = qsTr("演示 · 已请求打开设置。")
             break
