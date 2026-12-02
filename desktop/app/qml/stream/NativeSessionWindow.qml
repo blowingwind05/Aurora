@@ -20,7 +20,7 @@ Window {
     minimumHeight: 280
     title: deviceName
     flags: windowsChrome && !nativeWindowsFrame ? Qt.Window | Qt.FramelessWindowHint : Qt.Window
-    color: "#151D2A"
+    color: chrome.connected ? "#151D2A" : "white"
 
     function toggleMaximized() {
         if (visibility === Window.Maximized)

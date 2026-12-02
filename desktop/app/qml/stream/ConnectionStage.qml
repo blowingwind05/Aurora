@@ -4,7 +4,7 @@ import QtQuick.Controls 2.12
 
 Rectangle {
     id: stage
-    color: "#F9FAFC"
+    color: "white"
 
     property bool connecting: true
     property bool failed: false

@@ -18,7 +18,7 @@ public:
     explicit AuroraConnectionView(const QUrl& source = {})
     {
         setResizeMode(SizeRootObjectToView);
-        setColor(QColor(0xf9, 0xfa, 0xfc));
+        setColor(Qt::white);
         setSource(source.isEmpty() ? QUrl(QStringLiteral("qrc:/aurora/session/ConnectionStage.qml")) : source);
         if (auto* stage = rootObject()) {
             connect(stage, SIGNAL(retryRequested()), this, SLOT(retry()));
