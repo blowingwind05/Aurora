@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"sync"
@@ -153,34 +154,34 @@ func startControllerRelay(ctx context.Context, node gameStreamNode, peer netip.A
 	if !validGameStreamBase(basePort) {
 		return nil, fmt.Errorf("invalid GameStream base port %d", basePort)
 	}
-	for attempt := 0; attempt < 32; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		// Keep the first socket open while claiming the rest of the cluster.
-		http, err := net.Listen("tcp4", gameStreamAddress(gameStreamLoopback, 0))
-		if err != nil {
-			return nil, fmt.Errorf("assign GameStream loopback port: %w", err)
-		}
-		localBase := http.Addr().(*net.TCPAddr).Port
-		if !validGameStreamBase(localBase) {
-			http.Close()
-			continue
-		}
-		bindings, err := bindGameStream(gameStreamLoopback, localBase,
-			func(network, address string) (net.Listener, error) {
-				if address == gameStreamAddress(gameStreamLoopback, localBase) {
-					return http, nil
-				}
-				return net.Listen(network, address)
-			}, net.ListenPacket)
-		if err == nil {
-			return runGameStream(ctx, bindings, localBase, peer, basePort, node.Dial, func(ip netip.Addr) bool {
-				return ip == gameStreamLoopback
-			}, nil)
-		}
+	bindings, localBase, err := reserveLoopbackGameStream(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return nil, errors.New("could not reserve a GameStream loopback port cluster")
+	return runGameStream(ctx, bindings, localBase, peer, basePort, node.Dial, func(ip netip.Addr) bool {
+		return ip == gameStreamLoopback
+	}, nil)
+}
+
+// Ephemeral allocation guarantees only one port. Nearby TCP or UDP ports
+// can be reserved in blocks, so choose candidates across a wider range and
+// let the kernel claim all of the required endpoints for each attempt.
+func reserveLoopbackGameStream(ctx context.Context) (*gameStreamBindings, int, error) {
+	const firstBase = 20000
+	const baseCount = 10000
+	var lastErr error
+	for range 64 {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
+		base := firstBase + rand.IntN(baseCount)
+		bindings, err := bindGameStream(gameStreamLoopback, base, net.Listen, net.ListenPacket)
+		if err == nil {
+			return bindings, base, nil
+		}
+		lastErr = err
+	}
+	return nil, 0, fmt.Errorf("could not reserve a GameStream loopback port cluster: %w", lastErr)
 }
 
 func validGameStreamBase(port int) bool {
