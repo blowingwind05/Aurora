@@ -25,7 +25,14 @@ if [[ "$(uname -s)" != Darwin || "$(uname -m)" != "$native_arch" ]]; then
 fi
 
 mkdir -p "$desktop/obj"
-work="$(mktemp -d "$desktop/obj/sunshine-macos-$architecture.XXXXXXXX")"
+if [[ -n "${AURORA_MACOS_WORK_ROOT:-}" ]]; then
+  # CI restores only the hash-verified Boost archive into the fixed build path.
+  work="$AURORA_MACOS_WORK_ROOT/sunshine"
+  mkdir -p "$work"
+  work="$(cd "$work" && pwd -P)"
+else
+  work="$(mktemp -d "$desktop/obj/sunshine-macos-$architecture.XXXXXXXX")"
+fi
 source_dir="$work/source"
 build="$work/build"
 staged="$work/stage"
