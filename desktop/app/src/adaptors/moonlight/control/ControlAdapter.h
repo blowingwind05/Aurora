@@ -23,7 +23,7 @@ enum class PrivacyState { Off, On, DisplayOff, Unavailable, Unsupported };
 enum class Status {
     Accepted, PrivacyReported, BitrateReported, BitrateApplied, BitrateStale, BitrateBusy,
     BitratePending, BitrateExpired, BitrateRejected, BitrateFailed,
-    AppearanceReported, DisplayReported, InvalidImage, PairingRequired, Unconfirmed, InvalidAuthorization,
+    AppearanceReported, AppearanceRefreshQueued, DisplayReported, InvalidImage, PairingRequired, Unconfirmed, InvalidAuthorization,
     RouteChanged, CapabilityUnavailable, RuntimeUnavailable, RelayProbeFailed, StartFailed,
     WorkerCrashed, TimedOut, Cancelled, OutputLimitExceeded,
     SafetyReported, SafetyUnavailable, SafetyRejected, SafetyFailed, SafetyPending

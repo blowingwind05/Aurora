@@ -2,8 +2,6 @@
 import QtQuick 2.15
 
 PrivacyScreensaverEditor {
-    // The Mac host applies changes the next time the screensaver is enabled.
-    screensaverActive: false
     importHint: qsTr("JPG、PNG 或 WebP")
 
     function finishMacSave(requestId, result, message) {

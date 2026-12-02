@@ -214,7 +214,7 @@ FocusScope {
             session.saved = confirmed
             if (sameStyle(draft, session.submitted))
                 session.draft = confirmed
-            session.saveMessage = qsTr("已保存到 %1").arg(deviceName)
+            session.saveMessage = message || qsTr("已保存到 %1").arg(deviceName)
         } else if (outcome === PrivacyScreensaverEditor.Failed) {
             session.saveMessage = message || qsTr("%1 未能保存样式，请重试。").arg(deviceName)
         } else {
@@ -401,7 +401,7 @@ FocusScope {
                     StreamText {
                         id: usageNote
                         width: parent.width
-                        text: editor.screensaverActive ? qsTr("被控端当前已遮挡。保存确认后将换用这张图片。")
+                        text: editor.screensaverActive ? qsTr("被控端当前已遮挡。保存后会尝试更新当前屏保。")
                             : qsTr("保存样式后，下次开启隐私屏保时使用。")
                         color: Aurora.AuroraTheme.muted
                         wrapMode: Text.Wrap

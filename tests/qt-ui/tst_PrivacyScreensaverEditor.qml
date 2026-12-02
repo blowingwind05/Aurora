@@ -166,6 +166,17 @@ Item {
             verify(editor.dirty)
         }
 
+        function test_saveKeepsHostApplicationFeedback() {
+            click("privacyPreset:baikal-piano")
+            tryVerify(function() { return control("privacyEditorSave").enabled })
+            click("privacyEditorSave")
+            const id = saves.signalArguments[0][0]
+            const message = "样式已保存，正在更新当前屏保。"
+            verify(editor.completeSave(id, Stream.PrivacyScreensaverEditor.Succeeded, message))
+            compare(control("privacyEditorStatus").text, message)
+            compare(editor.savedId, "baikal-piano")
+        }
+
         function test_importSavedWithCanonicalId() {
             click("privacyEditorImport")
             var token = imports.signalArguments[0][0]

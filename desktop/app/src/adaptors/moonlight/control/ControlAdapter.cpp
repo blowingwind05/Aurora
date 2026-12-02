@@ -105,8 +105,10 @@ Result parseAppearanceResult(Operation operation, const QByteArray &response)
 {
     if (response == "unsupported")
         return {Status::CapabilityUnavailable};
-    if (operation != Operation::AppearanceRead)
+    if (operation != Operation::AppearanceRead) {
+        if (response == "saved-live") return {Status::AppearanceRefreshQueued};
         return {response == "saved" ? Status::Accepted : Status::Unconfirmed};
+    }
     if (response == "default")
         return {Status::AppearanceReported};
     if (!response.startsWith("image="))

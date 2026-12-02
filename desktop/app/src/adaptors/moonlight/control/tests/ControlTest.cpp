@@ -226,6 +226,17 @@ private slots:
         QVERIFY(reply && reply->status == Status::StartFailed);
     }
 
+    void distinguishesLiveAppearanceUpdate()
+    {
+        Adapter adapter;
+        auto saved = run(adapter, grant(Operation::AppearanceReset));
+        QVERIFY(saved && saved->status == Status::Accepted);
+
+        qputenv("AURORA_CONTROL_FIXTURE_MODE", "appearance-live");
+        auto refreshed = run(adapter, grant(Operation::AppearanceReset));
+        QVERIFY(refreshed && refreshed->status == Status::AppearanceRefreshQueued);
+    }
+
     void rejectsBeforeLaunch()
     {
         Adapter adapter;
