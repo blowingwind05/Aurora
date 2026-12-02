@@ -145,6 +145,11 @@ void xmlFixtures()
     CHECK(parsed && parsed->id == "Host-A" && parsed->name == "Studio & Games");
     CHECK(parsed->endpoint.address == endpoint.address && parsed->endpoint.port == BundledSunshinePort);
     CHECK(parsed->viaEmbeddedTailnet && parsed->encoderProbePending && parsed->supportsPower && parsed->supportsSessionPrivacy);
+    CHECK(parsed->supportsSessionPrivacyDisplayOff);
+
+    parsed = parse(xml("Host-A", "<AuroraSessionPrivacy>1</AuroraSessionPrivacy>"
+        "<AuroraSessionPrivacyDisplayOff>0</AuroraSessionPrivacyDisplayOff>"), endpoint);
+    CHECK(parsed && parsed->supportsSessionPrivacy && !parsed->supportsSessionPrivacyDisplayOff);
 
     for (const auto &encoder : {"failed", "ready", "", " probing "}) {
         parsed = parse(xml("Host-A", "<AuroraEncoderStatus>" + QByteArray(encoder) + "</AuroraEncoderStatus>"), endpoint);

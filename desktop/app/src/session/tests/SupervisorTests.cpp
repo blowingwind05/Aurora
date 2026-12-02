@@ -198,6 +198,7 @@ private slots:
     void sessionSafetyReconcilesHostState();
     void sessionSafetyFollowsLogicalConnection();
     void privacyTracksWorkerState();
+    void privacySupportsScreensaverOnly();
     void privacyRequiresThePreparedRoute();
     void publicIpv6SessionControls_data();
     void publicIpv6SessionControls();
@@ -954,6 +955,36 @@ void SupervisorTests::privacyTracksWorkerState()
     session.requestStop();
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
     QVERIFY(!session.privacyScreen().isValid());
+}
+
+void SupervisorTests::privacySupportsScreensaverOnly()
+{
+    Fixture fixture;
+    QVERIFY(fixture.install());
+    QWindow owner;
+    SessionSupervisor session(fixture.program);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy finished(&session, &SessionSupervisor::finished);
+    const auto attempt = session.prepare(directCandidate());
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
+    auto route = privacyRoute(preparedAt(prepared));
+    route.revalidated->current->supportsSessionPrivacyDisplayOff = false;
+    QVERIFY(session.start({attempt, generation, route}, makeView(owner)));
+    QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, false), 3000);
+    QCOMPARE(session.privacyScreen().toMap().value("displayOffSupported"), QVariant(false));
+    const auto requests = fixture.privacyRequests();
+    session.setPrivacyMode("display-off");
+    QCOMPARE(fixture.privacyRequests(), requests);
+    QVERIFY(privacyValue(session, false));
+
+    session.setPrivacyMode("screensaver");
+    QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, true), 3000);
+    QVERIFY(fixture.privacyRequests().last().startsWith("on "));
+    session.setPrivacyMode("off");
+    QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, false), 3000);
+    QVERIFY(fixture.privacyRequests().last().startsWith("off "));
+    session.requestStop();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
 }
 
 void SupervisorTests::privacyRequiresThePreparedRoute()

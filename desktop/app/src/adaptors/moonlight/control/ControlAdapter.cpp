@@ -276,6 +276,11 @@ void Adapter::begin()
         finish({Status::CapabilityUnavailable});
         return;
     }
+    if (grant.operation == Operation::PrivacyDisplayOff &&
+        !(check ? *check->current : selected).supportsSessionPrivacyDisplayOff) {
+        finish({Status::CapabilityUnavailable});
+        return;
+    }
 
     auto endpoint = selected.endpoint;
     if (selected.viaEmbeddedTailnet) {

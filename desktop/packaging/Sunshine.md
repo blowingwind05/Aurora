@@ -68,7 +68,7 @@ macOS 使用同一个上游提交。构建脚本复用 Sunshine 的 macOS 应用
 
 首次使用在 macOS 系统设置中授予屏幕录制和辅助功能权限，音频和局域网权限按所用功能授权。极光管理宿主的启动与退出。使用内置 Tailscale 时，同账号设备可以自动配对。也可以在本机被控页面确认手动配对的 PIN。
 
-标准构建的 `AURORA_MACOS_PRIVACY_PREVIEW` 默认为 `OFF`。测试 ScreenCaptureKit 隐私遮罩要显式启用预览并重建宿主。下面使用原生 arm64 和已配置的 Qt 6 SDK，Intel 测试机用 `x64`。终端应能找到具备 Jinja2 的 Python。 [macOS CI](../../.github/workflows/build-macos.yml) · [macOS 屏保限制](../runtime/host/PrivacyScreensaver.md)
+标准 macOS 构建包含 ScreenCaptureKit 隐私屏保。需要省略屏保时，在构建前设置 `AURORA_MACOS_PRIVACY_PREVIEW=OFF`。下面使用原生 arm64 和已配置的 Qt 6 SDK，Intel 测试机用 `x64`。终端应能找到具备 Jinja2 的 Python。 [macOS CI](../../.github/workflows/build-macos.yml) · [macOS 屏保要求](../runtime/host/PrivacyScreensaver.md)
 
 ```bash
 arch=arm64
@@ -76,7 +76,7 @@ arch=arm64
 tailnet="$(mktemp -d)"
 pwsh -NoProfile -File ./desktop/tailnet/Build-Tailnet.ps1 \
   -Runtime "osx-$arch" -OutputDirectory "$tailnet" -RunTests
-AURORA_MACOS_PRIVACY_PREVIEW=ON pwsh -NoProfile -File ./desktop/packaging/Build-Mac.ps1 \
+pwsh -NoProfile -File ./desktop/packaging/Build-Mac.ps1 \
   -Architecture "$arch" -Qmake "$QT_ROOT_DIR/bin/qmake" -TailscaleDirectory "$tailnet"
 
 zip="dist/Aurora-macOS-$arch-integrated.zip"

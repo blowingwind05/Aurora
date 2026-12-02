@@ -262,6 +262,16 @@ private slots:
         request = grant(Operation::PrivacyStatus);
         request.revalidated->current->supportsSessionPrivacy = false;
         QVERIFY(reject(request, Status::CapabilityUnavailable));
+        request = grant(Operation::PrivacyDisplayOff);
+        request.revalidated->current->supportsSessionPrivacyDisplayOff = false;
+        QVERIFY(reject(request, Status::CapabilityUnavailable));
+        request = grant(Operation::PrivacyDisplayOff);
+        request.selected.endpoint.address = QHostAddress(QStringLiteral("2001:db8::17"));
+        request.selected.publicIpv6 = true;
+        request.selected.supportsSessionPrivacyDisplayOff = false;
+        request.revalidated.reset();
+        request.certificateSha256 = QByteArray(32, 'f');
+        QVERIFY(reject(request, Status::CapabilityUnavailable));
         request = grant(Operation::PrivacyOff);
         request.executable = directory_.filePath("Moonlight.exe");
         QVERIFY(reject(request, Status::RuntimeUnavailable));
