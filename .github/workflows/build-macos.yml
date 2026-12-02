@@ -61,6 +61,8 @@ jobs:
           printf 'AURORA_MACOS_WORK_ROOT=%s/aurora-native\nCCACHE_DIR=%s/aurora-ccache\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
           printf 'AURORA_MACOS_COMPONENTS=%s/aurora-components\nQT_ROOT_DIR=%s/aurora-qt/Qt/%s/macos\n' \
             "$RUNNER_TEMP" "$RUNNER_TEMP" "$AURORA_QT_VERSION" >> "$GITHUB_ENV"
+          # Qt resolves the packaged qt.conf relative to a real macOS app bundle.
+          printf 'AURORA_MACOS_STREAMER_CONTENTS=%s/aurora-components/streamer/Streamer.app/Contents\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Restore Qt SDK
         id: qt-cache
@@ -127,7 +129,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.AURORA_MACOS_COMPONENTS }}/streamer
-          key: aurora-macos-streamer-v1-${{ matrix.architecture }}-${{ env.AURORA_QT_VERSION }}-${{ steps.native-inputs.outputs.qt-archives }}-${{ steps.native-inputs.outputs.toolchain }}-${{ steps.native-inputs.outputs.image }}-${{ steps.native-inputs.outputs.streamer }}-${{ steps.qml-imports.outputs.digest }}-${{ hashFiles('desktop/CMakeLists.txt', 'desktop/app/CMakeLists.txt', 'desktop/app/src/**', 'desktop/Assets/**', 'desktop/runtime/stream/**', 'desktop/protocol/**', 'desktop/app/qml/stream/**', 'desktop/app/qml/common/**', 'desktop/packaging/Build-Mac-Streamer.sh', 'desktop/packaging/Build-NativeDesktop.py', 'desktop/packaging/Info.plist', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', 'tests/qt-macos-stream-toolbar/**', 'tests/qt-native-instance/**', '.gitmodules') }}
+          key: aurora-macos-streamer-v2-${{ matrix.architecture }}-${{ env.AURORA_QT_VERSION }}-${{ steps.native-inputs.outputs.qt-archives }}-${{ steps.native-inputs.outputs.toolchain }}-${{ steps.native-inputs.outputs.image }}-${{ steps.native-inputs.outputs.streamer }}-${{ steps.qml-imports.outputs.digest }}-${{ hashFiles('desktop/CMakeLists.txt', 'desktop/app/CMakeLists.txt', 'desktop/app/src/**', 'desktop/Assets/**', 'desktop/runtime/stream/**', 'desktop/protocol/**', 'desktop/app/qml/stream/**', 'desktop/app/qml/common/**', 'desktop/packaging/Build-Mac-Streamer.sh', 'desktop/packaging/Build-NativeDesktop.py', 'desktop/packaging/Info.plist', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', 'tests/qt-macos-stream-toolbar/**', 'tests/qt-native-instance/**', '.gitmodules') }}
 
       - name: Restore AuroraHost
         id: host-cache
@@ -153,7 +155,7 @@ jobs:
           native_arch="$(uname -m)"
           root="${AURORA_MACOS_COMPONENTS:?Expected the component cache directory}"
           mkdir -p "$root"
-          streamer="$root/streamer"
+          streamer="$AURORA_MACOS_STREAMER_CONTENTS"
           host="$root/host/Helpers/AuroraHost.app"
           tailnet="$root/tailnet"
           check_arch() { [[ "$(lipo -archs "$1")" == "$native_arch" ]]; }
@@ -163,7 +165,7 @@ jobs:
              python3 desktop/upstream/Prepare-EngineSource.py verify moonlight "$streamer/Resources/ThirdParty/Moonlight/SOURCE.txt"; then
             echo 'streamer=true' >> "$GITHUB_OUTPUT"
           else
-            rm -rf -- "$streamer"
+            rm -rf -- "$root/streamer"
           fi
           if [[ "$HOST_HIT" == true ]] && check_arch "$host/Contents/MacOS/AuroraHost" &&
              codesign --verify --deep --strict "$host" &&
@@ -201,9 +203,10 @@ jobs:
           restore-keys: |
             aurora-go-build-macos-${{ matrix.architecture }}-${{ hashFiles('desktop/tailnet/Build-Tailnet.ps1') }}-
 
-      - name: Cache native compiler results
+      - name: Restore native compiler cache
+        id: compiler-cache
         if: steps.components.outputs.streamer != 'true' || steps.components.outputs.host != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.CCACHE_DIR }}
           key: aurora-ccache-macos-v1-${{ matrix.architecture }}-${{ steps.native-inputs.outputs.toolchain }}-${{ github.sha }}
@@ -270,7 +273,7 @@ jobs:
           CMAKE_OBJC_COMPILER_LAUNCHER: ccache
           CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
         run: |
-          streamer="$AURORA_MACOS_COMPONENTS/streamer"
+          streamer="$AURORA_MACOS_STREAMER_CONTENTS"
           mkdir -p "$streamer/MacOS"
           cp desktop/packaging/Info.plist "$streamer/Info.plist"
           bash desktop/packaging/Build-Mac-Streamer.sh "$AURORA_ARCHITECTURE" "$streamer" "$QT_ROOT_DIR/bin/qmake"
@@ -305,10 +308,17 @@ jobs:
         if: ${{ always() && steps.native-dependencies.outcome == 'success' }}
         run: ccache --show-stats
 
+      - name: Save native compiler cache
+        if: ${{ !cancelled() && steps.native-dependencies.outcome == 'success' && steps.compiler-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+
       - name: Assemble and sign Aurora.app
         run: |
           pwsh -NoProfile -File ./desktop/packaging/Build-Mac.ps1 -Architecture "$AURORA_ARCHITECTURE" \
-            -StreamerContents "$AURORA_MACOS_COMPONENTS/streamer" \
+            -StreamerContents "$AURORA_MACOS_STREAMER_CONTENTS" \
             -HostApp "$AURORA_MACOS_COMPONENTS/host/Helpers/AuroraHost.app" \
             -TailscaleDirectory "$AURORA_MACOS_COMPONENTS/tailnet"
 
