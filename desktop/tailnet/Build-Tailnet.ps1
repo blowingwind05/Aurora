@@ -101,7 +101,7 @@ try {
         [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
     }
     if ($RunTests) {
-        & $go test -mod=readonly $features $package
+        & $go test -trimpath -mod=readonly -buildvcs=false $features $package
         if ($LASTEXITCODE -ne 0) { throw 'AuroraTailnet tests failed.' }
     }
     $flags = "-s -w -X tailscale.com/version.shortStamp=$version -X tailscale.com/version.gitCommitStamp=$commit"
