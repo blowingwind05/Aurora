@@ -42,7 +42,7 @@ Stream.StreamSessionChrome {
 | `mouseMode` | `mouseModeRequested(string mode)`，宿主可提供 `desktop` 和 `relative` | 当前会话 |
 | `privacyScreen` | `privacyModeRequested(string mode)` | 当前会话 |
 
-宿主将启动参数写入现有偏好存储。如果映射到 `audio-on-host`，远端扬声器静音与该偏好布尔值方向相反。隐私保护在状态未知时传入 `null`，状态确认后传入 `{mode, writable}`。`mode` 为 `off`、`display-off` 或 `screensaver`。使用 `privacyScreenMessage` 说明等待或失败原因。仅在实际鼠标已捕获且宿主提供 `releaseMouseShortcut` 时才显示释放提示。
+宿主将启动参数写入现有偏好存储。如果映射到 `audio-on-host`，远端扬声器静音与该偏好布尔值方向相反。隐私保护在状态未知时传入 `null`，状态确认后传入 `{mode, writable, displayOffSupported}`。`mode` 为 `off`、`display-off` 或 `screensaver`。`displayOffSupported` 为 `false` 时隐藏关闭显示器的选项。使用 `privacyScreenMessage` 说明等待或失败原因。仅在实际鼠标已捕获且宿主提供 `releaseMouseShortcut` 时才显示释放提示。
 
 ## 离线验收
 

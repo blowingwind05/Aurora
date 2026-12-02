@@ -431,11 +431,12 @@ Column {
             }
             StreamChoices {
                 readonly property var privacy: center.session.privacyScreen
+                readonly property bool displayOffSupported: !privacy || privacy.displayOffSupported !== false
                 readonly property var modeOptions: [
                     {value: "off", label: qsTr("关闭")},
                     {value: "display-off", label: qsTr("关闭显示器")},
                     {value: "screensaver", label: qsTr("隐私屏保")}
-                ]
+                ].filter(mode => mode.value !== "display-off" || displayOffSupported)
 
                 width: parent.width
                 objectName: "privacyScreen"

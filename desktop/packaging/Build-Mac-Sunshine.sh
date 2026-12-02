@@ -7,7 +7,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 desktop="$(cd "$script_dir/.." && pwd -P)"
 source_tool="$desktop/upstream/Prepare-EngineSource.py"
 privacy_provenance="$script_dir/Mac-Privacy-SOURCE.txt"
-privacy_preview="${AURORA_MACOS_PRIVACY_PREVIEW:-OFF}"
+privacy_preview="${AURORA_MACOS_PRIVACY_PREVIEW:-ON}"
 
 case "$privacy_preview" in
   ON|OFF) ;;

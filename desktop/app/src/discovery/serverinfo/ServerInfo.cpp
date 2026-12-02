@@ -27,7 +27,8 @@ std::optional<StreamHost> parse(const QByteArray &xml, const Endpoint &remote, b
     const static QSet<QString> fields{
         QStringLiteral("PairStatus"), QStringLiteral("appversion"), QStringLiteral("uniqueid"),
         QStringLiteral("hostname"), QStringLiteral("AuroraEncoderStatus"),
-        QStringLiteral("AuroraPower"), QStringLiteral("AuroraSessionPrivacy")
+        QStringLiteral("AuroraPower"), QStringLiteral("AuroraSessionPrivacy"),
+        QStringLiteral("AuroraSessionPrivacyDisplayOff")
     };
     QHash<QString, QString> values;
     while (reader.readNextStartElement()) {
@@ -53,6 +54,8 @@ std::optional<StreamHost> parse(const QByteArray &xml, const Endpoint &remote, b
     host.encoderProbePending = values.value(QStringLiteral("AuroraEncoderStatus")) == QLatin1String("probing");
     host.supportsPower = values.value(QStringLiteral("AuroraPower")) == QLatin1String("1");
     host.supportsSessionPrivacy = values.value(QStringLiteral("AuroraSessionPrivacy")) == QLatin1String("1");
+    host.supportsSessionPrivacyDisplayOff =
+        values.value(QStringLiteral("AuroraSessionPrivacyDisplayOff"), QStringLiteral("1")) == QLatin1String("1");
     return host;
 }
 

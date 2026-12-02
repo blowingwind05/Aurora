@@ -227,6 +227,7 @@ private:
     bool matchesControlRoute(const SessionControlRoute &route) const;
     bool canUseSessionControls() const;
     bool canQueryPrivacy() const;
+    bool canTurnOffPrivacyDisplay() const;
     bool canUseSafetyControls() const;
     bool canUseActiveSafetyControls() const;
     bool startSessionSafety(Stream::SessionSafetyAction action);

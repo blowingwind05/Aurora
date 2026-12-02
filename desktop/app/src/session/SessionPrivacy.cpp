@@ -62,6 +62,14 @@ bool SessionSupervisor::canQueryPrivacy() const
         controlRoute_->revalidated->current->supportsSessionPrivacy);
 }
 
+bool SessionSupervisor::canTurnOffPrivacyDisplay() const
+{
+    if (!controlRoute_)
+        return false;
+    const auto &check = controlRoute_->revalidated;
+    return (check && check->current ? *check->current : controlRoute_->selected).supportsSessionPrivacyDisplayOff;
+}
+
 bool SessionSupervisor::privacyAllowsPlaybackReplacement() const
 {
     return privacyRequest_.isNull() && !displaySwitch_.active() &&
@@ -79,6 +87,7 @@ QVariant SessionSupervisor::privacyScreen() const
         : privacyState_ == PrivacyState::On ? QStringLiteral("screensaver") : QStringLiteral("off");
     return QVariantMap{{QStringLiteral("value"), *privacyState_ != PrivacyState::Off},
                        {QStringLiteral("mode"), mode},
+                       {QStringLiteral("displayOffSupported"), canTurnOffPrivacyDisplay()},
                        {QStringLiteral("writable"), privacyRequest_.isNull()}};
 }
 
@@ -137,12 +146,15 @@ bool SessionSupervisor::startPrivacy(Operation operation, const QString &appeara
         !worker_ || worker_->state() != QProcess::Running || !surface_.videoReady()) {
         return false;
     }
+    if (operation == Operation::PrivacyDisplayOff && !canTurnOffPrivacyDisplay())
+        return false;
 
     const auto token = QUuid::createUuid();
     const auto attempt = attempt_;
     Control::Authorization grant{token, operation, executable_, controlRoute_->selected, controlRoute_->revalidated,
-        controlRoute_->checkedRelay, lease_, [this, attempt](const QUuid &current) {
+        controlRoute_->checkedRelay, lease_, [this, attempt, operation](const QUuid &current) {
             return attempt_ == attempt && privacyRequest_ == current && canQueryPrivacy() &&
+                (operation != Operation::PrivacyDisplayOff || canTurnOffPrivacyDisplay()) &&
                 phase_ == Phase::Streaming && surface_.videoReady() && worker_ && worker_->state() == QProcess::Running;
         }, {}, resolved_.certificateSha256, appearanceFile};
     if (privacyControl_->start(std::move(grant))) {

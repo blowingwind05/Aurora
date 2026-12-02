@@ -387,6 +387,17 @@ Item {
             verify(screensaver.selected)
         }
 
+        function test_privacyScreensaverOnly() {
+            chrome.privacyScreen = ({mode: "off", writable: true, displayOffSupported: false})
+            menu("safety")
+            compare(lookup("privacyScreen").setting.options.length, 2)
+            compare(findChild(chrome, "privacyScreen:display-off"), null)
+            verify(lookup("privacyScreen:off").selected)
+            click("privacyScreen:screensaver")
+            compare(privacySpy.count, 1)
+            compare(privacySpy.signalArguments[0][0], "screensaver")
+        }
+
         function test_immediateControls() {
             menu("input")
             click("mouseMode:relative")

@@ -32,6 +32,7 @@ struct StreamHost
     bool supportsPower = false;
     bool supportsSessionPrivacy = false;
     bool publicIpv6 = false;
+    bool supportsSessionPrivacyDisplayOff = true;  // Legacy privacy-capable hosts supported display-off.
 };
 
 struct PresentDevice
