@@ -106,7 +106,6 @@ Item {
                 audioConfiguration: {value: "stereo", writable: true, options: [
                     {value: "stereo", label: "立体声"}, {value: "5.1", label: "5.1 声道"} ] },
                 remoteAudioMuted: {value: true, writable: true},
-                muteOnFocusLoss: {value: false, writable: true},
                 swapMouseButtons: {value: false, writable: true},
                 reverseScroll: {value: false, writable: true}
             })
@@ -307,6 +306,7 @@ Item {
             keyClick(Qt.Key_Tab)
             tryCompare(lookup("controlPage:quality"), "activeFocus", true)
             click("controlPage:audio")
+            compare(findChild(chrome, "muteOnFocusLoss"), null)
             click("audioConfiguration:5.1")
             compare(audioSpy.count, 1)
             compare(audioSpy.signalArguments[0][0], "5.1")

@@ -89,7 +89,6 @@ Item {
     signal performanceOverlayRequested(bool enabled)
     signal audioConfigurationRequested(string configuration)
     signal remoteAudioMutedRequested(bool muted)
-    signal muteOnFocusLossRequested(bool muted)
     signal mouseModeRequested(string mode)
     signal swapMouseButtonsRequested(bool enabled)
     signal reverseScrollRequested(bool enabled)
