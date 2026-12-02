@@ -173,7 +173,7 @@ jobs:
             rm -rf -- "$root/host"
           fi
           if [[ "$TAILNET_HIT" == true && -f "$tailnet/licenses/SOURCE.txt" ]] && check_arch "$tailnet/AuroraTailnet" &&
-             grep -Fx "SHA-256: $(shasum -a 256 "$tailnet/AuroraTailnet" | cut -d ' ' -f 1)" "$tailnet/licenses/SOURCE.txt"; then
+             grep -Fxi "SHA-256: $(shasum -a 256 "$tailnet/AuroraTailnet" | cut -d ' ' -f 1)" "$tailnet/licenses/SOURCE.txt"; then
             echo 'tailnet=true' >> "$GITHUB_OUTPUT"
           else
             rm -rf -- "$tailnet"
