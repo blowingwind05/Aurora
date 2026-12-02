@@ -13,10 +13,30 @@
 
 namespace aurora::host {
 
+inline std::filesystem::path privacy_uiaccess_executable(const std::filesystem::path &programFiles,
+                                                         const std::filesystem::path &profile)
+{
+    if (programFiles.empty() || profile.empty()) return {};
+    std::error_code error;
+    if (std::filesystem::is_regular_file(profile / L"privacy-uiaccess-test", error)) {
+        const auto test = programFiles / L"Aurora Developer" / L"AuroraPrivacyOverlay.exe";
+        if (std::filesystem::is_regular_file(test, error)) return test;
+    }
+    const auto installed = programFiles / L"Aurora Privacy" / L"AuroraPrivacyOverlay.exe";
+    return std::filesystem::is_regular_file(installed, error) ? installed : std::filesystem::path{};
+}
+
+inline std::filesystem::path privacy_uiaccess_executable(const std::filesystem::path &profile)
+{
+    PWSTR programFiles = nullptr;
+    const HRESULT result = SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, nullptr, &programFiles);
+    const auto freeFolder = std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)>(programFiles, CoTaskMemFree);
+    return SUCCEEDED(result) && programFiles ? privacy_uiaccess_executable(programFiles, profile) : std::filesystem::path{};
+}
+
 inline bool privacy_uiaccess_requested(const std::filesystem::path &profile)
 {
-    std::error_code error;
-    return !profile.empty() && std::filesystem::is_regular_file(profile / L"privacy-uiaccess-test", error);
+    return !privacy_uiaccess_executable(profile).empty();
 }
 
 class PrivacyTestOverlay {
@@ -37,20 +57,14 @@ public:
     }
 
     /**
-     * @brief Start the installed UIAccess test overlay and optionally share the host's opaque artwork.
+     * @brief Start the installed UIAccess overlay and optionally share the host's opaque artwork.
      * @param profile The active Aurora host profile.
      * @return An overlay that passed the existing token and readiness checks.
      */
     static std::unique_ptr<PrivacyTestOverlay> start(const std::filesystem::path &profile)
     {
-        PWSTR programFiles = nullptr;
-        if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, nullptr, &programFiles)) || !programFiles) {
-            return {};
-        }
-        const auto freeFolder = std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)>(programFiles, CoTaskMemFree);
-        const auto executable = std::filesystem::path(programFiles) / L"Aurora Developer" / L"AuroraPrivacyOverlay.exe";
-        std::error_code error;
-        if (!std::filesystem::is_regular_file(executable, error)) {
+        const auto executable = privacy_uiaccess_executable(profile);
+        if (executable.empty()) {
             return {};
         }
 
@@ -95,7 +109,7 @@ public:
         }
         overlay->process_.reset(launch.hProcess);
         const HANDLE waiting[]{overlay->process_.get(), overlay->lost_.get(), overlay->ready_.get()};
-        if (!hasTestToken(overlay->process_.get())
+        if (!hasOverlayToken(overlay->process_.get())
             || WaitForMultipleObjects(3, waiting, FALSE, 3000) != WAIT_OBJECT_0 + 2
             || !overlay->active()) {
             return {};
@@ -120,7 +134,7 @@ private:
         return event;
     }
 
-    static bool hasTestToken(HANDLE process)
+    static bool hasOverlayToken(HANDLE process)
     {
         HANDLE rawToken = nullptr;
         if (!OpenProcessToken(process, TOKEN_QUERY, &rawToken)) {

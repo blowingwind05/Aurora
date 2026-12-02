@@ -58,7 +58,7 @@ Windows CI 另从便携树运行 `Aurora.exe --check-native`，限制 PATH 并�
 
 `ede08495` 的关屏实现使用系统已识别的兼容虚拟输出，基线安装和便携打包流程没有自动部署 MttVDD 的步骤。当前并行工作树增加了 MttVDD `25.7.23` 随包支持、安装器准备待命输出及便携包的安装和移除入口。候选脚本接受 `-VirtualDisplayDriverDirectory` 指定同版本离线驱动文件，或用 `-SkipVirtualDisplayDriver` 跳过打包。候选路径校验驱动文件及发行者签名，安装器只为此次安装临时添加所需的发布者信任。计划在安装时保留物理屏布局，关屏时才启用待命输出，并在退出或断开后恢复。既有 SudoVDA 兼容适配器仍由宿主路径处理。该候选尚待完整安装器验证，以上命令以基线脚本参数为准。
 
-Windows UIAccess 测试遮罩由独立开发脚本临时签署安装，普通安装包使用标准隐私屏保。 [UIAccess 设置和签署入口](../runtime/host/PrivacyScreensaver.md)
+Windows 安装器提供高级隐私屏保选项，使用本机代码签名证书部署 UIAccess 遮罩。开发用临时组件仍可独立测试。 [屏保安装和测试](../runtime/host/PrivacyScreensaver.md)
 
 ## macOS
 

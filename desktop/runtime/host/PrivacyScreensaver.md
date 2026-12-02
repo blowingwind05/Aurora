@@ -1,14 +1,16 @@
 # 宿主隐私屏保
 
-远控中的「控制中心 → 安全 → 隐私保护」展示被控端确认的模式和素材编辑能力。Windows 标准遮罩、Windows UIAccess 本机测试和 macOS 隐私屏保共用素材入口。画面设置、关屏和屏保能力各自以会话响应为准。 [串流运行时](../../../docs/streaming.md) · [隐私屏保交互](../../../docs/visual-design/stream-privacy-screen.md)
+远控中的「控制中心 → 安全 → 隐私保护」展示被控端确认的模式和素材编辑能力。Windows 标准和高级遮罩以及 macOS 隐私屏保共用素材入口。画面设置、关屏和屏保能力各自以会话响应为准。 [串流运行时](../../../docs/streaming.md) · [隐私屏保交互](../../../docs/visual-design/stream-privacy-screen.md)
 
 ## Windows 实现与本机开关
 
-Windows 被控机上，从 Aurora 的「**设置 → 通用 → 开发 → 隐私屏保实现**」选择「标准模式」或「UIAccess 本机测试」。这是被控机本地开关，在下次开启隐私屏保时生效。设置在宿主 profile 内创建或删除 `privacy-uiaccess-test` 标记。界面按 helper 文件是否存在启用测试选项，实际运行时另行检查权限令牌和遮罩就绪状态。 [本机设置](../../app/qml/pages/GeneralSettingsPage.qml) · [偏好存储](../../app/src/preferences/DesktopPreferences.cpp) · [宿主 profile](../../app/src/adaptors/sunshine/host/HostProfile.cpp)
+Windows 安装器提供可选的「高级隐私屏保」。用户选择后，安装器在被控机本地签名，部署到 `%ProgramFiles%\Aurora Privacy\AuroraPrivacyOverlay.exe`。随后在控制中心开启隐私屏保时，宿主自动使用已安装的高级组件。便携版没有安装此组件时使用标准遮罩。 [Windows 安装器](../../packaging/AuroraSetup.iss) · [签名说明](../../../docs/signing.md)
 
-标准模式使用 WGC 和具备 `WDA_EXCLUDEFROMCAPTURE` 的本机遮罩，校验遮罩覆盖和排除能力。普通置顶遮罩会受到任务视图、虚拟桌面切换和更高层级窗口影响，本地桌面可能露出。UAC 安全桌面、锁屏和显示器拓扑变化需分别实测。选择 UIAccess 时，宿主仍要求同一套 WGC 支持，并从 Windows 的 Program Files 已知目录运行 `Aurora Developer\AuroraPrivacyOverlay.exe`。helper 缺失、令牌不合格或就绪检查失败时，本次屏保启动失败，可在被控机恢复标准模式。 [Windows 宿主实现](../../upstream/sunshine-aurora/src/display_device.cpp) · [helper 启动与令牌校验](AuroraHostPrivacyOverlay.h)
+标准模式使用 WGC 和具备 `WDA_EXCLUDEFROMCAPTURE` 的本机遮罩，校验遮罩覆盖和排除能力。普通置顶遮罩会受到任务视图、虚拟桌面切换和更高层级窗口影响，本地桌面可能露出。高级遮罩通过 UIAccess 获得更高的窗口层级，也依赖 WGC。已安装的组件若启动失败、令牌不合格或未报告就绪，宿主拒绝本次屏保请求。UAC 安全桌面、锁屏和显示器拓扑变化需分别实测。 [Windows 宿主实现](../../upstream/sunshine-aurora/src/display_device.cpp) · [组件启动与令牌校验](AuroraHostPrivacyOverlay.h)
 
 ### UIAccess 测试件的签署与临时安装
+
+Windows 的「设置 → 通用 → 开发 → 隐私屏保实现」可选择测试组件。选择后在宿主 profile 内创建 `privacy-uiaccess-test` 标记，并优先使用 `%ProgramFiles%\Aurora Developer\AuroraPrivacyOverlay.exe`。测试组件到期移除后，宿主按正式安装状态选择高级或标准遮罩。 [本机设置](../../app/qml/pages/GeneralSettingsPage.qml) · [偏好存储](../../app/src/preferences/DesktopPreferences.cpp)
 
 独立开发项目 `Aurora-Privacy-Demo` 提供 `Run-PrivacyDemo.ps1`、`PrivacyDemo.cs` 和 `PrivacyDemo.manifest`。在该项目所在目录、获准使用的 Windows 测试机上运行。脚本使用系统 .NET Framework 的 x64 C# 编译器生成 helper，属于独立开发工具。Aurora 常规构建不打包这个测试 helper。
 
@@ -36,9 +38,9 @@ Get-AuthenticodeSignature -LiteralPath "$env:ProgramFiles\Aurora Developer\Auror
 
 ## 素材和降级
 
-宿主从 `platf::aurora_profile()/privacy-screensaver.png` 读取已保存素材。修改或恢复默认样式后，正在运行的 macOS 遮罩与 Windows 标准遮罩会原地刷新。未开启的遮罩及 Windows UIAccess 测试遮罩在下次开启时读取新的样式。主控编辑器和配对素材接口使用规范化的 8 位不透明 RGB PNG，上传和已存文件的接口上限为 8 MiB，单边 4096 像素，总计最多 8,388,608 像素。Windows 本地 WIC 解码器另设 64 MiB、单边 8192 像素和 16,777,216 总像素的防护上限，逐像素检查不透明度。macOS 用 ImageIO 后台解码无 Alpha 通道的单帧 PNG，再把图像安装到仍属本次会话的原遮罩窗口。三条路径都居中等比裁切铺满，素材缺失或解码失败时保留原遮罩。 [素材接口](../../upstream/sunshine-aurora/src/aurora_privacy_appearance.h) · [Windows WIC 实现](AuroraHostPrivacyImage.h) · [Mac ImageIO 实现](../../upstream/sunshine-aurora/src/platform/macos/aurora_privacy_artwork.mm)
+宿主从 `platf::aurora_profile()/privacy-screensaver.png` 读取已保存素材。修改或恢复默认样式后，正在运行的 macOS 遮罩与 Windows 标准遮罩会原地刷新。未开启的遮罩及 Windows UIAccess 遮罩在下次开启时读取新的样式。主控编辑器和配对素材接口使用规范化的 8 位不透明 RGB PNG，上传和已存文件的接口上限为 8 MiB，单边 4096 像素，总计最多 8,388,608 像素。Windows 本地 WIC 解码器另设 64 MiB、单边 8192 像素和 16,777,216 总像素的防护上限，逐像素检查不透明度。macOS 用 ImageIO 后台解码无 Alpha 通道的单帧 PNG，再把图像安装到仍属本次会话的原遮罩窗口。三条路径都居中等比裁切铺满，素材缺失或解码失败时保留原遮罩。 [素材接口](../../upstream/sunshine-aurora/src/aurora_privacy_appearance.h) · [Windows WIC 实现](AuroraHostPrivacyImage.h) · [Mac ImageIO 实现](../../upstream/sunshine-aurora/src/platform/macos/aurora_privacy_artwork.mm)
 
-Windows 测试 helper 从同一会话的 `<lease-prefix>.image` 以只读方式取素材。头部四个小端 32 位整数依次为 `0x4D495041`（APIM）、版本 `1`、宽和高。其后为自上而下紧密排列的 B、G、R、255 数据。宿主持有映射直至 helper 退出。缺失或无效的映射使用默认遮罩。旧 helper 沿用会话参数并绘制默认遮罩，自定义素材需要支持该映射格式的签名开发件。 [像素交接实现](AuroraHostPrivacyImage.h)
+Windows UIAccess 组件从同一会话的 `<lease-prefix>.image` 以只读方式取素材。头部四个小端 32 位整数依次为 `0x4D495041`（APIM）、版本 `1`、宽和高。其后为自上而下紧密排列的 B、G、R、255 数据。宿主持有映射直至组件退出。缺失或无效的映射使用默认遮罩。 [像素交接实现](AuroraHostPrivacyImage.h)
 
 ## Windows 离线验证
 

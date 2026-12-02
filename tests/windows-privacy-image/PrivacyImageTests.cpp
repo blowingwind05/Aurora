@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 
 using aurora::host::PrivacyScreensaverImage;
 
@@ -72,6 +73,31 @@ bool check_mapping(const PrivacyScreensaverImage &image)
     return passed;
 }
 
+bool check_overlay_choice(const std::filesystem::path &root)
+{
+    using aurora::host::privacy_uiaccess_executable;
+    const auto programFiles = root / L"Program Files";
+    const auto profile = root / L"profile";
+    const auto standard = programFiles / L"Aurora Privacy" / L"AuroraPrivacyOverlay.exe";
+    const auto developer = programFiles / L"Aurora Developer" / L"AuroraPrivacyOverlay.exe";
+    const auto marker = profile / L"privacy-uiaccess-test";
+    std::filesystem::create_directories(profile);
+    std::filesystem::create_directories(developer.parent_path());
+    std::ofstream{developer}.put('x');
+    if (!privacy_uiaccess_executable(programFiles, profile).empty()) return false;
+
+    std::filesystem::create_directories(standard.parent_path());
+    std::ofstream{standard}.put('x');
+    if (privacy_uiaccess_executable(programFiles, profile) != standard) return false;
+
+    std::ofstream{marker}.put('x');
+    if (privacy_uiaccess_executable(programFiles, profile) != developer) return false;
+    std::filesystem::remove(developer);
+    if (privacy_uiaccess_executable(programFiles, profile) != standard) return false;
+    std::filesystem::remove(standard);
+    return privacy_uiaccess_executable(programFiles, profile).empty();
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -84,6 +110,7 @@ int main(int argc, char **argv)
     passed &= check(check_crop(*image, 6, 6, 1, 0), "center horizontal crop fills the client area");
     passed &= check(check_crop(*image, 8, 4, 0, 1), "center vertical crop fills the client area");
     passed &= check(check_mapping(*image), "opaque lease snapshot and named-object collision");
+    passed &= check(check_overlay_choice(profiles), "installed overlay and explicit developer override");
     passed &= check(PrivacyScreensaverImage::load(profiles / "opaque-rgba").has_value(), "opaque RGBA PNG");
     for (const auto *invalid : {"absent", "fixed-name", "transparent", "transparent-key", "corrupt", "oversized", "not-png"}) {
         passed &= check(!PrivacyScreensaverImage::load(profiles / invalid), invalid);
