@@ -129,7 +129,47 @@ if ($Setup) {
     $setupOutput = $output + '-setup'
     $icon = Join-Path $desktop 'Assets/Aurora.ico'
     $script = Join-Path $PSScriptRoot 'AuroraSetup.iss'
-    & $InnoSetupCompiler "/DAuroraSourceDir=$output" "/DAuroraIcon=$icon" "/DAuroraVersion=$auroraVersion" "/O$setupOutput" $script
+    $overlaySource = Join-Path $desktop 'runtime/host/privacy-overlay'
+    $overlayBuild = Join-Path $build 'privacy-overlay'
+    $overlayBin = Join-Path $overlayBuild 'bin'
+    & $cmake -S $overlaySource -B $overlayBuild -G $generator '-DCMAKE_BUILD_TYPE=Release' `
+        '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded' "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=$overlayBin"
+    if ($LASTEXITCODE -ne 0) { throw 'Configuring the native privacy overlay failed.' }
+    & $cmake --build $overlayBuild --config Release --target AuroraPrivacyOverlay
+    if ($LASTEXITCODE -ne 0) { throw 'Building the native privacy overlay failed.' }
+    $overlay = Join-Path $overlayBin 'AuroraPrivacyOverlay.exe'
+    $overlayHash = (Get-FileHash -LiteralPath $overlay -Algorithm SHA256).Hash
+
+    # Both Setup and Uninstall carry the same code. No installed script is executed.
+    $provisioning = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'Install-PrivacyOverlay.ps1'))
+    $compressed = [IO.MemoryStream]::new()
+    try {
+        $zip = [IO.Compression.GZipStream]::new($compressed, [IO.Compression.CompressionMode]::Compress, $true)
+        try { $zip.Write($provisioning, 0, $provisioning.Length) } finally { $zip.Dispose() }
+        $data = [Convert]::ToBase64String($compressed.ToArray())
+    } finally { $compressed.Dispose() }
+    $bootstrap = @'
+$ErrorActionPreference = 'Stop'
+$data = [IO.MemoryStream]::new([Convert]::FromBase64String('__SCRIPT__'))
+$zip = [IO.Compression.GZipStream]::new($data, [IO.Compression.CompressionMode]::Decompress)
+$reader = [IO.StreamReader]::new($zip)
+try { $program = $reader.ReadToEnd() } finally { $reader.Dispose() }
+& ([scriptblock]::Create($program)) -Mode $env:AURORA_PRIVACY_SETUP_MODE `
+    -PayloadDirectory $env:AURORA_PRIVACY_SETUP_PAYLOAD -PayloadHash '__PAYLOAD_HASH__'
+'@
+    $bootstrap = $bootstrap.Replace('__SCRIPT__', $data).Replace('__PAYLOAD_HASH__', $overlayHash)
+    $command = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstrap))
+    if ($command.Length -gt 29000) { throw 'The privacy overlay installer command exceeds the Windows command line limit.' }
+    $include = Join-Path $overlayBuild 'PrivacyOverlayCommand.iss'
+    # Keep each Pascal string literal short for Inno's compiler.
+    $chunks = for ($offset = 0; $offset -lt $command.Length; $offset += 200) {
+        "'" + $command.Substring($offset, [Math]::Min(200, $command.Length - $offset)) + "'"
+    }
+    [IO.File]::WriteAllText($include, '  Result := ' + ($chunks -join " +`r`n    ") + ";`r`n", [Text.Encoding]::ASCII)
+
+    & $InnoSetupCompiler "/DAuroraSourceDir=$output" "/DAuroraIcon=$icon" "/DAuroraVersion=$auroraVersion" `
+        "/DAuroraPrivacyOverlay=$overlay" "/DAuroraPrivacyOverlaySha256=$overlayHash" `
+        "/DAuroraPrivacyCommandInclude=$include" "/O$setupOutput" $script
     if ($LASTEXITCODE -ne 0) { throw "Aurora Setup compilation failed ($LASTEXITCODE)." }
     $setupPackage = Join-Path $setupOutput 'AuroraSetup.exe'
     & $checksums -Path $setupPackage | Out-Null

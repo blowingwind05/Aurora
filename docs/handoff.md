@@ -139,9 +139,9 @@ Moonlight 和 Sunshine 已在发布构建中编成静态引擎库，由第一方
 ### 8. 继续验证 Windows 隐私屏保的两种实现
 
 - **标准模式。** 当前默认使用宿主自带的普通置顶遮罩。对端从支持排除遮罩的 Windows 采集链路继续看桌面。缺点是遮罩依赖普通桌面的窗口层级与可见性，任务视图、切换虚拟桌面和更高层级的系统窗口可能盖住或移走它，导致本地内容露出。UAC 安全桌面、锁屏、显示器热插拔和异常退出同样需要实测，验收时观察每块物理屏上的实际画面。
-- **UIAccess 本机测试。** 走独立 helper，改善本地遮罩窗口层级与持续覆盖。生产分发需要满足 Windows 对 UIAccess 程序的签名和受信任安装位置要求。当前交接基线没有正式发布签名。只在测试机部署自有测试证书签署的 helper，按产品检查路径放在 `%ProgramFiles%\Aurora Developer\AuroraPrivacyOverlay.exe`。独立 helper 还需配对当前的素材契约。[宿主和素材接口](../desktop/runtime/host/PrivacyScreensaver.md) · [微软 UIAccess 要求](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-securityoverview)
+- **UIAccess 高级遮罩。** Windows 安装器可为独立组件在本机签名。安装后在控制中心开启隐私屏保时自动使用。卸载会移除组件和安装时加入的本机证书。需要在真实双机连接中验证任务视图、虚拟桌面、显示器变更及异常退出。 [宿主和素材接口](../desktop/runtime/host/PrivacyScreensaver.md) · [微软 UIAccess 要求](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-securityoverview)
 
-开关已经实现，位置是 **Windows「设置 → 通用 → 开发 → 隐私屏保实现」**。选项包括「标准模式」和「UIAccess 本机测试」。已签名测试 helper 缺失时，UIAccess 选项置灰并提示。切换在下一次开启隐私屏保时生效。接手后优先用实际安装的测试 helper 验证此入口、图像预设和恢复操作。独立演示源码和本地签名步骤需从原维护者的 `Aurora-Privacy-Demo` 取得。正式签名的状态与验证入口见[签名说明](signing.md)。
+Windows「设置 → 通用 → 开发 → 隐私屏保实现」可临时选择已有的本地测试组件。切换在下次启用隐私屏保时生效，测试结束后会恢复正式安装的实现。发布签名和本机签名的区别见[签名说明](signing.md)。
 
 ### 9. 完成 Windows 虚拟显示驱动的分发链路
 

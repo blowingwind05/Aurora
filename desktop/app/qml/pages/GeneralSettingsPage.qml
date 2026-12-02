@@ -324,7 +324,7 @@ Item {
                         Layout.preferredWidth: page.fieldWidth
                         Accessible.name: privacyModeRow.label
                         enabled: !page.updating && page.preferences !== null
-                        model: [qsTr("标准模式"), qsTr("UIAccess 本机测试")]
+                        model: [qsTr("正式模式"), qsTr("UIAccess 本机测试")]
                         disabledIndex: page.preferences && page.preferences.privacyHelperInstalled ? -1 : 1
                         selectedIndex: page.preferences && page.preferences.privacyUiAccessTest ? 1 : 0
                         onSelectionRequested: function(index) { page.privacyUiAccessTestRequested(index === 1) }
@@ -336,7 +336,7 @@ Item {
                         || (page.preferences.privacyHelperInstalled
                             ? qsTr("下次开启隐私屏保时生效。")
                             : page.preferences.privacyUiAccessTest
-                                ? qsTr("UIAccess 测试组件不可用。切回标准模式可继续使用隐私屏保。")
+                                ? qsTr("UIAccess 测试组件不可用，当前按正式模式运行。")
                                 : qsTr("此电脑尚未安装已签名的 UIAccess 测试组件。"))) : ""
                 }
             }

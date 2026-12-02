@@ -26,6 +26,8 @@ codesign --verify --deep --strict --verbose=2 Aurora.app
 
 当前安装器与 Aurora 自身的程序使用 SHA-256 和构建来源证明验证。ViGEmBus 沿用原厂签名的安装器，安装前会核对固定的摘要。Aurora 的 Windows 测试包仍可能显示 SmartScreen 提示。
 
+Windows 安装器的可选高级隐私屏保使用本机代码签名证书。选择该功能后，安装器经管理员授权为固定的遮罩组件签名，将公钥证书加入本机信任，并删除签名私钥。证书有效期为两年。升级时沿用该安装选项，组件更新或证书接近到期时自动重签。卸载时移除 Aurora 安装的该项信任。下载包的发布者验证仍通过上面的摘要和来源证明进行。 [微软 UIAccess 要求](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-securityoverview)
+
 正式的 Authenticode 可申请免费的 SignPath Foundation 开源签名。它要求项目已有可验证的发布和一定信誉，并对修改后的上游二进制有单独条件。申请通过后再接入签名流水线，签过的包重新生成最终摘要和来源证明。Microsoft Store 的 MSIX 路线可由商店免费签名，适合评估主控版。系统驱动的部署需单独设计。[SignPath 条件](https://signpath.org/terms) · [微软签名选项](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options) · [MSIX 打包限制](https://learn.microsoft.com/en-us/windows/msix/desktop/desktop-to-uwp-prepare)
 
 ### macOS
