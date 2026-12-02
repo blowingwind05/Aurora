@@ -59,7 +59,6 @@ Item {
             audioConfiguration: {value: "stereo", writable: true, options: [
                 {value: "stereo", label: qsTr("立体声")}, {value: "5.1", label: qsTr("5.1 声道")}, {value: "7.1", label: qsTr("7.1 声道")} ]},
             remoteAudioMuted: {value: true, writable: true},
-            muteOnFocusLoss: {value: false, writable: true},
             swapMouseButtons: {value: false, writable: true},
             reverseScroll: {value: false, writable: true}
         })

@@ -1375,7 +1375,9 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
     QString closeFeedback;
     QString startupFeedback;
     QString sleepFeedback;
+    QString muteOnFocusLossFeedback;
     QString privacyTestFeedback;
+    const auto muteOnFocusLossOption = QStringLiteral("mute-on-focus-loss");
 #ifdef Q_OS_WIN
     const auto programFiles = qEnvironmentVariable("ProgramFiles");
     const bool privacyHelperInstalled = !programFiles.isEmpty() && QFileInfo(QDir(programFiles)
@@ -1395,6 +1397,11 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
                 sleepPrevention.applyMode(*platformMode);
         } else {
             sleepFeedback = tr("无法保存自动休眠设置。");
+        }
+    } else if (action == QLatin1String("set-mute-on-focus-loss")) {
+        if (!value.isBool() || !streamPreferences.set(muteOnFocusLossOption,
+                value.toBool() ? QStringLiteral("on") : QStringLiteral("off"))) {
+            muteOnFocusLossFeedback = tr("无法保存串流失焦静音设置。");
         }
     } else if (action == QLatin1String("set-startup-enabled")) {
         if (!startup || !value.isBool() || startup->change(value.toBool()) != StartupResult::Ok)
@@ -1445,6 +1452,8 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
         {QStringLiteral("closeFeedback"), closeFeedback},
         {QStringLiteral("startupFeedback"), startupFeedback},
         {QStringLiteral("sleepFeedback"), sleepFeedback},
+        {QStringLiteral("muteOnFocusLoss"), streamPreferences.read().value(muteOnFocusLossOption) == QLatin1String("on")},
+        {QStringLiteral("muteOnFocusLossFeedback"), muteOnFocusLossFeedback},
 #ifdef Q_OS_WIN
         {QStringLiteral("privacyUiAccessTest"), preferences.privacyUiAccessTest()},
         {QStringLiteral("privacyHelperInstalled"), privacyHelperInstalled},

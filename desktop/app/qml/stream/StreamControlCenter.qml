@@ -300,13 +300,6 @@ Column {
                 setting: center.nextConnectionMute
                 onChangeRequested: function(muted) { center.session.remoteAudioMutedRequested(muted) }
             }
-            StreamToggle {
-                width: parent.width
-                objectName: "muteOnFocusLoss"
-                text: qsTr("窗口失去焦点时静音")
-                setting: center.session.preferences.muteOnFocusLoss || null
-                onChangeRequested: function(muted) { center.session.muteOnFocusLossRequested(muted) }
-            }
         }
     }
 

@@ -19,6 +19,7 @@ AuroraMainWindow {
         property bool trayAvailable: true
         property bool startupEnabled: true
         property bool startupAvailable: true
+        property bool muteOnFocusLoss: false
         property string sleepMode: "System"
     }
 
@@ -41,6 +42,11 @@ AuroraMainWindow {
                 shell.lastRequest = "startup:" + enabled
                 if (shell.acceptEdits)
                     preferences.startupEnabled = enabled
+            }
+            onMuteOnFocusLossRequested: function(enabled) {
+                shell.lastRequest = "focus-mute:" + enabled
+                if (shell.acceptEdits)
+                    preferences.muteOnFocusLoss = enabled
             }
             onSleepModeRequested: function(mode) {
                 shell.lastRequest = "sleep:" + mode

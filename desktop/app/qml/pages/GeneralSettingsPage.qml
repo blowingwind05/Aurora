@@ -14,10 +14,12 @@ Item {
     property string closeFeedback: ""
     property string startupFeedback: ""
     property string sleepFeedback: ""
+    property string muteOnFocusLossFeedback: ""
 
     signal closeToTrayRequested(bool enabled)
     signal startupEnabledRequested(bool enabled)
     signal sleepModeRequested(string mode)
+    signal muteOnFocusLossRequested(bool enabled)
     signal privacyUiAccessTestRequested(bool enabled)
 
     readonly property int inset: compact ? 8 : narrow ? 13 : 21
@@ -26,6 +28,7 @@ Item {
     readonly property int fieldWidth: Math.min(235, Math.floor((cards.width - 2 * rowInset) * 0.5))
     readonly property bool closeToTray: preferences !== null && preferences.closeToTray
     readonly property bool startupEnabled: preferences !== null && preferences.startupEnabled
+    readonly property bool muteOnFocusLoss: preferences !== null && preferences.muteOnFocusLoss === true
     readonly property var sleepModes: ["System", "OnAc", "Always"]
 
     function revealControl(control) {
@@ -82,6 +85,44 @@ Item {
             wrapMode: Text.Wrap
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignVCenter
+        }
+    }
+
+    component SettingsSwitch: T.Switch {
+        id: control
+        Layout.alignment: Qt.AlignVCenter
+        onActiveFocusChanged: page.revealControl(control)
+        implicitWidth: 32
+        implicitHeight: 34
+        focusPolicy: Qt.StrongFocus
+
+        indicator: Rectangle {
+            width: 32
+            height: 18
+            radius: height / 2
+            y: (control.height - height) / 2
+            opacity: control.enabled ? 1 : 0.55
+            color: control.checked ? AuroraTheme.blue : "#F0F3F7"
+            border.color: control.checked ? AuroraTheme.blue : "#8E9BB0"
+
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                x: control.checked ? 16 : 4
+                width: 12
+                height: 12
+                radius: 6
+                color: control.checked ? "white" : "#6D7C92"
+            }
+        }
+
+        background: Rectangle {
+            anchors.fill: control.indicator
+            anchors.margins: -4
+            radius: height / 2
+            color: "transparent"
+            border.width: 2
+            border.color: AuroraTheme.blue
+            visible: control.visualFocus
         }
     }
 
@@ -179,14 +220,8 @@ Item {
                     id: startupRow
                     label: qsTr("开机自启动")
 
-                    T.Switch {
-                        id: startup
+                    SettingsSwitch {
                         objectName: "startupSwitch"
-                        Layout.alignment: Qt.AlignVCenter
-                        onActiveFocusChanged: page.revealControl(startup)
-                        implicitWidth: 32
-                        implicitHeight: 34
-                        focusPolicy: Qt.StrongFocus
                         Accessible.name: startupRow.label
                         enabled: !page.updating && page.preferences !== null && page.preferences.startupAvailable
                         checked: page.startupEnabled
@@ -196,35 +231,6 @@ Item {
                             checked = Qt.binding(function() { return page.startupEnabled })
                             if (requested !== page.startupEnabled)
                                 page.startupEnabledRequested(requested)
-                        }
-
-                        indicator: Rectangle {
-                            width: 32
-                            height: 18
-                            radius: height / 2
-                            y: (startup.height - height) / 2
-                            opacity: startup.enabled ? 1 : 0.55
-                            color: startup.checked ? AuroraTheme.blue : "#F0F3F7"
-                            border.color: startup.checked ? AuroraTheme.blue : "#8E9BB0"
-
-                            Rectangle {
-                                anchors.verticalCenter: parent.verticalCenter
-                                x: startup.checked ? 16 : 4
-                                width: 12
-                                height: 12
-                                radius: 6
-                                color: startup.checked ? "white" : "#6D7C92"
-                            }
-                        }
-
-                        background: Rectangle {
-                            anchors.fill: startup.indicator
-                            anchors.margins: -4
-                            radius: height / 2
-                            color: "transparent"
-                            border.width: 2
-                            border.color: AuroraTheme.blue
-                            visible: startup.visualFocus
                         }
                     }
                 }
@@ -272,6 +278,33 @@ Item {
                     }
                 }
                 FieldNote { text: page.sleepFeedback }
+            }
+
+            SettingsCard {
+                title: qsTr("声音")
+
+                SettingRow {
+                    id: focusMuteRow
+                    label: qsTr("串流窗口失去焦点时静音")
+
+                    SettingsSwitch {
+                        objectName: "muteOnFocusLossSwitch"
+                        Accessible.name: focusMuteRow.label
+                        enabled: !page.updating && page.preferences !== null
+                            && typeof page.preferences.muteOnFocusLoss === "boolean"
+                        checked: page.muteOnFocusLoss
+
+                        onToggled: {
+                            const requested = checked
+                            checked = Qt.binding(function() { return page.muteOnFocusLoss })
+                            if (requested !== page.muteOnFocusLoss)
+                                page.muteOnFocusLossRequested(requested)
+                        }
+                    }
+                }
+                FieldNote {
+                    text: page.muteOnFocusLossFeedback || qsTr("下次连接生效")
+                }
             }
 
             SettingsCard {
