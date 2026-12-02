@@ -66,7 +66,7 @@ macOS 使用同一个上游提交。构建脚本复用 Sunshine 的 macOS 应用
 
 按 [上游 macOS 构建流程](https://github.com/SunshineStream/Sunshine/blob/v2026.914.233613/.github/workflows/ci-macos.yml) 准备 Xcode、Git 和构建依赖。Homebrew 依赖为 `cmake pkgconf icu4c@78 openssl@3 opus`，构建使用的 Python 需要 Jinja2。由 `desktop/packaging/Build-Mac.ps1` 调用宿主构建，再与 Moonlight 一起封装。macOS 14.2 及以上可启用被控端。
 
-首次使用在 macOS 系统设置中授予屏幕录制和辅助功能权限，音频和局域网权限按所用功能授权。极光管理宿主的启动与退出。使用内置 Tailscale 时，同账号设备可以自动配对。也可以在本机被控页面确认手动配对的 PIN。
+首次使用时，在 macOS 系统设置中为列表中的 Aurora 或 Aurora Host 授予录屏和设备控制权限。部分 macOS 版本将设备控制列在「辅助功能」下。音频和局域网权限按所用功能授权。极光管理宿主的启动与退出。使用内置 Tailscale 时，同账号设备可以自动配对。也可以在本机被控页面确认手动配对的 PIN。
 
 标准 macOS 构建包含 ScreenCaptureKit 隐私屏保。需要省略屏保时，在构建前设置 `AURORA_MACOS_PRIVACY_PREVIEW=OFF`。下面使用原生 arm64 和已配置的 Qt 6 SDK，Intel 测试机用 `x64`。终端应能找到具备 Jinja2 的 Python。 [macOS CI](../../.github/workflows/build-macos.yml) · [macOS 屏保要求](../runtime/host/PrivacyScreensaver.md)
 
