@@ -27,9 +27,10 @@ const auto uuid = QStringLiteral("01234567-89ab-cdef-0123-456789abcdef");
 const auto pairId = QStringLiteral("0123456789abcdef0123456789abcdef");
 const auto invitation = QStringLiteral("12345:123:") + pairId;
 const auto pairedHostKey = QStringLiteral("AURORA_GAMESTREAM_PAIRED_HOST_UUID");
+const auto safetySessionKey = QStringLiteral("AURORA_STREAM_SAFETY_SESSION");
 const auto inheritedKeys = {QStringLiteral("AURORA_EMBEDDED_SESSION"), QStringLiteral("AURORA_CONNECTION_DETAILS"),
     QStringLiteral("AURORA_STREAM_DEVICE_NAME"), QStringLiteral("AURORA_STREAM_PREFERENCES"),
-    QStringLiteral("AURORA_GAMESTREAM_RELAY_BASE"), QStringLiteral("AURORA_GAMESTREAM_HOST_UUID"), pairedHostKey};
+    QStringLiteral("AURORA_GAMESTREAM_RELAY_BASE"), QStringLiteral("AURORA_GAMESTREAM_HOST_UUID"), pairedHostKey, safetySessionKey};
 
 Route localRoute()
 {
@@ -175,6 +176,28 @@ void checkCommands(const QDir &root)
     }
     CHECK(result.command && result.command->arguments.join('|') ==
           "--aurora-runtime|privacy|[fd7a:115c:a1e0::123]:48989|" + uuid + "|off");
+
+    Request safety;
+    safety.route = {QHostAddress(QStringLiteral("2001:db8::5")), 48989, uuid, false, QByteArray(32, 's')};
+    safety.safetySessionId = pairId;
+    for (const auto platform : {windows, mac}) {
+        result = makeCommand(program, safety, platform, environment);
+        CHECK(result.command && result.command->environment.value(safetySessionKey) == pairId);
+    }
+    safety.operation = Operation::SessionSafety;
+    safety.safetyAction = SessionSafetyAction::RestoreOff;
+    result = makeCommand(program, safety, windows, environment);
+    CHECK(result.command && result.command->arguments.join('|') ==
+          "--aurora-runtime|session-safety|[2001:db8::5]:48989|" + uuid + "|" + pairId + "|restore-off");
+    CHECK(!result.command->environment.contains(safetySessionKey));
+    CHECK(result.command->environment.value("AURORA_GAMESTREAM_HOST_CERTIFICATE_SHA256") ==
+          QString::fromLatin1(safety.route.certificateSha256.toHex()));
+    CHECK(makeCommand(fallback, safety, windows, environment).error == CommandError::BundledRuntimeRequired);
+    safety.safetySessionId = pairId.toUpper();
+    CHECK(makeCommand(program, safety, windows, environment).error == CommandError::InvalidArguments);
+    safety.safetySessionId = pairId;
+    safety.route.certificateSha256.clear();
+    CHECK(makeCommand(program, safety, windows, environment).error == CommandError::InvalidArguments);
 
     Request quality;
     quality.operation = Operation::RouteProbe;

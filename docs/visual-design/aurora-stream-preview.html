@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="source/aurora-stream.css">
   <script src="source/aurora-stream.js" defer></script>
   <script src="source/aurora-stream-privacy.js" defer></script>
+  <script src="source/aurora-stream-safety.js" defer></script>
 </head>
 <body>
   <svg class="glyph-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -49,6 +50,14 @@
           <option value="ready">支持自定义</option><option value="legacy">仅支持切换模式</option>
           <option value="unsupported">不支持隐私保护</option><option value="failed">保存失败</option>
           <option value="offline">保存时断线</option>
+        </select>
+      </label>
+      <label class="preview-quality">安全场景
+        <select data-preview-safety>
+          <option value="ready">支持全部开关</option>
+          <option value="limited">无法保持静音</option>
+          <option value="legacy">旧版被控端</option>
+          <option value="failed">更改失败</option>
         </select>
       </label>
       <div class="segmented" role="group" aria-label="平台">
@@ -174,7 +183,7 @@
                     <label><input type="radio" name="channels" value="5.1"><span>5.1 声道</span></label>
                     <label><input type="radio" name="channels" value="7.1"><span>7.1 声道</span></label>
                   </div></fieldset>
-                  <label class="control-switch"><span>远端扬声器静音</span><input type="checkbox" role="switch" checked></label>
+                  <label class="control-switch" data-safety-legacy-mute hidden><span>远端扬声器静音</span><input type="checkbox" role="switch" checked></label>
                   <label class="control-switch"><span>窗口失去焦点时静音</span><input type="checkbox" role="switch"></label>
                 </div>
               </div>
@@ -194,6 +203,15 @@
               <div data-control-view="safety" hidden>
                 <div class="control-heading"><button type="button" data-control-back aria-label="返回控制中心"><svg class="icon" aria-hidden="true"><use href="#glyph-back"/></svg></button><strong>安全</strong></div>
                 <div class="control-fields">
+                  <div class="safety-controls">
+                    <label class="control-switch"><span>远程结束后自动锁屏</span><input type="checkbox" role="switch" data-safety-option="lock-on-end" aria-describedby="safety-lock-note"></label>
+                    <p class="control-timing" id="safety-lock-note" hidden>被控端暂不支持结束后锁屏。</p>
+                    <label class="control-switch"><span>被控端静音</span><input type="checkbox" role="switch" data-safety-option="mute" aria-describedby="safety-mute-note"></label>
+                    <p class="control-timing" id="safety-mute-note">立即静音，主控端仍可听到声音。</p>
+                    <label class="control-switch"><span>结束后恢复被控端声音</span><input type="checkbox" role="switch" data-safety-option="restore-audio" aria-describedby="safety-restore-note"></label>
+                    <p class="control-timing" id="safety-restore-note">关闭此项后，被控端若已静音，结束时仍保持静音。</p>
+                    <p class="control-timing safety-feedback" role="status" data-safety-feedback></p>
+                  </div>
                   <div class="privacy-mode-heading"><strong>隐私保护</strong><span data-privacy-state role="status">关闭</span></div>
                   <div class="control-choices privacy-modes" role="group" aria-label="隐私保护模式">
                     <button type="button" data-privacy-mode="off" aria-pressed="true">关闭</button>

@@ -237,6 +237,11 @@ Window {
         networkQuality: session && session.networkPoor ? StreamSessionChrome.Poor : StreamSessionChrome.Normal
         privacyScreen: session && !window.finished ? (session.privacyScreen || null) : null
         privacyScreenMessage: session && !window.finished ? session.privacyScreenMessage : ""
+        sessionSafety: session && !window.finished ? session.sessionSafety : ({})
+        onSessionSafetyRequested: function(option, enabled) {
+            if (session && !window.finished)
+                session.requestSessionSafety(option, enabled)
+        }
         privacyAppearanceAvailable: connected && !!privacyScreen
         onPrivacyAppearanceRequested: window.openPrivacyAppearance()
 
@@ -244,6 +249,7 @@ Window {
             if (panelKind === "controls" && !window.finished && session) {
                 session.refreshPrivacyScreen()
                 session.refreshVideoBitrate()
+                session.refreshSessionSafety()
             }
         }
         onCancelRequested: session.requestStop()

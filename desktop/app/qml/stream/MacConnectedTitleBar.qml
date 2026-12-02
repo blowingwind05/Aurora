@@ -7,6 +7,8 @@ StreamSessionChrome {
     phase: StreamSessionChrome.Connected
     networkQuality: networkPoor ? StreamSessionChrome.Poor : StreamSessionChrome.Normal
     nativePanels: true
+    property var sessionSafetySnapshot: ({})
+    sessionSafety: sessionSafetySnapshot
     property var displaySnapshot: ({})
     property bool displayRequestBusy: false
     displayControls: !!displaySnapshot.displays

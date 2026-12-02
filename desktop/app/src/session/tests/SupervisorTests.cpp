@@ -43,6 +43,7 @@ struct Fixture
     QString exitPlayback;
     QString videoLog;
     QString videoReadyGate;
+    QString safetyLog;
 
     Fixture()
     {
@@ -55,6 +56,7 @@ struct Fixture
         exitPlayback = temp.filePath("exit-playback");
         videoLog = temp.filePath("video-log");
         videoReadyGate = temp.filePath("video-ready");
+        safetyLog = temp.filePath("safety");
     }
 
     bool install(const QByteArray &mode = {}, const QByteArray &relay = {})
@@ -73,6 +75,8 @@ struct Fixture
         qunsetenv("AURORA_TEST_BITRATE_PENDING");
         qunsetenv("AURORA_TEST_PINNED_CONTROL");
         qunsetenv("AURORA_TEST_STREAM_PIN");
+        qputenv("AURORA_TEST_SAFETY_LOG", QFile::encodeName(safetyLog));
+        qunsetenv("AURORA_TEST_SAFETY_MODE");
         return temp.isValid() && QFile::copy(QStringLiteral(SESSION_FAKE_CHILD), program);
     }
 
@@ -191,6 +195,8 @@ private slots:
     void transportLossCanResume_data();
     void transportLossCanResume();
     void unresponsiveWorkerIsReaped();
+    void sessionSafetyReconcilesHostState();
+    void sessionSafetyFollowsLogicalConnection();
     void privacyTracksWorkerState();
     void privacyRequiresThePreparedRoute();
     void publicIpv6SessionControls_data();
@@ -798,6 +804,93 @@ void SupervisorTests::unresponsiveWorkerIsReaped()
     QCOMPARE(outcome(finished).reason, SessionEnd::Cancelled);
     QVERIFY(outcome(finished).forced);
     QCOMPARE(session.phase(), SessionSupervisor::Phase::Idle);
+}
+
+void SupervisorTests::sessionSafetyReconcilesHostState()
+{
+    Fixture fixture;
+    QVERIFY(fixture.install("play"));
+    const QByteArray pin(32, 'f');
+    qputenv("AURORA_TEST_STREAM_PIN", pin.toHex());
+    const QString id(32, 'a');
+    QWindow owner;
+    SessionSupervisor session(fixture.program);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy finished(&session, &SessionSupervisor::finished);
+    const auto attempt = session.prepare(directCandidate());
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
+    auto route = privacyRoute(preparedAt(prepared));
+    route.selected.supportsSessionPrivacy = false;
+    route.revalidated->current->supportsSessionPrivacy = false;
+    QVERIFY(session.start({attempt, generation, route, pin, false, id}, makeView(owner)));
+
+    const auto field = [&session](const char *key) { return session.sessionSafety().value(QLatin1String(key)).toBool(); };
+    QTRY_VERIFY_WITH_TIMEOUT(field("muteAvailable") && !field("busy"), 3000);
+    QVERIFY(field("restoreAudio") && field("keepMutedAvailable") && field("lockAvailable") && !field("lockOnEnd"));
+    QVERIFY(!field("muted"));
+
+    qputenv("AURORA_TEST_SAFETY_MODE", "pending-status");
+    session.requestSessionSafety("mute", true);
+    QVERIFY(field("busy") && !field("muted"));
+    session.requestSessionSafety("mute", true);
+    QTRY_VERIFY_WITH_TIMEOUT(!field("busy"), 4000);
+    QVERIFY(!field("muteAvailable"));
+    QVERIFY(!session.sessionSafety().value("message").toString().isEmpty());
+    const auto entries = Fixture::records(fixture.safetyLog);
+    QCOMPARE(entries.count("mute-on " + id.toLatin1()), 1);
+    QCOMPARE(entries.count("status " + id.toLatin1()), 4);
+
+    qunsetenv("AURORA_TEST_SAFETY_MODE");
+    session.refreshSessionSafety();
+    QTRY_VERIFY_WITH_TIMEOUT(field("muted") && field("muteAvailable") && !field("busy"), 3000);
+
+    qputenv("AURORA_TEST_SAFETY_MODE", "malformed");
+    session.refreshSessionSafety();
+    QTRY_VERIFY_WITH_TIMEOUT(!field("busy") && !field("muteAvailable"), 4000);
+
+    QVERIFY(session.cancel(attempt));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+    QVERIFY(!Fixture::records(fixture.safetyLog).contains("finish " + id.toLatin1()));
+}
+
+void SupervisorTests::sessionSafetyFollowsLogicalConnection()
+{
+    Fixture fixture;
+    QVERIFY(fixture.install("video"));
+    const QByteArray pin(32, 'f');
+    qputenv("AURORA_TEST_STREAM_PIN", pin.toHex());
+    const QString id(32, 'a');
+    const auto launch = "start " + id.toLatin1();
+    const auto finish = "finish " + id.toLatin1();
+    QWindow owner;
+    SessionSupervisor session(fixture.program);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy finished(&session, &SessionSupervisor::finished);
+    const auto startAttempt = session.prepare(directCandidate());
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
+    QVERIFY(session.start({startAttempt, generation, privacyRoute(preparedAt(prepared)), pin, false, id}, pictureView(owner)));
+    QTRY_VERIFY_WITH_TIMEOUT(session.privacyScreen().isValid(), 3000);
+    QVERIFY(session.reconfigureVideo(picture("48")));
+    QTRY_VERIFY_WITH_TIMEOUT(session.videoReady() && !session.videoSettingsPending(), 4000);
+    QCOMPARE(Fixture::records(fixture.safetyLog).count(launch), 2);
+    QVERIFY(!Fixture::records(fixture.safetyLog).contains(finish));
+
+    QTRY_VERIFY_WITH_TIMEOUT(session.canChangeRoute(), 3000);
+    QVERIFY(session.requestRouteSwitch(startAttempt));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+    QCOMPARE(outcome(finished).reason, SessionEnd::RouteSwitched);
+    QVERIFY(!Fixture::records(fixture.safetyLog).contains(finish));
+
+    const auto nextAttempt = session.prepare(directCandidate());
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 2, 3000);
+    QVERIFY(session.start({nextAttempt, generation, privacyRoute(preparedAt(prepared, 1)), pin, true, id}, pictureView(owner)));
+    QTRY_VERIFY_WITH_TIMEOUT(session.sessionSafety().value("lockAvailable").toBool(), 3000);
+    QCOMPARE(Fixture::records(fixture.safetyLog).count(launch), 3);
+    qputenv("AURORA_TEST_SAFETY_MODE", "hold-finish");
+    session.requestStop();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 2, 4000);
+    QCOMPARE(outcome(finished, 1).reason, SessionEnd::Cancelled);
+    QCOMPARE(Fixture::records(fixture.safetyLog).count(finish), 1);
 }
 
 void SupervisorTests::privacyTracksWorkerState()

@@ -35,7 +35,7 @@ struct Route
 
 enum class Operation { Stream, Pair, BackgroundPair, List, Wallpaper, Restart, Shutdown,
                        PrivacyStatus, PrivacyOn, PrivacyOff, PrivacyDisplayOff, AppearanceRead, AppearanceSave, AppearanceReset,
-                       BitrateStatus, BitrateSet, DisplayControl, RouteProbe };
+                       BitrateStatus, BitrateSet, DisplayControl, RouteProbe, SessionSafety };
 enum class Probe { Runtime, EmbeddedWindow, GameStreamRelay, BackgroundPair, HostIdentity };
 
 struct BitrateChange
@@ -69,6 +69,8 @@ struct DisplayChange
     quint32 id = 0;
 };
 
+enum class SessionSafetyAction { Status, MuteOn, MuteOff, RestoreOn, RestoreOff, LockOn, LockOff, Finish };
+
 struct Request
 {
     Operation operation = Operation::Stream;
@@ -87,6 +89,8 @@ struct Request
     bool resumeOnly = false;
     QString appearanceFile;
     DisplayChange display;
+    QString safetySessionId;
+    SessionSafetyAction safetyAction = SessionSafetyAction::Status;
 };
 
 struct Command

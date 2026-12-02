@@ -26,6 +26,7 @@ constexpr Command Commands[] = {
     {"bitrate", Operation::Bitrate},
     {"route-probe", Operation::RouteProbe},
     {"client-proof", Operation::ClientProof},
+    {"session-safety", Operation::SessionSafety},
 };
 
 Operation parseOperation(int argc, char** argv)

@@ -79,6 +79,16 @@ SessionSupervisor::SessionSupervisor(QString bundledExecutable, aurora::tailscal
         displayControl_ = std::make_unique<Stream::Control::Adapter>();
         connect(displayControl_.get(), &Stream::Control::Adapter::finished,
                 this, &SessionSupervisor::displayFinished, Qt::QueuedConnection);
+        safetyControl_ = std::make_unique<Stream::Control::Adapter>();
+        connect(safetyControl_.get(), &Stream::Control::Adapter::finished,
+                this, &SessionSupervisor::sessionSafetyFinished, Qt::QueuedConnection);
+        safetyRefresh_.setSingleShot(true);
+        connect(&safetyRefresh_, &QTimer::timeout, this, [this] {
+            if (!startSessionSafety(Stream::SessionSafetyAction::Status)) {
+                safetyState_.reset();
+                emit sessionSafetyChanged();
+            }
+        });
         bitrateControl_ = std::make_unique<Stream::Control::Adapter>();
         connect(bitrateControl_.get(), &Stream::Control::Adapter::finished,
                 this, &SessionSupervisor::videoBitrateFinished, Qt::QueuedConnection);
@@ -149,6 +159,7 @@ SessionSupervisor::~SessionSupervisor()
     privacyControl_.reset();
     displayControl_.reset();
     bitrateControl_.reset();
+    safetyControl_.reset();
     disconnect(&surface_, nullptr, this, nullptr);
     if (tailnet_) {
         disconnect(tailnet_, nullptr, this, nullptr);
@@ -256,6 +267,7 @@ bool SessionSupervisor::start(const SessionAuthorization &authorization, Session
 
     resolved_.certificateSha256 = authorization.certificateSha256;
     resumeOnly_ = authorization.resumeOnly;
+    safetySessionId_ = authorization.safetySessionId;
     view_ = std::move(view);
     if (platform_ == Stream::RuntimePlatform::MacOS)
         view_.owner.clear();
@@ -286,6 +298,7 @@ void SessionSupervisor::launchPlayback()
     Stream::Request request;
     request.route = resolved_;
     request.resumeOnly = resumeOnly_;
+    request.safetySessionId = safetySessionId_;
     request.readConnectionDetails = true;
     request.deviceName = candidate_.deviceName;
     if (videoChange_ && videoChange_->step == VideoStep::Applying) {
@@ -441,6 +454,7 @@ void SessionSupervisor::handleLine(QByteArray line)
         if (line == StreamSession::PinnedControlAvailable && controlRoute_ && !controlRoute_->revalidated) {
             if (!std::exchange(pinnedControlAvailable_, true)) {
                 refreshPrivacyScreen();
+                refreshSessionSafety();
                 requestDisplay(QStringLiteral("list"));
             }
             return;
@@ -561,12 +575,14 @@ bool SessionSupervisor::cancel(const QUuid &attempt)
 {
     if (attempt.isNull() || attempt != attempt_)
         return false;
-    requestStop();
+    beginStop(SessionEnd::Cancelled);
     return true;
 }
 
 void SessionSupervisor::requestStop()
 {
+    if (canUseActiveSafetyControls())
+        finishSafetyOnStop_ = true;
     beginStop(SessionEnd::Cancelled);
 }
 
@@ -636,6 +652,13 @@ void SessionSupervisor::completeFinish()
 {
     if (!pendingFinish_ || sessionControlBusy())
         return;
+
+    // Playback has drained. Keep its authenticated route and lease until this best-effort command completes.
+    if (std::exchange(finishSafetyOnStop_, false) && pendingFinish_->reason == SessionEnd::Cancelled &&
+        startSessionSafety(Stream::SessionSafetyAction::Finish)) {
+        return;
+    }
+
     const auto token = attempt_;
     const auto generation = candidate_.generation;
     const auto result = *pendingFinish_;
@@ -643,6 +666,7 @@ void SessionSupervisor::completeFinish()
     displayRequest_ = {};
     displayOperation_.clear();
     controlRoute_.reset();
+    safetySessionId_.clear();
     surface_.requestStop();
     if (lease_) {
         lease_->close();
@@ -683,8 +707,13 @@ void SessionSupervisor::setPhase(Phase phase)
 {
     if (phase_ == phase)
         return;
+    const bool wasStreaming = phase_ == Phase::Streaming;
     phase_ = phase;
+    if (wasStreaming)
+        revokeSessionSafety();
     emit phaseChanged();
+    if (wasStreaming || phase_ == Phase::Streaming)
+        emit sessionSafetyChanged();
     if (phase_ == Phase::Streaming)
         refreshPrivacyScreen();
 }

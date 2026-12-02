@@ -3,9 +3,45 @@
 
 #include <QQuickItem>
 #include <QQuickView>
-#include <QVariant>
+#include <QVariantMap>
 
+#include <array>
 #include <functional>
+
+namespace AuroraMacSessionSafety {
+
+struct Option {
+    const char* name;
+    const char* value;
+    const char* available;
+    const char* enable;
+    const char* disable;
+};
+
+inline constexpr std::array<Option, 3> Options{{
+    {"lock-on-end", "lockOnEnd", "lockAvailable", "lock-on", "lock-off"},
+    {"mute", "muted", "muteAvailable", "mute-on", "mute-off"},
+    {"restore-audio", "restoreAudio", "keepMutedAvailable", "restore-on", "restore-off"},
+}};
+
+inline QVariantMap confirmedSnapshot(const QByteArray& reply)
+{
+    if (reply.size() != 14 || !reply.startsWith("ok ")) return {};
+    for (int offset = 3; offset < reply.size(); offset += 2) {
+        if ((reply[offset] != '0' && reply[offset] != '1') ||
+            (offset + 1 < reply.size() && reply[offset + 1] != ' ')) return {};
+    }
+    return {
+        {QStringLiteral("muted"), reply[3] == '1'},
+        {QStringLiteral("restoreAudio"), reply[5] == '1'},
+        {QStringLiteral("lockOnEnd"), reply[7] == '1'},
+        {QStringLiteral("muteAvailable"), reply[9] == '1'},
+        {QStringLiteral("keepMutedAvailable"), reply[11] == '1'},
+        {QStringLiteral("lockAvailable"), reply[13] == '1'},
+    };
+}
+
+} // namespace AuroraMacSessionSafety
 
 class AuroraMacTitleBarView final : public QQuickView {
     Q_OBJECT
@@ -25,6 +61,8 @@ public:
             connect(chrome, SIGNAL(displayRequested(QString)), this, SLOT(selectDisplay(QString)));
             connect(chrome, SIGNAL(createDisplayRequested()), this, SLOT(createDisplay()));
             connect(chrome, SIGNAL(removeDisplayRequested(QString)), this, SLOT(removeDisplay(QString)));
+            connect(chrome, SIGNAL(sessionSafetyRequested(QString,bool)),
+                    this, SLOT(requestSessionSafety(QString,bool)));
         }
     }
 
@@ -44,6 +82,11 @@ public:
         if (auto* chrome = rootObject()) chrome->setProperty("panelKind", kind);
     }
 
+    void setSessionSafety(const QVariantMap& snapshot)
+    {
+        if (auto* chrome = rootObject()) chrome->setProperty("sessionSafetySnapshot", snapshot);
+    }
+
     void focusControls() { QMetaObject::invokeMethod(rootObject(), "focusNativeControls"); }
 
     void clearKeyboardFocus()
@@ -55,6 +98,7 @@ public:
     std::function<void(const QRectF&)> onConnection;
     std::function<void(const QRectF&)> onDisplays;
     std::function<void(const QString&, const QString&)> onDisplayAction;
+    std::function<void(const QString&, bool)> onSessionSafety;
 
 private slots:
     void openPanel(const QString& kind, bool keyboard)
@@ -77,6 +121,11 @@ private slots:
     void removeDisplay(const QString& id)
     {
         if (onDisplayAction) onDisplayAction(QStringLiteral("remove"), id);
+    }
+
+    void requestSessionSafety(const QString& option, bool enabled)
+    {
+        if (onSessionSafety) onSessionSafety(option, enabled);
     }
 
 private:

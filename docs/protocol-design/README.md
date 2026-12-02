@@ -12,6 +12,7 @@ Aurora 沿用 Moonlight 和 Sunshine 的 GameStream 配对、建连、RTSP 协�
 | --- | --- |
 | 主控和被控端身份、配对、路径选择、隐私控制 | [连接与会话授权](connection.md) |
 | 请求与响应、码率预算、并发、超时和版本兼容 | [即时码率](live-bitrate.md) |
+| 会话静音、声音恢复与自动锁屏 | [会话安全控制](session-safety.md) |
 | 审计结论、合并条件、实现映射与测试矩阵 | [协议验收](verification.md) |
 | 运行时裁剪、建连等待和构建验证 | [内置运行时裁剪](runtime.md) |
 | 运行时实现和构建入口 | [串流运行时](../streaming.md) |

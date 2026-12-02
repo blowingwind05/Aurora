@@ -21,6 +21,7 @@ const auto relayHostKey = QStringLiteral("AURORA_GAMESTREAM_HOST_UUID");
 const auto pairedHostKey = QStringLiteral("AURORA_GAMESTREAM_PAIRED_HOST_UUID");
 const auto hostCertificateKey = QStringLiteral("AURORA_GAMESTREAM_HOST_CERTIFICATE_SHA256");
 const auto resumeOnlyKey = QStringLiteral("AURORA_STREAM_RESUME_ONLY");
+const auto safetySessionKey = QStringLiteral("AURORA_STREAM_SAFETY_SESSION");
 const auto runtimeFlag = QStringLiteral("--aurora-runtime");
 
 bool absoluteFilesystemPath(const QString &path)
@@ -76,9 +77,30 @@ bool validHostId(const QString &id)
 
 Command baseCommand(const QString &program, QProcessEnvironment environment)
 {
-    for (const auto &key : {embeddedKey, deviceNameKey, preferencesKey, detailsKey, relayBaseKey, relayHostKey, pairedHostKey, hostCertificateKey, resumeOnlyKey})
+    for (const auto &key : {embeddedKey, deviceNameKey, preferencesKey, detailsKey, relayBaseKey, relayHostKey, pairedHostKey, hostCertificateKey, resumeOnlyKey, safetySessionKey})
         environment.remove(key);
     return {program, QFileInfo(program).absolutePath(), {}, std::move(environment), true};
+}
+
+bool validSessionId(const QString &session)
+{
+    static const QRegularExpression pattern(QStringLiteral(R"(\A[0-9a-f]{32}\z)"));
+    return pattern.match(session).hasMatch();
+}
+
+QString safetyActionArgument(SessionSafetyAction action)
+{
+    switch (action) {
+    case SessionSafetyAction::Status: return QStringLiteral("status");
+    case SessionSafetyAction::MuteOn: return QStringLiteral("mute-on");
+    case SessionSafetyAction::MuteOff: return QStringLiteral("mute-off");
+    case SessionSafetyAction::RestoreOn: return QStringLiteral("restore-on");
+    case SessionSafetyAction::RestoreOff: return QStringLiteral("restore-off");
+    case SessionSafetyAction::LockOn: return QStringLiteral("lock-on");
+    case SessionSafetyAction::LockOff: return QStringLiteral("lock-off");
+    case SessionSafetyAction::Finish: return QStringLiteral("finish");
+    }
+    return {};
 }
 
 QStringList operationArguments(const Request &request, const QString &endpoint)
@@ -120,6 +142,7 @@ QStringList operationArguments(const Request &request, const QString &endpoint)
     case Operation::BitrateSet:
     case Operation::DisplayControl:
     case Operation::RouteProbe:
+    case Operation::SessionSafety:
         break;
     }
 
@@ -128,6 +151,12 @@ QStringList operationArguments(const Request &request, const QString &endpoint)
         return {};
     const auto &id = request.route.hostId;
     switch (request.operation) {
+    case Operation::SessionSafety: {
+        const auto action = safetyActionArgument(request.safetyAction);
+        if (request.route.certificateSha256.size() != 32 || !validSessionId(request.safetySessionId) || action.isEmpty())
+            return {};
+        return {QStringLiteral("session-safety"), endpoint, id, request.safetySessionId, action};
+    }
     case Operation::RouteProbe:
         return request.route.certificateSha256.size() == 32
             ? QStringList{QStringLiteral("route-probe"), endpoint, id, QStringLiteral("sample")} : QStringList{};
@@ -199,8 +228,7 @@ CommandResult failure(CommandError error)
 
 bool validBitrateSession(const QString &session)
 {
-    static const QRegularExpression pattern(QStringLiteral(R"(\A[0-9a-f]{32}\z)"));
-    return pattern.match(session).hasMatch();
+    return validSessionId(session);
 }
 
 std::optional<RouteQuality> parseRouteQuality(const QByteArray &response)
@@ -336,6 +364,11 @@ CommandResult makeCommand(const QString &program, const Request &request, Runtim
         command.arguments.prepend(runtimeFlag);
 
     if (playback) {
+        if (!request.safetySessionId.isEmpty()) {
+            if (!bundled || !validSessionId(request.safetySessionId))
+                return failure(CommandError::InvalidArguments);
+            command.environment.insert(safetySessionKey, request.safetySessionId);
+        }
         if (request.resumeOnly) {
             if (!bundled || request.route.certificateSha256.size() != 32)
                 return failure(CommandError::InvalidArguments);

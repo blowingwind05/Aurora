@@ -18,14 +18,15 @@ namespace Aurora::Stream { class MoonlightProcess; }
 namespace Aurora::Stream::Control {
 
 enum class Operation { Restart, Shutdown, PrivacyStatus, PrivacyOn, PrivacyOff, PrivacyDisplayOff,
-                       BitrateStatus, BitrateSet, AppearanceRead, AppearanceSave, AppearanceReset, DisplayControl };
+                       BitrateStatus, BitrateSet, AppearanceRead, AppearanceSave, AppearanceReset, DisplayControl, SessionSafety };
 enum class PrivacyState { Off, On, DisplayOff, Unavailable, Unsupported };
 enum class Status {
     Accepted, PrivacyReported, BitrateReported, BitrateApplied, BitrateStale, BitrateBusy,
     BitratePending, BitrateExpired, BitrateRejected, BitrateFailed,
     AppearanceReported, DisplayReported, InvalidImage, PairingRequired, Unconfirmed, InvalidAuthorization,
     RouteChanged, CapabilityUnavailable, RuntimeUnavailable, RelayProbeFailed, StartFailed,
-    WorkerCrashed, TimedOut, Cancelled, OutputLimitExceeded
+    WorkerCrashed, TimedOut, Cancelled, OutputLimitExceeded,
+    SafetyReported, SafetyUnavailable, SafetyRejected, SafetyFailed, SafetyPending
 };
 
 struct VideoBitrate
@@ -37,6 +38,16 @@ struct VideoBitrate
     quint32 revision;
 };
 
+struct SessionSafetyState
+{
+    bool muted;
+    bool restoreAudio;
+    bool lockOnEnd;
+    bool muteAvailable;
+    bool keepMutedAvailable;
+    bool lockAvailable;
+};
+
 struct Result
 {
     Status status = Status::InvalidAuthorization;
@@ -44,6 +55,7 @@ struct Result
     std::optional<VideoBitrate> bitrate;
     QByteArray appearanceImage;
     QByteArray displaySnapshot;
+    std::optional<SessionSafetyState> safety;
 };
 
 // An active, certificate-pinned public playback supplies its authenticated route.
@@ -62,6 +74,8 @@ struct Authorization
     QByteArray certificateSha256;
     QString appearanceFile;
     DisplayChange display;
+    QString safetySessionId;
+    SessionSafetyAction safetyAction = SessionSafetyAction::Status;
 };
 
 // Operate on the caller's Qt event-loop thread, shared with any stream lease.

@@ -11,6 +11,12 @@ Column {
     property bool offerConnectionDetails: false
     property string page: ""
     property string previousPage: ""
+    readonly property var sessionSafety: session && session.sessionSafety ? session.sessionSafety : null
+    readonly property bool canMuteHostLive: sessionSafety !== null && sessionSafety.muteAvailable === true
+    readonly property var nextConnectionMute: session && session.preferences
+        ? session.preferences.remoteAudioMuted || null : null
+    readonly property bool offersNextConnectionMute: !canMuteHostLive && nextConnectionMute !== null
+        && typeof nextConnectionMute.value === "boolean" && nextConnectionMute.writable === true
     readonly property var groups: [
         { id: "quality", label: qsTr("画质"), icon: Aurora.AuroraTheme.icon("monitor") },
         { id: "audio", label: qsTr("声音"), icon: Qt.resolvedUrl("icons/volume.svg") },
@@ -290,7 +296,8 @@ Column {
                 width: parent.width
                 objectName: "remoteAudioMuted"
                 text: qsTr("远端扬声器静音")
-                setting: center.session.preferences.remoteAudioMuted || null
+                visible: center.offersNextConnectionMute
+                setting: center.nextConnectionMute
                 onChangeRequested: function(muted) { center.session.remoteAudioMutedRequested(muted) }
             }
             StreamToggle {
@@ -344,10 +351,91 @@ Column {
         }
     }
 
+    component SafetyNote: StreamText {
+        width: parent.width
+        visible: text.length > 0
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        font.pixelSize: 11
+        color: Aurora.AuroraTheme.muted
+    }
+
     Component {
         id: safetyPage
         Column {
+            id: safety
             spacing: 5
+            readonly property var snapshot: center.sessionSafety
+            readonly property bool waiting: snapshot !== null && snapshot.busy === true
+
+            function settingFor(valueKey, capabilityKey) {
+                if (!snapshot)
+                    return null
+                return {
+                    value: snapshot[valueKey],
+                    writable: !waiting && snapshot[capabilityKey] === true
+                }
+            }
+
+            StreamToggle {
+                width: parent.width
+                objectName: "sessionSafetyLockOnEnd"
+                text: qsTr("远程结束后自动锁屏")
+                Accessible.description: lockNote.text
+                setting: safety.settingFor("lockOnEnd", "lockAvailable")
+                onChangeRequested: function(enabled) {
+                    center.session.sessionSafetyRequested("lock-on-end", enabled)
+                }
+            }
+            SafetyNote {
+                id: lockNote
+                text: safety.snapshot && safety.snapshot.lockAvailable === true
+                    ? "" : qsTr("被控端暂不支持结束后锁屏。")
+            }
+            StreamToggle {
+                width: parent.width
+                objectName: "sessionSafetyMute"
+                text: qsTr("被控端静音")
+                Accessible.description: muteNote.text
+                setting: safety.settingFor("muted", "muteAvailable")
+                onChangeRequested: function(enabled) {
+                    center.session.sessionSafetyRequested("mute", enabled)
+                }
+            }
+            SafetyNote {
+                id: muteNote
+                text: center.canMuteHostLive ? qsTr("立即静音，主控端仍可听到声音。")
+                    : center.offersNextConnectionMute ? qsTr("被控端暂不支持即时静音。可在「声音」中设置下次连接时静音。")
+                    : qsTr("被控端暂不支持即时静音。")
+            }
+            StreamToggle {
+                width: parent.width
+                objectName: "sessionSafetyRestoreAudio"
+                text: qsTr("结束后恢复被控端声音")
+                Accessible.description: restoreNote.text
+                setting: safety.settingFor("restoreAudio", "keepMutedAvailable")
+                onChangeRequested: function(enabled) {
+                    center.session.sessionSafetyRequested("restore-audio", enabled)
+                }
+            }
+            SafetyNote {
+                id: restoreNote
+                objectName: "sessionSafetyRestoreNote"
+                text: safety.snapshot && safety.snapshot.keepMutedAvailable === true
+                    ? qsTr("关闭此项后，被控端若已静音，结束时仍保持静音。")
+                    : qsTr("被控端暂不支持在远控结束后保持静音。")
+            }
+            SafetyNote {
+                objectName: "sessionSafetyMessage"
+                text: (safety.snapshot && safety.snapshot.message)
+                    || (safety.waiting ? qsTr("等待被控端确认…") : "")
+                color: safety.waiting ? Aurora.AuroraTheme.muted : "#A82539"
+            }
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: Aurora.AuroraTheme.divider
+            }
             StreamChoices {
                 readonly property var privacy: center.session.privacyScreen
                 readonly property var modeOptions: [

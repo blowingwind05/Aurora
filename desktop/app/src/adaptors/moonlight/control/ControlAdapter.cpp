@@ -16,6 +16,8 @@ namespace {
 
 constexpr int powerTimeoutMs = 12000;
 constexpr int privacyTimeoutMs = 8000;
+constexpr int safetyTimeoutMs = 2000;
+constexpr int safetyFinishTimeoutMs = 1500;
 constexpr int relayProbeTimeoutMs = 4000;
 constexpr int maxOutputBytes = 1024;
 constexpr int maxDisplayOutput = 8194;
@@ -54,6 +56,7 @@ std::optional<Stream::Operation> moonlightOperation(Operation operation)
     case Operation::AppearanceSave: return Stream::Operation::AppearanceSave;
     case Operation::AppearanceReset: return Stream::Operation::AppearanceReset;
     case Operation::DisplayControl: return Stream::Operation::DisplayControl;
+    case Operation::SessionSafety: return Stream::Operation::SessionSafety;
     }
     return std::nullopt;
 }
@@ -122,10 +125,36 @@ Result parseAppearanceResult(Operation operation, const QByteArray &response)
     return {Status::AppearanceReported, {}, {}, encoded};
 }
 
+Result parseSafetyResult(const QByteArray &response)
+{
+    if (response == "unavailable")
+        return {Status::SafetyUnavailable};
+    if (response == "rejected")
+        return {Status::SafetyRejected};
+    if (response == "failed")
+        return {Status::SafetyFailed};
+    if (response == "pending")
+        return {Status::SafetyPending};
+    if (response == "unsupported")
+        return {Status::CapabilityUnavailable};
+
+    const auto fields = response.split(' ');
+    if (fields.size() != 7 || fields.first() != "ok")
+        return {Status::Unconfirmed};
+    for (int i = 1; i < fields.size(); ++i) {
+        if (fields.at(i) != "0" && fields.at(i) != "1")
+            return {Status::Unconfirmed};
+    }
+    return {Status::SafetyReported, {}, {}, {}, {}, SessionSafetyState{
+        fields.at(1) == "1", fields.at(2) == "1", fields.at(3) == "1",
+        fields.at(4) == "1", fields.at(5) == "1", fields.at(6) == "1"}};
+}
+
 Result parseResult(const Authorization &grant, int exitCode, const QByteArray &output)
 {
     const auto operation = grant.operation;
-    if ((isPower(operation) || isBitrate(operation) || isAppearance(operation) || operation == Operation::DisplayControl) && exitCode == 3)
+    if (exitCode == 3 && (isPower(operation) || isBitrate(operation) || isAppearance(operation) ||
+        operation == Operation::DisplayControl || operation == Operation::SessionSafety))
         return {Status::PairingRequired};
     if (isAppearance(operation) && exitCode == 5)
         return {Status::InvalidImage};
@@ -138,6 +167,8 @@ Result parseResult(const Authorization &grant, int exitCode, const QByteArray &o
             return {Status::CapabilityUnavailable};
         return {Status::DisplayReported, {}, {}, {}, response};
     }
+    if (operation == Operation::SessionSafety)
+        return parseSafetyResult(output.trimmed());
     if (isBitrate(operation))
         return parseBitrateResult(grant, output.trimmed());
     if (isAppearance(operation))
@@ -180,8 +211,14 @@ bool Adapter::start(Authorization authorization)
     if (QThread::currentThread() != thread() || busy() || authorization.token.isNull())
         return false;
 
-    const int timeout = (isAppearance(authorization.operation) || authorization.operation == Operation::DisplayControl) ? appearanceTimeoutMs
-        : isPower(authorization.operation) ? powerTimeoutMs : privacyTimeoutMs;
+    const auto operation = authorization.operation;
+    int timeout = privacyTimeoutMs;
+    if (operation == Operation::SessionSafety)
+        timeout = authorization.safetyAction == SessionSafetyAction::Finish ? safetyFinishTimeoutMs : safetyTimeoutMs;
+    else if (isAppearance(operation) || operation == Operation::DisplayControl)
+        timeout = appearanceTimeoutMs;
+    else if (isPower(operation))
+        timeout = powerTimeoutMs;
     deadline_.setRemainingTime(timeout, Qt::PreciseTimer);
     authorization_ = std::move(authorization);
     QTimer::singleShot(0, this, &Adapter::begin);
@@ -233,8 +270,9 @@ void Adapter::begin()
         finish({Status::RouteChanged});
         return;
     }
-    if (check && ((power && !check->current->supportsPower) ||
-        (!power && !isBitrate(grant.operation) && grant.operation != Operation::DisplayControl && !check->current->supportsSessionPrivacy))) {
+    const bool privacy = !power && !isBitrate(grant.operation) &&
+        grant.operation != Operation::DisplayControl && grant.operation != Operation::SessionSafety;
+    if (check && ((power && !check->current->supportsPower) || (privacy && !check->current->supportsSessionPrivacy))) {
         finish({Status::CapabilityUnavailable});
         return;
     }
@@ -258,6 +296,8 @@ void Adapter::begin()
     request.bitrate = grant.bitrateChange;
     request.appearanceFile = grant.appearanceFile;
     request.display = grant.display;
+    request.safetySessionId = grant.safetySessionId;
+    request.safetyAction = grant.safetyAction;
     auto command = makeCommand(grant.executable, request);
     if (!command.command) {
         const bool runtimeError = command.error == CommandError::UnsupportedPlatform ||

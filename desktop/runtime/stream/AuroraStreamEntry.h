@@ -14,6 +14,7 @@ enum class AuroraStreamOperation {
     Bitrate,
     RouteProbe,
     ClientProof,
+    SessionSafety,
 };
 
 struct AuroraStreamInvocation {
