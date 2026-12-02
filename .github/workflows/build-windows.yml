@@ -11,6 +11,9 @@ jobs:
     name: Windows x64
     runs-on: windows-2025
     timeout-minutes: 100
+    env:
+      AURORA_GO_VERSION: '1.27.4'
+      AURORA_QT_VERSION: '6.6.3'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,14 +23,102 @@ jobs:
         with:
           python-version: '3.12'
 
-      - uses: actions/setup-go@v5
+      - name: Identify Windows runtime cache inputs
+        id: runtime-keys
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($engine in 'moonlight', 'sunshine') {
+            $revision = git rev-parse "HEAD:desktop/upstream/$engine-aurora"
+            if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-f]{40}$') {
+              throw "Could not determine the pinned $engine revision."
+            }
+            "$engine=$revision" >> $env:GITHUB_OUTPUT
+          }
+
+          # windeployqt scans the desktop QML imports to select Qt modules.
+          # Layout-only edits can reuse the same staged runtime.
+          $qml = (Resolve-Path -LiteralPath 'desktop/app/qml').Path
+          $imports = foreach ($file in Get-ChildItem -LiteralPath $qml -File -Recurse | Sort-Object FullName) {
+            $relative = [IO.Path]::GetRelativePath($qml, $file.FullName)
+            if ($file.Name -eq 'qmldir' -or $file.Extension -eq '.qmltypes') {
+              "$relative $([IO.File]::ReadAllText($file.FullName))"
+            } elseif ($file.Extension -in '.qml', '.js', '.mjs') {
+              $source = [IO.File]::ReadAllText($file.FullName)
+              foreach ($directive in [regex]::Matches($source, '(?m)^[\t ]*\.?import(?=[\t {''"*])[^\r\n]+')) {
+                "$relative $($directive.Value.Trim())"
+              }
+            }
+          }
+          $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+            [Text.Encoding]::UTF8.GetBytes(($imports -join [char]10)))).ToLowerInvariant()
+          "qml-imports=$digest" >> $env:GITHUB_OUTPUT
+
+      - name: Restore AuroraStream runtime
+        id: streamer-cache
+        uses: actions/cache/restore@v4
         with:
-          go-version: '1.27.4'
+          path: ${{ runner.temp }}/aurora-windows-runtimes/Moonlight
+          key: windows-2025-x64-streamer-v1-qt-${{ env.AURORA_QT_VERSION }}-${{ steps.runtime-keys.outputs.moonlight }}-${{ steps.runtime-keys.outputs.qml-imports }}-${{ hashFiles('desktop/runtime/stream/**', 'desktop/app/qml/stream/ConnectionStage.qml', 'desktop/protocol/bitrate/ClientProtocol.h', 'desktop/protocol/identity/ClientProof.h', 'desktop/Assets/Aurora.ico', 'desktop/packaging/Build-Windows-Streamer.ps1', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
+
+      - name: Restore AuroraHost runtime
+        id: host-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/aurora-windows-runtimes/Sunshine
+          key: windows-2025-x64-host-ucrt-v1-${{ steps.runtime-keys.outputs.sunshine }}-${{ hashFiles('desktop/runtime/host/**', 'desktop/protocol/bitrate/HostControl.h', 'desktop/protocol/identity/ClientProof.h', 'desktop/Assets/Aurora.ico', 'desktop/packaging/Build-Windows-Sunshine.ps1', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
+
+      - name: Restore AuroraTailnet runtime
+        id: tailnet-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/aurora-windows-runtimes/Tailscale
+          key: windows-2025-x64-tailnet-v1-go-${{ env.AURORA_GO_VERSION }}-${{ hashFiles('desktop/tailnet/**', 'desktop/Assets/Aurora.ico') }}
+
+      - name: Verify restored Windows runtimes
+        id: runtime-ready
+        shell: pwsh
+        env:
+          STREAMER_HIT: ${{ steps.streamer-cache.outputs.cache-hit }}
+          HOST_HIT: ${{ steps.host-cache.outputs.cache-hit }}
+          TAILNET_HIT: ${{ steps.tailnet-cache.outputs.cache-hit }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cache = Join-Path $env:RUNNER_TEMP 'aurora-windows-runtimes'
+          foreach ($runtime in @(
+              @{ id='streamer'; hit=$env:STREAMER_HIT; folder='Moonlight'; engine='moonlight'; files=@('AuroraStream.exe') },
+              @{ id='host'; hit=$env:HOST_HIT; folder='Sunshine'; engine='sunshine'; files=@('AuroraHost.exe','zlib1.dll','assets/apps.json','assets/box.png') },
+              @{ id='tailnet'; hit=$env:TAILNET_HIT; folder='Tailscale'; files=@('AuroraTailnet.exe') }
+          )) {
+            $dir = Join-Path $cache $runtime.folder
+            $manifest = Join-Path $dir 'licenses/SOURCE.txt'
+            $ready = $runtime.hit -eq 'true' -and (Test-Path -LiteralPath $manifest -PathType Leaf) -and
+                -not ($runtime.files | Where-Object { -not (Test-Path -LiteralPath (Join-Path $dir $_) -PathType Leaf) })
+            if ($ready -and $runtime.engine) {
+              python desktop/upstream/Prepare-EngineSource.py verify $runtime.engine $manifest
+              $ready = $LASTEXITCODE -eq 0
+              $global:LASTEXITCODE = 0
+            } elseif ($ready) {
+              $digest = (Get-FileHash -LiteralPath (Join-Path $dir 'AuroraTailnet.exe')).Hash
+              $records = @(Get-Content -LiteralPath $manifest | Where-Object { $_ -like 'SHA-256: *' })
+              $ready = $records.Count -eq 1 -and $records[0] -ceq "SHA-256: $digest"
+            }
+            if ($runtime.hit -eq 'true' -and -not $ready) {
+              Write-Warning "The cached $($runtime.folder) runtime could not be verified. Rebuilding it."
+            }
+            "$($runtime.id)=$($ready.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          }
+
+      - uses: actions/setup-go@v5
+        if: steps.runtime-ready.outputs.tailnet != 'true'
+        with:
+          go-version: ${{ env.AURORA_GO_VERSION }}
           cache: false
 
       - uses: jurplel/install-qt-action@v4
         with:
-          version: '6.6.3'
+          version: ${{ env.AURORA_QT_VERSION }}
+          cache: true
           host: windows
           target: desktop
           arch: win64_msvc2019_64
@@ -35,6 +126,7 @@ jobs:
 
       - name: Install Sunshine build dependencies
         id: msys2
+        if: steps.runtime-ready.outputs.host != 'true'
         uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884 # v2.32.0
         with:
           msystem: UCRT64
@@ -52,19 +144,46 @@ jobs:
             mingw-w64-ucrt-x86_64-openssl
             mingw-w64-ucrt-x86_64-opus
 
+      - name: Install resource compiler for AuroraTailnet
+        id: msys2-tools
+        if: steps.runtime-ready.outputs.host == 'true' && steps.runtime-ready.outputs.tailnet != 'true'
+        uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884 # v2.32.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-binutils
+
       - name: Build and test AuroraTailnet
+        if: steps.runtime-ready.outputs.tailnet != 'true'
         shell: pwsh
         env:
-          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location || steps.msys2-tools.outputs.msys2-location }}
+          TAILNET_HIT: ${{ steps.tailnet-cache.outputs.cache-hit }}
         run: |
-          $tailnet = Join-Path $env:RUNNER_TEMP 'aurora-tailnet'
-          ./desktop/tailnet/Build-Tailnet.ps1 -Runtime win-x64 -OutputDirectory $tailnet -RunTests `
-            -Windres (Join-Path $env:MSYS2_ROOT 'ucrt64/bin/windres.exe')
+          $ErrorActionPreference = 'Stop'
+          $tailnet = if ($env:TAILNET_HIT -eq 'true') {
+            Join-Path $env:RUNNER_TEMP 'aurora-tailnet-rebuilt'
+          } else {
+            Join-Path $env:RUNNER_TEMP 'aurora-windows-runtimes/Tailscale'
+          }
+          $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $tailnet)
+          $arguments = @{
+            Runtime = 'win-x64'
+            OutputDirectory = $tailnet
+            RunTests = $true
+            Windres = Join-Path $env:MSYS2_ROOT 'ucrt64/bin/windres.exe'
+          }
+          ./desktop/tailnet/Build-Tailnet.ps1 @arguments
+          "AURORA_TAILNET_REBUILT=$tailnet" >> $env:GITHUB_ENV
 
       - name: Build and package Aurora for Windows
         shell: pwsh
         env:
           MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+          STREAMER_READY: ${{ steps.runtime-ready.outputs.streamer }}
+          HOST_READY: ${{ steps.runtime-ready.outputs.host }}
+          STREAMER_HIT: ${{ steps.streamer-cache.outputs.cache-hit }}
+          HOST_HIT: ${{ steps.host-cache.outputs.cache-hit }}
         run: |
           $ErrorActionPreference = 'Stop'
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
@@ -73,14 +192,29 @@ jobs:
           Import-Module (Join-Path $vs 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           $qmake = Join-Path $env:QT_ROOT_DIR 'bin/qmake.exe'
-          $streamer = ./desktop/packaging/Build-Windows-Streamer.ps1 -Qmake $qmake |
-            Where-Object { $_ -is [IO.DirectoryInfo] } | Select-Object -Last 1
-          $nativePath = Join-Path ([IO.Path]::GetPathRoot($env:RUNNER_TEMP)) 'aurora-native'
-          $hostRuntime = ./desktop/packaging/Build-Windows-Sunshine.ps1 -Msys2Root $env:MSYS2_ROOT -WorkDirectory $nativePath |
-            Where-Object { $_ -is [IO.DirectoryInfo] } | Select-Object -Last 1
-          if (!$streamer -or !$hostRuntime) { throw 'A Windows runtime build did not return its package.' }
-          $tailnet = Join-Path $env:RUNNER_TEMP 'aurora-tailnet'
-          ./desktop/packaging/Build-Windows.ps1 -StreamerDirectory $streamer.FullName -SunshineDirectory $hostRuntime.FullName -TailscaleDirectory $tailnet -Qmake $qmake -Setup
+          $cache = Join-Path $env:RUNNER_TEMP 'aurora-windows-runtimes'
+          $null = New-Item -ItemType Directory -Force -Path $cache
+          $streamer = Join-Path $cache 'Moonlight'
+          if ($env:STREAMER_READY -ne 'true') {
+            $built = ./desktop/packaging/Build-Windows-Streamer.ps1 -Qmake $qmake |
+              Where-Object { $_ -is [IO.DirectoryInfo] } | Select-Object -Last 1
+            if (!$built) { throw 'The AuroraStream build did not return its runtime.' }
+            if ($env:STREAMER_HIT -eq 'true') { $streamer = $built.FullName }
+            else { Copy-Item -LiteralPath $built.FullName -Destination $streamer -Recurse }
+          }
+
+          $hostRuntime = Join-Path $cache 'Sunshine'
+          if ($env:HOST_READY -ne 'true') {
+            $nativePath = Join-Path ([IO.Path]::GetPathRoot($env:RUNNER_TEMP)) 'aurora-native'
+            $built = ./desktop/packaging/Build-Windows-Sunshine.ps1 -Msys2Root $env:MSYS2_ROOT -WorkDirectory $nativePath |
+              Where-Object { $_ -is [IO.DirectoryInfo] } | Select-Object -Last 1
+            if (!$built) { throw 'The AuroraHost build did not return its runtime.' }
+            if ($env:HOST_HIT -eq 'true') { $hostRuntime = $built.FullName }
+            else { Copy-Item -LiteralPath $built.FullName -Destination $hostRuntime -Recurse }
+          }
+
+          $tailnet = if ($env:AURORA_TAILNET_REBUILT) { $env:AURORA_TAILNET_REBUILT } else { Join-Path $cache 'Tailscale' }
+          ./desktop/packaging/Build-Windows.ps1 -StreamerDirectory $streamer -SunshineDirectory $hostRuntime -TailscaleDirectory $tailnet -Qmake $qmake -Setup
 
       - name: Create and verify Windows downloads
         shell: pwsh
@@ -120,6 +254,27 @@ jobs:
           ./desktop/packaging/Artifact-Checksums.ps1 -Path $zip -Verify
           python tests/Check-NativeDesktopPackage.py $zip
           if ($LASTEXITCODE -ne 0) { throw 'The portable ZIP did not pass the native package scan.' }
+
+      - name: Cache verified AuroraStream runtime
+        if: steps.streamer-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/aurora-windows-runtimes/Moonlight
+          key: ${{ steps.streamer-cache.outputs.cache-primary-key }}
+
+      - name: Cache verified AuroraHost runtime
+        if: steps.host-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/aurora-windows-runtimes/Sunshine
+          key: ${{ steps.host-cache.outputs.cache-primary-key }}
+
+      - name: Cache verified AuroraTailnet runtime
+        if: steps.tailnet-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/aurora-windows-runtimes/Tailscale
+          key: ${{ steps.tailnet-cache.outputs.cache-primary-key }}
 
       - uses: actions/upload-artifact@v4
         with:

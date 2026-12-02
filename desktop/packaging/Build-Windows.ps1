@@ -22,6 +22,8 @@ $SunshineDirectory = (Resolve-Path -LiteralPath $SunshineDirectory).Path
 $TailscaleDirectory = (Resolve-Path -LiteralPath $TailscaleDirectory).Path
 $python = (Get-Command python -CommandType Application -TotalCount 1).Source
 $cmake = (Get-Command cmake -CommandType Application -TotalCount 1).Source
+$ninja = Get-Command ninja.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+$generator = if ($ninja) { 'Ninja' } else { 'NMake Makefiles' }
 
 # Select the same Qt SDK that was used to deploy the streamer.
 $qt = (Get-Command $Qmake -CommandType Application -TotalCount 1).Source
@@ -87,7 +89,7 @@ if ((Test-Path -LiteralPath $output) -or (Test-Path -LiteralPath ($output + '-se
 }
 # Keep the build path short for MSVC's generated Qt object paths.
 $build = Join-Path $desktop ('obj/w-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-& $cmake -S $desktop -B $build -G 'NMake Makefiles' '-DCMAKE_BUILD_TYPE=Release' `
+& $cmake -S $desktop -B $build -G $generator '-DCMAKE_BUILD_TYPE=Release' `
     "-DCMAKE_PREFIX_PATH=$qtPrefix" "-DQT_DIR=$qtPackage" "-DQt${qtMajor}_DIR=$qtPackage"
 if ($LASTEXITCODE -ne 0) { throw 'Configuring the native Aurora launcher failed.' }
 if ($Setup) {
@@ -98,7 +100,11 @@ if ($Setup) {
     $auroraVersion = $Matches.version
 }
 
-& $cmake --build $build --config Release --target Aurora
+$buildArgs = @('--build', $build, '--config', 'Release', '--target', 'Aurora')
+if ($ninja) {
+    $buildArgs += @('--parallel', [string][Math]::Min(8, [Environment]::ProcessorCount))
+}
+& $cmake @buildArgs
 if ($LASTEXITCODE -ne 0) { throw 'Building the native Aurora launcher failed.' }
 
 $assembler = Join-Path $PSScriptRoot 'Build-NativeDesktop.py'
