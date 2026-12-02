@@ -22,9 +22,19 @@ constexpr int maxBodyBytes = 256 * 1024;
 constexpr int maxHeaderBytes = 16 * 1024;
 constexpr int maxImageDimension = 1024;
 constexpr int avatarSize = 96;
-constexpr int deadlineMs = 4000;
+constexpr int deadlineMs = 12000;
 constexpr int successCacheMs = 600000;
 constexpr int failureCacheMs = 30000;
+
+class AvatarProxyFactory final : public QNetworkProxyFactory
+{
+public:
+    QList<QNetworkProxy> queryProxy(const QNetworkProxyQuery &query) override
+    {
+        const auto proxies = systemProxyForQuery(query);
+        return proxies.isEmpty() ? QList<QNetworkProxy>{QNetworkProxy(QNetworkProxy::NoProxy)} : proxies;
+    }
+};
 
 bool validResponse(const QNetworkReply &reply)
 {
@@ -110,7 +120,7 @@ AvatarLoader::AvatarLoader(QObject *parent)
 AvatarLoader::AvatarLoader(std::unique_ptr<QNetworkAccessManager> manager, QObject *parent)
     : QObject(parent), network(std::move(manager))
 {
-    network->setProxy(QNetworkProxy::NoProxy);
+    network->setProxyFactory(new AvatarProxyFactory);
     clock.start();
     deadline.setSingleShot(true);
     deadline.setTimerType(Qt::PreciseTimer);
