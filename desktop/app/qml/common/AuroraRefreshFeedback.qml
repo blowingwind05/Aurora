@@ -15,6 +15,7 @@ Item {
     property bool expanded: false
     property string displayedMessage
     property bool displayedFailure: false
+    property var lastTimedRevision: null
     readonly property real targetHeight: expanded ? feedbackLine.height + 8 : 0
     property real animatedHeight: targetHeight
     property real animatedOpacity: expanded ? 1 : 0
@@ -23,16 +24,24 @@ Item {
     clip: true
 
     function updateResult() {
-        expiry.stop()
         if (!available || pending || !message.length) {
+            expiry.stop()
             expanded = false
             return
         }
+        const timed = !failed || !retainFailure
+        // A snapshot can republish the same result after the notice expires.
+        if (timed && revision === lastTimedRevision)
+            return
         displayedMessage = message
         displayedFailure = failed
         expanded = true
-        if (!failed || !retainFailure)
-            expiry.start()
+        if (timed) {
+            lastTimedRevision = revision
+            expiry.restart()
+        } else {
+            expiry.stop()
+        }
     }
 
     onAvailableChanged: Qt.callLater(updateResult)

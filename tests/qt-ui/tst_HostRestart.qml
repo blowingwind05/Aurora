@@ -45,6 +45,24 @@ Item {
             settingsAction.clear()
         }
 
+        function test_detectionFeedbackShowsOncePerResult() {
+            const result = hostState(false, "running", "ready")
+            result.refreshFeedback = "检测完成，本机被控正在运行。"
+            result.refreshRevision = 1
+            page.hostState = result
+
+            const feedback = lookup("refreshFeedback")
+            tryCompare(feedback, "visible", true)
+            tryCompare(feedback, "visible", false, 3600)
+            page.hostState = Object.assign({}, result, {lanAddress: "192.0.2.1"})
+            wait(100)
+            compare(feedback.visible, false)
+
+            page.hostState = Object.assign({}, result, {refreshRevision: 2})
+            tryCompare(feedback, "visible", true)
+            compare(feedback.text, result.refreshFeedback)
+        }
+
         function test_runningMac_onlyCommonRestartAndConfirmation() {
             page.hostState = hostState(true, "running", "ready")
             tryCompare(lookup("sunshineRestart"), "visible", true)

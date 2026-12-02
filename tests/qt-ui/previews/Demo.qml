@@ -128,6 +128,7 @@ AuroraMainWindow {
         interval: 700
         onTriggered: {
             demo.refreshFeedback = "演示 · 已刷新设备列表"
+            ++demo.refreshRevision
             demo.refreshing = false
         }
     }
