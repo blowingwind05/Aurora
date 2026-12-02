@@ -85,6 +85,7 @@ private:
     void startTailnetRefresh(RefreshTarget target);
     void finishTailnetRefresh(const QString &text, bool failed);
     void checkDeviceRefresh();
+    quint64 nextTailnetStatusGeneration() const;
     void readTailnet(bool showRefresh = true);
     void receiveTailnetStatus(quint64 generation, const aurora::tailscale::StatusResult &result);
     bool handleTailnetAction(const QString &action, const QJsonObject &request);
@@ -134,7 +135,7 @@ private:
     bool ownsDevicePower() const;
     bool handleConnectAction(const QString &action, const QJsonObject &request);
     void requestConnectionStatus();
-    void connectionAccountReady();
+    void connectionAccountReady(bool statusUnavailable);
     void prepareNextRoute();
     void initializeRouteQuality();
     void updateRouteQuality();

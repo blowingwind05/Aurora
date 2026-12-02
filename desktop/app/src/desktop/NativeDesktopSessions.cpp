@@ -110,12 +110,21 @@ bool NativeDesktop::ownsConnection() const
         });
 }
 
-void NativeDesktop::connectionAccountReady()
+void NativeDesktop::connectionAccountReady(bool statusUnavailable)
 {
     if (!connection)
         return;
+    if (statusUnavailable) {
+        cancelConnection(tr("暂时无法确认 Tailscale 网络状态，连接已停止。"));
+        return;
+    }
     if (!ownsConnection()) {
-        cancelConnection(tr("Tailscale 账号或设备已变化，连接已停止。"));
+        if (tailnetStatus.state != aurora::tailscale::BackendState::Connected)
+            cancelConnection(tr("Tailscale 已断开，连接已停止。"));
+        else if (tailnetStatus.account == connection->account && embeddedSelected == connection->embedded)
+            cancelConnection(tr("当前 Tailscale 网络中已找不到被控设备，连接已停止。"));
+        else
+            cancelConnection(tr("Tailscale 账号或本机设备已变化，连接已停止。"));
         return;
     }
     if (connection->routesVerified || connection->verificationGeneration != tailnetGeneration)

@@ -17,6 +17,14 @@ if (-not (Test-Path -LiteralPath $deployQt)) { throw 'The selected Qt must provi
 $qtVersion = & $qt -query QT_VERSION
 if ($LASTEXITCODE -ne 0 -or $qtVersion -notmatch '^[56]\.') { throw 'Select a Qt 5 or Qt 6 qmake.' }
 $qtMajor = $qtVersion.Split('.')[0]
+$qtPlugins = & $qt -query QT_INSTALL_PLUGINS
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($qtPlugins)) {
+    throw 'Could not locate the Qt SDK plugins.'
+}
+$webpPlugin = Join-Path $qtPlugins 'imageformats/qwebp.dll'
+if (-not (Test-Path -LiteralPath $webpPlugin -PathType Leaf)) {
+    throw 'Install Qt Image Formats (qtimageformats) in the selected Qt SDK to package WebP support.'
+}
 if (-not $env:VCToolsRedistDir) { throw 'The MSVC x64 app-local runtime is required.' }
 $crt = Get-ChildItem -LiteralPath (Join-Path $env:VCToolsRedistDir 'x64') -Directory -Filter 'Microsoft.VC*.CRT' |
     Select-Object -First 1
@@ -78,6 +86,12 @@ try {
     & $deployQt --release --widgets --quick --qmldir (Join-Path $source 'app/qt-session') --qmldir $desktopQml `
         --dir $deploy --no-opengl-sw --no-sql --no-compiler-runtime $executable
     if ($LASTEXITCODE -ne 0) { throw 'Deploying Qt failed.' }
+    $pluginRoot = if (Test-Path -LiteralPath (Join-Path $deploy 'plugins/platforms/qwindows.dll')) {
+        Join-Path $deploy 'plugins'
+    } else { $deploy }
+    $imageFormats = Join-Path $pluginRoot 'imageformats'
+    $null = New-Item -ItemType Directory -Force -Path $imageFormats
+    Copy-Item -LiteralPath $webpPlugin -Destination (Join-Path $imageFormats 'qwebp.dll') -Force
     Get-ChildItem -LiteralPath $crt.FullName -File -Filter '*.dll' | Copy-Item -Destination $deploy
     $launch = [Diagnostics.ProcessStartInfo]::new($executable)
     $launch.UseShellExecute = $false

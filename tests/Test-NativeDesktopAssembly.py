@@ -55,6 +55,7 @@ def windows_inputs(root):
     for module in ("Core", "Gui", "Network", "Qml", "Quick", "QuickControls2", "Widgets"):
         put(streamer, f"Qt5{module}.dll")
     put(streamer, "platforms/qwindows.dll")
+    put(streamer, "imageformats/qwebp.dll")
     put(streamer, "QtQuick/Controls.2/qmldir")
     put(sunshine, "AuroraHost.exe", pe())
     put(sunshine, "zlib1.dll")
@@ -78,6 +79,7 @@ class AssemblyTest(unittest.TestCase):
         assembly.assemble(output, lambda target: assembly.stage_windows(target, *inputs))
         self.assertTrue((output / "Aurora.exe").is_file())
         self.assertTrue((output / "Components/Sunshine/assets/box.png").is_file())
+        self.assertTrue((output / "Components/Moonlight/imageformats/qwebp.dll").is_file())
         self.assertTrue((output / "ui/desktop/Assets/icons/lucide/monitor.svg").is_file())
         self.assertFalse((output / "ui/docs").exists())
         self.assertFalse((output / "Components/Sunshine/assets/web").exists())
@@ -94,6 +96,13 @@ class AssemblyTest(unittest.TestCase):
                        check=True)
         with self.assertRaises(FileExistsError):
             assembly.assemble(output, lambda _: self.fail("Existing output was passed to the stager"))
+
+    def test_windows_package_rejects_missing_webp_plugin(self):
+        inputs = windows_inputs(self.root)
+        (inputs[1] / "imageformats/qwebp.dll").unlink()
+        with self.assertRaisesRegex(FileNotFoundError, "qwebp.dll"):
+            assembly.assemble(self.root / "Incomplete Windows package",
+                              lambda target: assembly.stage_windows(target, *inputs))
 
     def test_windows_package_rejects_incomplete_sunshine(self):
         for relative in ("zlib1.dll", "assets/box.png"):

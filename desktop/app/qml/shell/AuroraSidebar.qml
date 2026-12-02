@@ -27,6 +27,7 @@ Item {
     component NavButton: AuroraButton {
         id: button
         property string subtitle: ""
+        property bool fitTitle: false
         property bool initialAvatar: false
         width: parent.width
         height: sidebar.rowHeight
@@ -34,7 +35,8 @@ Item {
         font.pixelSize: 14
         font.weight: selected ? Font.DemiBold : Font.Medium
         Accessible.name: subtitle ? text + "，" + subtitle : text
-        hint: sidebar.compact ? (subtitle ? text + " · " + subtitle : text) : ""
+        hint: sidebar.compact || titleLabel.truncated || subtitleLabel.truncated
+            ? (subtitle ? text + " · " + subtitle : text) : ""
 
         contentItem: Item {
             Item {
@@ -69,6 +71,8 @@ Item {
                 visible: !sidebar.compact
                 spacing: 1
                 Text {
+                    id: titleLabel
+                    objectName: button.objectName + "Title"
                     width: parent.width
                     height: button.subtitle.length > 0 ? 18 : implicitHeight
                     verticalAlignment: Text.AlignVCenter
@@ -76,9 +80,12 @@ Item {
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     font: button.font
+                    fontSizeMode: button.fitTitle ? Text.HorizontalFit : Text.FixedSize
+                    minimumPixelSize: 12
                     color: button.foreground
                 }
                 Text {
+                    id: subtitleLabel
                     width: parent.width
                     visible: text.length > 0
                     height: 15
@@ -106,6 +113,7 @@ Item {
 
         NavButton {
             objectName: "navAccount"
+            fitTitle: true
             text: sidebar.accountName || "Tailscale"
             subtitle: sidebar.accountSubtitle
             font.family: AuroraTheme.windows && !sidebar.accountName ? "Segoe UI" : AuroraTheme.font

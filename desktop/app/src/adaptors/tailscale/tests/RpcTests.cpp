@@ -268,7 +268,7 @@ private slots:
         QCOMPARE(session.client.requestPairHost(generation + 1, account, 54801, session.key), quint64(0));
         for (int port : {0, -1, 48990, 65536})
             QCOMPARE(session.client.requestPairHost(generation, account, port, session.key), quint64(0));
-        for (int port : {0, -1, 65536})
+        for (int port : {-1, 65536})
             QCOMPARE(session.verifyPair(account, port), quint64(0));
         QCOMPARE(session.client.requestPairHost(generation, account, 54801, {}), quint64(0));
         QCOMPARE(session.client.requestPairOpen(generation, "peer", peerAddress, "short"), quint64(0));
@@ -323,7 +323,7 @@ private slots:
         QCOMPARE(session.closes.first().at(1).toULongLong(), streamed);
         QCOMPARE(session.closes.first().at(2).value<StatusError>(), StatusError::None);
 
-        for (int port : {51007, 51008}) {
+        for (int port : {0, 51007, 51008}) {
             const auto checked = session.verifyPair(account, port);
             QVERIFY(checked);
             QTRY_COMPARE_WITH_TIMEOUT(session.pairSources.size(), 1, 2000);
@@ -332,7 +332,7 @@ private slots:
             QCOMPARE(signal.at(1).toULongLong(), checked);
             const auto source = signal.at(2).value<PairSourceResult>();
             QCOMPARE(source.error, StatusError::None);
-            QCOMPARE(source.verified, port == 51007);
+            QCOMPARE(source.verified, port != 51008);
         }
     }
 
@@ -396,6 +396,24 @@ private slots:
             QCOMPARE(session.pairCloses.first().at(1).toULongLong(), sent);
             QCOMPARE(session.pairCloses.first().at(2).value<StatusError>(), StatusError::None);
         }
+    }
+
+    void unchangedStatusKeepsClientPairingLease()
+    {
+        Session session("rpc-pair");
+        QVERIFY(session.client.requestStatus(generation));
+        QTRY_COMPARE_WITH_TIMEOUT(session.statuses.size(), 1, 2000);
+        QVERIFY(session.openPair());
+        QTRY_COMPARE_WITH_TIMEOUT(session.pairOpens.size(), 1, 2000);
+        const auto opened = session.pairOpens.takeFirst().at(2).value<PairingLeaseResult>();
+        QVERIFY(opened.lease && opened.lease->isValid());
+
+        QVERIFY(session.client.requestStatus(generation));
+        QVERIFY(opened.lease->isValid());
+        QTRY_COMPARE_WITH_TIMEOUT(session.statuses.size(), 2, 2000);
+        QCOMPARE(session.latest().error, StatusError::None);
+        QVERIFY(opened.lease->isValid());
+        QVERIFY(session.pairCloses.isEmpty());
     }
 
     void generationOrPeerChangeRetiresLease_data()

@@ -128,14 +128,15 @@ int runRpcFixture(const QString &scenario)
             QByteArray response;
             if (source) {
                 const auto port = params.value("sourcePort");
-                if (params.size() != 5 || !account || !peer || (port != QJsonValue(51007) && port != QJsonValue(51008)))
+                if (params.size() != 5 || !account || !peer ||
+                    (port != QJsonValue(0) && port != QJsonValue(51007) && port != QJsonValue(51008)))
                     return 22;
                 if (scenario == "rpc-pair-bad-source") {
                     response = reply(id, QJsonObject{{"verified", "true"}});
                 } else if (scenario == "rpc-pair-reject") {
                     response = "{\"id\":\"" + id.toLatin1() + "\",\"ok\":false,\"result\":null,\"error\":\"fixture\"}\n";
                 } else {
-                    response = reply(id, QJsonObject{{"verified", port == QJsonValue(51007)}});
+                    response = reply(id, QJsonObject{{"verified", port != QJsonValue(51008)}});
                 }
             } else {
                 if (params.value("key").toString() != key || (hosting

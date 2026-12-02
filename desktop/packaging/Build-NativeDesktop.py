@@ -131,6 +131,7 @@ def stage_windows(destination, launcher, streamer, sunshine, tailscale):
 
     plugins = "plugins" if (streamer / "plugins/platforms/qwindows.dll").is_file() else "."
     require_file(streamer / plugins / "platforms/qwindows.dll")
+    require_file(streamer / plugins / "imageformats/qwebp.dll")
     qml = "qml" if (streamer / "qml/QtQuick").is_dir() else "."
     require_file(streamer / qml / "QtQuick" / ("Controls.2" if major == 5 else "Controls") / "qmldir")
 

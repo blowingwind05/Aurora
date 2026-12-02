@@ -156,8 +156,7 @@ void NativeDesktop::pairingFinished(quint64 request, const Aurora::Pairing::Clie
     const auto kind = pairingAttempt->kind;
     const bool renewal = pairingAttempt->renewingGrant;
     const auto interrupted = std::move(pairingAttempt->interruptedPlayback);
-    const bool current = ownsConnection() && pairingAttempt->generation == tailnetGeneration &&
-        result.status != GrantStatus::AuthorizationChanged && result.status != GrantStatus::LeaseClosed;
+    const bool current = ownsConnection() && pairingAttempt->generation == tailnetGeneration;
     pairingAttempt.reset();
     if (cancellation) {
         cancelConnection(*cancellation);
@@ -165,8 +164,8 @@ void NativeDesktop::pairingFinished(quint64 request, const Aurora::Pairing::Clie
             requestExit();
         return;
     }
-    if (!current) {
-        cancelConnection(tr("Tailscale 账号或设备已变化，连接已停止。"));
+    if (!current || result.status == GrantStatus::AuthorizationChanged) {
+        cancelConnection(tr("Tailscale 身份核验已中止，请重试。"));
         return;
     }
     if (interrupted) {

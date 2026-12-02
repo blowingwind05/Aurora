@@ -13,10 +13,17 @@ Item {
     readonly property Item floatingButton: floating
     readonly property bool edgeHovered: edge.hovered
     readonly property bool windowUsable: !!owner && owner.visible && owner.visibility !== Window.Minimized
+    readonly property bool foreground: windowUsable && owner.active && Qt.application.state === Qt.ApplicationActive
     readonly property int floatingInset: 12
     readonly property int floatingSize: 42
 
     onWindowUsableChanged: if (!windowUsable && session) session.closePanel(false)
+    onForegroundChanged: if (!foreground) Qt.callLater(closeBackgroundPanel)
+
+    function closeBackgroundPanel() {
+        if (!foreground && session)
+            session.closePanel(false)
+    }
 
     Connections {
         target: overlays.owner
@@ -36,7 +43,7 @@ Item {
         y: overlays.owner ? overlays.owner.y : 0
         width: overlays.session.width
         height: overlays.session.controlsVisible ? overlays.session.barHeight : 2
-        visible: overlays.windowUsable && overlays.session.fullScreen
+        visible: overlays.foreground && overlays.session.fullScreen
         HoverHandler { id: edge }
     }
 
@@ -50,7 +57,7 @@ Item {
         y: overlays.owner ? overlays.owner.y + overlays.floatingInset : 0
         width: overlays.floatingSize
         height: overlays.floatingSize
-        visible: overlays.windowUsable && overlays.session.fullScreen && overlays.session.connected
+        visible: overlays.foreground && overlays.session.fullScreen && overlays.session.connected
             && (!overlays.session.controlsVisible || overlays.session.floatingPanel)
 
         StreamButton {
@@ -72,15 +79,24 @@ Item {
         id: panelWindow
         objectName: "streamPanelOverlay"
         transientParent: overlays.owner
-        flags: Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+        // Qt.Popup becomes a global topmost HWND on Windows. Keep this panel owned by the session window.
+        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
         color: "transparent"
         x: overlays.owner && overlays.panel ? overlays.owner.x + overlays.panel.placementLeft : 0
         y: overlays.owner && overlays.panel ? overlays.owner.y + overlays.panel.placementTop : 0
         width: overlays.panel ? Math.max(1, overlays.panel.width) : 1
         height: overlays.panel ? Math.max(1, overlays.panel.height) : 1
         visible: overlays.windowUsable && overlays.session.panelOpen
+        onActiveChanged: if (!active && visible) Qt.callLater(closeAfterBlur)
+
+        function closeAfterBlur() {
+            if (!active && visible)
+                overlays.session.closePanel(false)
+        }
+
         onVisibleChanged: {
             if (visible) {
+                requestActivate()
                 Qt.callLater(function() {
                     if (panelWindow.visible)
                         overlays.panel.focusInitial()
