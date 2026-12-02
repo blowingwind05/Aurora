@@ -101,6 +101,8 @@ jobs:
           if [[ "${{ steps.qt-ready.outputs.ready }}" != true ]]; then
             find "$QT_ROOT_DIR" -type d -name '*.dSYM' -prune -exec rm -rf -- '{}' +
           fi
+          printf '%s/bin\n' "$QT_ROOT_DIR" >> "$GITHUB_PATH"
+          printf 'QT_PLUGIN_PATH=%s/plugins\nQML2_IMPORT_PATH=%s/qml\n' "$QT_ROOT_DIR" "$QT_ROOT_DIR" >> "$GITHUB_ENV"
 
       - name: Save Qt SDK
         if: steps.qt-cache.outputs.cache-hit != 'true'
