@@ -385,9 +385,12 @@ bool NativeDesktop::handleHostAction(const QString &action)
         host->start();
     }
 #ifdef Q_OS_MACOS
-    else if (action == QLatin1String("hostOpenPermissions") && preferences.managedHostAllowed()) {
-        if (!QDesktopServices::openUrl(QUrl(QStringLiteral("x-apple.systempreferences:com.apple.preference.security?Privacy")))
-            && hostRefresh == HostRefresh::Idle) {
+    else if ((action == QLatin1String("hostOpenAccessibility") || action == QLatin1String("hostOpenScreenRecording"))
+             && preferences.managedHostAllowed()) {
+        const auto pane = action == QLatin1String("hostOpenScreenRecording")
+            ? QStringLiteral("Privacy_ScreenCapture") : QStringLiteral("Privacy_Accessibility");
+        const QUrl settingsUrl(QStringLiteral("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?") + pane);
+        if (!QDesktopServices::openUrl(settingsUrl) && hostRefresh == HostRefresh::Idle) {
             hostRefreshForPermissions = true;
             finishHostRefresh(tr("无法打开 macOS 隐私设置。"), true);
         }

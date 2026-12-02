@@ -73,6 +73,17 @@ Item {
             compare(hostAction.signalArguments[0][0], "hostContinuePermissions")
         }
 
+        function test_macPermissionsOpenSeparateSettingsWithoutRestart() {
+            page.hostState = hostState(true, "running", "ready")
+            click("hostOpenScreenRecording")
+            click("hostOpenAccessibility")
+            compare(hostAction.count, 2)
+            compare(hostAction.signalArguments[0][0], "hostOpenScreenRecording")
+            compare(hostAction.signalArguments[1][0], "hostOpenAccessibility")
+            compare(settingsAction.count, 0)
+            verify(!lookup("sunshineRestartDialog").visible)
+        }
+
         function test_stoppedMac_onlyPermissionRetry() {
             page.hostState = hostState(true, "notReady")
             tryCompare(lookup("hostContinuePermissions"), "visible", true)
