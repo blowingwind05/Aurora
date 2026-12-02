@@ -77,6 +77,15 @@ public:
     QRectF controlsRect() const { return itemRect(controls); }
     QRectF connectionRect() const { return itemRect(statusButton); }
 
+    QRectF activeDisplayTabRect() const
+    {
+        auto* chrome = rootObject();
+        auto* strip = chrome ? chrome->findChild<QQuickItem*>(QStringLiteral("displayStrip")) : nullptr;
+        auto* tab = strip ? activeTabShape(strip) : nullptr;
+        if (!tab || !strip || !tab->isVisible() || !strip->isVisible()) return {};
+        return itemRect(tab).intersected(itemRect(strip));
+    }
+
     void setSelectedPanel(const QString& kind)
     {
         if (auto* chrome = rootObject()) chrome->setProperty("panelKind", kind);
@@ -129,6 +138,16 @@ private slots:
     }
 
 private:
+    static QQuickItem* activeTabShape(QQuickItem* item)
+    {
+        // Repeater delegates are visual descendants and need not be QObject descendants.
+        if (item->objectName() == QLatin1String("activeDisplayTabShape")) return item;
+        for (auto* child : item->childItems()) {
+            if (auto* shape = activeTabShape(child)) return shape;
+        }
+        return nullptr;
+    }
+
     static QRectF itemRect(const QQuickItem* item)
     {
         return item ? item->mapRectToScene(QRectF(0, 0, item->width(), item->height())) : QRectF();

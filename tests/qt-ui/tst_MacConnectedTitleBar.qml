@@ -38,6 +38,13 @@ Item {
             verify(!findChild(chrome, "endSession").visible)
         }
 
+        function test_activeTabShapeReachesToolbarEdge() {
+            const toolbar = findChild(chrome, "streamTitleBar")
+            const shape = findChild(chrome, "activeDisplayTabShape")
+            verify(toolbar && shape && shape.visible)
+            compare(shape.mapToItem(toolbar, 0, shape.height).y, toolbar.height)
+        }
+
         function test_displayInventoryRespectsHostCapability() {
             var physical = {id: "10", name: "主显示器", kind: "physical", ready: true}
             var virtual = {id: "20", name: "Aurora 虚拟显示器", kind: "virtual", ready: true, removable: true}

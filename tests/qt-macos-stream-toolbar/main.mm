@@ -14,6 +14,7 @@
 #include <QQuickStyle>
 #include <QPointer>
 #include <QTimer>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -258,6 +259,33 @@ bool testQtToolbar()
             NSStringFromSize(viewer.videoSize).UTF8String, NSStringFromRect(metal).UTF8String,
             NSStringFromRect(viewer.metalFrame).UTF8String, viewer.video == viewer.window.contentView,
             bar && view.window == viewer.window);
+        return false;
+    }
+    const auto closesTabGap = [&] {
+        const auto tab = bar->activeDisplayTabRect();
+        if (tab.isEmpty()) return false;
+        const NSRect bounds = NSMakeRect(tab.x(), view.isFlipped ? tab.y() : NSHeight(view.bounds) - tab.bottom(),
+                                         tab.width(), tab.height());
+        const NSRect tabInWindow = [view convertRect:bounds toView:nil];
+        const CGFloat bottom = NSMaxY(viewer.window.contentLayoutRect);
+        if (NSMinY(tabInWindow) <= bottom) return true;
+
+        NSView* frameView = viewer.video;
+        while (frameView.superview) frameView = frameView.superview;
+        for (NSView* child in frameView.subviews) {
+            if (![child.identifier isEqualToString:@"AuroraQtDisplayTabFooter"] || child.hidden) continue;
+            const NSRect foot = [child convertRect:child.bounds toView:nil];
+            return std::abs(NSMinY(foot) - bottom) < 0.5 && std::abs(NSMaxY(foot) - NSMinY(tabInWindow)) < 0.5 &&
+                   std::abs(NSMinX(foot) - NSMinX(tabInWindow)) < 0.5 && std::abs(NSWidth(foot) - NSWidth(tabInWindow)) < 0.5;
+        }
+        return false;
+    };
+    if (!check(viewer.wait(closesTabGap), "selected display tab fills AppKit padding to the video boundary")) {
+        const auto tab = bar->activeDisplayTabRect();
+        const auto toolbar = [view convertRect:view.bounds toView:nil];
+        NSLog(@"Selected tab geometry: (%g %g %g %g), toolbar: %@, content: %@",
+              tab.x(), tab.y(), tab.width(), tab.height(), NSStringFromRect(toolbar),
+              NSStringFromRect(viewer.window.contentLayoutRect));
         return false;
     }
     if (!check([viewer.window standardWindowButton:NSWindowCloseButton] &&
