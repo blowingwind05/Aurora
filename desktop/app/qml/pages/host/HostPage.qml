@@ -411,8 +411,8 @@ Item {
                     HostText {
                         width: parent.width
                         text: page.restartInCommonSettings
-                            ? qsTr("请为系统设置中显示的 Aurora（或 Aurora Host）开启录屏和设备控制权限（辅助功能）。授权后，在「常用设置」中重启被控服务。")
-                            : qsTr("请为系统设置中显示的 Aurora（或 Aurora Host）开启录屏和设备控制权限（辅助功能）。授权后，重启被控服务。")
+                            ? qsTr("在系统设置中为 Aurora（或 Aurora Host）开启设备控制（辅助功能）和录屏。两项都开启后，再到「常用设置」重启被控服务一次。")
+                            : qsTr("在系统设置中为 Aurora（或 Aurora Host）开启设备控制（辅助功能）和录屏。两项都开启后，再重启被控服务一次。")
                         color: AuroraTheme.muted
                         wrapMode: Text.Wrap
                     }
