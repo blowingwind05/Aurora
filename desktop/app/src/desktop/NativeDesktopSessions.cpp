@@ -75,7 +75,8 @@ bool NativeDesktop::handleConnectAction(const QString &action, const QJsonObject
         return true;
     }
 
-    connection.emplace(Connection{selected->id, selected->name, *tailnetStatus.account, embeddedSelected});
+    const auto safetySessionId = QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
+    connection.emplace(Connection{selected->id, selected->name, *tailnetStatus.account, embeddedSelected, safetySessionId});
     refreshDeviceWallpapers();
     localPresence->setSessionActive(true);
     reportConnection(tr("正在检查设备连接…"), false);
@@ -326,7 +327,8 @@ void NativeDesktop::launchPreparedSession()
     }
 #endif
     if (!sessionSupervisor->start({attempt.attempt, attempt.generation, connection->controls,
-                                  connection->certificateSha256, !connection->resumeCertificateSha256.isEmpty()},
+                                  connection->certificateSha256, !connection->resumeCertificateSha256.isEmpty(),
+                                  connection->safetySessionId},
                                  std::move(view))) {
         failRoute(tr("无法启动串流会话。"), false);
         return;

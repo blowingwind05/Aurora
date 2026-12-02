@@ -179,6 +179,8 @@ private:
         QString name;
         aurora::tailscale::AccountIdentity account;
         bool embedded;
+        // Created once per connection and carried over to each playback attempt.
+        QString safetySessionId;
         QDeadlineTimer statusDeadline{6000};
         std::optional<quint64> verificationGeneration;
         bool routesVerified = false;

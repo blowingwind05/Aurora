@@ -67,6 +67,7 @@ struct SessionAuthorization
     std::optional<SessionControlRoute> controls;
     QByteArray certificateSha256;
     bool resumeOnly = false;
+    QString safetySessionId;
 };
 
 struct SessionPlaybackSettings
@@ -111,6 +112,7 @@ class SessionSupervisor final : public QObject
     Q_PROPERTY(QVariant privacyScreen READ privacyScreen NOTIFY privacyScreenChanged)
     Q_PROPERTY(QString privacyScreenMessage READ privacyScreenMessage NOTIFY privacyScreenChanged)
     Q_PROPERTY(QVariantMap privacyAppearance READ privacyAppearance NOTIFY privacyAppearanceChanged)
+    Q_PROPERTY(QVariantMap sessionSafety READ sessionSafety NOTIFY sessionSafetyChanged)
     Q_PROPERTY(QVariantMap displayState READ displayState NOTIFY displaysChanged)
     Q_PROPERTY(QVariantMap videoSettings READ videoSettings NOTIFY videoSettingsChanged)
     Q_PROPERTY(bool videoSettingsPending READ videoSettingsPending NOTIFY videoSettingsChanged)
@@ -149,6 +151,7 @@ public:
     QVariant privacyScreen() const;
     QString privacyScreenMessage() const;
     QVariantMap privacyAppearance() const { return privacyAppearance_; }
+    QVariantMap sessionSafety() const;
     QVariantMap displayState() const;
     QVariantMap videoSettings() const;
     bool videoSettingsPending() const { return videoChange_.has_value(); }
@@ -160,6 +163,8 @@ public:
     Q_INVOKABLE void setFullScreen(bool enabled);
     Q_INVOKABLE void requestStop();
     Q_INVOKABLE void refreshPrivacyScreen();
+    Q_INVOKABLE void refreshSessionSafety();
+    Q_INVOKABLE void requestSessionSafety(const QString &option, bool enabled);
     Q_INVOKABLE void setPrivacyScreen(bool enabled);
     Q_INVOKABLE void setPrivacyMode(const QString &mode);
     Q_INVOKABLE bool requestDisplay(const QString &operation, const QString &id = {});
@@ -178,6 +183,7 @@ signals:
     void privacyScreenChanged();
     void privacyAppearanceChanged();
     void displaysChanged();
+    void sessionSafetyChanged();
     void videoSettingsChanged();
     void videoSettingsApplied(bool success);
     void videoSettingRequested(QString option, QString value);
@@ -221,6 +227,11 @@ private:
     bool matchesControlRoute(const SessionControlRoute &route) const;
     bool canUseSessionControls() const;
     bool canQueryPrivacy() const;
+    bool canUseSafetyControls() const;
+    bool canUseActiveSafetyControls() const;
+    bool startSessionSafety(Stream::SessionSafetyAction action);
+    void sessionSafetyFinished(const QUuid &token, const Stream::Control::Result &result);
+    void revokeSessionSafety();
     bool privacyAllowsPlaybackReplacement() const;
     bool startPrivacy(Stream::Control::Operation operation, const QString &appearanceFile = {});
     void privacyFinished(const QUuid &token, const Stream::Control::Result &result);
@@ -278,6 +289,14 @@ private:
     QVariantMap displaySnapshot_;
     QString displayOperation_;
     QString displayMessage_;
+    QString safetySessionId_;
+    std::unique_ptr<Stream::Control::Adapter> safetyControl_;
+    QUuid safetyRequest_;
+    std::optional<Stream::Control::SessionSafetyState> safetyState_;
+    QTimer safetyRefresh_{this};
+    int safetyRefreshesRemaining_ = 0;
+    QString safetyMessage_;
+    bool finishSafetyOnStop_ = false;
     std::unique_ptr<Stream::Control::Adapter> bitrateControl_;
     std::optional<Stream::Control::VideoBitrate> liveBitrate_;
     bool bitrateCapabilityReported_ = false;

@@ -50,8 +50,22 @@
 - 顶栏入口用双横向滑杆，16 px，描边随按钮文字颜色。窄窗只显示图标，通过悬停和辅助技术显示「控制中心」。[图标源文件](assets/icons/prototype/stream-control-center.svg)
 - 从顶栏的「控制中心」打开菜单，首页依次是「画质」「声音」「输入」「安全」，底部依次是「全屏」或「退出全屏」，以及「断开远控」。断开远控悬停用浅红底，执行后结束当前会话。设置分组点进同一浮层内的子页，左上角返回。点菜单外收起；Esc 在子页先返回首页，在首页再收起并归还键盘焦点。
 - 菜单在按钮下方右对齐展开。窗口不足 530 px 时，菜单向窗口右边缘对齐并留 8 px。宽度为 288 px，内边距 6 px，圆角 9 px，入口行高 34 px。空间不足时在菜单内滚动。选中项铺 #E2E7EF。
-- 「画质」包含分辨率、帧率、视频码率、视频编码、HDR 和性能统计。「声音」包含音频配置、远端扬声器静音和失焦静音。「输入」包含鼠标模式、左右键交换和反转滚轮。「安全」呈现当前会话的隐私保护能力与状态，并从这里进入[设置隐私屏保](stream-privacy-screen.md)。
+- 「画质」包含分辨率、帧率、视频码率、视频编码、HDR 和性能统计。「声音」包含音频配置和失焦静音。被控端没有即时静音能力且仍可修改启动偏好时，「声音」保留「远端扬声器静音」，标明「下次连接生效」。「输入」包含鼠标模式、左右键交换和反转滚轮。
 - 全屏、鼠标模式及会话支持的隐私屏保即时生效。画质、声音及其他启动参数沿用应用设置，自动保存并标明「下次连接生效」。当前连接的实测数据继续在「连接详情」里查看。
+
+### 安全
+
+Windows 与 macOS 使用相同的安全子页。三个开关在上，现有隐私保护模式和「设置隐私屏保」在分隔线下。空间不足时在子页内滚动，触发方式与其他控制中心开关一致。[设置隐私屏保](stream-privacy-screen.md)
+
+| 开关 | 行为 |
+| --- | --- |
+| 远程结束后自动锁屏 | 被控端确认启用后，在远控结束时锁定被控端。缺少锁屏能力时禁用并说明原因。 |
+| 被控端静音 | 被控端确认后立即切换本机扬声器的静音状态，主控端继续接收和播放串流声音。支持即时静音时，「声音」不再显示重复的静音入口。缺少即时能力但仍可修改启动偏好时，提示去「声音」设置下次连接。 |
+| 结束后恢复被控端声音 | 结束时按被控端确认的设置处理声音。关闭此项后，若被控端已静音，远控结束时将保持静音。只有被控端支持稳定保持静音时才开放此开关，否则置灰并说明能力限制。 |
+
+开关始终显示被控端最后确认的状态。提交后暂时禁用三个开关，在组内显示「等待被控端确认…」或被控端提供的进度。成功回执刷新状态。失败保留最后确认的状态，组内显示原因并允许在能力仍可用时重试。被控端未提供任何状态时显示「不可用」。等待期间，隐私保护可按自身能力和状态操作。
+
+原型的「安全场景」可切换完整能力、无法保持静音、旧版被控端和更改失败。点击开关会模拟等待与回执。选择 Windows 或 macOS 后，从已出画的「控制中心 → 安全」进入。[串流窗口原型](aurora-stream-preview.html)
 
 ## 鼠标与全屏
 - 每次新会话以「桌面指针」开始。窗口化时指针可以自由进出视频区。仅在实际视频显示矩形内将坐标映射到远端，进入黑边、顶栏或离开窗口后交还本地应用。
@@ -66,5 +80,6 @@
 - 浏览器式显示器页签 [Windows 顶栏](screenshots/stream-session/windows-browser-tabs.png) · [macOS 顶栏](screenshots/stream-session/macos-browser-tabs.png)
 - 多页签与分隔线 [Windows 顶栏](screenshots/stream-session/windows-tab-dividers.png) · [macOS 顶栏](screenshots/stream-session/macos-tab-dividers.png)
 - 控制中心画质页 [Windows](screenshots/stream-session/windows-control-quality.png) · [macOS](screenshots/stream-session/macos-control-quality.png)
+- 控制中心安全页 [Windows 完整能力](screenshots/stream-session/windows-control-safety.png) · [macOS 无法保持静音](screenshots/stream-session/macos-control-safety-limited.png)
 - Windows [连接中](screenshots/stream-session/windows-connecting.png) · [已出画](screenshots/stream-session/windows-connected.png) · [新增屏幕](screenshots/stream-session/windows-added-display.png) · [连接失败](screenshots/stream-session/windows-failed.png) · [控制中心](screenshots/stream-session/windows-controls.png) · [连接详情](screenshots/stream-session/windows-connection-details.png)
 - macOS [连接中](screenshots/stream-session/macos-connecting.png) · [已出画](screenshots/stream-session/macos-connected.png) · [新增屏幕](screenshots/stream-session/macos-added-display.png) · [连接失败](screenshots/stream-session/macos-failed.png) · [控制中心](screenshots/stream-session/macos-controls.png) · [连接详情](screenshots/stream-session/macos-connection-details.png)

@@ -38,6 +38,53 @@ bool matchesControlRoute(char **argv)
         qgetenv("AURORA_GAMESTREAM_HOST_UUID") == (relay.isEmpty() ? QByteArray() : host);
 }
 
+bool recordSafety(const QByteArray &action, const QByteArray &session)
+{
+    QFile log(qEnvironmentVariable("AURORA_TEST_SAFETY_LOG"));
+    const auto entry = action + ' ' + session + '\n';
+    return log.open(QIODevice::Append) && log.write(entry) == entry.size() && log.flush();
+}
+
+int fakeSafety(int argc, char **argv)
+{
+    const auto session = QByteArray(argv[5]);
+    const auto action = QByteArray(argv[6]);
+    if (!matchesControlRoute(argv + 1) || session.size() != 32 ||
+        qEnvironmentVariableIsSet("AURORA_STREAM_SAFETY_SESSION") || !recordSafety(action, session))
+        return 26;
+
+    const auto mode = qgetenv("AURORA_TEST_SAFETY_MODE");
+    QFile stateFile(qEnvironmentVariable("AURORA_TEST_SAFETY_LOG") + ".state");
+    auto state = QByteArray("0 1 0");
+    if (stateFile.open(QIODevice::ReadOnly)) {
+        state = stateFile.readAll();
+        stateFile.close();
+    }
+    if (action == "finish" && mode == "hold-finish") {
+        QCoreApplication app(argc, argv);
+        return app.exec();
+    }
+    if (action == "status" && mode == "pending-status") {
+        report("pending");
+        return 0;
+    }
+    if (action == "status" && mode == "malformed") {
+        report("ok 0 1 0 1 2 1");
+        return 0;
+    }
+    if (action == "mute-on") {
+        state[0] = '1';
+        if (!stateFile.open(QIODevice::WriteOnly) || stateFile.write(state) != state.size())
+            return 27;
+        report("pending");
+        return 0;
+    }
+    if (action != "status" && action != "finish")
+        return 28;
+    report(("ok " + state + " 1 1 1").constData());
+    return 0;
+}
+
 int fakeBitrate(int argc, char **argv)
 {
     if (argc < 5 || !matchesControlRoute(argv))
@@ -147,6 +194,10 @@ int main(int argc, char **argv)
 {
     const bool supervisor = argc > 1;
     if (supervisor) {
+#ifdef Q_OS_WIN
+        if (argc == 7 && !std::strcmp(argv[1], "--aurora-runtime") && !std::strcmp(argv[2], "session-safety"))
+            return fakeSafety(argc, argv);
+#endif
         const auto invocation = prepareAuroraStreamInvocation(argc, argv);
         if (invocation.operation == AuroraStreamOperation::Exit)
             return invocation.exitCode;
@@ -165,6 +216,11 @@ int main(int argc, char **argv)
             || qgetenv("AURORA_GAMESTREAM_RELAY_BASE") != relay) {
             return 18;
         }
+#ifdef Q_OS_WIN
+        const auto safetySession = qgetenv("AURORA_STREAM_SAFETY_SESSION");
+        if (!safetySession.isEmpty() && !recordSafety("start", safetySession))
+            return 29;
+#endif
         QFile launched(qEnvironmentVariable("AURORA_TEST_STREAM_LAUNCHED"));
         if (!launched.open(QIODevice::WriteOnly))
             return 19;

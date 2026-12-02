@@ -186,6 +186,7 @@ void SessionSupervisor::playbackReady()
         if (view_.startFullScreen)
             setFullScreen(true);
         emit videoSettingsChanged();
+        refreshSessionSafety();
         requestDisplay(QStringLiteral("list"));
         return;
     }
@@ -202,6 +203,7 @@ void SessionSupervisor::playbackReady()
     emit videoSettingsChanged();
     if (attempt_ == token && phase_ == Phase::Streaming) {
         refreshPrivacyScreen();
+        refreshSessionSafety();
         requestDisplay(QStringLiteral("list"));
     }
 }

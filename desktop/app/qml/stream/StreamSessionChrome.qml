@@ -47,6 +47,7 @@ Item {
     property int liveVideoBitrateLimit: 0
     property string videoSettingsMessage
     property var mouseMode: null
+    property var sessionSafety: null
     property var privacyScreen: null
     property string privacyScreenMessage
     property bool privacyAppearanceAvailable: false
@@ -92,6 +93,7 @@ Item {
     signal mouseModeRequested(string mode)
     signal swapMouseButtonsRequested(bool enabled)
     signal reverseScrollRequested(bool enabled)
+    signal sessionSafetyRequested(string option, bool enabled)
     signal privacyModeRequested(string mode)
     signal privacyAppearanceRequested()
 
