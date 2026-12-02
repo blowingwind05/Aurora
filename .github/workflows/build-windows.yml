@@ -31,6 +31,7 @@ jobs:
           host: windows
           target: desktop
           arch: win64_msvc2019_64
+          modules: qtimageformats
 
       - name: Install Sunshine build dependencies
         id: msys2

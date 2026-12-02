@@ -137,14 +137,14 @@ Column {
             height: 34
             cornerRadius: 6
             rowStyle: true
-            selected: center.session.fullScreen
             enabled: center.session.canSetFullScreen
-            text: selected ? qsTr("退出全屏") : qsTr("全屏")
-            icon.source: Qt.resolvedUrl(selected ? "icons/unfull.svg" : "icons/full.svg")
+            text: center.session.fullScreen ? qsTr("退出全屏") : qsTr("全屏")
+            icon.source: Qt.resolvedUrl(center.session.fullScreen ? "icons/unfull.svg" : "icons/full.svg")
             onClicked: {
-                var next = !center.session.fullScreen
-                center.session.closePanel(false)
-                center.session.fullScreenRequested(next)
+                const session = center.session
+                const next = !session.fullScreen
+                session.closePanel(false)
+                session.fullScreenRequested(next)
             }
         }
 

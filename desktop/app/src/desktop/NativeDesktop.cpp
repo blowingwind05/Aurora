@@ -512,7 +512,7 @@ void NativeDesktop::startTailnetRefresh(RefreshTarget target)
     if (manualRefresh || tailnetSwitch || tailnetConfirmation || tailnetVerification ||
         (tailnetBusy && tailnetRefreshing))
         return;
-    manualRefresh = TailnetRefresh{target, tailnetBusy ? tailnetGeneration : tailnetGeneration + 1, std::nullopt};
+    manualRefresh = TailnetRefresh{target, tailnetBusy ? tailnetGeneration : nextTailnetStatusGeneration(), std::nullopt};
     if (target == RefreshTarget::Devices) {
         snapshot.insert(QStringLiteral("refreshFeedback"), QString{});
         snapshot.insert(QStringLiteral("refreshFailed"), false);
@@ -562,12 +562,21 @@ void NativeDesktop::checkDeviceRefresh()
     publishTailnetStatus(tailnetStatus);
 }
 
+quint64 NativeDesktop::nextTailnetStatusGeneration() const
+{
+    // Keep an in-flight exchange valid when polling the same authenticated
+    // session. The fresh reply still revalidates the account and peer.
+    if (connection && connection->routesVerified && !tailnetSwitch && !tailnetVerification)
+        return tailnetGeneration;
+    return tailnetGeneration + 1;
+}
+
 void NativeDesktop::readTailnet(bool showRefresh)
 {
     if (tailnetBusy || tailnetConfirmation)
         return;
 
-    const auto next = tailnetGeneration + 1;
+    const auto next = nextTailnetStatusGeneration();
     bool accepted = false;
     if (embeddedSelected && tailnet && tailnet->isAvailable()) {
         // Reading status starts tsnet. A fresh installation waits for an explicit login.
@@ -658,6 +667,17 @@ void NativeDesktop::receiveTailnetStatus(quint64 generation, const aurora::tails
             return;
         }
     }
+    const bool statusUnavailable = result.error != StatusError::None || !result.status ||
+        fresh.state == BackendState::Unknown || fresh.state == BackendState::Starting ||
+        (fresh.state == BackendState::Connected && !fresh.account);
+    if (connection && !connection->routesVerified && !tailnetSwitch && !verifying && statusUnavailable) {
+        // Let the existing connection deadline bound retries before opening any route.
+        connection->verificationGeneration.reset();
+        if (manualRefresh && manualRefresh->generation == generation && !manualRefresh->deviceDeadline)
+            finishTailnetRefresh(tr("无法读取 Tailscale 状态，请重试。"), true);
+        publishTailnetStatus(tailnetStatus);
+        return;
+    }
     const bool contextChanged = !(tailnetStatus.account == fresh.account) || tailnetStatus.state != fresh.state;
     tailnetStatus = fresh;
     if (fresh.state == BackendState::Connected || fresh.state == BackendState::NeedsApproval ||
@@ -726,7 +746,7 @@ void NativeDesktop::receiveTailnetStatus(quint64 generation, const aurora::tails
         if (snapshot.value(QStringLiteral("windowVisible")).toBool() && tailnetStatus.state == BackendState::NeedsLogin)
             openTailnetLogin();
     }
-    connectionAccountReady();
+    connectionAccountReady(statusUnavailable);
     publishTailnetStatus(tailnetStatus);
     publishHostState();
     refreshDeviceWallpapers();

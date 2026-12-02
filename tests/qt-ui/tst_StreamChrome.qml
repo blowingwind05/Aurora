@@ -214,6 +214,23 @@ Item {
             compare(panelWhilePressed, "")
         }
 
+        function test_fullScreenExitIsAnAction() {
+            chrome.fullScreen = true
+            chrome.revealControls = true
+            click("controlCenter")
+            tryCompare(chrome, "panelKind", "controls")
+            const exit = lookup("fullScreen")
+            compare(exit.text, "退出全屏")
+            mouseMove(lookup("controlPage:quality"))
+            tryCompare(exit, "hovered", false)
+            compare(exit.background.color, exit.idleFill)
+
+            click("fullScreen")
+            compare(fullscreenSpy.count, 1)
+            compare(fullscreenSpy.signalArguments[0][0], false)
+            compare(chrome.panelKind, "")
+        }
+
         function test_compactAndScrolling() {
             chrome.width = 760
             verify(lookup("displayStrip").visible)

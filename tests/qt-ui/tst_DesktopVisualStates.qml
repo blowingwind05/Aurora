@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import QtQuick 2.15
+import QtTest 1.2
+import "../../desktop/app/qml/common" as Aurora
+import "../../desktop/app/qml/pages/devices" as Devices
+import "../../desktop/app/qml/pages/host" as Host
+import "../../desktop/app/qml/shell" as Shell
+
+Item {
+    id: scene
+    width: 720
+    height: 440
+
+    Shell.AuroraSidebar {
+        id: sidebar
+        width: 184
+        height: scene.height
+        accountName: "Chengjin Zhou"
+        accountSubtitle: "GitHub"
+    }
+
+    Host.SunshineInput {
+        id: hostName
+        x: 220
+        y: 12
+        width: 235
+        height: 34
+        placeholderText: "系统名称"
+    }
+
+    Devices.DeviceCard {
+        id: card
+        x: 220
+        y: 80
+        width: 340
+        deviceId: "fixture"
+        displayName: "MacBook"
+        online: true
+        canConnect: true
+        lanAddress: ""
+        tailscaleAddress: ""
+        wallpaperUrl: ""
+        defaultWallpaper: Aurora.AuroraTheme.desktopAsset("Wallpapers/mountain-valley.webp")
+    }
+
+    TestCase {
+        name: "DesktopVisualStates"
+        when: windowShown
+
+        function test_hostNameAlignment() {
+            compare(hostName.verticalAlignment, TextInput.AlignVCenter)
+            compare(hostName.topPadding, hostName.bottomPadding)
+            mouseClick(hostName)
+            verify(hostName.activeFocus)
+            compare(hostName.background.border.width, 2)
+        }
+
+        function test_accountHoverAndKeyboardFocus() {
+            const account = findChild(sidebar, "navAccount")
+            const title = findChild(account, "navAccountTitle")
+            verify(!title.truncated)
+            mouseMove(scene, 700, 420)
+            tryCompare(account, "hovered", false)
+            mouseMove(account, 20, 24)
+            tryCompare(account, "hovered", true)
+            compare(account.background.color, Aurora.AuroraTheme.hover)
+            verify(!account.visualFocus)
+            mouseClick(hostName)
+            account.forceActiveFocus(Qt.TabFocusReason)
+            verify(account.visualFocus)
+            sidebar.accountName = "A much longer Tailscale account name"
+            tryCompare(title, "truncated", true)
+            compare(account.hint, sidebar.accountName + " · GitHub")
+            sidebar.accountName = "Chengjin Zhou"
+        }
+
+        function test_wallpaperFallbackAndHover() {
+            const layer = findChild(card, "deviceWallpaper-fixture")
+            const fallback = layer.children[0]
+            tryCompare(fallback, "status", Image.Ready)
+            mouseMove(scene, 700, 420)
+            tryCompare(layer, "scale", 1)
+            mouseMove(card, 160, 70)
+            tryCompare(layer, "scale", 1.04)
+            mouseMove(scene, 700, 420)
+            tryCompare(layer, "scale", 1)
+            card.online = false
+            mouseMove(card, 160, 70)
+            compare(layer.scale, 1)
+            compare(fallback.status, Image.Ready)
+        }
+    }
+}

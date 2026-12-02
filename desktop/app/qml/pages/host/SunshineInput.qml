@@ -8,6 +8,9 @@ TextField {
     implicitHeight: 34
     leftPadding: 8
     rightPadding: 8
+    topPadding: 0
+    bottomPadding: 0
+    verticalAlignment: TextInput.AlignVCenter
     font.family: AuroraTheme.font
     font.pixelSize: 13
     color: enabled ? AuroraTheme.ink : AuroraTheme.muted

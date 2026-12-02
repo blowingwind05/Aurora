@@ -19,6 +19,7 @@
 #include <QNetworkAccessManager>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickStyle>
 #include <QTimer>
 #include <QWindow>
 
@@ -83,6 +84,10 @@ int main(int argc, char *argv[])
 #endif
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QApplication app(argc, argv);
+#ifdef Q_OS_WIN
+    // Aurora customizes Quick Controls against Fusion, including their focus and hover states.
+    QQuickStyle::setStyle(QStringLiteral("Fusion"));
+#endif
     app.setApplicationName(QStringLiteral("Aurora"));
     const auto arguments = app.arguments();
     const auto option = arguments.value(1);
