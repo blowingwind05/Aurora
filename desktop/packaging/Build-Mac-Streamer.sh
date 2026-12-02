@@ -22,6 +22,7 @@ command -v cmake > /dev/null || { echo 'CMake is required to build the Aurora Qt
 qt_version="$("$qmake" -query QT_VERSION)"
 [[ "$qt_version" == 6.* ]] || { echo 'Use qmake from Qt 6 for macOS (upstream uses Qt 6.6).' >&2; exit 1; }
 qt_bin="$("$qmake" -query QT_HOST_BINS)"
+qt_qml="$("$qmake" -query QT_INSTALL_QML)"
 [[ -x "$qt_bin/macdeployqt" ]] || { echo 'The selected Qt must provide macdeployqt.' >&2; exit 1; }
 
 # A fixed path lets CI reuse debug-enabled qmake objects across runners.
@@ -112,7 +113,7 @@ python3 "$here/Build-NativeDesktop.py" stage-ui --output "$ui"
 
 "$qt_bin/macdeployqt" "$build/app/Moonlight.app" \
   "-executable=$stage/MacOS/Aurora" "-qmldir=$source/app/qt-session" \
-  "-qmldir=$ui/desktop/app/qml" -appstore-compliant
+  "-qmldir=$ui/desktop/app/qml" "-qmlimport=$qt_qml" -appstore-compliant
 expected_arch="$(uname -m)"
 if [[ "$expected_arch" == "$native_arch" ]]; then
   [[ "$("$stage/MacOS/Moonlight" --aurora-runtime-info)" == aurora-stream/1 ]] ||
