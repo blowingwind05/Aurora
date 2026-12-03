@@ -16,6 +16,15 @@ namespace {
 
 constexpr int badArguments = 2;
 constexpr int unavailable = 3;
+constexpr int wrongDesktop = 4;
+constexpr int topologyChanged = 5;
+constexpr int coverPaintFailed = 6;
+constexpr int coverGeometryFailed = 7;
+constexpr int coverVisibilityFailed = 8;
+constexpr int coverAffinityFailed = 9;
+constexpr int coverShowFailed = 10;
+constexpr int compositionFailed = 11;
+constexpr int readySignalFailed = 12;
 constexpr wchar_t windowClass[] = L"AuroraPrivacyCurtain";
 constexpr int emergencyHotkey = 1;
 constexpr DWORD coverageIntervalMs = 100;
@@ -141,6 +150,35 @@ bool paintCover(HWND window, HDC dc, const Artwork &artwork) noexcept
     return true;
 }
 
+bool composeCover(HWND window, const Artwork &artwork) noexcept
+{
+    RECT bounds{};
+    if (!GetClientRect(window, &bounds) || IsRectEmpty(&bounds)) return false;
+    SIZE size{bounds.right - bounds.left, bounds.bottom - bounds.top};
+    const HDC memory = CreateCompatibleDC(nullptr);
+    if (!memory) return false;
+
+    BITMAPINFO bitmapInfo{};
+    bitmapInfo.bmiHeader.biSize = sizeof bitmapInfo.bmiHeader;
+    bitmapInfo.bmiHeader.biWidth = size.cx;
+    bitmapInfo.bmiHeader.biHeight = -size.cy;
+    bitmapInfo.bmiHeader.biPlanes = 1;
+    bitmapInfo.bmiHeader.biBitCount = 32;
+    bitmapInfo.bmiHeader.biCompression = BI_RGB;
+    void *bits = nullptr;
+    const HBITMAP bitmap = CreateDIBSection(memory, &bitmapInfo, DIB_RGB_COLORS, &bits, nullptr, 0);
+    const HGDIOBJ previous = bitmap ? SelectObject(memory, bitmap) : nullptr;
+    POINT origin{};
+    // A layered UIAccess window may not receive a usable WM_PAINT on startup.
+    // Give DWM the completed opaque image before making the curtain visible.
+    const bool composed = previous && previous != HGDI_ERROR && paintCover(window, memory, artwork) &&
+        UpdateLayeredWindow(window, nullptr, nullptr, &size, memory, &origin, 0, nullptr, ULW_OPAQUE);
+    if (previous && previous != HGDI_ERROR) SelectObject(memory, previous);
+    if (bitmap) DeleteObject(bitmap);
+    DeleteDC(memory);
+    return composed;
+}
+
 struct DestroyWindowOnExit {
     void operator()(HWND window) const noexcept { DestroyWindow(window); }
 };
@@ -163,17 +201,11 @@ LRESULT CALLBACK curtainProc(HWND window, UINT message, WPARAM wParam, LPARAM lP
         return MA_NOACTIVATE;
     case WM_ERASEBKGND:
         return 1;
-    case WM_DPICHANGED:
+    case WM_DPICHANGED: {
         // The window follows the monitor's physical rectangle. Only text units
         // change with DPI, so the usual suggested window resize does not apply.
-        InvalidateRect(window, nullptr, FALSE);
-        return 0;
-    case WM_PAINT: {
         auto *cover = reinterpret_cast<Cover *>(GetWindowLongPtrW(window, GWLP_USERDATA));
-        PAINTSTRUCT paint{};
-        const HDC dc = BeginPaint(window, &paint);
-        if (cover && dc) cover->painted = paintCover(window, dc, *cover->artwork);
-        EndPaint(window, &paint);
+        if (cover && cover->painted) cover->painted = composeCover(window, *cover->artwork);
         return 0;
     }
     case WM_CLOSE:
@@ -210,24 +242,25 @@ bool captureExcluded(HWND window) noexcept
     return GetWindowDisplayAffinity(window, &affinity) && affinity == WDA_EXCLUDEFROMCAPTURE;
 }
 
-bool covered(const std::vector<Monitor> &monitors, const std::vector<Cover> &covers)
+int coverageFailure(const std::vector<Monitor> &monitors, const std::vector<Cover> &covers)
 {
-    if (!onInputDesktop()) return false;
+    if (!onInputDesktop()) return wrongDesktop;
     const auto current = desktopMonitors();
-    if (!std::is_permutation(monitors.begin(), monitors.end(), current.begin(), current.end())) return false;
+    if (!std::is_permutation(monitors.begin(), monitors.end(), current.begin(), current.end())) return topologyChanged;
     for (std::size_t i = 0; i < covers.size(); ++i) {
         const auto &cover = covers[i];
         const HWND window = cover.window.get();
         RECT rect{};
         DWORD cloaked = 0;
-        if (!cover.painted || !IsWindowVisible(window) || !(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) ||
-            !GetWindowRect(window, &rect) || !EqualRect(&rect, &monitors[i].info.rcMonitor) ||
-            FAILED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) ||
-            cloaked || !captureExcluded(window)) {
-            return false;
+        if (!cover.painted) return coverPaintFailed;
+        if (!GetWindowRect(window, &rect) || !EqualRect(&rect, &monitors[i].info.rcMonitor)) return coverGeometryFailed;
+        if (!IsWindowVisible(window) || !(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) ||
+            FAILED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) || cloaked) {
+            return coverVisibilityFailed;
         }
+        if (!captureExcluded(window)) return coverAffinityFailed;
     }
-    return true;
+    return 0;
 }
 
 int runLoop(Lease &lease, const std::vector<Monitor> &monitors, const std::vector<Cover> &covers)
@@ -245,7 +278,7 @@ int runLoop(Lease &lease, const std::vector<Monitor> &monitors, const std::vecto
 
         if (GetTickCount64() >= nextCheck) {
             if (coverageLost) return unavailable;
-            coverageLost = !covered(monitors, covers);
+            coverageLost = coverageFailure(monitors, covers) != 0;
             if (coverageLost && !lease.reportLost()) return unavailable;
             // Leave any surviving covers in place while the host stops capture.
             nextCheck = GetTickCount64() + (coverageLost ? coverageLossGraceMs : coverageIntervalMs);
@@ -265,10 +298,10 @@ int runCurtain(HINSTANCE instance, Lease &lease, const std::wstring &prefix)
     if (!supportsCaptureExclusion() ||
         !AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) ||
         !onInputDesktop()) {
-        return unavailable;
+        return wrongDesktop;
     }
     const auto monitors = desktopMonitors();
-    if (monitors.empty()) return unavailable;
+    if (monitors.empty()) return topologyChanged;
     const auto artwork = Artwork::read(prefix);
     if (!lease.running()) return unavailable;
 
@@ -291,22 +324,23 @@ int runCurtain(HINSTANCE instance, Lease &lease, const std::wstring &prefix)
             bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top,
             nullptr, nullptr, instance, &cover));
         const HWND window = cover.window.get();
-        if (!lease.running() || !window || !SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA) ||
-            !SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) || !captureExcluded(window)) {
-            return unavailable;
+        if (!lease.running() || !window) return unavailable;
+        cover.painted = composeCover(window, artwork);
+        if (!cover.painted) return coverPaintFailed;
+        if (!SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) || !captureExcluded(window)) {
+            return coverAffinityFailed;
         }
     }
     for (const auto &cover : covers) {
         const HWND window = cover.window.get();
-        // A newly shown layered window can have no pending update region.
-        constexpr UINT paintNow = RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE;
         if (!lease.running() ||
-            !SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOMOVE) ||
-            !RedrawWindow(window, nullptr, nullptr, paintNow)) {
-            return unavailable;
+            !SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOMOVE)) {
+            return coverShowFailed;
         }
     }
-    if (FAILED(DwmFlush()) || !covered(monitors, covers) || !lease.reportReady()) return unavailable;
+    if (FAILED(DwmFlush())) return compositionFailed;
+    if (const int failure = coverageFailure(monitors, covers)) return failure;
+    if (!lease.reportReady()) return readySignalFailed;
     const int result = runLoop(lease, monitors, covers);
     lease.reportLost();
     return result;
