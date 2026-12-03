@@ -29,12 +29,12 @@
 
     legacyMute.hidden = !legacy;
     lockNote.hidden = !legacy;
+    muteNote.hidden = !legacy;
     muteNote.textContent = legacy
       ? '被控端暂不支持即时静音。可在「声音」中设置下次连接时静音。'
-      : '立即静音，主控端仍可听到声音。';
-    restoreNote.textContent = canKeepMuted
-      ? '关闭此项后，被控端若已静音，结束时仍保持静音。'
-      : '被控端暂不支持在远控结束后保持静音。';
+      : '';
+    restoreNote.hidden = canKeepMuted;
+    restoreNote.textContent = canKeepMuted ? '' : '被控端暂不支持在远控结束后保持静音。';
     feedback.textContent = request !== null ? '等待被控端确认…'
       : failed ? '被控端未能应用更改，请重试。' : '';
     feedback.classList.toggle('is-error', failed);
