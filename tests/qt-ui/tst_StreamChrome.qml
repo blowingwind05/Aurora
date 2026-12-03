@@ -380,11 +380,10 @@ Item {
             verify(!lookup("remoteAudioMuted").visible)
             click("controlBack")
             click("controlPage:safety")
-            const activate = lookup("sessionSafetyMute:unconfirmed:on")
-            const release = lookup("sessionSafetyMute:unconfirmed:off")
-            verify(activate.visible && release.visible && activate.enabled && release.enabled)
-            verify(!activate.selected && !release.selected)
-            click("sessionSafetyMute:unconfirmed:off")
+            const choice = lookup("sessionSafetyMute:unconfirmed")
+            verify(choice.visible && choice.enabled)
+            compare(choice.currentIndex, -1)
+            choice.activated(1)
             compare(safetySpy.count, 1)
             compare(safetySpy.signalArguments[0][0], "mute")
             compare(safetySpy.signalArguments[0][1], false)
@@ -393,7 +392,7 @@ Item {
             verify(!lookup("privacyScreen:screensaver").selected)
             chrome.sessionSafety = ({confirmed: true, muteAvailable: true, muted: false})
             verify(lookup("sessionSafetyMute").visible)
-            verify(!activate.visible)
+            verify(!choice.visible)
         }
 
         function test_privacyModesUseConfirmedState() {
