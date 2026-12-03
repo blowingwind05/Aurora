@@ -27,8 +27,6 @@ constexpr int compositionFailed = 11;
 constexpr int readySignalFailed = 12;
 constexpr wchar_t windowClass[] = L"AuroraPrivacyCurtain";
 constexpr int emergencyHotkey = 1;
-constexpr DWORD coverageIntervalMs = 100;
-constexpr DWORD coverageLossGraceMs = 1500;
 
 bool supportsCaptureExclusion() noexcept
 {
@@ -263,26 +261,15 @@ int coverageFailure(const std::vector<Monitor> &monitors, const std::vector<Cove
     return 0;
 }
 
-int runLoop(Lease &lease, const std::vector<Monitor> &monitors, const std::vector<Cover> &covers)
+/** @brief Keep the curtain open until the host, lease, or local emergency shortcut stops it. */
+int runLoop(Lease &lease)
 {
     const auto stop = lease.stopHandles();
-    auto nextCheck = GetTickCount64() + coverageIntervalMs;
-    bool coverageLost = false;
     for (;;) {
-        const auto now = GetTickCount64();
-        const DWORD delay = now < nextCheck ? static_cast<DWORD>(nextCheck - now) : 0;
         const auto result = MsgWaitForMultipleObjectsEx(static_cast<DWORD>(stop.size()), stop.data(),
-            delay, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        if (result == WAIT_OBJECT_0 || result == WAIT_OBJECT_0 + 1) return coverageLost ? unavailable : 0;
+            INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (result == WAIT_OBJECT_0 || result == WAIT_OBJECT_0 + 1) return 0;
         if (result == WAIT_FAILED) return unavailable;
-
-        if (GetTickCount64() >= nextCheck) {
-            if (coverageLost) return unavailable;
-            coverageLost = coverageFailure(monitors, covers) != 0;
-            if (coverageLost && !lease.reportLost()) return unavailable;
-            // Leave any surviving covers in place while the host stops capture.
-            nextCheck = GetTickCount64() + (coverageLost ? coverageLossGraceMs : coverageIntervalMs);
-        }
 
         MSG message{};
         if (!PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) continue;
@@ -341,7 +328,7 @@ int runCurtain(HINSTANCE instance, Lease &lease, const std::wstring &prefix)
     if (FAILED(DwmFlush())) return compositionFailed;
     if (const int failure = coverageFailure(monitors, covers)) return failure;
     if (!lease.reportReady()) return readySignalFailed;
-    const int result = runLoop(lease, monitors, covers);
+    const int result = runLoop(lease);
     lease.reportLost();
     return result;
 }
