@@ -298,9 +298,11 @@ int runCurtain(HINSTANCE instance, Lease &lease, const std::wstring &prefix)
     }
     for (const auto &cover : covers) {
         const HWND window = cover.window.get();
+        // A newly shown layered window can have no pending update region.
+        constexpr UINT paintNow = RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE;
         if (!lease.running() ||
             !SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOMOVE) ||
-            !UpdateWindow(window)) {
+            !RedrawWindow(window, nullptr, nullptr, paintNow)) {
             return unavailable;
         }
     }
