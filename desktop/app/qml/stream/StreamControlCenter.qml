@@ -209,7 +209,8 @@ Column {
             anchors.right: parent.right
             anchors.rightMargin: 8
             visible: (center.page === "quality" && !center.session.videoSettingsApplyDuringSession)
-                || (center.page === "audio" && center.session.audioGain.available !== true)
+                || (center.page === "audio" && !center.session.audioSettingsApplyDuringSession
+                    && center.session.audioGain.available !== true)
             text: qsTr("下次连接生效")
             color: Aurora.AuroraTheme.muted
             font.pixelSize: 11
@@ -339,7 +340,7 @@ Column {
                 onRequested: function(value) { center.session.audioConfigurationRequested(value) }
             }
             StreamText {
-                visible: audio.gain.available === true
+                visible: audio.gain.available === true && !center.session.audioSettingsApplyDuringSession
                 text: qsTr("音频配置下次连接生效")
                 color: Aurora.AuroraTheme.muted
                 font.pixelSize: 11

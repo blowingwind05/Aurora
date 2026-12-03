@@ -86,6 +86,7 @@ Item {
             chrome.nativeWindowCorners = false
             chrome.fullScreen = false
             chrome.videoSettingsApplyDuringSession = false
+            chrome.audioSettingsApplyDuringSession = false
             chrome.audioGain = ({})
             chrome.revealControls = false
             chrome.networkQuality = Stream.StreamSessionChrome.Normal
@@ -326,6 +327,9 @@ Item {
             chrome.audioGain = {available: true, writable: true, value: 70}
             verify(!lookup("nextConnectionNote").visible)
             verify(lookup("captureAudioGainSlider").visible)
+            chrome.audioGain = ({})
+            chrome.audioSettingsApplyDuringSession = true
+            verify(!lookup("nextConnectionNote").visible)
         }
 
         function test_audioSettingsAndTabWrap() {

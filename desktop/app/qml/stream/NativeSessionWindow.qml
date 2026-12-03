@@ -50,7 +50,13 @@ Window {
                 {value: "auto", label: qsTr("自动")}, {value: "H.264", label: "H.264"},
                 {value: "HEVC", label: "HEVC"}, {value: "AV1", label: "AV1"}
             ]},
-            hdr: {value: current.hdr === "on", writable: editable}
+            hdr: {value: current.hdr === "on", writable: editable},
+            audioConfiguration: {value: current["audio-config"], writable: editable, options: [
+                {value: "stereo", label: qsTr("立体声")},
+                {value: "5.1-surround", label: qsTr("5.1 环绕声")},
+                {value: "7.1-surround", label: qsTr("7.1 环绕声")}
+            ]},
+            remoteAudioMuted: {value: current["audio-on-host"] === "off", writable: editable}
         }
     }
 
@@ -233,6 +239,7 @@ Window {
         connectionMetrics: session ? session.connectionMetrics : ({})
         preferences: window.picturePreferences()
         videoSettingsApplyDuringSession: !!preferences.resolution
+        audioSettingsApplyDuringSession: !!preferences.audioConfiguration
         liveVideoBitrateLimit: session && session.videoSettings ? session.videoSettings.liveBitrateMaximum || 0 : 0
         videoSettingsMessage: session && !window.finished ? session.videoSettingsMessage || "" : ""
         networkQuality: session && session.networkPoor ? StreamSessionChrome.Poor : StreamSessionChrome.Normal
@@ -263,6 +270,8 @@ Window {
         onBitrateRequested: function(value) { window.requestPictureSetting("bitrate", value) }
         onCodecRequested: function(value) { window.requestPictureSetting("video-codec", value) }
         onHdrRequested: function(enabled) { window.requestPictureSetting("hdr", enabled ? "on" : "off") }
+        onAudioConfigurationRequested: function(value) { window.requestPictureSetting("audio-config", value) }
+        onRemoteAudioMutedRequested: function(muted) { window.requestPictureSetting("audio-on-host", muted ? "off" : "on") }
         onPrivacyModeRequested: function(mode) {
             if (!window.finished && session)
                 session.setPrivacyMode(mode)
