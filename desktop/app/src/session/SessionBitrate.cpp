@@ -107,7 +107,7 @@ void SessionSupervisor::resetVideoBitrate()
 bool SessionSupervisor::sessionControlBusy() const
 {
     return (privacyControl_ && privacyControl_->busy()) || (bitrateControl_ && bitrateControl_->busy()) ||
-        (displayControl_ && displayControl_->busy()) || !safetyRequest_.isNull();
+        (displayControl_ && displayControl_->busy()) || !safetyRequest_.isNull() || !audioGainRequest_.isNull();
 }
 
 } // namespace Aurora::Session

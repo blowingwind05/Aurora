@@ -34,7 +34,10 @@ Item {
             compare(findChild(chrome, "streamDeviceName").text, chrome.deviceName)
             verify(findChild(chrome, "displayTab:current").visible)
             verify(!findChild(chrome, "displayTab:current").enabled)
-            verify(!findChild(chrome, "addDisplay").visible)
+            const add = findChild(chrome, "addDisplay")
+            verify(add.visible)
+            verify(!add.enabled)
+            verify(chrome.createDisplayUnavailableReason.length > 0)
             verify(!findChild(chrome, "endSession").visible)
         }
 

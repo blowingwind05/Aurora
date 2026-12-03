@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import QtQuick 2.15
+import QtQuick.Controls 2.15
 import "../common" as Aurora
 
 Column {
@@ -203,12 +204,13 @@ Column {
         }
 
         StreamText {
+            objectName: "nextConnectionNote"
             height: back.height
             anchors.right: parent.right
             anchors.rightMargin: 8
-            visible: center.page === "quality" || center.page === "audio"
-            text: center.page === "quality" && center.session.videoSettingsApplyDuringSession ? qsTr("部分调整需要短暂重连")
-                : qsTr("下次连接生效")
+            visible: (center.page === "quality" && !center.session.videoSettingsApplyDuringSession)
+                || (center.page === "audio" && center.session.audioGain.available !== true)
+            text: qsTr("下次连接生效")
             color: Aurora.AuroraTheme.muted
             font.pixelSize: 11
         }
@@ -279,13 +281,68 @@ Column {
     Component {
         id: audioPage
         Column {
+            id: audio
+            readonly property var gain: center.session.audioGain || ({})
             spacing: 10
+
+            Column {
+                width: parent.width
+                spacing: 3
+                visible: audio.gain.available === true
+
+                Item {
+                    width: parent.width
+                    height: gainLabel.implicitHeight
+                    StreamText {
+                        id: gainLabel
+                        text: qsTr("采集音量")
+                    }
+                    StreamText {
+                        anchors.right: parent.right
+                        text: qsTr("%1%").arg(gainSlider.value)
+                        color: Aurora.AuroraTheme.muted
+                        font.pixelSize: 12
+                    }
+                }
+
+                Slider {
+                    id: gainSlider
+                    objectName: "captureAudioGainSlider"
+                    width: parent.width
+                    height: 20
+                    padding: 0
+                    from: 0
+                    to: 100
+                    stepSize: 1
+                    snapMode: Slider.SnapAlways
+                    value: audio.gain.value || 0
+                    enabled: audio.gain.writable === true
+                    Accessible.name: gainLabel.text
+                    onMoved: center.session.audioGainRequested(Math.round(value))
+                }
+            }
+
+            StreamText {
+                width: parent.width
+                visible: text.length > 0
+                text: audio.gain.message || ""
+                wrapMode: Text.Wrap
+                color: "#A82539"
+                font.pixelSize: 11
+            }
+
             StreamChoices {
                 width: parent.width
                 objectName: "audioConfiguration"
                 label: qsTr("音频配置")
                 setting: center.session.preferences.audioConfiguration || null
                 onRequested: function(value) { center.session.audioConfigurationRequested(value) }
+            }
+            StreamText {
+                visible: audio.gain.available === true
+                text: qsTr("音频配置下次连接生效")
+                color: Aurora.AuroraTheme.muted
+                font.pixelSize: 11
             }
             StreamToggle {
                 width: parent.width

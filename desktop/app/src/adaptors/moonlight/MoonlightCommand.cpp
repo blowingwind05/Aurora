@@ -88,9 +88,11 @@ bool validSessionId(const QString &session)
     return pattern.match(session).hasMatch();
 }
 
-QString safetyActionArgument(SessionSafetyAction action)
+QString safetyActionArgument(const Request &request)
 {
-    switch (action) {
+    if (request.audioGain && request.safetyAction != SessionSafetyAction::GainSet)
+        return {};
+    switch (request.safetyAction) {
     case SessionSafetyAction::Status: return QStringLiteral("status");
     case SessionSafetyAction::MuteOn: return QStringLiteral("mute-on");
     case SessionSafetyAction::MuteOff: return QStringLiteral("mute-off");
@@ -99,6 +101,11 @@ QString safetyActionArgument(SessionSafetyAction action)
     case SessionSafetyAction::LockOn: return QStringLiteral("lock-on");
     case SessionSafetyAction::LockOff: return QStringLiteral("lock-off");
     case SessionSafetyAction::Finish: return QStringLiteral("finish");
+    case SessionSafetyAction::GainStatus: return QStringLiteral("gain-status");
+    case SessionSafetyAction::GainSet:
+        if (request.audioGain && *request.audioGain >= 0 && *request.audioGain <= 100)
+            return QStringLiteral("gain-") + QString::number(*request.audioGain);
+        return {};
     }
     return {};
 }
@@ -152,7 +159,7 @@ QStringList operationArguments(const Request &request, const QString &endpoint)
     const auto &id = request.route.hostId;
     switch (request.operation) {
     case Operation::SessionSafety: {
-        const auto action = safetyActionArgument(request.safetyAction);
+        const auto action = safetyActionArgument(request);
         if (request.route.certificateSha256.size() != 32 || !validSessionId(request.safetySessionId) || action.isEmpty())
             return {};
         return {QStringLiteral("session-safety"), endpoint, id, request.safetySessionId, action};
