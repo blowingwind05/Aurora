@@ -14,15 +14,22 @@
 #include <QQuickStyle>
 #include <QPointer>
 #include <QTimer>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
+namespace {
+std::atomic<unsigned> privacyStatusReads{0};
+}
+
 AuroraPrivacyState runAuroraPrivacyCommand(const AuroraPrivacyTarget& target, AuroraPrivacyOperation action,
                                            const std::atomic<bool>&)
 {
-    if (target.program == QStringLiteral("toolbar-fixture") && action == AuroraPrivacyOperation::Status)
+    if (target.program == QStringLiteral("toolbar-fixture") && action == AuroraPrivacyOperation::Status) {
+        ++privacyStatusReads;
         return AuroraPrivacyState::Off;
+    }
     std::abort();
 }
 
@@ -221,9 +228,9 @@ bool testQtToolbar()
     Viewer viewer;
     auto privacy = std::make_shared<AuroraSessionPrivacy>(
         AuroraPrivacyTarget{QStringLiteral("toolbar-fixture"), {}, {}, {}, {}});
-    privacy->state = AuroraPrivacyState::Off;
-    privacy->lastStatusCheck.start();
     if (!check(viewer.install(privacy), "create SDL/Metal window and install toolbar")) return false;
+    if (!check(viewer.wait([&] { return privacy->state == AuroraPrivacyState::Off && !privacy->busy; }) &&
+               privacyStatusReads.load() == 1, "read privacy once while starting playback")) return false;
 
     QPointer<AuroraMacTitleBarView> bar;
     for (auto* window : QGuiApplication::allWindows()) {
@@ -320,6 +327,7 @@ bool testQtToolbar()
     }) && viewer.forwardedKeys == forwarded, "Space opens controls without forwarding a video key")) return false;
 
     if (!testAppearanceEditor(viewer)) return false;
+    if (!check(privacyStatusReads.load() == 1, "reuse privacy state when opening Safety")) return false;
     postKey(NSApp.keyWindow, 53, @"\033");
     if (!check(viewer.wait([&] {
         for (auto* window : QGuiApplication::allWindows()) {
