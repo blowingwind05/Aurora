@@ -28,8 +28,8 @@ target_include_directories(AuroraSystemPairingHost PUBLIC "${CMAKE_CURRENT_SOURC
 target_link_libraries(AuroraSystemPairingHost PUBLIC AuroraSystemTailscale
     PRIVATE aurora_native_pairing iphlpapi ws2_32)
 
-if(NOT TARGET Aurora::SunshineLifecycle)
-    add_subdirectory(../../adaptors/sunshine/lifecycle sunshine-lifecycle)
+if(NOT TARGET Aurora::HostLifecycle)
+    add_subdirectory(../../adaptors/host/lifecycle sunshine-lifecycle)
 endif()
 add_library(aurora_system_pairing_coordinator STATIC SystemPairingCoordinator.cpp SystemPairingCoordinator.h)
 add_library(Aurora::SystemPairingCoordinator ALIAS aurora_system_pairing_coordinator)
@@ -37,7 +37,7 @@ set_target_properties(aurora_system_pairing_coordinator PROPERTIES AUTOMOC ON)
 target_include_directories(aurora_system_pairing_coordinator PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
     PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../host")
 target_link_libraries(aurora_system_pairing_coordinator
-    PUBLIC Aurora::SystemPairingHost Aurora::SunshineLifecycle aurora_native_pairing)
+    PUBLIC Aurora::SystemPairingHost Aurora::HostLifecycle aurora_native_pairing)
 if(MSVC)
     target_compile_options(aurora_system_pairing_coordinator PRIVATE /utf-8)
 endif()
@@ -59,7 +59,7 @@ if(BUILD_TESTING AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     foreach(scenario IN ITEMS approved denied revoked expired)
         add_test(NAME system-pair-coordinator-${scenario} COMMAND AuroraSystemPairingCoordinatorTests
             ${scenario} $<TARGET_FILE:AuroraSystemPairingHostFixture>
-            "${CMAKE_CURRENT_SOURCE_DIR}/../../adaptors/sunshine/admin/tests/tls")
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../adaptors/host/admin/tests/tls")
         set_tests_properties(system-pair-coordinator-${scenario} PROPERTIES TIMEOUT 45)
     endforeach()
 endif()

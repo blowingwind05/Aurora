@@ -6,7 +6,7 @@ The module uses C++17 and Qt Gui with JPEG image format support.
 ## Integration
 
 Construct a single `Aurora::Wallpaper::HostWallpaperUpdater` on the GUI
-thread with the existing `Aurora::Sunshine::HostLayout::profileDirectory()`.
+thread with the existing `Aurora::Host::HostLayout::profileDirectory()`.
 The legacy path is `Aurora/Sunshine/Bundled/config/aurora-wallpaper.jpg`
 under the per-user data directory. `wallpaperPath()` exposes the full
 destination.

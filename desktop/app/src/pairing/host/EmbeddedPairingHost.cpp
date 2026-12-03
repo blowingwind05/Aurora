@@ -16,9 +16,9 @@
 namespace Aurora::Pairing {
 namespace {
 
-using Aurora::Sunshine::AdminIdentity;
-using Aurora::Sunshine::LifecycleController;
-using Aurora::Sunshine::PendingPairing;
+using Aurora::Host::AdminIdentity;
+using Aurora::Host::LifecycleController;
+using Aurora::Host::PendingPairing;
 using aurora::tailscale::BackendState;
 using aurora::tailscale::Peer;
 using aurora::tailscale::Status;

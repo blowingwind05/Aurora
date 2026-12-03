@@ -78,18 +78,18 @@ class AssemblyTest(unittest.TestCase):
         inputs = windows_inputs(self.root)
         assembly.assemble(output, lambda target: assembly.stage_windows(target, *inputs))
         self.assertTrue((output / "Aurora.exe").is_file())
-        self.assertTrue((output / "Components/Sunshine/assets/box.png").is_file())
-        self.assertTrue((output / "Components/Moonlight/imageformats/qwebp.dll").is_file())
+        self.assertTrue((output / "Components/Host/assets/box.png").is_file())
+        self.assertTrue((output / "Components/Stream/imageformats/qwebp.dll").is_file())
         self.assertTrue((output / "ui/desktop/Assets/icons/lucide/monitor.svg").is_file())
         self.assertFalse((output / "ui/docs").exists())
-        self.assertFalse((output / "Components/Sunshine/assets/web").exists())
+        self.assertFalse((output / "Components/Host/assets/web").exists())
         self.assertTrue((output / "ui/desktop/app/qml/stream/NativeSessionWindow.qml").is_file())
         self.assertFalse((output / "ui/stale.txt").exists())
-        streamer = output / "Components/Moonlight"
+        streamer = output / "Components/Stream"
         self.assertFalse((streamer / "AuroraQtShell.exe").exists())
         self.assertFalse((streamer / "portable.dat").exists())
         self.assertTrue(os.path.samefile(output / "Qt5Core.dll", streamer / "Qt5Core.dll"))
-        self.assertIn("Prefix = Components/Moonlight", (output / "qt.conf").read_text())
+        self.assertIn("Prefix = Components/Stream", (output / "qt.conf").read_text())
         self.assertEqual((inputs[1] / "AuroraQtShell.exe").read_bytes(), b"obsolete companion")
         portable_zip = shutil.make_archive(str(self.root / "portable"), "zip", root_dir=output)
         subprocess.run([sys.executable, str(DESKTOP.parent / "tests/Check-NativeDesktopPackage.py"), portable_zip],

@@ -299,8 +299,8 @@ void NativeDesktop::launchRouteProbe(const Stream::Route &route)
 
     auto &check = *routeQuality;
     check.output.clear();
-    check.worker = std::make_unique<Stream::MoonlightProcess>();
-    const QPointer<Stream::MoonlightProcess> worker(check.worker.get());
+    check.worker = std::make_unique<Stream::StreamProcess>();
+    const QPointer<Stream::StreamProcess> worker(check.worker.get());
     connect(worker.data(), &QProcess::readyReadStandardOutput, this, [this, worker] {
         if (!worker || !routeQuality || routeQuality->worker.get() != worker.data())
             return;

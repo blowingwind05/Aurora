@@ -2,7 +2,7 @@
 #pragma once
 
 #include "ControlAdapter.h"
-#include "MoonlightCommand.h"
+#include "StreamCommand.h"
 #include "ServerInfoClient.h"
 #include "StreamSurface.h"
 #include "EmbeddedStatusClient.h"
@@ -16,7 +16,7 @@
 
 #include <variant>
 
-namespace Aurora::Stream { class MoonlightProcess; }
+namespace Aurora::Stream { class StreamProcess; }
 
 namespace Aurora::Session {
 
@@ -273,7 +273,7 @@ private:
     StreamSurface surface_{this};
     QTimer startupDeadline_{this};
     QTimer stopDeadline_{this};
-    Stream::MoonlightProcess *worker_ = nullptr;
+    Stream::StreamProcess *worker_ = nullptr;
     QQueue<Stream::Probe> probes_;
     Stream::Probe currentProbe_ = Stream::Probe::Runtime;
     QByteArray output_;

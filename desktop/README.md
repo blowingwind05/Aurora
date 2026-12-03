@@ -12,7 +12,7 @@ cmake --build build/native-win --target Aurora
 python desktop/packaging/Build-NativeDesktop.py windows --launcher build/native-win/bin/Aurora.exe --streamer-directory $streamer --sunshine-directory $sunshine --tailscale-directory $tailnet --output dist/Aurora-Windows-native
 ~~~
 
-The three input directories are the deployed outputs of [Build-Windows-Streamer.ps1](packaging/Build-Windows-Streamer.ps1), [Build-Windows-Sunshine.ps1](packaging/Build-Windows-Sunshine.ps1) and [Build-Tailnet.ps1](tailnet/Build-Tailnet.ps1). The launcher is a GUI executable with the existing Aurora.manifest and icon embedded. The output requires a filesystem that supports hard links. The root launcher and Components/Moonlight streamer use the same Qt DLLs through app-local names. Root qt.conf points to the streamer's Qt plugins and QML modules. The native shell's QML and visual assets are staged from this checkout under ui.
+The three input directories are the deployed outputs of [Build-Windows-Streamer.ps1](packaging/Build-Windows-Streamer.ps1), [Build-Windows-Sunshine.ps1](packaging/Build-Windows-Sunshine.ps1) and [Build-Tailnet.ps1](tailnet/Build-Tailnet.ps1). The launcher is a GUI executable with the existing Aurora.manifest and icon embedded. The output requires a filesystem that supports hard links. The root launcher and Components/Stream streamer use the same Qt DLLs through app-local names. Root qt.conf points to the streamer's Qt plugins and QML modules. The native shell's QML and visual assets are staged from this checkout under ui.
 
 The output is a portable directory with Aurora.exe at its root. Installer and driver packaging belong to the existing release workflow.
 

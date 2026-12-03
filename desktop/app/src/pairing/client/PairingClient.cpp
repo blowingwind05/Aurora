@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "PairingClient.h"
 #include "../PairingWire.h"
-#include "../../adaptors/moonlight/MoonlightPin.h"
-#include "../../adaptors/moonlight/MoonlightProcess.h"
+#include "../../adaptors/stream/StreamIdentity.h"
+#include "../../adaptors/stream/StreamProcess.h"
 
 #include <QDeadlineTimer>
 #include <QCryptographicHash>
@@ -247,7 +247,7 @@ struct Coordinator::Attempt : QObject
                 stop(Status::TrustFailed);
                 return;
             }
-            const auto command = Stream::makeClientProofCommand(request.moonlightProgram, offer->challenge,
+            const auto command = Stream::makeClientProofCommand(request.streamProgram, offer->challenge,
                 pin, Stream::currentPlatform(), request.environment);
             if (!command.command) {
                 stop(Status::RuntimeFailed);
@@ -305,7 +305,7 @@ struct Coordinator::Attempt : QObject
             stage = QDeadlineTimer(QDeadlineTimer::Forever);
             phase = Phase::Capability;
             pendingOffer = std::move(offer);
-            const auto probe = Stream::makeProbeCommand(request.moonlightProgram, capabilityProbe(),
+            const auto probe = Stream::makeProbeCommand(request.streamProgram, capabilityProbe(),
                                                          Stream::currentPlatform(), request.environment);
             if (!probe.command)
                 stop(Status::RuntimeFailed);
@@ -323,7 +323,7 @@ struct Coordinator::Attempt : QObject
     {
         if (timedOut())
             return;
-        const auto built = Stream::makeCommand(request.moonlightProgram, command, Stream::currentPlatform(),
+        const auto built = Stream::makeCommand(request.streamProgram, command, Stream::currentPlatform(),
                                                 request.environment);
         if (!built.command) {
             stop(Status::RuntimeFailed);
@@ -337,7 +337,7 @@ struct Coordinator::Attempt : QObject
     {
         if (timedOut())
             return;
-        process = new Stream::MoonlightProcess(this);
+        process = new Stream::StreamProcess(this);
         connect(process, &QProcess::readyReadStandardOutput, this, [this] {
             if (!collectOutput())
                 stop(Status::RuntimeFailed);
@@ -430,7 +430,7 @@ struct Coordinator::Attempt : QObject
             if (!alive || phase == Phase::Stopping)
                 return;
             const auto list = moonlightRequest(request, Stream::Operation::List);
-            const auto built = Stream::makeCommand(request.moonlightProgram, list, Stream::currentPlatform(),
+            const auto built = Stream::makeCommand(request.streamProgram, list, Stream::currentPlatform(),
                                                     request.environment);
             if (!built.command) {
                 stop(Status::TrustFailed);
@@ -522,7 +522,7 @@ struct Coordinator::Attempt : QObject
     QByteArray clientCertificateSha256;
     QByteArray probeOutput;
     Offer pendingOffer;
-    Stream::MoonlightProcess *process = nullptr;
+    Stream::StreamProcess *process = nullptr;
 };
 
 Coordinator::Coordinator(QObject *parent, Timeouts timeouts)
@@ -571,7 +571,7 @@ StartError Coordinator::validate(const Discovery::NetworkSnapshot &network, cons
         if (!request.leasedRoute.certificateSha256.isEmpty() &&
             request.leasedRoute.certificateSha256.size() != HostCertificateSha256Size)
             return StartError::InvalidRoute;
-        return Stream::isBundledMoonlight(request.moonlightProgram) ? StartError::None : StartError::InvalidRuntime;
+        return Stream::isBundledStreamRuntime(request.streamProgram) ? StartError::None : StartError::InvalidRuntime;
     }
     if (request.kind != RequestKind::Pair)
         return StartError::None;
@@ -589,7 +589,7 @@ StartError Coordinator::validate(const Discovery::NetworkSnapshot &network, cons
     auto command = moonlightRequest(request, Stream::Operation::BackgroundPair);
     command.pairingId = QString(32, QLatin1Char('0'));
     command.pin = QString(4, QLatin1Char('0'));
-    const auto built = Stream::makeCommand(request.moonlightProgram, command, Stream::currentPlatform(), request.environment);
+    const auto built = Stream::makeCommand(request.streamProgram, command, Stream::currentPlatform(), request.environment);
     if (!built.command)
         return built.error == Stream::CommandError::InvalidRelay ? StartError::InvalidRoute : StartError::InvalidRuntime;
     return StartError::None;

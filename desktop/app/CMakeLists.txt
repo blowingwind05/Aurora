@@ -64,5 +64,5 @@ endif()
 target_link_libraries(Aurora PRIVATE Qt${QT_VERSION_MAJOR}::Quick Qt${QT_VERSION_MAJOR}::QuickControls2
     Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Widgets
     aurora_native_platform aurora_native_discovery aurora_native_serverinfo aurora_native_pairing_client aurora_native_presence aurora_native_session
-    Aurora::SunshineLifecycle Aurora::EmbeddedPairingHost Aurora::HostWallpaper
+    Aurora::HostLifecycle Aurora::EmbeddedPairingHost Aurora::HostWallpaper
     aurora_native_stream AuroraNativeTailscale AuroraAvatarLoader aurora_native_wallpaper_client)

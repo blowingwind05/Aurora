@@ -100,7 +100,7 @@ Aurora/
 
 Moonlight 和 Sunshine 已在发布构建中编成静态引擎库，由第一方子程序 `AuroraStream` 和 `AuroraHost` 分别链接。桌面程序的 `adaptors` 层负责启动、控制和解释这两个子程序的结果。运行时入口及引擎名称见[运行时说明](../desktop/runtime/README.md)。
 
-待办是把主仓 `desktop/app/src/adaptors/moonlight/`、`sunshine/` 改成按 Aurora 组件命名的目录，例如 `aurora-stream/`、`aurora-host/`，同步更新内部类型、CMake、测试和文档引用。上游 Git 子模块、引擎来源及许可按原项目记录。UI 和会话层调用 Aurora 的业务接口，上游寻址、控制命令和输出格式的细节留在适配层。
+待办是把主仓 `desktop/app/src/adaptors/stream/`、`sunshine/` 改成按 Aurora 组件命名的目录，例如 `aurora-stream/`、`aurora-host/`，同步更新内部类型、CMake、测试和文档引用。上游 Git 子模块、引擎来源及许可按原项目记录。UI 和会话层调用 Aurora 的业务接口，上游寻址、控制命令和输出格式的细节留在适配层。
 
 ### 2. 注意嵌套子模块和推送顺序
 

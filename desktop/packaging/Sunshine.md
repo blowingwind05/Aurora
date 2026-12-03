@@ -42,7 +42,7 @@ $zip = Join-Path (Resolve-Path 'dist').Path 'Aurora-Windows-x64-portable.zip'
 python tests/Check-NativeDesktopPackage.py $zip
 ```
 
-Windows CI 另从便携树运行 `Aurora.exe --check-native`，限制 PATH 并清除 Qt 环境变量。包内的 `Components/Sunshine/licenses/SOURCE.txt` 用于核对 Sunshine 版本。校验和、包结构、启动探测和 Inno 编译各自验证制品的一部分。驱动安装、覆盖、显示布局恢复和卸载仍需在测试机上观察。
+Windows CI 另从便携树运行 `Aurora.exe --check-native`，限制 PATH 并清除 Qt 环境变量。包内的 `Components/Host/licenses/SOURCE.txt` 用于核对 Sunshine 版本。校验和、包结构、启动探测和 Inno 编译各自验证制品的一部分。驱动安装、覆盖、显示布局恢复和卸载仍需在测试机上观察。
 
 极光在「本机被控」启动宿主，配置和配对数据随当前 Windows 用户保存。内置版用 `48989` 作为串流基准端口，和独立安装的 Sunshine 并行运行。退出极光会停止内置宿主。极光用本地公开证书指纹校验 HTTPS 管理连接，管理端口及证书路径等参数在应用内显示为由极光管理的值。
 

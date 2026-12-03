@@ -3,7 +3,7 @@
 
 #include "../PairingWire.h"
 #include "../../discovery/Discovery.h"
-#include "../../adaptors/moonlight/MoonlightCommand.h"
+#include "../../adaptors/stream/StreamCommand.h"
 
 #include <QObject>
 #include <QPointer>
@@ -33,7 +33,7 @@ struct Request
     // The route is the GameStream lease for embedded mode or the exact verified endpoint for stdio.
     // The supervisor owns the route lifetime and cancels on explicit revocation.
     QPointer<QObject> leaseLifetime;
-    QString moonlightProgram;
+    QString streamProgram;
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     RequestKind kind = RequestKind::Pair;
 };

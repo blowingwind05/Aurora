@@ -131,8 +131,8 @@ struct Fixture
     {
         CHECK(directory.isValid());
         const QDir profile(directory.path());
-        request.moonlightProgram = profile.filePath(QFileInfo(runtime).fileName());
-        CHECK(QFile::copy(runtime, request.moonlightProgram));
+        request.streamProgram = profile.filePath(QFileInfo(runtime).fileName());
+        CHECK(QFile::copy(runtime, request.streamProgram));
         QFile portable(profile.filePath("portable.dat"));
         CHECK(portable.open(QIODevice::WriteOnly));
         portable.close();
@@ -238,7 +238,7 @@ void hostIdentity(const QString &runtime, const QString &certificate)
     Bridge bridge;
     fixture.request.kind = RequestKind::HostIdentity;
     fixture.request.leasedRoute = {};
-    fixture.request.moonlightProgram.clear();
+    fixture.request.streamProgram.clear();
     const auto id = fixture.start(bridge);
     bridge.handshake(RequestKind::HostIdentity);
     const auto reply = hostIdentityFrame(fixture.expectedPin);

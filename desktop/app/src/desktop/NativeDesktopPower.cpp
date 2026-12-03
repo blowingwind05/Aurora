@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NativeDesktop.h"
-#include "adaptors/moonlight/control/ControlAdapter.h"
+#include "adaptors/stream/control/ControlAdapter.h"
 
 #include <algorithm>
 #include <utility>
@@ -20,7 +20,7 @@ std::optional<Endpoint> relayEndpoint(const std::shared_ptr<aurora::tailscale::S
 
 void NativeDesktop::initializeDevicePower(const QString &runtime)
 {
-    if (!Aurora::Stream::isBundledMoonlight(runtime))
+    if (!Aurora::Stream::isBundledStreamRuntime(runtime))
         return;
     powerRuntime = runtime;
     powerAdapter = std::make_unique<Control::Adapter>();

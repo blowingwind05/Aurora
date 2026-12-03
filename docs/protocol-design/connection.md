@@ -47,7 +47,7 @@ Sunshine 候选实现通过已认证的回环管理接口接收证明，核对�
 
 播放开始后，控制沿该会话的已选路径发送。租约失效、账号变化或证书不匹配时，停止发送新的会话控制请求。由建连接口重新选路并取得新授权。沿用现有的退出顺序，子进程退出后再释放其占用的本地租约。
 
-[转发端口](../../desktop/tailnet/relay.go) · [租约校验](../../desktop/app/src/adaptors/tailscale/EmbeddedStatusClient.cpp) · [控制路径校验](../../desktop/app/src/session/SessionPrivacy.cpp) · [控制进程](../../desktop/app/src/adaptors/moonlight/control/ControlAdapter.cpp)
+[转发端口](../../desktop/tailnet/relay.go) · [租约校验](../../desktop/app/src/adaptors/tailscale/EmbeddedStatusClient.cpp) · [控制路径校验](../../desktop/app/src/session/SessionPrivacy.cpp) · [控制进程](../../desktop/app/src/adaptors/stream/control/ControlAdapter.cpp)
 
 ## 自动选路和切换
 

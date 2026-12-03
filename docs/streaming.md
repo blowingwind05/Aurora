@@ -62,10 +62,10 @@ Windows 新增扩展屏时保留当前采集目标，按钮能力以响应中的
 | 环节 | 代码 |
 | --- | --- |
 | 窗口状态、即时调整与重协商 | Windows 的 [SessionBitrate.cpp](../desktop/app/src/session/SessionBitrate.cpp) 和 [SessionVideo.cpp](../desktop/app/src/session/SessionVideo.cpp)、[macOS 控制中心](https://github.com/blowingwind05/moonlight-aurora/blob/f89e322c4b7de55fc0aaa3ccca11419e4f8a12eb/app/streaming/aurora-session-toolbar.mm) |
-| 复用会话路由、验证工作进程结果 | [ControlAdapter.cpp](../desktop/app/src/adaptors/moonlight/control/ControlAdapter.cpp) |
+| 复用会话路由、验证工作进程结果 | [ControlAdapter.cpp](../desktop/app/src/adaptors/stream/control/ControlAdapter.cpp) |
 | HTTPS、配对证书和请求校验 | [Moonlight HTTPS 实现](https://github.com/blowingwind05/moonlight-aurora/blob/f89e322c4b7de55fc0aaa3ccca11419e4f8a12eb/app/backend/nvhttp.cpp) |
 | 活动会话校验、编码线程和 NVENC 重配置 | [Sunshine RTSP 实现](https://github.com/blowingwind05/Sunshine-aurora/blob/1d1e55da5ca5a11b9a36584f6d348f3543bf209c/src/rtsp.cpp) |
-| 不重启播放进程、同窗口重协商和回复校验 | [会话测试](../desktop/app/src/session/tests/SupervisorTests.cpp)、[控制测试](../desktop/app/src/adaptors/moonlight/control/tests/ControlTest.cpp) |
+| 不重启播放进程、同窗口重协商和回复校验 | [会话测试](../desktop/app/src/session/tests/SupervisorTests.cpp)、[控制测试](../desktop/app/src/adaptors/stream/control/tests/ControlTest.cpp) |
 
 ## 串流组件裁剪
 

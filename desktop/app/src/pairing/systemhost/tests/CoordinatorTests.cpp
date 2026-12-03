@@ -5,7 +5,7 @@
 #include "PairingWire.h"
 #include "SystemPairingCoordinator.h"
 #include "WindowsTransport.h"
-#include "../../../adaptors/sunshine/lifecycle/tests/LoopbackFixture.h"
+#include "../../../adaptors/host/lifecycle/tests/LoopbackFixture.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -20,7 +20,7 @@
 #include <utility>
 
 using namespace Aurora::Pairing;
-using namespace Aurora::Sunshine;
+using namespace Aurora::Host;
 using aurora::tailscale::system::Installation;
 using aurora::tailscale::system::ServiceState;
 using Phase = SystemPairingCoordinator::Phase;
@@ -28,17 +28,17 @@ using Phase = SystemPairingCoordinator::Phase;
 #define CHECK(expression) \
     do { if (!(expression)) qFatal("Line %d: %s", __LINE__, #expression); } while (false)
 
-namespace Aurora::Sunshine {
+namespace Aurora::Host {
 
-struct BundledAdminFixture
+struct HostAdminClientFixture
 {
-    static std::unique_ptr<BundledAdmin> open(const QString &profile, const QByteArray &frame, quint16 port, QString &error)
+    static std::unique_ptr<HostAdminClient> open(const QString &profile, const QByteArray &frame, quint16 port, QString &error)
     {
-        return BundledAdmin::openAtPort(profile, frame, port, error);
+        return HostAdminClient::openAtPort(profile, frame, port, error);
     }
 };
 
-} // namespace Aurora::Sunshine
+} // namespace Aurora::Host
 
 namespace {
 
@@ -130,28 +130,28 @@ struct Probe
 class PinnedAdmin final : public ReadinessAdmin
 {
 public:
-    PinnedAdmin(std::unique_ptr<BundledAdmin> admin, Probe &probe) : admin_(std::move(admin)), probe_(probe) {}
+    PinnedAdmin(std::unique_ptr<HostAdminClient> admin, Probe &probe) : admin_(std::move(admin)), probe_(probe) {}
 
     AdminIdentity identity() const override { return admin_->identity(); }
-    bool readConfig(BundledAdmin::Completion done) override { return admin_->readConfig(std::move(done)); }
+    bool readConfig(HostAdminClient::Completion done) override { return admin_->readConfig(std::move(done)); }
 
-    bool readPendingPairings(BundledAdmin::PendingCompletion done) override
+    bool readPendingPairings(HostAdminClient::PendingCompletion done) override
     {
         if (probe_.incompatible)
             return false;
         if (probe_.pendingTransportInterrupted.exchange(false)) {
-            done({BundledAdmin::Error::Network});
+            done({HostAdminClient::Error::Network});
             return true;
         }
-        return admin_->readPendingPairings([this, done = std::move(done)](BundledAdmin::PendingResult result) {
+        return admin_->readPendingPairings([this, done = std::move(done)](HostAdminClient::PendingResult result) {
             if (probe_.changeConfirmation && !result.pairings.isEmpty() && ++probe_.nonemptyReads == 2)
                 result.pairings.first().id = otherId;
             done(std::move(result));
         });
     }
 
-    bool approvePairing(SupervisorPairingApproval approval, BundledAdmin::ApprovalCompletion done,
-        BundledAdmin::ApprovalStillCurrent guard) override
+    bool approvePairing(SupervisorPairingApproval approval, HostAdminClient::ApprovalCompletion done,
+        HostAdminClient::ApprovalStillCurrent guard) override
     {
         if (!probe_.holdUntilExpiry)
             return admin_->approvePairing(std::move(approval), std::move(done), std::move(guard));
@@ -165,12 +165,12 @@ public:
         while (guard() && elapsed.elapsed() < 34000)
             QThread::msleep(10);
         probe_.workerSawExpiry = !guard();
-        done({BundledAdmin::Error::Cancelled});
+        done({HostAdminClient::Error::Cancelled});
         return true;
     }
 
 private:
-    std::unique_ptr<BundledAdmin> admin_;
+    std::unique_ptr<HostAdminClient> admin_;
     Probe &probe_;
 };
 
@@ -207,7 +207,7 @@ struct Fixture
             [](HostPlatform, const PortFamily &) { return PortCheck{}; },
             [port = server.serverPort(), control = &probe](const QString &profile, const QByteArray &frame,
                 QString &error) -> std::unique_ptr<ReadinessAdmin> {
-                auto admin = BundledAdminFixture::open(profile, frame, port, error);
+                auto admin = HostAdminClientFixture::open(profile, frame, port, error);
                 return admin ? std::make_unique<PinnedAdmin>(std::move(admin), *control) : nullptr;
             }
         };

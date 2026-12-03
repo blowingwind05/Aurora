@@ -25,7 +25,7 @@ Aurora 将选定的 UUID 和端点交给内置 Moonlight。已保存配对证书
 
 Aurora 当前仍先启动 `list` 复核配对，再启动播放进程，两者会各自确认主机。后续可让同一个播放进程完成核验和启动，用明确的失败结果驱动原有配对入口。合并这两步需要同时覆盖证书更换、未配对、租约撤销和取消连接。
 
-[主控命令构建](../../desktop/app/src/adaptors/moonlight/MoonlightCommand.cpp) · [主控配对复核](../../desktop/app/src/desktop/NativeDesktopSessions.cpp) · [后台配对](../../desktop/app/src/pairing/client/PairingClient.cpp)
+[主控命令构建](../../desktop/app/src/adaptors/stream/StreamCommand.cpp) · [主控配对复核](../../desktop/app/src/desktop/NativeDesktopSessions.cpp) · [后台配对](../../desktop/app/src/pairing/client/PairingClient.cpp)
 
 ## 验收
 

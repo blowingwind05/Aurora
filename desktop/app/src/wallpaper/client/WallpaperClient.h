@@ -2,7 +2,7 @@
 #pragma once
 
 #include "Discovery.h"
-#include "MoonlightCommand.h"
+#include "StreamCommand.h"
 
 #include <QObject>
 #include <QPointer>
@@ -38,7 +38,7 @@ class PreviewClient final : public QObject
     Q_OBJECT
 
 public:
-    explicit PreviewClient(QString dataDirectory, QString moonlightProgram, QObject *parent = nullptr);
+    explicit PreviewClient(QString dataDirectory, QString streamProgram, QObject *parent = nullptr);
 
     // Call synchronously on foreground changes. Advance the epoch when provider,
     // account, device catalog or trust changes. Zero means fetching is disabled.
@@ -62,7 +62,7 @@ private:
     void complete(Attempt *attempt, FetchResult result);
 
     const QString dataDirectory_;
-    const QString moonlightProgram_;
+    const QString streamProgram_;
     Attempt *active_ = nullptr;
     quint64 epoch_ = 0;
     quint64 authorization_ = 0;

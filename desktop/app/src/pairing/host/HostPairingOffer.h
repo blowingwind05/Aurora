@@ -2,7 +2,7 @@
 #pragma once
 
 #include "PairingWire.h"
-#include "BundledAdmin.h"
+#include "HostAdminClient.h"
 
 #include <QRandomGenerator>
 
@@ -11,21 +11,21 @@
 
 namespace Aurora::Pairing::HostOffer {
 
-using Aurora::Sunshine::PendingPairing;
+using Aurora::Host::PendingPairing;
 
-inline bool adminTransportInterrupted(Sunshine::BundledAdmin::Error error)
+inline bool adminTransportInterrupted(Host::HostAdminClient::Error error)
 {
-    using Error = Sunshine::BundledAdmin::Error;
+    using Error = Host::HostAdminClient::Error;
     return error == Error::Network || error == Error::Timeout;
 }
 
-inline GrantReply clientGrantReply(const Sunshine::BundledAdmin::ApprovalResult &result)
+inline GrantReply clientGrantReply(const Host::HostAdminClient::ApprovalResult &result)
 {
     if (result)
         return GrantReply::Accepted;
-    if (result.error == Sunshine::BundledAdmin::Error::HttpStatus && result.httpStatus == 404)
+    if (result.error == Host::HostAdminClient::Error::HttpStatus && result.httpStatus == 404)
         return GrantReply::Unsupported;
-    if (result.error == Sunshine::BundledAdmin::Error::Unavailable || adminTransportInterrupted(result.error))
+    if (result.error == Host::HostAdminClient::Error::Unavailable || adminTransportInterrupted(result.error))
         return GrantReply::Unavailable;
     return GrantReply::Rejected;
 }

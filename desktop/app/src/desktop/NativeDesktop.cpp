@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NativeDesktop.h"
-#include "adaptors/moonlight/control/ControlAdapter.h"
+#include "adaptors/stream/control/ControlAdapter.h"
 #include "preferences/ProviderSelection.h"
 
 #include <QApplication>
@@ -26,8 +26,8 @@ using Aurora::Platform::StartupInitialization;
 using Aurora::Platform::StartupRegistration;
 using Aurora::Platform::StartupResult;
 using Aurora::Platform::StartupState;
-using Aurora::Sunshine::HostLayout;
-using Aurora::Sunshine::LifecycleController;
+using Aurora::Host::HostLayout;
+using Aurora::Host::LifecycleController;
 using aurora::tailscale::BackendState;
 using aurora::tailscale::EmbeddedStatusClient;
 using aurora::tailscale::StatusError;
@@ -91,7 +91,11 @@ void NativeDesktop::start(bool packaged)
         });
         QDir applicationDirectory(QCoreApplication::applicationDirPath());
 #ifdef Q_OS_WIN
-        if (applicationDirectory.dirName().compare(QStringLiteral("Moonlight"), Qt::CaseInsensitive) == 0)
+        const auto component = applicationDirectory.dirName();
+        const auto components = QDir(QDir::cleanPath(applicationDirectory.absoluteFilePath(QStringLiteral(".."))));
+        if ((component.compare(QStringLiteral("Stream"), Qt::CaseInsensitive) == 0
+             || component.compare(QStringLiteral("Moonlight"), Qt::CaseInsensitive) == 0)
+            && components.dirName().compare(QStringLiteral("Components"), Qt::CaseInsensitive) == 0)
             applicationDirectory = QDir(applicationDirectory.absoluteFilePath(QStringLiteral("../..")));
 #elif defined(Q_OS_MACOS)
         embeddedSelected = true;
@@ -412,7 +416,7 @@ bool NativeDesktop::readHostSettings(bool reportRefresh)
 {
     if (!host || host->state().phase != LifecycleController::Phase::Ready)
         return false;
-    if (host->readSettings([this, reportRefresh](Aurora::Sunshine::SettingsReadResult result) {
+    if (host->readSettings([this, reportRefresh](Aurora::Host::SettingsReadResult result) {
             if (!host || result.session != host->state().settingsSession || result.session != hostSettingsSession)
                 return;
             const bool read = result.snapshot.has_value();
@@ -464,7 +468,7 @@ bool NativeDesktop::handleSunshineAction(const QString &action, const QJsonObjec
         if (id <= 0 || changes.isEmpty() || changes.size() > 110)
             return true;
         if (!hostSettings || !host->saveSettings({hostSettings->version, id, changes},
-                [this](Aurora::Sunshine::SettingsSaveResult result) {
+                [this](Aurora::Host::SettingsSaveResult result) {
                     if (!host || result.submitted.session != host->state().settingsSession ||
                         result.submitted.session != hostSettingsSession)
                         return;
@@ -476,7 +480,7 @@ bool NativeDesktop::handleSunshineAction(const QString &action, const QJsonObjec
                     if (result.refreshRequired)
                         readHostSettings();
                 })) {
-            Aurora::Sunshine::SettingsSaveResult busy;
+            Aurora::Host::SettingsSaveResult busy;
             busy.id = id;
             for (auto it = changes.constBegin(); it != changes.constEnd(); ++it)
                 busy.errors.insert(it.key(), tr("Sunshine 正在处理另一项操作。请稍后重试保存。"));

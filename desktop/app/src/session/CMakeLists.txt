@@ -3,7 +3,7 @@ find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Gui)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Gui)
 
 add_library(aurora_native_session STATIC
-    ../adaptors/moonlight/StreamSurface.cpp ../adaptors/moonlight/StreamSurface.h
+    ../adaptors/stream/StreamSurface.cpp ../adaptors/stream/StreamSurface.h
     SessionSupervisor.cpp SessionSupervisor.h
     SessionPrivacy.cpp SessionSafety.cpp SessionDisplays.cpp SessionVideo.cpp SessionBitrate.cpp)
 set_target_properties(aurora_native_session PROPERTIES AUTOMOC ON)

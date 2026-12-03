@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "SessionSupervisor.h"
 #include "ControlAdapter.h"
-#include "MoonlightProcess.h"
+#include "StreamProcess.h"
 #include "../../../runtime/stream/AuroraStreamSessionProtocol.h"
 
 #include <QCloseEvent>
@@ -179,7 +179,7 @@ SessionSupervisor::~SessionSupervisor()
     if (worker_) {
         disconnect(worker_, nullptr, this, nullptr);
         surface_.requestStop();
-        delete worker_; // MoonlightProcess reaps the child before the relay is released.
+        delete worker_; // StreamProcess reaps the child before the relay is released.
     }
     if (lease_)
         lease_->close();
@@ -209,7 +209,7 @@ void SessionSupervisor::beginPreparation()
 
     const QFileInfo program(executable_);
     if (platform_ == Stream::RuntimePlatform::Unsupported || !program.isAbsolute() || !program.isFile()
-        || !program.isExecutable() || !Stream::isBundledMoonlight(executable_)) {
+        || !program.isExecutable() || !Stream::isBundledStreamRuntime(executable_)) {
         return finish({SessionEnd::RuntimeUnavailable});
     }
 
@@ -380,7 +380,7 @@ void SessionSupervisor::launchWorker(const Stream::Command &command, bool probin
     switchState_ = SwitchState::Unavailable;
     output_.clear();
     discardLine_ = false;
-    auto *child = new Stream::MoonlightProcess(this);
+    auto *child = new Stream::StreamProcess(this);
     if (!probing && (command.environment.contains(StreamSession::SwitchChannel) ||
                      command.environment.contains(StreamSession::DisplayChannel)))
         child->setInputChannelMode(QProcess::ManagedInputChannel);

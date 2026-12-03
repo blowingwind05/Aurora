@@ -2,7 +2,7 @@
 #include "SessionSupervisor.h"
 
 #include "ControlAdapter.h"
-#include "MoonlightProcess.h"
+#include "StreamProcess.h"
 
 #include <QThread>
 

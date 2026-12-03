@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NativeDesktop.h"
-#include "adaptors/moonlight/MoonlightPin.h"
+#include "adaptors/stream/StreamIdentity.h"
 #include "ui/StreamSessionWindow.h"
 
 #include <algorithm>
@@ -32,7 +32,7 @@ SessionPlaybackSettings playbackSettings(const Aurora::Preferences::StreamPrefer
 
 void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory)
 {
-    const auto runtime = Aurora::Stream::findMoonlight(applicationDirectory);
+    const auto runtime = Aurora::Stream::findStreamRuntime(applicationDirectory);
     sessionSupervisor = std::make_unique<SessionSupervisor>(runtime, tailnet.get());
     connect(sessionSupervisor.get(), &SessionSupervisor::prepared, this, &NativeDesktop::receivePrepared);
     connect(sessionSupervisor.get(), &SessionSupervisor::finished, this, &NativeDesktop::sessionFinished);
@@ -297,7 +297,7 @@ void NativeDesktop::verifyMoonlightTrust()
         return;
     }
     command.command->captureOutput = true;
-    trustCheck = std::make_unique<Aurora::Stream::MoonlightProcess>();
+    trustCheck = std::make_unique<Aurora::Stream::StreamProcess>();
     auto *worker = trustCheck.get();
     connect(worker, &QProcess::readyReadStandardOutput, this, [worker] { worker->readAllStandardOutput(); });
     connect(worker, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
