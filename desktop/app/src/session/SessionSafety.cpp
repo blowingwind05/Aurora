@@ -25,6 +25,8 @@ QVariantMap SessionSupervisor::sessionSafety() const
             {QStringLiteral("lockAvailable"), state.lockAvailable},
             {QStringLiteral("muteAvailable"), state.muteAvailable},
             {QStringLiteral("keepMutedAvailable"), state.keepMutedAvailable},
+            {QStringLiteral("confirmed"), phase_ == Phase::Streaming && safetyState_.has_value()},
+            {QStringLiteral("commandAvailable"), canUseActiveSafetyControls() && !safetyUnsupported_},
             {QStringLiteral("busy"), phase_ == Phase::Streaming && (!safetyRequest_.isNull() || safetyRefresh_.isActive())},
             {QStringLiteral("message"), safetyMessage_}};
 }
@@ -54,16 +56,17 @@ void SessionSupervisor::refreshSessionSafety()
 
 void SessionSupervisor::requestSessionSafety(const QString &option, bool enabled)
 {
-    if (!safetyState_ || safetyRefresh_.isActive())
+    if (safetyUnsupported_ || safetyRefresh_.isActive())
         return;
 
-    const auto &state = *safetyState_;
+    const bool unknown = !safetyState_;
+    const auto state = safetyState_.value_or(Control::SessionSafetyState{});
     Action action;
-    if (option == QLatin1String("lock-on-end") && state.lockAvailable && state.lockOnEnd != enabled)
+    if (option == QLatin1String("lock-on-end") && (unknown || (state.lockAvailable && state.lockOnEnd != enabled)))
         action = enabled ? Action::LockOn : Action::LockOff;
-    else if (option == QLatin1String("mute") && state.muteAvailable && state.muted != enabled)
+    else if (option == QLatin1String("mute") && (unknown || (state.muteAvailable && state.muted != enabled)))
         action = enabled ? Action::MuteOn : Action::MuteOff;
-    else if (option == QLatin1String("restore-audio") && state.keepMutedAvailable && state.restoreAudio != enabled)
+    else if (option == QLatin1String("restore-audio") && (unknown || (state.keepMutedAvailable && state.restoreAudio != enabled)))
         action = enabled ? Action::RestoreOn : Action::RestoreOff;
     else
         return;
@@ -94,6 +97,7 @@ bool SessionSupervisor::startSessionSafety(Action action)
         return false;
 
     safetyRequest_ = token;
+    safetyAction_ = action;
     return true;
 }
 
@@ -112,10 +116,16 @@ void SessionSupervisor::sessionSafetyFinished(const QUuid &token, const Control:
     using Control::Status;
     if (result.safety) {
         safetyState_ = result.safety;
+        safetyUnsupported_ = false;
         safetyRefreshesRemaining_ = 0;
     } else if (result.status == Status::CapabilityUnavailable) {
-        safetyState_.reset();
-        safetyMessage_ = tr("当前会话不支持结束保护和远端音频控制。");
+        if (safetyAction_ == Action::Status) {
+            safetyUnsupported_ = true;
+            safetyState_.reset();
+            safetyMessage_ = tr("当前会话不支持结束保护和远端音频控制。");
+        } else {
+            safetyMessage_ = tr("被控端不支持这项设置。");
+        }
         safetyRefreshesRemaining_ = 0;
     } else {
         if (result.status == Status::SafetyRejected || result.status == Status::SafetyFailed)
@@ -133,7 +143,7 @@ void SessionSupervisor::sessionSafetyFinished(const QUuid &token, const Control:
             safetyState_.reset();
             safetyRefreshesRemaining_ = 0;
             if (safetyMessage_.isEmpty())
-                safetyMessage_ = tr("未能读取会话安全状态，重新连接后可重试。");
+                safetyMessage_ = tr("会话安全状态暂未确认，可直接选择设置。");
         }
     }
     emit sessionSafetyChanged();
@@ -144,6 +154,7 @@ void SessionSupervisor::revokeSessionSafety()
     safetyRefresh_.stop();
     safetyRefreshesRemaining_ = 0;
     safetyState_.reset();
+    safetyUnsupported_ = false;
     safetyMessage_.clear();
     if (!safetyRequest_.isNull())
         safetyControl_->cancel(safetyRequest_);

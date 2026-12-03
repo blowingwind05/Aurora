@@ -40,6 +40,7 @@ Item {
     SignalSpy { id: bitrateSpy; target: chrome; signalName: "bitrateRequested" }
     SignalSpy { id: qualityPageSpy; target: chrome; signalName: "qualityPageOpened" }
     SignalSpy { id: privacySpy; target: chrome; signalName: "privacyModeRequested" }
+    SignalSpy { id: safetySpy; target: chrome; signalName: "sessionSafetyRequested" }
     SignalSpy { id: mouseSpy; target: chrome; signalName: "mouseModeRequested" }
     SignalSpy { id: audioSpy; target: chrome; signalName: "audioConfigurationRequested" }
     SignalSpy { id: remoteAudioSpy; target: chrome; signalName: "remoteAudioMutedRequested" }
@@ -113,11 +114,12 @@ Item {
             chrome.mouseMode = ({value: "desktop", writable: true, options: [
                 {value: "desktop", label: "桌面指针"}, {value: "relative", label: "锁定鼠标（相对）"} ]})
             chrome.privacyScreen = null
+            chrome.sessionSafety = null
             chrome.creatingDisplay = false
             chrome.canCreateDisplay = true
             chrome.displayActionError = ""
             var spies = [selectSpy, createSpy, removeSpy, cancelSpy, disconnectSpy, fpsSpy, hdrSpy,
-              bitrateSpy, qualityPageSpy, privacySpy, mouseSpy, audioSpy, remoteAudioSpy, fullscreenSpy]
+              bitrateSpy, qualityPageSpy, privacySpy, safetySpy, mouseSpy, audioSpy, remoteAudioSpy, fullscreenSpy]
             spies.forEach(function(spy) { spy.clear() })
             wait(20)
         }
@@ -349,6 +351,29 @@ Item {
             compare(add.mapToItem(toolbar, 0, 0).x, addX)
             click("displayTab:extra7")
             compare(chrome.panelKind, "displays")
+        }
+
+        function test_unconfirmedSafetyCanSendExplicitSettings() {
+            chrome.privacyScreen = ({writable: true})
+            chrome.sessionSafety = ({confirmed: false, commandAvailable: true})
+            menu("audio")
+            verify(!lookup("remoteAudioMuted").visible)
+            click("controlBack")
+            click("controlPage:safety")
+            const activate = lookup("sessionSafetyMute:unconfirmed:on")
+            const release = lookup("sessionSafetyMute:unconfirmed:off")
+            verify(activate.visible && release.visible && activate.enabled && release.enabled)
+            verify(!activate.selected && !release.selected)
+            click("sessionSafetyMute:unconfirmed:off")
+            compare(safetySpy.count, 1)
+            compare(safetySpy.signalArguments[0][0], "mute")
+            compare(safetySpy.signalArguments[0][1], false)
+            click("privacyScreen:screensaver")
+            compare(privacySpy.signalArguments[0][0], "screensaver")
+            verify(!lookup("privacyScreen:screensaver").selected)
+            chrome.sessionSafety = ({confirmed: true, muteAvailable: true, muted: false})
+            verify(lookup("sessionSafetyMute").visible)
+            verify(!activate.visible)
         }
 
         function test_privacyModesUseConfirmedState() {
