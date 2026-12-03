@@ -38,6 +38,7 @@ Item {
     SignalSpy { id: fpsSpy; target: chrome; signalName: "frameRateRequested" }
     SignalSpy { id: hdrSpy; target: chrome; signalName: "hdrRequested" }
     SignalSpy { id: bitrateSpy; target: chrome; signalName: "bitrateRequested" }
+    SignalSpy { id: qualityPageSpy; target: chrome; signalName: "qualityPageOpened" }
     SignalSpy { id: privacySpy; target: chrome; signalName: "privacyModeRequested" }
     SignalSpy { id: mouseSpy; target: chrome; signalName: "mouseModeRequested" }
     SignalSpy { id: audioSpy; target: chrome; signalName: "audioConfigurationRequested" }
@@ -116,7 +117,7 @@ Item {
             chrome.canCreateDisplay = true
             chrome.displayActionError = ""
             var spies = [selectSpy, createSpy, removeSpy, cancelSpy, disconnectSpy, fpsSpy, hdrSpy,
-              bitrateSpy, privacySpy, mouseSpy, audioSpy, remoteAudioSpy, fullscreenSpy]
+              bitrateSpy, qualityPageSpy, privacySpy, mouseSpy, audioSpy, remoteAudioSpy, fullscreenSpy]
             spies.forEach(function(spy) { spy.clear() })
             wait(20)
         }
@@ -285,8 +286,10 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(lookup("controlPage:quality"), "activeFocus", true)
             verify(lookup("controlPage:quality").visualFocus)
+            compare(qualityPageSpy.count, 0)
             keyClick(Qt.Key_Return)
             tryCompare(lookup("controlBack"), "activeFocus", true)
+            compare(qualityPageSpy.count, 1)
             click("frameRate:30")
             compare(fpsSpy.signalArguments[0][0], 30)
             verify(lookup("frameRate:60").selected)
@@ -350,6 +353,7 @@ Item {
 
         function test_privacyModesUseConfirmedState() {
             menu("safety")
+            compare(qualityPageSpy.count, 0)
             var choices = lookup("privacyScreen")
             var off = lookup("privacyScreen:off")
             var displayOff = lookup("privacyScreen:display-off")

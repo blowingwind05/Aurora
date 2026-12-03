@@ -845,9 +845,11 @@ void SupervisorTests::sessionSafetyReconcilesHostState()
     session.refreshSessionSafety();
     QTRY_VERIFY_WITH_TIMEOUT(field("muted") && field("muteAvailable") && !field("busy"), 3000);
 
+    const auto beforeRead = Fixture::records(fixture.safetyLog).count("status " + id.toLatin1());
     qputenv("AURORA_TEST_SAFETY_MODE", "malformed");
     session.refreshSessionSafety();
     QTRY_VERIFY_WITH_TIMEOUT(!field("busy") && !field("muteAvailable"), 4000);
+    QCOMPARE(Fixture::records(fixture.safetyLog).count("status " + id.toLatin1()), beforeRead + 1);
 
     QVERIFY(session.cancel(attempt));
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);

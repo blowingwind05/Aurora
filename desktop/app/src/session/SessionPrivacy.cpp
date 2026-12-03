@@ -100,7 +100,7 @@ QString SessionSupervisor::privacyScreenMessage() const
     if (!privacyFeedback_.isEmpty())
         return privacyFeedback_;
     if (!privacyState_ || *privacyState_ == PrivacyState::Unavailable)
-        return tr("隐私保护状态未确认，重新打开控制中心可重试。");
+        return tr("未能读取隐私保护状态，重新连接后可重试。");
     if (*privacyState_ == PrivacyState::Unsupported)
         return tr("当前会话不支持隐私保护");
     return {};

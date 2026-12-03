@@ -246,12 +246,9 @@ Window {
         privacyAppearanceAvailable: connected && !!privacyScreen
         onPrivacyAppearanceRequested: window.openPrivacyAppearance()
 
-        onPanelKindChanged: {
-            if (panelKind === "controls" && !window.finished && session) {
-                session.refreshPrivacyScreen()
+        onQualityPageOpened: {
+            if (!window.finished && session)
                 session.refreshVideoBitrate()
-                session.refreshSessionSafety()
-            }
         }
         onCancelRequested: session.requestStop()
         onDisconnectRequested: session.requestStop()
