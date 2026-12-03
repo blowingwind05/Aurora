@@ -254,7 +254,7 @@ jobs:
           [IO.Compression.ZipFile]::CreateFromDirectory($portable.FullName, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
           ./desktop/packaging/Artifact-Checksums.ps1 -Path $zip
           ./desktop/packaging/Artifact-Checksums.ps1 -Path $zip -Verify
-          python tests/Check-NativeDesktopPackage.py $zip
+          python tests/Check-NativeDesktopPackage.py $zip --require-virtual-display
           if ($LASTEXITCODE -ne 0) { throw 'The portable ZIP did not pass the native package scan.' }
 
       - name: Cache verified AuroraStream runtime
