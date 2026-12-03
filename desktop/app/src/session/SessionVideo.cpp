@@ -91,6 +91,8 @@ bool SessionSupervisor::reconfigureVideo(SessionPlaybackSettings settings)
         return reject(tr("请先关闭隐私屏保并确认状态，再更改画面设置。"));
     if (quitsRemoteApp(arguments))
         return reject(tr("无法应用这组画面设置。"));
+    if (writingAudioGain_ || queuedAudioGain_)
+        return reject(tr("采集音量调整尚未确认，请稍后重试画质设置。"));
 
     resetVideoBitrate();
     videoChange_ = VideoChange{std::move(settings)};
@@ -112,8 +114,8 @@ bool SessionSupervisor::canKeepApplication() const
 
 bool SessionSupervisor::canChangeRoute() const
 {
-    return canKeepApplication() && worker_->state() == QProcess::Running &&
-        (hasWindowsVideo() || switchState_ == SwitchState::Ready);
+    return !writingAudioGain_ && !queuedAudioGain_ && canKeepApplication() &&
+        worker_->state() == QProcess::Running && (hasWindowsVideo() || switchState_ == SwitchState::Ready);
 }
 
 bool SessionSupervisor::canRestartVideo() const

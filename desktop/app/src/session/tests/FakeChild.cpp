@@ -65,6 +65,10 @@ int fakeSafety(int argc, char **argv)
             if (gainFile.open(QIODevice::ReadOnly))
                 gain = gainFile.readAll();
         } else {
+            if (gainMode == "hold-write") {
+                QCoreApplication app(argc, argv);
+                return app.exec();
+            }
             gain = action.mid(5);
             Sleep(120);
             if (!gainFile.open(QIODevice::WriteOnly) || gainFile.write(gain) != gain.size() || !gainFile.flush())

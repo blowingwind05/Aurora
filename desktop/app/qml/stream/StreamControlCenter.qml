@@ -204,12 +204,13 @@ Column {
         }
 
         StreamText {
+            objectName: "nextConnectionNote"
             height: back.height
             anchors.right: parent.right
             anchors.rightMargin: 8
-            visible: center.page === "quality" || center.page === "audio"
-            text: center.page === "quality" && center.session.videoSettingsApplyDuringSession ? qsTr("部分调整需要短暂重连")
-                : qsTr("下次连接生效")
+            visible: (center.page === "quality" && !center.session.videoSettingsApplyDuringSession)
+                || (center.page === "audio" && center.session.audioGain.available !== true)
+            text: qsTr("下次连接生效")
             color: Aurora.AuroraTheme.muted
             font.pixelSize: 11
         }
@@ -336,6 +337,12 @@ Column {
                 label: qsTr("音频配置")
                 setting: center.session.preferences.audioConfiguration || null
                 onRequested: function(value) { center.session.audioConfigurationRequested(value) }
+            }
+            StreamText {
+                visible: audio.gain.available === true
+                text: qsTr("音频配置下次连接生效")
+                color: Aurora.AuroraTheme.muted
+                font.pixelSize: 11
             }
             StreamToggle {
                 width: parent.width

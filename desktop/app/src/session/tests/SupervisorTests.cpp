@@ -535,6 +535,7 @@ void SupervisorTests::bitrateChangesWithoutRestarting()
     QVERIFY(fixture.install("video"));
     if (pendingResult)
         qputenv("AURORA_TEST_BITRATE_PENDING", "1");
+    qputenv("AURORA_TEST_AUDIO_GAIN_MODE", "enabled");
     QWindow owner;
     SessionSupervisor session(fixture.program);
     QSignalSpy prepared(&session, &SessionSupervisor::prepared);
@@ -544,7 +545,8 @@ void SupervisorTests::bitrateChangesWithoutRestarting()
     QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 5000);
     auto view = pictureView(owner, true);
     view.sessionPreferences.insert("bitrate", "20000");
-    QVERIFY(session.start({attempt, generation, privacyRoute(preparedAt(prepared))}, std::move(view)));
+    QVERIFY(session.start({attempt, generation, privacyRoute(preparedAt(prepared)), QByteArray(32, 'f'), false,
+                           QString(32, 'a')}, std::move(view)));
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Streaming, 3000);
     const auto window = owner.winId();
 
@@ -553,6 +555,8 @@ void SupervisorTests::bitrateChangesWithoutRestarting()
     QVERIFY(!session.reconfigureVideo(replacement));
     QVERIFY(session.videoReady());
     QTRY_COMPARE_WITH_TIMEOUT(session.videoSettings().value("liveBitrateMaximum").toInt(), 25000, 4000);
+    QTRY_VERIFY_WITH_TIMEOUT(session.audioGain().value("available").toBool(), 3000);
+    session.requestAudioGain(64);
     const bool accepted = session.reconfigureVideo(replacement);
     QVERIFY2(accepted, qPrintable(session.videoSettingsMessage()));
     QVERIFY(session.videoReady());
@@ -884,13 +888,20 @@ void SupervisorTests::audioGainCoalescesAndReconciles()
     QVERIFY(session.start({attempt, generation, privacyRoute(preparedAt(prepared)), pin, false, id}, makeView(owner)));
     QTRY_VERIFY_WITH_TIMEOUT(session.audioGain().value("available").toBool(), 3000);
     QCOMPARE(session.audioGain().value("value").toInt(), 100);
+    QTRY_VERIFY_WITH_TIMEOUT(session.canChangeRoute(), 3000);
 
     session.requestAudioGain(72);
+    QVERIFY(!session.canChangeRoute());
     session.requestAudioGain(55);
     session.requestAudioGain(0);
     session.requestAudioGain(101);
     QCOMPARE(session.audioGain().value("value").toInt(), 0);
-    QTRY_VERIFY_WITH_TIMEOUT(requests().contains("gain-0" + suffix), 3000);
+    QVERIFY(!session.requestRouteSwitch(attempt));
+    QVERIFY(!session.reconfigureVideo(picture("48")));
+    QVERIFY(!session.videoSettingsPending());
+    QCOMPARE(session.phase(), SessionSupervisor::Phase::Streaming);
+    QTRY_VERIFY_WITH_TIMEOUT(session.canChangeRoute(), 3000);
+    QVERIFY(requests().contains("gain-0" + suffix));
     QCOMPARE(requests().count("gain-72" + suffix), 1);
     QCOMPARE(requests().count("gain-55" + suffix), 0);
     QCOMPARE(requests().count("gain-101" + suffix), 0);
@@ -915,6 +926,13 @@ void SupervisorTests::audioGainCoalescesAndReconciles()
     QCOMPARE(session.audioGain().value("value").toInt(), 41);
     QCOMPARE(requests().count("gain-status" + suffix), 3);
     QCOMPARE(requests().count("gain-41" + suffix), 1);
+    QTRY_VERIFY_WITH_TIMEOUT(session.canChangeRoute(), 3000);
+    QSignalSpy videoApplied(&session, &SessionSupervisor::videoSettingsApplied);
+    QVERIFY(session.reconfigureVideo(picture("48")));
+    QTRY_COMPARE_WITH_TIMEOUT(videoApplied.size(), 1, 4000);
+    QVERIFY(videoApplied.first().first().toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(session.audioGain().value("available").toBool(), 3000);
+    QCOMPARE(session.audioGain().value("value").toInt(), 41);
     QVERIFY(session.cancel(resumed));
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 2, 3000);
 }
@@ -1153,10 +1171,12 @@ void SupervisorTests::transportLossCanResume_data()
     QTest::addColumn<bool>("pinned");
     QTest::addColumn<bool>("quitOnStop");
     QTest::addColumn<bool>("lost");
-    QTest::newRow("authenticated-loss") << true << false << true;
-    QTest::newRow("no-bound-certificate") << false << false << true;
-    QTest::newRow("quit-on-stop") << true << true << true;
-    QTest::newRow("normal-exit") << true << false << false;
+    QTest::addColumn<bool>("gainPending");
+    QTest::newRow("authenticated-loss") << true << false << true << false;
+    QTest::newRow("loss-with-queued-gain") << true << false << true << true;
+    QTest::newRow("no-bound-certificate") << false << false << true << false;
+    QTest::newRow("quit-on-stop") << true << true << true << false;
+    QTest::newRow("normal-exit") << true << false << false << false;
 }
 
 void SupervisorTests::transportLossCanResume()
@@ -1164,8 +1184,11 @@ void SupervisorTests::transportLossCanResume()
     QFETCH(bool, pinned);
     QFETCH(bool, quitOnStop);
     QFETCH(bool, lost);
+    QFETCH(bool, gainPending);
     Fixture fixture;
     QVERIFY(fixture.install(lost ? "transport-loss" : "exit-on-fixture"));
+    if (gainPending)
+        qputenv("AURORA_TEST_AUDIO_GAIN_MODE", "hold-write");
     QWindow owner;
     SessionSupervisor session(fixture.program);
     QSignalSpy prepared(&session, &SessionSupervisor::prepared);
@@ -1173,9 +1196,21 @@ void SupervisorTests::transportLossCanResume()
     const auto attempt = session.prepare(directCandidate());
     QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
     QVERIFY(preparedAt(prepared).verifiesHostIdentity);
-    QVERIFY(session.start({attempt, generation, {}, pinned ? QByteArray(32, 'f') : QByteArray{}},
-                          pictureView(owner, quitOnStop)));
+    SessionAuthorization authorization{attempt, generation, {}, pinned ? QByteArray(32, 'f') : QByteArray{}};
+    if (gainPending) {
+        authorization.controls = privacyRoute(preparedAt(prepared));
+        authorization.safetySessionId = QString(32, 'a');
+    }
+    QVERIFY(session.start(authorization, pictureView(owner, quitOnStop)));
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Streaming, 3000);
+    if (gainPending) {
+        QTRY_VERIFY_WITH_TIMEOUT(session.audioGain().value("available").toBool(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(session.canChangeRoute(), 3000);
+        session.requestAudioGain(35);
+        session.requestAudioGain(66);
+        QTRY_VERIFY_WITH_TIMEOUT(Fixture::records(fixture.safetyLog).contains("gain-35 " + QByteArray(32, 'a')), 3000);
+        QCOMPARE(session.audioGain().value("value").toInt(), 66);
+    }
 
     QFile gate(fixture.exitPlayback);
     QVERIFY(gate.open(QIODevice::WriteOnly));
