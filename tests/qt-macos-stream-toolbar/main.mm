@@ -204,7 +204,7 @@ NSSegmentedControl* privacyMode(NSView* root)
 NSView* viewWithIdentifier(NSView* root, NSString* identifier)
 {
     if ([root.identifier isEqualToString:identifier]) return root;
-    for (NSView* child : root.subviews) {
+    for (NSView* child in root.subviews) {
         if (auto* view = viewWithIdentifier(child, identifier)) return view;
     }
     return nil;
@@ -214,11 +214,13 @@ bool testAudioPage(Viewer& viewer)
 {
     NSPanel* panel = nil;
     NSView* host = nil;
+    QPointer<AuroraMacControlsView> home;
     QQuickItem* audio = nullptr;
     if (!check(viewer.wait([&] {
         for (auto* window : QGuiApplication::allWindows()) {
             auto* controls = qobject_cast<AuroraMacControlsView*>(window);
             if (!controls || !controls->isVisible()) continue;
+            home = controls;
             host = reinterpret_cast<NSView*>(controls->winId());
             panel = (NSPanel*)host.window;
             audio = visibleItemNamed(controls->rootObject(), QStringLiteral("controlPage:audio"));
@@ -227,9 +229,11 @@ bool testAudioPage(Viewer& viewer)
         return false;
     }), "locate the audio menu entry")) return false;
     postClick(host, audio->mapRectToScene(QRectF(0, 0, audio->width(), audio->height())));
-    return check(viewer.wait([&] { return viewWithIdentifier(panel.contentView, @"stereo") != nil; }) &&
-                 !viewWithIdentifier(panel.contentView, @"audio-on-host"),
-                 "offer remote mute only on the Safety page when live mute is available");
+    if (!check(viewer.wait([&] { return viewWithIdentifier(panel.contentView, @"stereo") != nil; }) &&
+               !viewWithIdentifier(panel.contentView, @"audio-on-host"),
+               "offer remote mute only on the Safety page when live mute is available")) return false;
+    postKey(panel, 53, @"\033");
+    return check(viewer.wait([&] { return home && home->isVisible(); }), "return home from the audio page");
 }
 
 bool testAppearanceEditor(Viewer& viewer, const std::shared_ptr<AuroraSessionPrivacy>& privacy)
