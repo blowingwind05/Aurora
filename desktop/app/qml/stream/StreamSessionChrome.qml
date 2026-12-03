@@ -20,6 +20,7 @@ Item {
     property bool maximized: false
     property bool fullScreen: false
     property bool windowsOverlays: false
+    property bool nativeWindowCorners: false
     property bool nativePanels: false
     property bool displayControls: true
     property int layoutWidth: width
