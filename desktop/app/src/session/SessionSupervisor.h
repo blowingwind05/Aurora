@@ -162,7 +162,7 @@ public:
     QString videoSettingsMessage() const { return videoMessage_; }
     // True accepts an asynchronous change. Completion follows encoder confirmation or video attachment.
     bool reconfigureVideo(SessionPlaybackSettings settings);
-    void synchronizeMacPlaybackPreferences(SessionPlaybackSettings settings);
+    void synchronizePlaybackPreferences(SessionPlaybackSettings settings);
     void denyPlaybackReconfigure();
 
     Q_INVOKABLE void setViewport(const QRect &viewport, bool suppressed);
@@ -177,6 +177,7 @@ public:
     Q_INVOKABLE bool requestDisplay(const QString &operation, const QString &id = {});
     Q_INVOKABLE bool requestPrivacyAppearance(const QString &action, const QUrl &image = {});
     Q_INVOKABLE void requestVideoSetting(QString option, QString value);
+    Q_INVOKABLE void rememberInputPreference(const QString &option, bool enabled);
     Q_INVOKABLE void refreshVideoBitrate();
 
 signals:
@@ -244,6 +245,7 @@ private:
     bool canUseActiveSafetyControls() const;
     bool startSessionSafety(Stream::SessionSafetyAction action);
     void retryUnconfirmedSessionSafety();
+    bool restoreSessionSafety();
     bool startSafetyCommand(Stream::Control::Adapter &adapter, QUuid &request, Stream::SessionSafetyAction action,
                             std::optional<int> gain = {});
     void refreshAudioGain();
@@ -255,6 +257,7 @@ private:
     void revokeSessionSafety();
     bool privacyAllowsPlaybackReplacement() const;
     bool startPrivacy(Stream::Control::Operation operation, const QString &appearanceFile = {});
+    bool applyPrivacyMode(const QString &mode);
     void privacyFinished(const QUuid &token, const Stream::Control::Result &result);
     bool startVideoBitrate(Stream::Control::Operation operation, std::optional<Stream::BitrateChange> change = {});
     void videoBitrateFinished(const QUuid &token, const Stream::Control::Result &result);
@@ -267,6 +270,7 @@ private:
     bool startDisplayOperation(const QString &operation, const QString &id = {});
     bool sendDisplayCommand(const QByteArray &command);
     void finishDisplaySwitch(const QString &message, bool uncertain = false);
+    void refreshPrivacyDisplay();
 
     const QString executable_;
     const Stream::RuntimePlatform platform_;
@@ -300,6 +304,7 @@ private:
     std::optional<Stream::Control::PrivacyState> privacyState_;
     QUuid privacyRequest_;
     std::optional<Stream::Control::PrivacyState> privacyTarget_;
+    bool privacyPreferencePending_ = false;
     QString privacyFeedback_;
     QVariantMap privacyAppearance_;
     std::optional<Stream::Control::Operation> appearanceRequest_;
@@ -307,6 +312,8 @@ private:
     QUuid displayRequest_;
     bool displayPausePending_ = false;
     AuroraDisplayControls::DisplaySwitch displaySwitch_;
+    AuroraDisplayControls::PrivacyDisplayRefresh privacyDisplayRefresh_;
+    QTimer privacyDisplayPoll_{this};
     QVariantMap displaySnapshot_;
     QString displayOperation_;
     QString displayMessage_;
@@ -318,11 +325,15 @@ private:
     bool safetyUnsupported_ = false;
     QTimer safetyRefresh_{this};
     StreamSession::SafetyReadBackoff safetyReadBackoff_;
+    QJsonObject safetyToRestore_;
+    QMap<QString, bool> safetyToRemember_;
+    QElapsedTimer safetyRestoreWait_;
     QString safetyMessage_;
     bool finishSafetyOnStop_ = false;
     std::unique_ptr<Stream::Control::Adapter> audioGainControl_;
     QUuid audioGainRequest_;
     bool audioGainProbed_ = false;
+    bool audioGainPreferencePending_ = false;
     std::optional<int> confirmedAudioGain_;
     std::optional<int> writingAudioGain_;
     std::optional<int> queuedAudioGain_;

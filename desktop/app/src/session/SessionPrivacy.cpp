@@ -120,14 +120,29 @@ void SessionSupervisor::setPrivacyScreen(bool enabled)
 
 void SessionSupervisor::setPrivacyMode(const QString &mode)
 {
-    if (privacyState_ == PrivacyState::Unsupported)
+    const bool alreadyApplied = (mode == QLatin1String("off") && privacyState_ == PrivacyState::Off) ||
+        (mode == QLatin1String("screensaver") && privacyState_ == PrivacyState::On) ||
+        (mode == QLatin1String("display-off") && privacyState_ == PrivacyState::DisplayOff);
+    if (alreadyApplied && phase_ == Phase::Streaming && privacyRequest_.isNull() && canQueryPrivacy()) {
+        privacyPreferencePending_ = false;
+        emit preferenceChangeRequested(QStringLiteral("privacy-mode"), mode);
         return;
+    }
+    if (applyPrivacyMode(mode))
+        privacyPreferencePending_ = false;
+}
+
+bool SessionSupervisor::applyPrivacyMode(const QString &mode)
+{
+    if (privacyState_ == PrivacyState::Unsupported)
+        return false;
     if (mode == QLatin1String("screensaver") && privacyState_ != PrivacyState::On)
-        startPrivacy(Operation::PrivacyOn);
-    else if (mode == QLatin1String("display-off") && privacyState_ != PrivacyState::DisplayOff)
-        startPrivacy(Operation::PrivacyDisplayOff);
-    else if (mode == QLatin1String("off") && privacyState_ != PrivacyState::Off)
-        startPrivacy(Operation::PrivacyOff);
+        return startPrivacy(Operation::PrivacyOn);
+    if (mode == QLatin1String("display-off") && privacyState_ != PrivacyState::DisplayOff)
+        return startPrivacy(Operation::PrivacyDisplayOff);
+    if (mode == QLatin1String("off") && privacyState_ != PrivacyState::Off)
+        return startPrivacy(Operation::PrivacyOff);
+    return false;
 }
 
 bool SessionSupervisor::requestPrivacyAppearance(const QString &action, const QUrl &image)
@@ -226,13 +241,28 @@ void SessionSupervisor::privacyFinished(const QUuid &token, const Control::Resul
     }
     if (phase_ == Phase::Streaming && canQueryPrivacy() && surface_.videoReady() &&
         worker_ && worker_->state() == QProcess::Running) {
+        const bool wasDisplayOff = privacyState_ == PrivacyState::DisplayOff;
         privacyState_ = result.status == Control::Status::PrivacyReported ? result.privacy : std::nullopt;
         if (requestedMode && requestedMode != privacyState_) {
             privacyFeedback_ = *requestedMode == PrivacyState::DisplayOff
                 ? tr("被控端未能准备好用于关屏的虚拟显示器。")
                 : tr("被控端未能确认新的隐私保护状态。");
         }
+        const bool validMode = privacyState_ == PrivacyState::Off || privacyState_ == PrivacyState::On ||
+                               privacyState_ == PrivacyState::DisplayOff;
+        if (requestedMode && validMode && requestedMode == privacyState_) {
+            const auto mode = *requestedMode == PrivacyState::DisplayOff ? QStringLiteral("display-off")
+                : *requestedMode == PrivacyState::On ? QStringLiteral("screensaver") : QStringLiteral("off");
+            emit preferenceChangeRequested(QStringLiteral("privacy-mode"), mode);
+        }
+        const bool isDisplayOff = privacyState_ == PrivacyState::DisplayOff;
+        if (validMode && wasDisplayOff != isDisplayOff) {
+            privacyDisplayRefresh_.begin(displaySnapshot_.value(QStringLiteral("activeDisplayId")).toString(), isDisplayOff);
+            refreshPrivacyDisplay();
+        }
         emit privacyScreenChanged();
+        if (validMode && std::exchange(privacyPreferencePending_, false))
+            applyPrivacyMode(view_.sessionPreferences.value(QStringLiteral("privacy-mode")).toString());
     }
 }
 

@@ -12,19 +12,7 @@
 
 namespace AuroraMacSessionSafety {
 
-struct Option {
-    const char* name;
-    const char* value;
-    const char* available;
-    const char* enable;
-    const char* disable;
-};
-
-inline constexpr std::array<Option, 3> Options{{
-    {"lock-on-end", "lockOnEnd", "lockAvailable", "lock-on", "lock-off"},
-    {"mute", "muted", "muteAvailable", "mute-on", "mute-off"},
-    {"restore-audio", "restoreAudio", "keepMutedAvailable", "restore-on", "restore-off"},
-}};
+inline constexpr auto& Options = Aurora::StreamSession::SafetyOptions;
 
 inline QVariantMap confirmedSnapshot(const QByteArray& reply)
 {

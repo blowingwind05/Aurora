@@ -85,6 +85,8 @@ SessionSupervisor::SessionSupervisor(QString bundledExecutable, aurora::tailscal
         displayControl_ = std::make_unique<Stream::Control::Adapter>();
         connect(displayControl_.get(), &Stream::Control::Adapter::finished,
                 this, &SessionSupervisor::displayFinished, Qt::QueuedConnection);
+        privacyDisplayPoll_.setSingleShot(true);
+        connect(&privacyDisplayPoll_, &QTimer::timeout, this, &SessionSupervisor::refreshPrivacyDisplay);
         safetyControl_ = std::make_unique<Stream::Control::Adapter>();
         connect(safetyControl_.get(), &Stream::Control::Adapter::finished,
                 this, &SessionSupervisor::sessionSafetyFinished, Qt::QueuedConnection);
@@ -274,6 +276,15 @@ bool SessionSupervisor::start(const SessionAuthorization &authorization, Session
     resumeOnly_ = authorization.resumeOnly;
     safetySessionId_ = authorization.safetySessionId;
     view_ = std::move(view);
+    safetyToRestore_ = {};
+    for (const auto &setting : StreamSession::SafetyOptions) {
+        const auto key = QString::fromLatin1(setting.name);
+        if (view_.sessionPreferences.contains(key))
+            safetyToRestore_.insert(key, view_.sessionPreferences.value(key));
+    }
+    safetyRestoreWait_.invalidate();
+    privacyPreferencePending_ = view_.sessionPreferences.contains(QStringLiteral("privacy-mode"));
+    audioGainPreferencePending_ = view_.sessionPreferences.contains(QStringLiteral("capture-audio-gain"));
     if (platform_ == Stream::RuntimePlatform::MacOS)
         view_.owner.clear();
     if (platform_ == Stream::RuntimePlatform::Windows && authorization.controls && matchesControlRoute(*authorization.controls))
@@ -521,7 +532,8 @@ void SessionSupervisor::handleLine(QByteArray line)
         const auto fields = line.mid(prefix.size()).split('\t');
         static const QList<QByteArray> options{
             "resolution", "fps", "bitrate", "video-codec", "hdr", "performance-overlay", "audio-config",
-            "audio-on-host", "mute-on-focus-loss", "absolute-mouse", "mouse-buttons-swap", "reverse-scroll-direction"
+            "audio-on-host", "mute-on-focus-loss", "absolute-mouse", "mouse-buttons-swap", "reverse-scroll-direction",
+            "display-mode", "lock-on-end", "mute", "restore-audio", "capture-audio-gain", "privacy-mode"
         };
         if (fields.size() == 2 && options.contains(fields.first()) && !fields.last().isEmpty())
             emit preferenceChangeRequested(QString::fromLatin1(fields.first()), QString::fromUtf8(fields.last()));
@@ -780,6 +792,7 @@ void SessionSupervisor::setFullScreen(bool enabled)
     if (phase_ != Phase::Streaming || !view_.owner || fullScreen() == enabled)
         return;
     view_.owner->setWindowState(enabled ? Qt::WindowFullScreen : previousWindowState_);
+    emit preferenceChangeRequested(QStringLiteral("display-mode"), enabled ? QStringLiteral("fullscreen") : QStringLiteral("windowed"));
 }
 
 bool SessionSupervisor::eventFilter(QObject *watched, QEvent *event)

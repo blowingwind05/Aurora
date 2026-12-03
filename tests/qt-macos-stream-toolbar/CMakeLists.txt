@@ -62,5 +62,6 @@ enable_testing()
 add_test(NAME MacStreamToolbarCocoa COMMAND $<TARGET_FILE:AuroraMacStreamToolbar>)
 add_test(NAME MacStreamFullscreenCocoa COMMAND $<TARGET_FILE:AuroraMacStreamToolbar> --fullscreen)
 add_test(NAME MacStreamUnconfirmedSafetyCocoa COMMAND $<TARGET_FILE:AuroraMacStreamToolbar> --unconfirmed-safety)
-set_tests_properties(MacStreamToolbarCocoa MacStreamFullscreenCocoa MacStreamUnconfirmedSafetyCocoa
+add_test(NAME MacStreamRememberedSettingsCocoa COMMAND $<TARGET_FILE:AuroraMacStreamToolbar> --remembered-settings)
+set_tests_properties(MacStreamToolbarCocoa MacStreamFullscreenCocoa MacStreamUnconfirmedSafetyCocoa MacStreamRememberedSettingsCocoa
     PROPERTIES TIMEOUT 20 RUN_SERIAL TRUE)

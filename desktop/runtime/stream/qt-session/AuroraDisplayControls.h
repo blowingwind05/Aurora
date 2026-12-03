@@ -10,6 +10,7 @@
 
 #include <limits>
 #include <optional>
+#include <utility>
 
 namespace AuroraDisplayControls {
 
@@ -106,6 +107,64 @@ inline QVariantMap snapshot(const QByteArray& response)
 }
 
 enum class SwitchProgress { Poll, Present, Applied, Rejected, Uncertain };
+
+// Display-off reports topology success before the capture worker presents the replacement output.
+class PrivacyDisplayRefresh {
+public:
+    void begin(const QString& previous, bool displayOff)
+    {
+        previous_ = previous;
+        displayOff_ = displayOff;
+        awaitingBaseline_ = previous.isEmpty();
+        deadline_.setRemainingTime(8000);
+    }
+
+    bool pending() const { return !deadline_.hasExpired(); }
+    void clear()
+    {
+        deadline_.setRemainingTime(0);
+        displayOff_ = false;
+    }
+
+    void observe(QVariantMap& snapshot)
+    {
+        if (!displayOff_ && !pending())
+            return;
+        const auto selected = snapshot.value(QStringLiteral("activeDisplayId")).toString();
+        if (selected.isEmpty())
+            return;
+        auto displays = snapshot.value(QStringLiteral("displays")).toList();
+        for (auto& row : displays) {
+            auto display = row.toMap();
+            if (display.value(QStringLiteral("id")).toString() != selected)
+                continue;
+            if (displayOff_) {
+                if (display.value(QStringLiteral("kind")).toString() != QLatin1String("virtual")) {
+                    // Older hosts confirm display-off but classify the sole borrowed output as physical.
+                    if (displays.size() != 1 || selected == previous_)
+                        return;
+                    // With no cached inventory, the first reply may predate the privacy change.
+                    if (std::exchange(awaitingBaseline_, false))
+                        return;
+                    display.insert(QStringLiteral("kind"), QStringLiteral("virtual"));
+                    display.insert(QStringLiteral("name"), QStringLiteral("Aurora Virtual Display"));
+                    row = display;
+                    snapshot.insert(QStringLiteral("displays"), displays);
+                }
+                deadline_.setRemainingTime(0);
+            } else if (selected != previous_) {
+                clear();
+            }
+            return;
+        }
+    }
+
+private:
+    QString previous_;
+    QDeadlineTimer deadline_;
+    bool displayOff_ = false;
+    bool awaitingBaseline_ = false;
+};
 
 class DisplaySwitch {
 public:

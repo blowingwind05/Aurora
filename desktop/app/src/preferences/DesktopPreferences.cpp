@@ -119,6 +119,14 @@ bool validStreamValue(const QString &option, const QString &value)
         const int kbps = value.toInt();
         return kbps >= 500 && kbps <= 150000 && value == QString::number(kbps);
     }
+    if (option == QLatin1String("capture-audio-gain")) {
+        const int gain = value.toInt();
+        return gain >= 0 && gain <= 100 && value == QString::number(gain);
+    }
+    if (option == QLatin1String("privacy-mode"))
+        return value == QLatin1String("off") || value == QLatin1String("screensaver") || value == QLatin1String("display-off");
+    if (option == QLatin1String("lock-on-end") || option == QLatin1String("mute") || option == QLatin1String("restore-audio"))
+        return value == QLatin1String("on") || value == QLatin1String("off");
 
     const auto &options = streamOptions();
     const auto entry = options.constFind(option);
@@ -131,7 +139,9 @@ const QStringList &sessionControlOptions()
         QStringLiteral("resolution"), QStringLiteral("fps"), Bitrate, QStringLiteral("video-codec"),
         QStringLiteral("hdr"), QStringLiteral("performance-overlay"), QStringLiteral("audio-config"),
         QStringLiteral("audio-on-host"), QStringLiteral("mute-on-focus-loss"), QStringLiteral("absolute-mouse"),
-        QStringLiteral("mouse-buttons-swap"), QStringLiteral("reverse-scroll-direction")
+        QStringLiteral("mouse-buttons-swap"), QStringLiteral("reverse-scroll-direction"), QStringLiteral("display-mode"),
+        QStringLiteral("lock-on-end"), QStringLiteral("mute"), QStringLiteral("restore-audio"),
+        QStringLiteral("capture-audio-gain"), QStringLiteral("privacy-mode")
     };
     return options;
 }
@@ -286,7 +296,7 @@ QStringList StreamPreferenceSnapshot::arguments(bool useViewerDefault, bool useB
 {
     QMap<QString, QString> effective;
     for (auto entry = overrides.cbegin(); entry != overrides.cend(); ++entry) {
-        if (validStreamValue(entry.key(), entry.value()))
+        if ((entry.key() == Bitrate || streamOptions().contains(entry.key())) && validStreamValue(entry.key(), entry.value()))
             effective.insert(entry.key(), entry.value());
     }
     if (effective.value(QStringLiteral("resolution")) == QLatin1String("host"))
@@ -322,8 +332,11 @@ QStringList StreamPreferenceSnapshot::arguments(bool useViewerDefault, bool useB
 QJsonObject StreamPreferenceSnapshot::sessionControlSnapshot() const
 {
     QJsonObject snapshot;
-    for (const auto &option : sessionControlOptions())
-        snapshot.insert(option, value(option));
+    for (const auto &option : sessionControlOptions()) {
+        const auto selected = value(option);
+        if (!selected.isEmpty())
+            snapshot.insert(option, selected);
+    }
     return snapshot;
 }
 
@@ -367,7 +380,8 @@ bool SessionControlChange::isVideoSetting() const
 bool SessionControlChange::isPlaybackSetting() const
 {
     return isVideoSetting() ||
-        ((option == QLatin1String("audio-config") || option == QLatin1String("audio-on-host")) && isValid());
+        ((option == QLatin1String("audio-config") || option == QLatin1String("audio-on-host") ||
+          option == QLatin1String("absolute-mouse")) && isValid());
 }
 
 StreamPreferences::StreamPreferences(const QString &directory)
