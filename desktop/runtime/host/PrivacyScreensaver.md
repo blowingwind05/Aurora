@@ -8,7 +8,7 @@ Windows 安装器提供可选的「高级隐私屏保」。使用便携版时，
 
 完整安装器将自己的组件部署到 `%ProgramFiles%\Aurora Privacy`。两种组件均存在时，宿主优先使用完整安装器的组件。各自卸载时只清理本安装器部署的组件与证书。没有已安装的高级组件时使用标准遮罩。 [Windows 安装器](../../packaging/AuroraSetup.iss)
 
-标准模式使用 WGC 和具备 `WDA_EXCLUDEFROMCAPTURE` 的本机遮罩，校验遮罩覆盖和排除能力。普通置顶遮罩会受到任务视图、虚拟桌面切换和更高层级窗口影响，本地桌面可能露出。高级遮罩通过 UIAccess 获得更高的窗口层级，也依赖 WGC。已安装的组件若启动失败、令牌不合格或未报告就绪，宿主拒绝本次屏保请求。UAC 安全桌面、锁屏和显示器拓扑变化需分别实测。 [Windows 宿主实现](../../upstream/sunshine-aurora/src/display_device.cpp) · [组件启动与令牌校验](AuroraHostPrivacyOverlay.h)
+标准模式使用 WGC 和具备 `WDA_EXCLUDEFROMCAPTURE` 的本机遮罩，开启时校验遮罩覆盖和排除能力。高级遮罩通过 UIAccess 获得更高的窗口层级，也依赖 WGC。两种模式都尽力遮挡本机桌面。任务视图、虚拟桌面切换和更高层级窗口可能让本机桌面短暂露出，串流会继续。已安装的组件若启动失败、令牌不合格或未报告就绪，宿主拒绝本次屏保请求。 [Windows 宿主实现](../../upstream/sunshine-aurora/src/display_device.cpp) · [组件启动与令牌校验](AuroraHostPrivacyOverlay.h)
 
 ### UIAccess 测试件的签署与临时安装
 
@@ -28,13 +28,13 @@ Get-AuthenticodeSignature -LiteralPath "$env:ProgramFiles\Aurora Developer\Auror
 
 - 集成模式使用源文件及带 `asInvoker`、`uiAccess="true"` 的清单。它接受 1–20 分钟的测试窗口，素材由 Aurora 会话提供。`-Standard` 和 `-ImagePath` 属于独立预览，和 `-ForAurora` 互斥。
 - 开发脚本在 UAC 授权后校验复制件哈希，将其临时部署到管理员可写的 Program Files 子目录，用仅供本次测试的代码签名证书签署，并检查 Authenticode 为 `Valid`。测试结束或超时清理本次部署、临时信任和签名密钥。退出前先关闭屏保。常规屏保和正式包使用原有安全策略。 [Windows UIAccess 的签名与安全目录要求](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-localpoliciessecurityoptions#useraccountcontrol_onlyelevateuiaccessapplicationsthatareinstalledinsecurelocations)
-- 宿主以普通 `open` 启动 helper，要求 `TokenUIAccess=1`、`TokenElevation=0`。会话参数固定为 `--aurora-session <host-pid> <lease-prefix>`，helper 核对活动的 `AuroraHost` 父 PID、同一 Windows 会话及本地 lease。宿主等待 `.ready`，通过 `.lost` 监测覆盖丢失，退出时发 `.stop`。任意外部素材路径和管理员运行均不属于该会话契约。 [宿主契约](AuroraHostPrivacyOverlay.h)
+- 宿主以普通 `open` 启动 helper，要求 `TokenUIAccess=1`、`TokenElevation=0`。会话参数固定为 `--aurora-session <host-pid> <lease-prefix>`，helper 核对活动的 `AuroraHost` 父 PID、同一 Windows 会话及本地 lease。宿主等待 `.ready`，用 `.lost` 识别组件结束，并在释放遮罩时发 `.stop`。任意外部素材路径和管理员运行均不属于该会话契约。 [宿主契约](AuroraHostPrivacyOverlay.h)
 
 ## macOS 隐私屏保
 
 标准 macOS 包默认包含隐私屏保，符合条件的串流可在控制中心开启或关闭。宿主需要屏幕录制权限，当前会话须已配对并使用加密的 SDR 4:2:0 VideoToolbox 串流。只支持一块活动、未镜像、未睡眠的内建屏，会话须先释放独占采集目标和显示器租约。Mac 只提供隐私屏保，控制中心会隐藏「关闭显示器」。构建时可设置 `AURORA_MACOS_PRIVACY_PREVIEW=OFF` 省略此功能。 [macOS 构建](../../packaging/Sunshine.md) · [Mac 遮罩实现](../../upstream/sunshine-aurora/src/platform/macos/aurora_privacy.mm)
 
-宿主先用不透明 AppKit 窗口盖满物理屏，并在公开最大窗口层级检查遮罩 ID、进程、层级、全屏几何和遮挡。同层窗口遮挡时，宿主尝试将同一窗口重新置顶，再检查覆盖。ScreenCaptureKit 通过 `SCContentFilter(display:excludingWindows:)` 排除该窗口 ID。确认本机遮罩和受保护采集的首帧后，控制中心才显示已开启。确认到期、覆盖丢失、切换 Space、会话失活、休眠或显示拓扑变化会结束受保护流。 [Apple 的窗口排除接口](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/init%28display%3Aexcludingwindows%3A%29)
+宿主先用不透明 AppKit 窗口盖满物理屏，并核对本机遮罩与排除遮罩后的首帧。ScreenCaptureKit 通过 `SCContentFilter(display:excludingWindows:)` 排除遮罩窗口。串流期间遮罩尽力覆盖本机桌面，调度中心暂时盖住遮罩时继续传输画面。切换 Space 后，宿主会重新置前原来的遮罩窗口。会话失活、休眠、显示拓扑变化或采集停止仍会结束受保护流。 [Apple 的窗口排除接口](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/init%28display%3Aexcludingwindows%3A%29)
 
 两机实测仍待完成，覆盖串流中开关屏保、物理屏遮挡、控制端画面、同层窗口、Space、断开及恢复。
 
