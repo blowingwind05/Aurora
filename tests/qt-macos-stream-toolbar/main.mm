@@ -159,6 +159,8 @@ struct Viewer {
                 if (!SDL_WaitEventTimeout(&event, 16)) continue;
                 if (event.type == SDL_USEREVENT && event.user.code == static_cast<Sint32>(AuroraToolbarAction::ReleaseMouse))
                     ++releaseEvents;
+                if (event.type == SDL_USEREVENT && event.user.code == static_cast<Sint32>(AuroraToolbarAction::SyncFullscreenChrome))
+                    syncAuroraSessionFullscreenChrome(sdl);
                 if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
                     if (auroraRouteLocalSessionKey(sdl, event.key, false))
                         ++localKeys;
@@ -437,6 +439,40 @@ bool testNativeFallback()
                  viewer.video == viewer.window.contentView, "native toolbar opt-out preserves SDL content");
 }
 
+bool testFullscreenTransitions()
+{
+    Viewer viewer;
+    if (!check(viewer.install(), "install the toolbar for native fullscreen")) return false;
+    const auto windowedAspect = viewer.window.contentAspectRatio;
+    if (!check(windowedAspect.width > 0 && windowedAspect.height > 0, "start with a constrained windowed aspect"))
+        return false;
+    const auto changeMode = [&](bool fullscreen) {
+        prepareAuroraSessionToolbarForFullscreenChange(viewer.sdl);
+        bool accepted = false;
+        @try {
+            accepted = SDL_SetWindowFullscreen(viewer.sdl, fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) == 0;
+        } @catch (NSException* exception) {
+            std::fprintf(stderr, "Native fullscreen exception: %s\n", exception.reason.UTF8String);
+            return false;
+        }
+        finishAuroraSessionToolbarFullscreenChange(viewer.sdl, accepted);
+        return accepted && viewer.wait([&] {
+            const auto aspect = fullscreen ? NSZeroSize : windowedAspect;
+            return !auroraSessionToolbarTransitioning(viewer.sdl) &&
+                bool(viewer.window.styleMask & NSWindowStyleMaskFullScreen) == fullscreen &&
+                bool(viewer.window.toolbar.visible) != fullscreen &&
+                NSEqualSizes(viewer.window.contentAspectRatio, aspect);
+        });
+    };
+    for (int trial = 0; trial < 3; ++trial) {
+        if (!check(changeMode(true), "enter native fullscreen") ||
+            !check(changeMode(false), "exit native fullscreen and restore the toolbar")) return false;
+    }
+    return check(viewer.window.contentView == viewer.video &&
+                 reinterpret_cast<NSView*>(viewer.metal).superview == viewer.video,
+                 "preserve the SDL window and its Metal view through fullscreen changes");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -446,6 +482,7 @@ int main(int argc, char** argv)
         std::puts("ok 0 1 0 1 1 1");
         return 0;
     }
+    const bool fullscreenOnly = argc == 2 && QByteArray(argv[1]) == "--fullscreen";
     qputenv("AURORA_QT_SESSION", "1");
     qputenv("AURORA_QT_SESSION_TOOLBAR", "1");
     qputenv("AURORA_STREAM_PREFERENCES", R"({"audio-config":"stereo","audio-on-host":"off"})");
@@ -456,8 +493,11 @@ int main(int argc, char** argv)
     SDL_SetMainReady();
     if (!check(SDL_Init(SDL_INIT_VIDEO) == 0, SDL_GetError())) return 1;
     QTimer::singleShot(0, &app, [&] {
-        const bool passed = testQtToolbar() && testNativeFallback();
-        if (passed) std::puts("PASS windowed Qt titlebar, Cocoa delivery, local focus, and native fallback");
+        const bool passed = fullscreenOnly ? testFullscreenTransitions() : testQtToolbar() && testNativeFallback();
+        if (passed) {
+            std::puts(fullscreenOnly ? "PASS native fullscreen round trips reuse the SDL and Metal views"
+                                     : "PASS windowed Qt titlebar, Cocoa delivery, local focus, and native fallback");
+        }
         app.exit(passed ? 0 : 1);
     });
     const int result = app.exec();
