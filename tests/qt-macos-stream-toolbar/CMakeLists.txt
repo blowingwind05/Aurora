@@ -34,6 +34,7 @@ foreach(name AuroraMacTitleBarView.h AuroraMacControlsView.h AuroraMacPrivacyApp
     configure_file("${desktop}/runtime/stream/qt-session/${name}" "${engine}/qt-session/${name}" COPYONLY)
 endforeach()
 configure_file("${desktop}/protocol/bitrate/ClientProtocol.h" "${engine}/backend/aurora-bitrate.h" COPYONLY)
+configure_file("${desktop}/runtime/stream/AuroraStreamSessionProtocol.h" "${engine}/AuroraStreamSessionProtocol.h" COPYONLY)
 
 add_executable(AuroraMacStreamToolbar MACOSX_BUNDLE main.mm
     "${engine}/streaming/aurora-session-toolbar.mm"

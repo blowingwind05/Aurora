@@ -45,6 +45,7 @@ Item {
 
     property var preferences: ({})
     property bool videoSettingsApplyDuringSession: false
+    property bool audioSettingsApplyDuringSession: false
     property int liveVideoBitrateLimit: 0
     property string videoSettingsMessage
     property var mouseMode: null

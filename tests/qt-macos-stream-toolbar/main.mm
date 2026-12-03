@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <unistd.h>
 
 namespace {
 std::atomic<unsigned> privacyStatusReads{0};
@@ -212,7 +213,30 @@ NSView* viewWithIdentifier(NSView* root, NSString* identifier)
     return nil;
 }
 
-bool testAudioPage(Viewer& viewer)
+bool emitsPlaybackReconfiguration(NSControl* control, const QByteArray& expected)
+{
+    if (!control || !control.enabled) return false;
+    auto* capture = std::tmpfile();
+    if (!capture) return false;
+    std::fflush(stdout);
+    const int saved = dup(STDOUT_FILENO);
+    if (saved < 0 || dup2(fileno(capture), STDOUT_FILENO) < 0) {
+        if (saved >= 0) close(saved);
+        std::fclose(capture);
+        return false;
+    }
+    [NSApp sendAction:control.action to:control.target from:control];
+    std::fflush(stdout);
+    const bool restored = dup2(saved, STDOUT_FILENO) >= 0;
+    close(saved);
+    std::rewind(capture);
+    char recorded[256];
+    const auto size = std::fread(recorded, 1, sizeof(recorded), capture);
+    std::fclose(capture);
+    return restored && QByteArray(recorded, static_cast<int>(size)).contains(expected);
+}
+
+bool testAudioPage(Viewer& viewer, const std::shared_ptr<AuroraSessionPrivacy>& privacy)
 {
     NSPanel* panel = nil;
     NSView* host = nil;
@@ -247,6 +271,12 @@ bool testAudioPage(Viewer& viewer)
         auto* confirmation = (NSTextField*)viewWithIdentifier(panel.contentView, @"capture-audio-gain-confirmed");
         return [confirmation.stringValue isEqualToString:@"已确认 51%"];
     }), "apply the final gain while the audio page remains open")) return false;
+    const auto previous = privacy->state;
+    privacy->state = AuroraPrivacyState::Off;
+    auto* surround = (NSControl*)viewWithIdentifier(panel.contentView, @"5.1-surround");
+    const bool requested = emitsPlaybackReconfiguration(surround, "aurora-stream-reconfigure/1\taudio-config\t5.1-surround\n");
+    privacy->state = previous;
+    if (!check(requested, "request audio format reconfiguration from the active toolbar")) return false;
     postKey(panel, 53, @"\033");
     return check(viewer.wait([&] { return home && home->isVisible(); }), "return home from the audio page");
 }
@@ -416,7 +446,7 @@ bool testQtToolbar()
 
     if (!check(viewer.wait([&] { return bar->rootObject()->property("sessionSafetySnapshot").toMap().value("muteAvailable").toBool(); }),
                "confirm live host mute capability")) return false;
-    if (!testAudioPage(viewer)) return false;
+    if (!testAudioPage(viewer, privacy)) return false;
     if (!testAppearanceEditor(viewer, privacy)) return false;
     if (!check(privacyStatusReads.load() == 1, "reuse privacy state when opening Safety")) return false;
     postKey(NSApp.keyWindow, 53, @"\033");
@@ -503,6 +533,7 @@ int main(int argc, char** argv)
     const bool fullscreenOnly = argc == 2 && QByteArray(argv[1]) == "--fullscreen";
     qputenv("AURORA_QT_SESSION", "1");
     qputenv("AURORA_QT_SESSION_TOOLBAR", "1");
+    qputenv("AURORA_STREAM_ROUTE_SWITCH", "1");
     qputenv("AURORA_STREAM_PREFERENCES", R"({"audio-config":"stereo","audio-on-host":"off"})");
     QGuiApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
