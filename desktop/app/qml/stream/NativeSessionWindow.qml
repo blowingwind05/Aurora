@@ -239,6 +239,11 @@ Window {
         privacyScreen: session && !window.finished ? (session.privacyScreen || null) : null
         privacyScreenMessage: session && !window.finished ? session.privacyScreenMessage : ""
         sessionSafety: session && !window.finished ? session.sessionSafety : ({})
+        audioGain: session && !window.finished ? session.audioGain : ({})
+        onAudioGainRequested: function(gain) {
+            if (session && !window.finished)
+                session.requestAudioGain(gain)
+        }
         onSessionSafetyRequested: function(option, enabled) {
             if (session && !window.finished)
                 session.requestSessionSafety(option, enabled)

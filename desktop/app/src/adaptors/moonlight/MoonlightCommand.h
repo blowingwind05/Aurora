@@ -69,7 +69,7 @@ struct DisplayChange
     quint32 id = 0;
 };
 
-enum class SessionSafetyAction { Status, MuteOn, MuteOff, RestoreOn, RestoreOff, LockOn, LockOff, Finish };
+enum class SessionSafetyAction { Status, MuteOn, MuteOff, RestoreOn, RestoreOff, LockOn, LockOff, Finish, GainStatus, GainSet };
 
 struct Request
 {
@@ -91,6 +91,7 @@ struct Request
     DisplayChange display;
     QString safetySessionId;
     SessionSafetyAction safetyAction = SessionSafetyAction::Status;
+    std::optional<int> audioGain;
 };
 
 struct Command

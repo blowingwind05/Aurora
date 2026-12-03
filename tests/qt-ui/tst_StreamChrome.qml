@@ -85,6 +85,8 @@ Item {
             chrome.leadingWindowInset = 0
             chrome.nativeWindowCorners = false
             chrome.fullScreen = false
+            chrome.videoSettingsApplyDuringSession = false
+            chrome.audioGain = ({})
             chrome.revealControls = false
             chrome.networkQuality = Stream.StreamSessionChrome.Normal
             chrome.phase = Stream.StreamSessionChrome.Connected
@@ -310,6 +312,20 @@ Item {
             tryCompare(lookup("controlPage:quality"), "activeFocus", true)
             keyClick(Qt.Key_Escape)
             tryCompare(lookup("controlCenter"), "activeFocus", true)
+        }
+
+        function test_nextConnectionNotes() {
+            chrome.videoSettingsApplyDuringSession = true
+            menu("quality")
+            verify(!lookup("nextConnectionNote").visible)
+            chrome.videoSettingsApplyDuringSession = false
+            verify(lookup("nextConnectionNote").visible)
+            chrome.closePanel(false)
+            menu("audio")
+            verify(lookup("nextConnectionNote").visible)
+            chrome.audioGain = {available: true, writable: true, value: 70}
+            verify(!lookup("nextConnectionNote").visible)
+            verify(lookup("captureAudioGainSlider").visible)
         }
 
         function test_audioSettingsAndTabWrap() {

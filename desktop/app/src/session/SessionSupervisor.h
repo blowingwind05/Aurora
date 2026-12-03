@@ -113,6 +113,7 @@ class SessionSupervisor final : public QObject
     Q_PROPERTY(QString privacyScreenMessage READ privacyScreenMessage NOTIFY privacyScreenChanged)
     Q_PROPERTY(QVariantMap privacyAppearance READ privacyAppearance NOTIFY privacyAppearanceChanged)
     Q_PROPERTY(QVariantMap sessionSafety READ sessionSafety NOTIFY sessionSafetyChanged)
+    Q_PROPERTY(QVariantMap audioGain READ audioGain NOTIFY audioGainChanged)
     Q_PROPERTY(QVariantMap displayState READ displayState NOTIFY displaysChanged)
     Q_PROPERTY(QVariantMap videoSettings READ videoSettings NOTIFY videoSettingsChanged)
     Q_PROPERTY(bool videoSettingsPending READ videoSettingsPending NOTIFY videoSettingsChanged)
@@ -152,6 +153,7 @@ public:
     QString privacyScreenMessage() const;
     QVariantMap privacyAppearance() const { return privacyAppearance_; }
     QVariantMap sessionSafety() const;
+    QVariantMap audioGain() const;
     QVariantMap displayState() const;
     QVariantMap videoSettings() const;
     bool videoSettingsPending() const { return videoChange_.has_value(); }
@@ -165,6 +167,7 @@ public:
     Q_INVOKABLE void refreshPrivacyScreen();
     Q_INVOKABLE void refreshSessionSafety();
     Q_INVOKABLE void requestSessionSafety(const QString &option, bool enabled);
+    Q_INVOKABLE void requestAudioGain(int gain);
     Q_INVOKABLE void setPrivacyScreen(bool enabled);
     Q_INVOKABLE void setPrivacyMode(const QString &mode);
     Q_INVOKABLE bool requestDisplay(const QString &operation, const QString &id = {});
@@ -184,6 +187,7 @@ signals:
     void privacyAppearanceChanged();
     void displaysChanged();
     void sessionSafetyChanged();
+    void audioGainChanged();
     void videoSettingsChanged();
     void videoSettingsApplied(bool success);
     void videoSettingRequested(QString option, QString value);
@@ -231,6 +235,13 @@ private:
     bool canUseSafetyControls() const;
     bool canUseActiveSafetyControls() const;
     bool startSessionSafety(Stream::SessionSafetyAction action);
+    bool startSafetyCommand(Stream::Control::Adapter &adapter, QUuid &request, Stream::SessionSafetyAction action,
+                            std::optional<int> gain = {});
+    void refreshAudioGain();
+    bool startAudioGain(std::optional<int> gain = {});
+    void sendQueuedAudioGain();
+    void audioGainFinished(const QUuid &token, const Stream::Control::Result &result);
+    void revokeAudioGain();
     void sessionSafetyFinished(const QUuid &token, const Stream::Control::Result &result);
     void revokeSessionSafety();
     bool privacyAllowsPlaybackReplacement() const;
@@ -300,6 +311,13 @@ private:
     int safetyRefreshesRemaining_ = 0;
     QString safetyMessage_;
     bool finishSafetyOnStop_ = false;
+    std::unique_ptr<Stream::Control::Adapter> audioGainControl_;
+    QUuid audioGainRequest_;
+    bool audioGainProbed_ = false;
+    std::optional<int> confirmedAudioGain_;
+    std::optional<int> writingAudioGain_;
+    std::optional<int> queuedAudioGain_;
+    QString audioGainMessage_;
     std::unique_ptr<Stream::Control::Adapter> bitrateControl_;
     std::optional<Stream::Control::VideoBitrate> liveBitrate_;
     bool bitrateCapabilityReported_ = false;

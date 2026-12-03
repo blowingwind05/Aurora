@@ -56,6 +56,7 @@ struct Result
     QByteArray appearanceImage;
     QByteArray displaySnapshot;
     std::optional<SessionSafetyState> safety;
+    std::optional<int> audioGain;
 };
 
 // An active, certificate-pinned public playback supplies its authenticated route.
@@ -76,6 +77,7 @@ struct Authorization
     DisplayChange display;
     QString safetySessionId;
     SessionSafetyAction safetyAction = SessionSafetyAction::Status;
+    std::optional<int> audioGain;
 };
 
 // Operate on the caller's Qt event-loop thread, shared with any stream lease.

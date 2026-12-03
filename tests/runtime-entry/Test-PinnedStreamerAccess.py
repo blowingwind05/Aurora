@@ -74,6 +74,18 @@ class GameStreamFixture(BaseHTTPRequestHandler):
                 self.respond(400, "text/plain", b"unsupported fixture action")
         elif url.path == "/aurora-video-bitrate-v2" and self.server.client_allowed and url.query == "action=status":
             self.respond(200, "text/plain", b"status " + b"a" * 32 + b" 20000 16000 25000 7")
+        elif url.path == "/aurora-session-safety" and self.server.client_allowed:
+            prefix = "session=" + "a" * 32 + "&action=gain-"
+            action = url.query.removeprefix(prefix)
+            if not url.query.startswith(prefix) or not self.server.gain_supported:
+                self.respond(400, "text/plain", b"failed")
+                return
+            if action != "status":
+                if not action.isdecimal() or len(action) > 3 or int(action) > 100 or str(int(action)) != action:
+                    self.respond(400, "text/plain", b"failed")
+                    return
+                self.server.capture_gain = int(action)
+            self.respond(200, "text/plain", f"gain {self.server.capture_gain}".encode("ascii"))
         else:
             self.respond(401, "text/plain", b"unauthorized")
 
@@ -126,8 +138,11 @@ def run_access(streamer, directory, endpoint, fingerprint, expected_id=HOST_ID, 
     ):
         environment.pop(name, None)
     environment["AURORA_GAMESTREAM_HOST_CERTIFICATE_SHA256"] = fingerprint
+    arguments = [str(streamer), "--aurora-runtime", command, endpoint, expected_id]
+    if command == "session-safety":
+        arguments.append("a" * 32)
     return subprocess.run(
-        [str(streamer), "--aurora-runtime", command, endpoint, expected_id, action],
+        [*arguments, action],
         cwd=directory, env=environment, timeout=12, capture_output=True, creationflags=NO_WINDOW,
     )
 
@@ -236,7 +251,29 @@ def check_session_controls(run, secure, host_fingerprint, client_der):
                             for query in ("action=status", "action=status", "action=on")], secure.posts
 
 
-def check_access_and_route_probe(streamer, directory, host_fingerprint, client_der, context, address, check_controls):
+def check_capture_gain(run, secure, pin, client_der):
+    secure.received.clear()
+    secure.posts.clear()
+    secure.capture_gain = 100
+    secure.gain_supported = True
+    for action, confirmed in (("gain-status", 100), ("gain-32", 32), ("gain-status", 32), ("gain-0", 0)):
+        reply = run(pin, command="session-safety", action=action)
+        assert reply.returncode == 0 and reply.stdout.strip() == f"gain {confirmed}".encode("ascii"), reply
+        assert secure.posts[-1] == ("/aurora-session-safety", f"session={'a' * 32}&action={action}", client_der)
+
+    post_count = len(secure.posts)
+    for invalid in ("gain-101", "gain--1", "gain-00"):
+        reply = run(pin, command="session-safety", action=invalid)
+        assert reply.returncode != 0 and not reply.stdout.strip(), reply
+    wrong_pin = run("0" * 64, command="session-safety", action="gain-80")
+    assert wrong_pin.returncode != 0 and len(secure.posts) == post_count
+    secure.gain_supported = False
+    old_host = run(pin, command="session-safety", action="gain-status")
+    assert old_host.returncode != 0 and not old_host.stdout.strip(), old_host
+
+
+def check_access_and_route_probe(streamer, directory, host_fingerprint, client_der, context, address, check_controls,
+                                 check_gain):
     with ExitStack() as stack:
         plain, secure = bind_gamestream_ports(stack, address)
         secure.socket = context.wrap_socket(secure.socket, server_side=True)
@@ -268,12 +305,16 @@ def check_access_and_route_probe(streamer, directory, host_fingerprint, client_d
         assert quality.returncode == 0 and quality.stdout.startswith(b"aurora-route/1,3,"), quality
         assert secure.received == [("/serverinfo", client_der)] * 6, secure.received
         print(f"{address}: pinned HTTPS, rejected pin/UUID/client, and three route samples passed.")
-        if check_controls:
+        if check_controls or check_gain:
             def invoke(pin, expected_id=HOST_ID, **operation):
                 return run_access(streamer, directory, endpoint, pin, expected_id, **operation)
 
+        if check_controls:
             check_session_controls(invoke, secure, host_fingerprint, client_der)
             print(f"{address}: pinned privacy and bitrate controls passed without a cached host certificate.")
+        if check_gain:
+            check_capture_gain(invoke, secure, host_fingerprint, client_der)
+            print(f"{address}: paired capture gain read, set, validation and legacy compatibility passed.")
         assert not plain.received and not plain.posts, "Aurora must never fall back to the plaintext port."
 
 
@@ -282,6 +323,7 @@ def main():
     parser.add_argument("streamer", type=Path)
     parser.add_argument("--openssl", default="openssl")
     parser.add_argument("--check-session-controls", action="store_true")
+    parser.add_argument("--check-capture-gain", action="store_true")
     args = parser.parse_args()
     streamer = args.streamer.resolve(strict=True)
 
@@ -298,10 +340,10 @@ def main():
         context.load_verify_locations(cafile=str(client_certificate))
         context.verify_mode = ssl.CERT_REQUIRED
         check_access_and_route_probe(streamer, directory, host_fingerprint, client_der, context, "127.0.0.1",
-                                     args.check_session_controls)
+                                     args.check_session_controls, args.check_capture_gain)
         if socket.has_ipv6:
             check_access_and_route_probe(streamer, directory, host_fingerprint, client_der, context, "::1",
-                                         args.check_session_controls)
+                                         args.check_session_controls, args.check_capture_gain)
         else:
             print("IPv6 route probe skipped because the test system has no IPv6 support.")
 

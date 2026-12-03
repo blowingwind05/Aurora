@@ -155,6 +155,39 @@ private slots:
         }
     }
 
+    void audioGainProtocol()
+    {
+        using Aurora::Stream::SessionSafetyAction;
+        Adapter adapter;
+        auto request = grant(Operation::SessionSafety);
+        request.safetySessionId = QString(32, 'a');
+        request.certificateSha256 = QByteArray(32, 'b');
+        request.safetyAction = SessionSafetyAction::GainStatus;
+
+        for (const auto value : {0, 36, 100}) {
+            qputenv("AURORA_CONTROL_FIXTURE_MODE", "gain " + QByteArray::number(value));
+            const auto reply = run(adapter, request);
+            QVERIFY(reply && reply->audioGain == value && !reply->safety);
+        }
+        for (const auto response : {"gain 01", "gain -1", "gain +1", "gain 101", "gain 1 ", "gain 1\nextra",
+                                    "ok 0 1 0 1 1 1"}) {
+            qputenv("AURORA_CONTROL_FIXTURE_MODE", response);
+            const auto reply = run(adapter, request);
+            QVERIFY(reply && reply->status == Status::Unconfirmed && !reply->audioGain && !reply->safety);
+        }
+        qputenv("AURORA_CONTROL_FIXTURE_MODE", "unsupported");
+        const auto unsupported = run(adapter, request);
+        QVERIFY(unsupported && unsupported->status == Status::CapabilityUnavailable);
+
+        request.safetyAction = SessionSafetyAction::Status;
+        qputenv("AURORA_CONTROL_FIXTURE_MODE", "gain 50");
+        const auto wrongAction = run(adapter, request);
+        QVERIFY(wrongAction && wrongAction->status == Status::Unconfirmed);
+        qputenv("AURORA_CONTROL_FIXTURE_MODE", "ok 0 1 0 1 1 1");
+        const auto safety = run(adapter, request);
+        QVERIFY(safety && safety->safety && safety->safety->muteAvailable && !safety->audioGain);
+    }
+
     void bitrateProtocol()
     {
         Adapter adapter;

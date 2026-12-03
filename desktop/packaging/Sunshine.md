@@ -56,7 +56,7 @@ Windows CI 另从便携树运行 `Aurora.exe --check-native`，限制 PATH 并�
 
 ### Windows 虚拟显示器
 
-Windows x64 安装包默认尝试安装 [MttVDD 25.7.23](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/25.7.23)，由 Windows 检查驱动签名与安装策略。交互安装时，如果 Windows 显示驱动发布者提示，由用户确认。安装工具检查待命输出并恢复安装前的物理屏布局。串流时的「关闭显示器」由 Windows 被控端选用兼容的虚拟输出，退出关屏或结束会话时恢复原布局。已存在的可用 MttVDD 输出会直接复用。
+Windows x64 安装包默认尝试安装 [MttVDD 25.7.23](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/25.7.23)，由 Windows 检查驱动签名与安装策略。交互安装时，如果 Windows 显示驱动发布者提示，由用户确认。安装工具检查待命输出并恢复安装前的物理屏布局。串流时的「关闭显示器」从已有兼容虚拟输出中选用一块，以当前串流分辨率启用，并核实系统实际应用了该分辨率。无法匹配分辨率时会尝试恢复物理屏布局。退出关屏或结束会话时恢复原布局。
 
 便携包随附 `Install Virtual Display.exe` 和 `Remove Virtual Display.exe`。在 Windows 被控电脑上手动运行安装工具一次。驱动是系统组件，可供安装版和便携版共用。需要清理时，在关屏和串流结束后运行移除工具，它只清理 Aurora 安装的设备及未被使用的驱动包。
 
