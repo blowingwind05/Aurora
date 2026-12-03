@@ -403,8 +403,8 @@ FocusScope {
 
             Item {
                 id: addSlot
-                visible: bar.session.displayControls
-                width: !bar.session.displayControls ? 0 : bar.session.tight ? 25 : 28
+                visible: bar.session.connected || bar.session.displayControls
+                width: !visible ? 0 : bar.session.tight ? 25 : 28
                 height: bar.height
 
                 StreamButton {

@@ -23,6 +23,8 @@ StreamSessionChrome {
         })
     activeDisplayId: displaySnapshot.activeDisplayId || "current"
     canCreateDisplay: displaySnapshot.canCreate === true && !displayRequestBusy
+    createDisplayUnavailableReason: displayControls ? qsTr("当前会话无法新增虚拟显示器")
+        : qsTr("尚未取得被控端的虚拟显示器能力")
 
     function focusNativeControls() {
         forceActiveFocus(Qt.OtherFocusReason)
