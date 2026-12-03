@@ -77,6 +77,7 @@ struct Fixture
         qunsetenv("AURORA_TEST_STREAM_PIN");
         qputenv("AURORA_TEST_SAFETY_LOG", QFile::encodeName(safetyLog));
         qunsetenv("AURORA_TEST_SAFETY_MODE");
+        qunsetenv("AURORA_TEST_AUDIO_GAIN_MODE");
         return temp.isValid() && QFile::copy(QStringLiteral(SESSION_FAKE_CHILD), program);
     }
 
@@ -196,6 +197,7 @@ private slots:
     void transportLossCanResume();
     void unresponsiveWorkerIsReaped();
     void sessionSafetyReconcilesHostState();
+    void audioGainCoalescesAndReconciles();
     void sessionSafetyFollowsLogicalConnection();
     void privacyTracksWorkerState();
     void privacySupportsScreensaverOnly();
@@ -829,6 +831,8 @@ void SupervisorTests::sessionSafetyReconcilesHostState()
     QTRY_VERIFY_WITH_TIMEOUT(field("muteAvailable") && !field("busy"), 3000);
     QVERIFY(field("restoreAudio") && field("keepMutedAvailable") && field("lockAvailable") && !field("lockOnEnd"));
     QVERIFY(!field("muted"));
+    QTRY_VERIFY_WITH_TIMEOUT(Fixture::records(fixture.safetyLog).contains("gain-status " + id.toLatin1()), 3000);
+    QVERIFY(!session.audioGain().value("available").toBool());
 
     qputenv("AURORA_TEST_SAFETY_MODE", "pending-status");
     session.requestSessionSafety("mute", true);
@@ -859,6 +863,60 @@ void SupervisorTests::sessionSafetyReconcilesHostState()
     QVERIFY(session.cancel(attempt));
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
     QVERIFY(!Fixture::records(fixture.safetyLog).contains("finish " + id.toLatin1()));
+}
+
+void SupervisorTests::audioGainCoalescesAndReconciles()
+{
+    Fixture fixture;
+    QVERIFY(fixture.install("play"));
+    const QByteArray pin(32, 'f');
+    qputenv("AURORA_TEST_STREAM_PIN", pin.toHex());
+    qputenv("AURORA_TEST_AUDIO_GAIN_MODE", "enabled");
+    const QString id(32, 'a');
+    const auto suffix = ' ' + id.toLatin1();
+    const auto requests = [&] { return Fixture::records(fixture.safetyLog); };
+    QWindow owner;
+    SessionSupervisor session(fixture.program);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy finished(&session, &SessionSupervisor::finished);
+    const auto attempt = session.prepare(directCandidate());
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
+    QVERIFY(session.start({attempt, generation, privacyRoute(preparedAt(prepared)), pin, false, id}, makeView(owner)));
+    QTRY_VERIFY_WITH_TIMEOUT(session.audioGain().value("available").toBool(), 3000);
+    QCOMPARE(session.audioGain().value("value").toInt(), 100);
+
+    session.requestAudioGain(72);
+    session.requestAudioGain(55);
+    session.requestAudioGain(0);
+    session.requestAudioGain(101);
+    QCOMPARE(session.audioGain().value("value").toInt(), 0);
+    QTRY_VERIFY_WITH_TIMEOUT(requests().contains("gain-0" + suffix), 3000);
+    QCOMPARE(requests().count("gain-72" + suffix), 1);
+    QCOMPARE(requests().count("gain-55" + suffix), 0);
+    QCOMPARE(requests().count("gain-101" + suffix), 0);
+    QCOMPARE(requests().count("gain-status" + suffix), 1);
+
+    qputenv("AURORA_TEST_AUDIO_GAIN_MODE", "lose-reply");
+    session.requestAudioGain(41);
+    QTRY_COMPARE_WITH_TIMEOUT(requests().count("gain-status" + suffix), 2, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(session.audioGain().value("writable").toBool(), 3000);
+    QCOMPARE(session.audioGain().value("value").toInt(), 41);
+    QCOMPARE(requests().count("gain-41" + suffix), 1);
+
+    QVERIFY(session.requestRouteSwitch(attempt));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+    QCOMPARE(outcome(finished).reason, SessionEnd::RouteSwitched);
+    QVERIFY(session.audioGain().isEmpty());
+
+    const auto resumed = session.prepare(directCandidate());
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 2, 3000);
+    QVERIFY(session.start({resumed, generation, privacyRoute(preparedAt(prepared, 1)), pin, true, id}, makeView(owner)));
+    QTRY_VERIFY_WITH_TIMEOUT(session.audioGain().value("available").toBool(), 3000);
+    QCOMPARE(session.audioGain().value("value").toInt(), 41);
+    QCOMPARE(requests().count("gain-status" + suffix), 3);
+    QCOMPARE(requests().count("gain-41" + suffix), 1);
+    QVERIFY(session.cancel(resumed));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 2, 3000);
 }
 
 void SupervisorTests::sessionSafetyFollowsLogicalConnection()

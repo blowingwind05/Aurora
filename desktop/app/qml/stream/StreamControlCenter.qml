@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import QtQuick 2.15
+import QtQuick.Controls 2.15
 import "../common" as Aurora
 
 Column {
@@ -279,7 +280,56 @@ Column {
     Component {
         id: audioPage
         Column {
+            id: audio
+            readonly property var gain: center.session.audioGain || ({})
             spacing: 10
+
+            Column {
+                width: parent.width
+                spacing: 3
+                visible: audio.gain.available === true
+
+                Item {
+                    width: parent.width
+                    height: gainLabel.implicitHeight
+                    StreamText {
+                        id: gainLabel
+                        text: qsTr("采集音量")
+                    }
+                    StreamText {
+                        anchors.right: parent.right
+                        text: qsTr("%1%").arg(gainSlider.value)
+                        color: Aurora.AuroraTheme.muted
+                        font.pixelSize: 12
+                    }
+                }
+
+                Slider {
+                    id: gainSlider
+                    objectName: "captureAudioGainSlider"
+                    width: parent.width
+                    height: 20
+                    padding: 0
+                    from: 0
+                    to: 100
+                    stepSize: 1
+                    snapMode: Slider.SnapAlways
+                    value: audio.gain.value || 0
+                    enabled: audio.gain.writable === true
+                    Accessible.name: gainLabel.text
+                    onMoved: center.session.audioGainRequested(Math.round(value))
+                }
+            }
+
+            StreamText {
+                width: parent.width
+                visible: text.length > 0
+                text: audio.gain.message || ""
+                wrapMode: Text.Wrap
+                color: "#A82539"
+                font.pixelSize: 11
+            }
+
             StreamChoices {
                 width: parent.width
                 objectName: "audioConfiguration"

@@ -128,7 +128,7 @@ Result parseAppearanceResult(Operation operation, const QByteArray &response)
     return {Status::AppearanceReported, {}, {}, encoded};
 }
 
-Result parseSafetyResult(const QByteArray &response)
+Result parseSafetyResult(const QByteArray &response, bool gainRequest)
 {
     if (response == "unavailable")
         return {Status::SafetyUnavailable};
@@ -142,6 +142,17 @@ Result parseSafetyResult(const QByteArray &response)
         return {Status::CapabilityUnavailable};
 
     const auto fields = response.split(' ');
+    if (gainRequest) {
+        if (fields.size() != 2 || fields.first() != "gain")
+            return {Status::Unconfirmed};
+        bool valid = false;
+        const auto gain = fields.last().toInt(&valid);
+        if (!valid || gain < 0 || gain > 100 || QByteArray::number(gain) != fields.last())
+            return {Status::Unconfirmed};
+        Result result{Status::SafetyReported};
+        result.audioGain = gain;
+        return result;
+    }
     if (fields.size() != 7 || fields.first() != "ok")
         return {Status::Unconfirmed};
     for (int i = 1; i < fields.size(); ++i) {
@@ -170,8 +181,18 @@ Result parseResult(const Authorization &grant, int exitCode, const QByteArray &o
             return {Status::CapabilityUnavailable};
         return {Status::DisplayReported, {}, {}, {}, response};
     }
-    if (operation == Operation::SessionSafety)
-        return parseSafetyResult(output.trimmed());
+    if (operation == Operation::SessionSafety) {
+        const bool gainRequest = grant.safetyAction == SessionSafetyAction::GainStatus ||
+                                 grant.safetyAction == SessionSafetyAction::GainSet;
+        if (!gainRequest)
+            return parseSafetyResult(output.trimmed(), false);
+        auto response = output;
+        if (response.endsWith("\r\n"))
+            response.chop(2);
+        else if (response.endsWith('\n'))
+            response.chop(1);
+        return parseSafetyResult(response, true);
+    }
     if (isBitrate(operation))
         return parseBitrateResult(grant, output.trimmed());
     if (isAppearance(operation))
@@ -308,6 +329,7 @@ void Adapter::begin()
     request.display = grant.display;
     request.safetySessionId = grant.safetySessionId;
     request.safetyAction = grant.safetyAction;
+    request.audioGain = grant.audioGain;
     auto command = makeCommand(grant.executable, request);
     if (!command.command) {
         const bool runtimeError = command.error == CommandError::UnsupportedPlatform ||

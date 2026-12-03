@@ -49,6 +49,7 @@ Item {
     property string videoSettingsMessage
     property var mouseMode: null
     property var sessionSafety: null
+    property var audioGain: ({})
     property var privacyScreen: null
     property string privacyScreenMessage
     property bool privacyAppearanceAvailable: false
@@ -89,6 +90,7 @@ Item {
     signal codecRequested(string codec)
     signal hdrRequested(bool enabled)
     signal audioConfigurationRequested(string configuration)
+    signal audioGainRequested(int gain)
     signal remoteAudioMutedRequested(bool muted)
     signal mouseModeRequested(string mode)
     signal swapMouseButtonsRequested(bool enabled)

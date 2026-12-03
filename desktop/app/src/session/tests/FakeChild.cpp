@@ -53,6 +53,29 @@ int fakeSafety(int argc, char **argv)
         qEnvironmentVariableIsSet("AURORA_STREAM_SAFETY_SESSION") || !recordSafety(action, session))
         return 26;
 
+    if (action.startsWith("gain-")) {
+        const auto gainMode = qgetenv("AURORA_TEST_AUDIO_GAIN_MODE");
+        if (gainMode.isEmpty()) {
+            report("unsupported");
+            return 0;
+        }
+        QFile gainFile(qEnvironmentVariable("AURORA_TEST_SAFETY_LOG") + '.' + QString::fromLatin1(session) + ".gain");
+        QByteArray gain = "100";
+        if (action == "gain-status") {
+            if (gainFile.open(QIODevice::ReadOnly))
+                gain = gainFile.readAll();
+        } else {
+            gain = action.mid(5);
+            Sleep(120);
+            if (!gainFile.open(QIODevice::WriteOnly) || gainFile.write(gain) != gain.size() || !gainFile.flush())
+                return 27;
+            if (gainMode == "lose-reply")
+                return 4;
+        }
+        report(("gain " + gain).constData());
+        return 0;
+    }
+
     const auto mode = qgetenv("AURORA_TEST_SAFETY_MODE");
     QFile stateFile(qEnvironmentVariable("AURORA_TEST_SAFETY_LOG") + ".state");
     auto state = QByteArray("0 1 0");
