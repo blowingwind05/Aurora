@@ -174,6 +174,7 @@ class SupervisorTests final : public QObject
 
 private slots:
     void displayCutoverRequiresThePendingGeneration();
+    void sharedSafetyReplyAndRetryPolicy();
     void authorizationAndView();
     void relayStaysThroughWorkerExit();
     void cancelSentOpenDrainsItsLease();
@@ -248,6 +249,23 @@ void SupervisorTests::displayCutoverRequiresThePendingGeneration()
     const auto invalid = QByteArrayLiteral(R"({"status":"pending","activeDisplayId":10,
         "pendingDisplayId":20,"switchGeneration":7,"firstFrame":4294967296,)") + list + '}';
     QVERIFY(snapshot(invalid).isEmpty());
+}
+
+void SupervisorTests::sharedSafetyReplyAndRetryPolicy()
+{
+    using namespace Aurora::StreamSession;
+    const auto state = parseSafetyState("ok 0 1 0 1 1 1");
+    QVERIFY(state && state->restoreAudio && state->muteAvailable && state->keepMutedAvailable &&
+            state->lockAvailable && !state->muted && !state->lockOnEnd);
+    QVERIFY(!parseSafetyState("ok 0 1 0 1 2 1"));
+    QCOMPARE(parseCaptureGain("gain 0").value_or(-1), 0);
+    QCOMPARE(parseCaptureGain("gain 100").value_or(-1), 100);
+    QVERIFY(!parseCaptureGain("gain 01") && !parseCaptureGain("gain -0") && !parseCaptureGain("gain 101"));
+    SafetyReadBackoff backoff;
+    for (const auto delay : {350, 700, 1400, 2800, 4000, 4000})
+        QCOMPARE(backoff.nextDelayMs(), delay);
+    backoff.reset();
+    QCOMPARE(backoff.nextDelayMs(), 350);
 }
 
 #ifdef Q_OS_WIN
@@ -977,16 +995,17 @@ void SupervisorTests::sessionSafetyReconcilesHostState()
     session.requestSessionSafety("mute", true);
     QVERIFY(field("busy") && !field("muted"));
     session.requestSessionSafety("mute", true);
-    QTRY_VERIFY_WITH_TIMEOUT(!field("busy"), 4000);
+    const auto status = "status " + id.toLatin1();
+    QTRY_VERIFY_WITH_TIMEOUT(Fixture::records(fixture.safetyLog).count(status) >= 5 && !field("busy"), 8000);
     QVERIFY(!field("muteAvailable"));
     QVERIFY(!session.sessionSafety().value("message").toString().isEmpty());
     const auto entries = Fixture::records(fixture.safetyLog);
     QCOMPARE(entries.count("mute-on " + id.toLatin1()), 1);
-    QCOMPARE(entries.count("status " + id.toLatin1()), 4);
+    QVERIFY(entries.count(status) >= 5);
 
     qunsetenv("AURORA_TEST_SAFETY_MODE");
-    session.refreshSessionSafety();
-    QTRY_VERIFY_WITH_TIMEOUT(field("muted") && field("muteAvailable") && !field("busy"), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(field("muted") && field("muteAvailable") && !field("busy"), 6500);
+    QCOMPARE(Fixture::records(fixture.safetyLog).count("mute-on " + id.toLatin1()), 1);
 
     const auto beforeRead = Fixture::records(fixture.safetyLog).count("status " + id.toLatin1());
     qputenv("AURORA_TEST_SAFETY_MODE", "malformed");

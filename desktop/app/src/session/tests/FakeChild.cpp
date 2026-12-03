@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "AuroraStreamEntry.h"
 #include "AuroraStreamSessionProtocol.h"
-#ifdef Q_OS_MACOS
-#include <QSocketNotifier>
-#include <poll.h>
-#include <unistd.h>
-#endif
 
 #include <QCoreApplication>
 #include <QFile>
@@ -16,6 +11,10 @@
 #include <cstring>
 #ifdef Q_OS_WIN
 #include <windows.h>
+#elif defined(Q_OS_MACOS)
+#include <QSocketNotifier>
+#include <poll.h>
+#include <unistd.h>
 #endif
 
 namespace {

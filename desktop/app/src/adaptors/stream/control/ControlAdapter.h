@@ -3,6 +3,7 @@
 
 #include "StreamCommand.h"
 #include "ServerInfoClient.h"
+#include "../../../../../runtime/stream/AuroraStreamSessionSafety.h"
 
 #include <QDeadlineTimer>
 #include <QProcess>
@@ -38,15 +39,7 @@ struct VideoBitrate
     quint32 revision;
 };
 
-struct SessionSafetyState
-{
-    bool muted;
-    bool restoreAudio;
-    bool lockOnEnd;
-    bool muteAvailable;
-    bool keepMutedAvailable;
-    bool lockAvailable;
-};
+using SessionSafetyState = StreamSession::SafetyState;
 
 struct Result
 {

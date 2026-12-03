@@ -75,7 +75,11 @@ class GameStreamFixture(BaseHTTPRequestHandler):
         elif url.path == "/aurora-video-bitrate-v2" and self.server.client_allowed and url.query == "action=status":
             self.respond(200, "text/plain", b"status " + b"a" * 32 + b" 20000 16000 25000 7")
         elif url.path == "/aurora-session-safety" and self.server.client_allowed:
-            prefix = "session=" + "a" * 32 + "&action=gain-"
+            session = "session=" + "a" * 32 + "&action="
+            if url.query == session + "status":
+                self.respond(200, "text/plain", self.server.safety_state)
+                return
+            prefix = session + "gain-"
             action = url.query.removeprefix(prefix)
             if not url.query.startswith(prefix) or not self.server.gain_supported:
                 self.respond(400, "text/plain", b"failed")
@@ -123,6 +127,7 @@ def run_server(stack, server):
     server.client_allowed = True
     server.privacy_available = True
     server.privacy_state = b"off"
+    server.safety_state = b"ok 0 1 0 1 1 1"
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     stack.callback(thread.join)
@@ -215,6 +220,7 @@ def check_session_controls(run, secure, host_fingerprint, client_der):
     replies = (
         ("privacy", "/aurora-session-privacy", b"off"),
         ("bitrate", "/aurora-video-bitrate-v2", b"status " + b"a" * 32 + b" 20000 16000 25000 7"),
+        ("session-safety", "/aurora-session-safety", secure.safety_state),
     )
     for command, path, payload in replies:
         secure.received.clear()
@@ -223,7 +229,8 @@ def check_session_controls(run, secure, host_fingerprint, client_der):
         confirmed = run(host_fingerprint, command=command, action="status")
         assert confirmed.returncode == 0 and confirmed.stdout.strip() == payload, confirmed
         assert secure.received == [("/serverinfo", client_der)]
-        assert secure.posts == [(path, "action=status", client_der)]
+        query = "session=" + "a" * 32 + "&action=status" if command == "session-safety" else "action=status"
+        assert secure.posts == [(path, query, client_der)]
         secure.received.clear()
         secure.posts.clear()
 
@@ -239,6 +246,10 @@ def check_session_controls(run, secure, host_fingerprint, client_der):
         assert denied.returncode != 0 and not denied.stdout.strip() and not secure.posts, denied
         secure.client_allowed = True
 
+    secure.safety_state = b"ok 0 1 0 1 2 1"
+    invalid = run(host_fingerprint, command="session-safety", action="status")
+    assert invalid.returncode != 0 and not invalid.stdout, invalid
+    secure.posts.clear()
     secure.privacy_state = b"unavailable"
     unconfirmed = run(host_fingerprint, command="privacy", action="status")
     assert unconfirmed.returncode == 0 and unconfirmed.stdout.strip() == b"unavailable", unconfirmed
@@ -311,7 +322,7 @@ def check_access_and_route_probe(streamer, directory, host_fingerprint, client_d
 
         if check_controls:
             check_session_controls(invoke, secure, host_fingerprint, client_der)
-            print(f"{address}: pinned privacy and bitrate controls passed without a cached host certificate.")
+            print(f"{address}: pinned privacy, bitrate, and session safety controls passed without a cached host certificate.")
         if check_gain:
             check_capture_gain(invoke, secure, host_fingerprint, client_der)
             print(f"{address}: paired capture gain read, set, validation and legacy compatibility passed.")

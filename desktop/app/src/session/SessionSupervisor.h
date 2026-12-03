@@ -243,6 +243,7 @@ private:
     bool canUseSafetyControls() const;
     bool canUseActiveSafetyControls() const;
     bool startSessionSafety(Stream::SessionSafetyAction action);
+    void retryUnconfirmedSessionSafety();
     bool startSafetyCommand(Stream::Control::Adapter &adapter, QUuid &request, Stream::SessionSafetyAction action,
                             std::optional<int> gain = {});
     void refreshAudioGain();
@@ -316,7 +317,7 @@ private:
     std::optional<Stream::Control::SessionSafetyState> safetyState_;
     bool safetyUnsupported_ = false;
     QTimer safetyRefresh_{this};
-    int safetyRefreshesRemaining_ = 0;
+    StreamSession::SafetyReadBackoff safetyReadBackoff_;
     QString safetyMessage_;
     bool finishSafetyOnStop_ = false;
     std::unique_ptr<Stream::Control::Adapter> audioGainControl_;

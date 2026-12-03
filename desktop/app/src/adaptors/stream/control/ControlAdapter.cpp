@@ -141,27 +141,19 @@ Result parseSafetyResult(const QByteArray &response, bool gainRequest)
     if (response == "unsupported")
         return {Status::CapabilityUnavailable};
 
-    const auto fields = response.split(' ');
+    const std::string_view reply(response.constData(), static_cast<std::size_t>(response.size()));
     if (gainRequest) {
-        if (fields.size() != 2 || fields.first() != "gain")
-            return {Status::Unconfirmed};
-        bool valid = false;
-        const auto gain = fields.last().toInt(&valid);
-        if (!valid || gain < 0 || gain > 100 || QByteArray::number(gain) != fields.last())
+        const auto gain = StreamSession::parseCaptureGain(reply);
+        if (!gain)
             return {Status::Unconfirmed};
         Result result{Status::SafetyReported};
         result.audioGain = gain;
         return result;
     }
-    if (fields.size() != 7 || fields.first() != "ok")
+    const auto state = StreamSession::parseSafetyState(reply);
+    if (!state)
         return {Status::Unconfirmed};
-    for (int i = 1; i < fields.size(); ++i) {
-        if (fields.at(i) != "0" && fields.at(i) != "1")
-            return {Status::Unconfirmed};
-    }
-    return {Status::SafetyReported, {}, {}, {}, {}, SessionSafetyState{
-        fields.at(1) == "1", fields.at(2) == "1", fields.at(3) == "1",
-        fields.at(4) == "1", fields.at(5) == "1", fields.at(6) == "1"}};
+    return {Status::SafetyReported, {}, {}, {}, {}, state};
 }
 
 Result parseResult(const Authorization &grant, int exitCode, const QByteArray &output)

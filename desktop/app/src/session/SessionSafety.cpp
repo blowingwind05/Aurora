@@ -10,9 +10,6 @@ namespace {
 namespace Control = Stream::Control;
 using Action = Stream::SessionSafetyAction;
 
-constexpr int safetyRefreshLimit = 3;
-constexpr int safetyRefreshDelayMs = 250;
-
 } // namespace
 
 QVariantMap SessionSupervisor::sessionSafety() const
@@ -27,7 +24,7 @@ QVariantMap SessionSupervisor::sessionSafety() const
             {QStringLiteral("keepMutedAvailable"), state.keepMutedAvailable},
             {QStringLiteral("confirmed"), phase_ == Phase::Streaming && safetyState_.has_value()},
             {QStringLiteral("commandAvailable"), canUseActiveSafetyControls() && !safetyUnsupported_},
-            {QStringLiteral("busy"), phase_ == Phase::Streaming && (!safetyRequest_.isNull() || safetyRefresh_.isActive())},
+            {QStringLiteral("busy"), phase_ == Phase::Streaming && !safetyRequest_.isNull()},
             {QStringLiteral("message"), safetyMessage_}};
 }
 
@@ -46,18 +43,28 @@ bool SessionSupervisor::canUseActiveSafetyControls() const
 void SessionSupervisor::refreshSessionSafety()
 {
     refreshAudioGain();
-    if (safetyRefresh_.isActive())
-        return;
-    if (startSessionSafety(Action::Status)) {
-        safetyRefreshesRemaining_ = 0;
+    if (!safetyUnsupported_ && startSessionSafety(Action::Status)) {
         safetyMessage_.clear();
         emit sessionSafetyChanged();
+    } else if (!safetyUnsupported_ && !safetyState_ && safetyRequest_.isNull() &&
+               !safetyRefresh_.isActive() && canUseActiveSafetyControls()) {
+        safetyRefresh_.start(safetyReadBackoff_.nextDelayMs());
     }
+}
+
+void SessionSupervisor::retryUnconfirmedSessionSafety()
+{
+    if (!canUseActiveSafetyControls() || safetyState_ || safetyUnsupported_ || !safetyRequest_.isNull())
+        return;
+    if (startSessionSafety(Action::Status))
+        emit sessionSafetyChanged();
+    else
+        safetyRefresh_.start(safetyReadBackoff_.nextDelayMs());
 }
 
 void SessionSupervisor::requestSessionSafety(const QString &option, bool enabled)
 {
-    if (safetyUnsupported_ || safetyRefresh_.isActive())
+    if (safetyUnsupported_)
         return;
 
     const bool unknown = !safetyState_;
@@ -73,7 +80,7 @@ void SessionSupervisor::requestSessionSafety(const QString &option, bool enabled
         return;
 
     if (startSessionSafety(action)) {
-        safetyRefreshesRemaining_ = safetyRefreshLimit;
+        safetyReadBackoff_.reset();
         safetyMessage_.clear();
         emit sessionSafetyChanged();
     }
@@ -83,6 +90,7 @@ bool SessionSupervisor::startSessionSafety(Action action)
 {
     if (!safetyControl_ || !startSafetyCommand(*safetyControl_, safetyRequest_, action))
         return false;
+    safetyRefresh_.stop();
     safetyAction_ = action;
     return true;
 }
@@ -126,42 +134,34 @@ void SessionSupervisor::sessionSafetyFinished(const QUuid &token, const Control:
     if (result.safety) {
         safetyState_ = result.safety;
         safetyUnsupported_ = false;
-        safetyRefreshesRemaining_ = 0;
+        safetyReadBackoff_.reset();
+        safetyMessage_.clear();
     } else if (result.status == Status::CapabilityUnavailable) {
         if (safetyAction_ == Action::Status) {
             safetyUnsupported_ = true;
             safetyState_.reset();
+            safetyReadBackoff_.reset();
             safetyMessage_ = tr("当前会话不支持结束保护和远端音频控制。");
         } else {
             safetyMessage_ = tr("被控端不支持这项设置。");
         }
-        safetyRefreshesRemaining_ = 0;
     } else {
+        safetyState_.reset();
         if (result.status == Status::SafetyRejected || result.status == Status::SafetyFailed)
             safetyMessage_ = tr("被控端未能应用会话安全设置。");
-
-        // Reconcile uncertain commands with status only. Never resend a mutation automatically.
-        const bool retry = result.status == Status::SafetyPending || result.status == Status::SafetyUnavailable ||
-            result.status == Status::SafetyRejected || result.status == Status::SafetyFailed ||
-            result.status == Status::TimedOut || result.status == Status::Unconfirmed;
-        if (retry && safetyRefreshesRemaining_ > 0) {
-            // Only a host that explicitly reports pending needs repeated polls.
-            safetyRefreshesRemaining_ = result.status == Status::SafetyPending ? safetyRefreshesRemaining_ - 1 : 0;
-            safetyRefresh_.start(safetyRefreshDelayMs);
-        } else {
-            safetyState_.reset();
-            safetyRefreshesRemaining_ = 0;
-            if (safetyMessage_.isEmpty())
-                safetyMessage_ = tr("会话安全状态暂未确认，可直接选择设置。");
-        }
+        else if (safetyMessage_.isEmpty())
+            safetyMessage_ = tr("会话安全状态暂未确认，正在重试。");
     }
+    // Reconcile uncertain commands with status only. Never replay a setting change.
+    if (!safetyState_ && !safetyUnsupported_)
+        safetyRefresh_.start(safetyReadBackoff_.nextDelayMs());
     emit sessionSafetyChanged();
 }
 
 void SessionSupervisor::revokeSessionSafety()
 {
     safetyRefresh_.stop();
-    safetyRefreshesRemaining_ = 0;
+    safetyReadBackoff_.reset();
     safetyState_.reset();
     safetyUnsupported_ = false;
     safetyMessage_.clear();
