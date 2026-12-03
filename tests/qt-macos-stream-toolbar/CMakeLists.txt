@@ -58,4 +58,5 @@ add_dependencies(StageStreamToolbarFixture AuroraMacStreamToolbar)
 
 enable_testing()
 add_test(NAME MacStreamToolbarCocoa COMMAND $<TARGET_FILE:AuroraMacStreamToolbar>)
-set_tests_properties(MacStreamToolbarCocoa PROPERTIES TIMEOUT 20)
+add_test(NAME MacStreamFullscreenCocoa COMMAND $<TARGET_FILE:AuroraMacStreamToolbar> --fullscreen)
+set_tests_properties(MacStreamToolbarCocoa MacStreamFullscreenCocoa PROPERTIES TIMEOUT 20 RUN_SERIAL TRUE)
