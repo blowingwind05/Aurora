@@ -79,16 +79,18 @@ bool SessionSupervisor::privacyAllowsPlaybackReplacement() const
 
 QVariant SessionSupervisor::privacyScreen() const
 {
-    if (phase_ != Phase::Streaming || !canQueryPrivacy() || !privacyState_ ||
-        *privacyState_ == PrivacyState::Unavailable || *privacyState_ == PrivacyState::Unsupported) {
+    if (phase_ != Phase::Streaming || !canQueryPrivacy() || privacyState_ == PrivacyState::Unsupported) {
         return {};
     }
+    QVariantMap state{{QStringLiteral("displayOffSupported"), canTurnOffPrivacyDisplay()},
+                      {QStringLiteral("writable"), privacyRequest_.isNull() && !videoSettingsPending()}};
+    if (!privacyState_ || privacyState_ == PrivacyState::Unavailable) return state;
+
     const auto mode = privacyState_ == PrivacyState::DisplayOff ? QStringLiteral("display-off")
         : privacyState_ == PrivacyState::On ? QStringLiteral("screensaver") : QStringLiteral("off");
-    return QVariantMap{{QStringLiteral("value"), *privacyState_ != PrivacyState::Off},
-                       {QStringLiteral("mode"), mode},
-                       {QStringLiteral("displayOffSupported"), canTurnOffPrivacyDisplay()},
-                       {QStringLiteral("writable"), privacyRequest_.isNull()}};
+    state.insert(QStringLiteral("value"), *privacyState_ != PrivacyState::Off);
+    state.insert(QStringLiteral("mode"), mode);
+    return state;
 }
 
 QString SessionSupervisor::privacyScreenMessage() const
@@ -100,7 +102,7 @@ QString SessionSupervisor::privacyScreenMessage() const
     if (!privacyFeedback_.isEmpty())
         return privacyFeedback_;
     if (!privacyState_ || *privacyState_ == PrivacyState::Unavailable)
-        return tr("未能读取隐私保护状态，重新连接后可重试。");
+        return tr("隐私保护状态暂未确认，可直接选择模式。");
     if (*privacyState_ == PrivacyState::Unsupported)
         return tr("当前会话不支持隐私保护");
     return {};
@@ -118,7 +120,7 @@ void SessionSupervisor::setPrivacyScreen(bool enabled)
 
 void SessionSupervisor::setPrivacyMode(const QString &mode)
 {
-    if (!privacyState_ || privacyState_ == PrivacyState::Unavailable || privacyState_ == PrivacyState::Unsupported)
+    if (privacyState_ == PrivacyState::Unsupported)
         return;
     if (mode == QLatin1String("screensaver") && privacyState_ != PrivacyState::On)
         startPrivacy(Operation::PrivacyOn);
