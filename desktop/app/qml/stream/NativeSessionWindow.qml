@@ -206,6 +206,7 @@ Window {
         phase: session && session.videoReady ? StreamSessionChrome.Connected : StreamSessionChrome.Connecting
         fullScreen: !!session && session.fullScreen
         windowsOverlays: window.windowsChrome
+        nativeWindowCorners: window.nativeWindowsFrame
         windowControls: window.windowsChrome ? window : null
         trailingWindowInset: window.windowsChrome ? (compact ? 96 : 114) : 0
         maximized: window.visibility === Window.Maximized

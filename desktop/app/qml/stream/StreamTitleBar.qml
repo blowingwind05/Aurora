@@ -54,7 +54,7 @@ FocusScope {
     Rectangle {
         anchors.fill: parent
         color: Aurora.AuroraTheme.frame
-        radius: bar.session.fullScreen || bar.session.maximized ? 0 : 13
+        radius: bar.session.nativeWindowCorners || bar.session.fullScreen || bar.session.maximized ? 0 : 13
 
         Rectangle {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }

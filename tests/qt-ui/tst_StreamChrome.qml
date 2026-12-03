@@ -81,6 +81,7 @@ Item {
             chrome.brandAtEnd = false
             chrome.trailingWindowInset = 138
             chrome.leadingWindowInset = 0
+            chrome.nativeWindowCorners = false
             chrome.fullScreen = false
             chrome.revealControls = false
             chrome.networkQuality = Stream.StreamSessionChrome.Normal
@@ -119,6 +120,16 @@ Item {
               bitrateSpy, privacySpy, mouseSpy, audioSpy, remoteAudioSpy, fullscreenSpy]
             spies.forEach(function(spy) { spy.clear() })
             wait(20)
+        }
+
+        function test_nativeWindowOwnsCornerClipping() {
+            const toolbar = lookup("streamTitleBar")
+            const rounded = grabImage(toolbar)
+            verify(String(rounded.pixel(1, 1)) !== String(rounded.pixel(24, 1)))
+
+            chrome.nativeWindowCorners = true
+            const rectangular = grabImage(toolbar)
+            compare(rectangular.pixel(1, 1), rectangular.pixel(24, 1))
         }
 
         function test_connectionAndDismissal() {
