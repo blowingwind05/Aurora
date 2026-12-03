@@ -850,6 +850,11 @@ void SupervisorTests::sessionSafetyReconcilesHostState()
     session.refreshSessionSafety();
     QTRY_VERIFY_WITH_TIMEOUT(!field("busy") && !field("muteAvailable"), 4000);
     QCOMPARE(Fixture::records(fixture.safetyLog).count("status " + id.toLatin1()), beforeRead + 1);
+    QVERIFY(field("commandAvailable") && !field("confirmed"));
+    qunsetenv("AURORA_TEST_SAFETY_MODE");
+    session.requestSessionSafety("lock-on-end", true);
+    QTRY_VERIFY_WITH_TIMEOUT(field("lockOnEnd") && field("confirmed"), 3000);
+    QVERIFY(Fixture::records(fixture.safetyLog).contains("lock-on " + id.toLatin1()));
 
     QVERIFY(session.cancel(attempt));
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
@@ -872,7 +877,7 @@ void SupervisorTests::sessionSafetyFollowsLogicalConnection()
     const auto startAttempt = session.prepare(directCandidate());
     QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
     QVERIFY(session.start({startAttempt, generation, privacyRoute(preparedAt(prepared)), pin, false, id}, pictureView(owner)));
-    QTRY_VERIFY_WITH_TIMEOUT(session.privacyScreen().isValid(), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, false), 3000);
     QVERIFY(session.reconfigureVideo(picture("48")));
     QTRY_VERIFY_WITH_TIMEOUT(session.videoReady() && !session.videoSettingsPending(), 4000);
     QCOMPARE(Fixture::records(fixture.safetyLog).count(launch), 2);
@@ -928,21 +933,24 @@ void SupervisorTests::privacyTracksWorkerState()
 
     qputenv("AURORA_TEST_PRIVACY_MODE", "failed");
     session.setPrivacyScreen(true);
-    QTRY_VERIFY_WITH_TIMEOUT(!session.privacyScreen().isValid(), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(session.privacyScreen().toMap().value("writable").toBool() &&
+                             !session.privacyScreen().toMap().contains("mode"), 3000);
     QVERIFY(!session.privacyScreenMessage().isEmpty());
-    session.setPrivacyScreen(false);
     QCOMPARE(fixture.privacyRequests().size(), 4);
 
     qputenv("AURORA_TEST_PRIVACY_MODE", "unavailable");
     QSignalSpy feedback(&session, &SessionSupervisor::privacyScreenChanged);
     session.refreshPrivacyScreen();
     QTRY_COMPARE_WITH_TIMEOUT(feedback.size(), 2, 3000);
-    QVERIFY(!session.privacyScreen().isValid());
-    session.setPrivacyScreen(true);
+    QVERIFY(session.privacyScreen().toMap().value("writable").toBool());
+    QVERIFY(!session.privacyScreen().toMap().contains("mode"));
     QCOMPARE(fixture.privacyRequests().size(), 5);
 
     qunsetenv("AURORA_TEST_PRIVACY_MODE");
-    session.refreshPrivacyScreen();
+    session.setPrivacyScreen(true);
+    QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, true), 3000);
+    QCOMPARE(fixture.privacyRequests().size(), 6);
+    session.setPrivacyScreen(false);
     QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, false), 3000);
     session.setPrivacyMode("display-off");
     QTRY_COMPARE_WITH_TIMEOUT(session.privacyScreen().toMap().value("mode").toString(), QString("display-off"), 3000);
@@ -1070,7 +1078,7 @@ void SupervisorTests::publicIpv6SessionControls()
     if (controls) {
         QTRY_VERIFY_WITH_TIMEOUT(privacyChanged.size() >= 2, 3000);
         QTRY_COMPARE_WITH_TIMEOUT(session.videoSettings().value("bitrate").toString(), QStringLiteral("20000"), 3000);
-        QCOMPARE(session.privacyScreen().isValid(), scenario == "off");
+        QCOMPARE(session.privacyScreen().toMap().contains("mode"), scenario == "off");
         QCOMPARE(session.canChangeRoute(), scenario != "unavailable");
     } else {
         QVERIFY(!session.privacyScreen().isValid());

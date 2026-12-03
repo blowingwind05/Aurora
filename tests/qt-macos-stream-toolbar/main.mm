@@ -21,14 +21,25 @@
 
 namespace {
 std::atomic<unsigned> privacyStatusReads{0};
+std::atomic<unsigned> privacyEnableRequests{0};
+constexpr char fixtureSafetySession[] = "0123456789abcdef0123456789abcdef";
+
+bool isToolbarFixture(const AuroraPrivacyTarget& target)
+{
+    return target.program == QCoreApplication::applicationFilePath();
+}
 }
 
 AuroraPrivacyState runAuroraPrivacyCommand(const AuroraPrivacyTarget& target, AuroraPrivacyOperation action,
                                            const std::atomic<bool>&)
 {
-    if (target.program == QStringLiteral("toolbar-fixture") && action == AuroraPrivacyOperation::Status) {
+    if (isToolbarFixture(target) && action == AuroraPrivacyOperation::Status) {
         ++privacyStatusReads;
-        return AuroraPrivacyState::Off;
+        return AuroraPrivacyState::Error;
+    }
+    if (isToolbarFixture(target) && action == AuroraPrivacyOperation::Enable) {
+        ++privacyEnableRequests;
+        return AuroraPrivacyState::On;
     }
     std::abort();
 }
@@ -37,7 +48,7 @@ AuroraPrivacyAppearanceReply runAuroraPrivacyAppearance(const AuroraPrivacyTarge
     AuroraPrivacyAppearanceAction action, const QString& file, const std::atomic<bool>& sessionLive,
     const std::atomic<bool>& editorLive)
 {
-    if (target.program == QStringLiteral("toolbar-fixture") && action == AuroraPrivacyAppearanceAction::Read &&
+    if (isToolbarFixture(target) && action == AuroraPrivacyAppearanceAction::Read &&
         file.isEmpty() && sessionLive && editorLive)
         return {AuroraPrivacyAppearanceState::Default, {}};
     std::abort();
@@ -46,7 +57,7 @@ AuroraPrivacyAppearanceReply runAuroraPrivacyAppearance(const AuroraPrivacyTarge
 QByteArray runAuroraDisplayCommand(const AuroraPrivacyTarget& target, const QString& operation, const QString& id,
                                    const std::atomic<bool>& live)
 {
-    if (target.program == QStringLiteral("toolbar-fixture") && operation == QStringLiteral("list") && id.isEmpty() && live)
+    if (isToolbarFixture(target) && operation == QStringLiteral("list") && id.isEmpty() && live)
         return QByteArrayLiteral("unsupported");
     std::abort();
 }
@@ -180,7 +191,48 @@ QQuickItem* visibleItemNamed(QQuickItem* root, const QString& name)
     return nullptr;
 }
 
-bool testAppearanceEditor(Viewer& viewer)
+NSSegmentedControl* privacyMode(NSView* root)
+{
+    if ([root isKindOfClass:NSSegmentedControl.class] && [root.identifier isEqualToString:@"auroraPrivacyMode"])
+        return (NSSegmentedControl*)root;
+    for (NSView* child in root.subviews) {
+        if (auto* control = privacyMode(child)) return control;
+    }
+    return nil;
+}
+
+NSView* viewWithIdentifier(NSView* root, NSString* identifier)
+{
+    if ([root.identifier isEqualToString:identifier]) return root;
+    for (NSView* child : root.subviews) {
+        if (auto* view = viewWithIdentifier(child, identifier)) return view;
+    }
+    return nil;
+}
+
+bool testAudioPage(Viewer& viewer)
+{
+    NSPanel* panel = nil;
+    NSView* host = nil;
+    QQuickItem* audio = nullptr;
+    if (!check(viewer.wait([&] {
+        for (auto* window : QGuiApplication::allWindows()) {
+            auto* controls = qobject_cast<AuroraMacControlsView*>(window);
+            if (!controls || !controls->isVisible()) continue;
+            host = reinterpret_cast<NSView*>(controls->winId());
+            panel = (NSPanel*)host.window;
+            audio = visibleItemNamed(controls->rootObject(), QStringLiteral("controlPage:audio"));
+            return panel && audio;
+        }
+        return false;
+    }), "locate the audio menu entry")) return false;
+    postClick(host, audio->mapRectToScene(QRectF(0, 0, audio->width(), audio->height())));
+    return check(viewer.wait([&] { return viewWithIdentifier(panel.contentView, @"stereo") != nil; }) &&
+                 !viewWithIdentifier(panel.contentView, @"audio-on-host"),
+                 "offer remote mute only on the Safety page when live mute is available");
+}
+
+bool testAppearanceEditor(Viewer& viewer, const std::shared_ptr<AuroraSessionPrivacy>& privacy)
 {
     NSView* homeView = nil;
     NSPanel* panel = nil;
@@ -202,6 +254,20 @@ bool testAppearanceEditor(Viewer& viewer)
     postClick(homeView, safety->mapRectToScene(QRectF(0, 0, safety->width(), safety->height())));
     if (!check(viewer.wait([&] { return appearanceButton(panel.contentView).enabled; }), "open the AppKit safety page"))
         return false;
+    auto* modes = privacyMode(panel.contentView);
+    if (!check(modes && modes.enabled && modes.selectedSegment < 0, "offer privacy settings after the initial read failed"))
+        return false;
+    for (NSInteger index = 0; index < modes.segmentCount; ++index) {
+        if ([[modes labelForSegment:index] isEqualToString:@"隐私屏保"]) {
+            modes.selectedSegment = index;
+            [modes sendAction:modes.action to:modes.target];
+            break;
+        }
+    }
+    if (!check(viewer.wait([&] { return privacy->state == AuroraPrivacyState::On && !privacy->busy; }) &&
+               privacyStatusReads.load() == 1 && privacyEnableRequests.load() == 1,
+               "confirm the requested privacy mode without another state read")) return false;
+
     auto* button = appearanceButton(panel.contentView);
     postClick(button, QRectF(0, 0, NSWidth(button.bounds), NSHeight(button.bounds)));
 
@@ -226,10 +292,13 @@ bool testAppearanceEditor(Viewer& viewer)
 bool testQtToolbar()
 {
     Viewer viewer;
-    auto privacy = std::make_shared<AuroraSessionPrivacy>(
-        AuroraPrivacyTarget{QStringLiteral("toolbar-fixture"), {}, {}, {}, {}});
+    AuroraPrivacyTarget target{QCoreApplication::applicationFilePath(), QCoreApplication::applicationDirPath(),
+                               QStringLiteral("fixture-host"), QStringLiteral("fixture-uuid"),
+                               QProcessEnvironment::systemEnvironment()};
+    target.environment.insert(QStringLiteral("AURORA_STREAM_SAFETY_SESSION"), QString::fromLatin1(fixtureSafetySession));
+    auto privacy = std::make_shared<AuroraSessionPrivacy>(target);
     if (!check(viewer.install(privacy), "create SDL/Metal window and install toolbar")) return false;
-    if (!check(viewer.wait([&] { return privacy->state == AuroraPrivacyState::Off && !privacy->busy; }) &&
+    if (!check(viewer.wait([&] { return privacy->state == AuroraPrivacyState::Error && !privacy->busy; }) &&
                privacyStatusReads.load() == 1, "read privacy once while starting playback")) return false;
 
     QPointer<AuroraMacTitleBarView> bar;
@@ -326,7 +395,10 @@ bool testQtToolbar()
         return bar && bar->rootObject()->property("panelKind").toString() == QStringLiteral("controls");
     }) && viewer.forwardedKeys == forwarded, "Space opens controls without forwarding a video key")) return false;
 
-    if (!testAppearanceEditor(viewer)) return false;
+    if (!check(viewer.wait([&] { return bar->rootObject()->property("sessionSafetySnapshot").toMap().value("muteAvailable").toBool(); }),
+               "confirm live host mute capability")) return false;
+    if (!testAudioPage(viewer)) return false;
+    if (!testAppearanceEditor(viewer, privacy)) return false;
     if (!check(privacyStatusReads.load() == 1, "reuse privacy state when opening Safety")) return false;
     postKey(NSApp.keyWindow, 53, @"\033");
     if (!check(viewer.wait([&] {
@@ -365,8 +437,14 @@ bool testNativeFallback()
 
 int main(int argc, char** argv)
 {
+    if (argc == 7 && QByteArray(argv[1]) == "--aurora-runtime" && QByteArray(argv[2]) == "session-safety") {
+        if (QByteArray(argv[5]) != fixtureSafetySession || QByteArray(argv[6]) != "status") return 2;
+        std::puts("ok 0 1 0 1 1 1");
+        return 0;
+    }
     qputenv("AURORA_QT_SESSION", "1");
     qputenv("AURORA_QT_SESSION_TOOLBAR", "1");
+    qputenv("AURORA_STREAM_PREFERENCES", R"({"audio-config":"stereo","audio-on-host":"off"})");
     QGuiApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
     QQuickStyle::setStyle(QStringLiteral("Fusion"));

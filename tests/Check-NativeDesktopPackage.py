@@ -22,6 +22,14 @@ MACHO = {
     b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xce",
     b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
 }
+VIRTUAL_DISPLAY_FILES = {
+    "Install Virtual Display.exe",
+    "Remove Virtual Display.exe",
+    "Components/VirtualDisplay/LICENSE.txt",
+    "Components/VirtualDisplay/MttVDD.inf",
+    "Components/VirtualDisplay/MttVDD.cat",
+    "Components/VirtualDisplay/MttVDD.dll",
+}
 
 
 def has_clr_header(stream, first):
@@ -58,10 +66,14 @@ def manages_dotnet(stream):
     return False
 
 
-def check_package(entries, open_entry, main):
+def check_package(entries, open_entry, main, require_virtual_display=False):
     names = set(entries)
     if main not in names:
         raise ValueError(f"Missing the desktop launcher: {main}")
+    if require_virtual_display:
+        missing = VIRTUAL_DISPLAY_FILES - names
+        if missing:
+            raise ValueError(f"Missing Windows virtual display files: {', '.join(sorted(missing))}")
     failures = []
     for name in sorted(names):
         filename = PurePosixPath(name).name.lower()
@@ -79,6 +91,7 @@ def check_package(entries, open_entry, main):
 def run():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path)
+    parser.add_argument("--require-virtual-display", action="store_true", help="Check the Windows driver payload.")
     args = parser.parse_args()
     package = args.package
     try:
@@ -86,12 +99,12 @@ def run():
             with ZipFile(package) as archive:
                 files = [entry.filename for entry in archive.infolist() if not entry.is_dir()]
                 main = "Aurora.exe" if "Aurora.exe" in files else "Aurora.app/Contents/MacOS/Aurora"
-                failures = check_package(files, archive.open, main)
+                failures = check_package(files, archive.open, main, args.require_virtual_display)
         elif package.is_dir():
             mac = package.suffix == ".app"
             main = "Contents/MacOS/Aurora" if mac else "Aurora.exe"
             files = [path.relative_to(package).as_posix() for path in package.rglob("*") if path.is_file()]
-            failures = check_package(files, lambda name: (package / name).open("rb"), main)
+            failures = check_package(files, lambda name: (package / name).open("rb"), main, args.require_virtual_display)
         else:
             raise ValueError("Pass a Windows portable folder, Aurora.app, or a release ZIP.")
     except (BadZipFile, OSError, ValueError) as error:

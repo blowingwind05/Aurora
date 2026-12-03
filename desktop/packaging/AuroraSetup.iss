@@ -27,6 +27,12 @@ SolidCompression=yes
 
 [Files]
 Source: "{#AuroraPrivacyOverlay}"; Flags: dontcopy
+#ifdef AuroraVirtualDisplay
+Source: "{#AuroraSourceDir}\Install Virtual Display.exe"; Flags: dontcopy
+Source: "{#AuroraSourceDir}\Components\VirtualDisplay\MttVDD.inf"; Flags: dontcopy
+Source: "{#AuroraSourceDir}\Components\VirtualDisplay\MttVDD.cat"; Flags: dontcopy
+Source: "{#AuroraSourceDir}\Components\VirtualDisplay\MttVDD.dll"; Flags: dontcopy
+#endif
 Source: "{#AuroraSourceDir}\Components\ViGEmBus\{#ViGEmBusInstaller}"; DestDir: "{app}\Components\ViGEmBus"; Flags: ignoreversion
 Source: "{#AuroraSourceDir}\*"; DestDir: "{app}"; Excludes: "\Components\ViGEmBus\{#ViGEmBusInstaller}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -55,6 +61,10 @@ var
   PrivacyWarning: String;
   ProtectedUninstaller: Boolean;
   FoundInstalledPrivacyOverlay: Boolean;
+#ifdef AuroraVirtualDisplay
+  DisplayDriverRestartPending: Boolean;
+  DisplayDriverError: String;
+#endif
 
 function HasProtectedUninstaller: Boolean;
 begin
@@ -106,6 +116,9 @@ function UpdateReadyMemo(const Space, NewLine, MemoUserInfoInfo, MemoDirInfo,
 begin
   Result := MemoDirInfo + NewLine + NewLine +
     'ViGEmBus virtual gamepad driver will be installed if it is missing.';
+#ifdef AuroraVirtualDisplay
+  Result := Result + NewLine + 'The virtual display driver will be installed if it is missing.';
+#endif
   if WizardIsTaskSelected(PrivacyTask) then
     Result := Result + NewLine + NewLine + 'Enhanced privacy overlay (UIAccess)' + NewLine +
       Space + 'Setup will install a local, public code-signing certificate for this Windows PC.';
@@ -193,9 +206,39 @@ begin
     Result := Format('The ViGEmBus installer finished, but Windows could not confirm the driver (error %d).', [Code]);
 end;
 
+#ifdef AuroraVirtualDisplay
+procedure InstallVirtualDisplay;
+var
+  Code: Integer;
+  Command: String;
+begin
+  try
+    { Execute the helper extracted privately by Setup, even for a custom app directory. }
+    ExtractTemporaryFile('Install Virtual Display.exe');
+    ExtractTemporaryFile('MttVDD.inf');
+    ExtractTemporaryFile('MttVDD.cat');
+    ExtractTemporaryFile('MttVDD.dll');
+    if WizardSilent then Command := '/setup-silent' else Command := '/setup';
+    if not Exec(ExpandConstant('{tmp}\Install Virtual Display.exe'), Command,
+      ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code) then
+      DisplayDriverError := 'Could not start the virtual display installer: ' + SysErrorMessage(Code)
+    else if Code = RestartRequired then
+      DisplayDriverRestartPending := True
+    else if Code <> 0 then
+      DisplayDriverError := Format('Virtual display driver installation failed (Windows error %d).', [Code]);
+  except
+    DisplayDriverError := 'Could not prepare the virtual display driver: ' + GetExceptionMessage;
+  end;
+  if DisplayDriverError <> '' then Log(DisplayDriverError);
+end;
+#endif
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssPostInstall then Exit;
+#ifdef AuroraVirtualDisplay
+  InstallVirtualDisplay;
+#endif
   if PrivacyWarning <> '' then Log(PrivacyWarning);
   if not ProtectedUninstaller then Exit;
   if WizardIsTaskSelected(PrivacyTask) then
@@ -221,6 +264,14 @@ begin
         'Restart Windows when convenient to use the virtual gamepad.';
     if PrivacyWarning <> '' then
       WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + PrivacyWarning;
+#ifdef AuroraVirtualDisplay
+    if DisplayDriverRestartPending then
+      WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
+        'Restart Windows when convenient to use virtual displays.';
+    if DisplayDriverError <> '' then
+      WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
+        DisplayDriverError + ' You can retry with Install Virtual Display.exe in the Aurora folder.';
+#endif
   end;
 end;
 
@@ -239,4 +290,10 @@ begin
   Result := 0;
   if GamepadRestartPending then
     Result := RestartRequired;
+#ifdef AuroraVirtualDisplay
+  if DisplayDriverRestartPending then
+    Result := RestartRequired;
+  if (DisplayDriverError <> '') and WizardSilent then
+    Result := 1;
+#endif
 end;
