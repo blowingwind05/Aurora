@@ -79,8 +79,13 @@ int fakeSafety(int argc, char **argv)
         report("pending");
         return 0;
     }
-    if (action != "status" && action != "finish")
+    if (action == "lock-on") {
+        state[4] = '1';
+        if (!stateFile.open(QIODevice::WriteOnly) || stateFile.write(state) != state.size())
+            return 27;
+    } else if (action != "status" && action != "finish") {
         return 28;
+    }
     report(("ok " + state + " 1 1 1").constData());
     return 0;
 }

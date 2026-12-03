@@ -293,7 +293,9 @@ private:
     QString safetySessionId_;
     std::unique_ptr<Stream::Control::Adapter> safetyControl_;
     QUuid safetyRequest_;
+    Stream::SessionSafetyAction safetyAction_ = Stream::SessionSafetyAction::Status;
     std::optional<Stream::Control::SessionSafetyState> safetyState_;
+    bool safetyUnsupported_ = false;
     QTimer safetyRefresh_{this};
     int safetyRefreshesRemaining_ = 0;
     QString safetyMessage_;

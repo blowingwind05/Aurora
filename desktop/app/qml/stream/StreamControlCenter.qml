@@ -13,9 +13,11 @@ Column {
     property string previousPage: ""
     readonly property var sessionSafety: session && session.sessionSafety ? session.sessionSafety : null
     readonly property bool canMuteHostLive: sessionSafety !== null && sessionSafety.muteAvailable === true
+    readonly property bool safetyUnconfirmed: sessionSafety !== null && sessionSafety.confirmed === false
+        && sessionSafety.commandAvailable === true
     readonly property var nextConnectionMute: session && session.preferences
         ? session.preferences.remoteAudioMuted || null : null
-    readonly property bool offersNextConnectionMute: !canMuteHostLive && nextConnectionMute !== null
+    readonly property bool offersNextConnectionMute: !canMuteHostLive && !safetyUnconfirmed && nextConnectionMute !== null
         && typeof nextConnectionMute.value === "boolean" && nextConnectionMute.writable === true
     readonly property var groups: [
         { id: "quality", label: qsTr("画质"), icon: Aurora.AuroraTheme.icon("monitor") },
@@ -346,6 +348,41 @@ Column {
         color: Aurora.AuroraTheme.muted
     }
 
+    component SafetySetting: Column {
+        id: row
+        width: parent.width
+        property string label
+        property string controlName
+        property string description
+        property var setting
+        property bool unconfirmed: false
+        signal changeRequested(bool enabled)
+
+        StreamToggle {
+            width: parent.width
+            visible: !row.unconfirmed
+            objectName: row.controlName
+            text: row.label
+            Accessible.description: row.description
+            setting: row.setting
+            onChangeRequested: function(enabled) { row.changeRequested(enabled) }
+        }
+        StreamChoices {
+            width: parent.width
+            visible: row.unconfirmed
+            objectName: row.controlName + ":unconfirmed"
+            label: row.label
+            setting: ({
+                writable: row.setting && row.setting.writable,
+                options: [
+                    {value: "on", label: qsTr("开启")},
+                    {value: "off", label: qsTr("关闭")}
+                ]
+            })
+            onRequested: function(value) { row.changeRequested(value === "on") }
+        }
+    }
+
     Component {
         id: safetyPage
         Column {
@@ -359,15 +396,15 @@ Column {
                     return null
                 return {
                     value: snapshot[valueKey],
-                    writable: !waiting && snapshot[capabilityKey] === true
+                    writable: !waiting && (center.safetyUnconfirmed || snapshot[capabilityKey] === true)
                 }
             }
 
-            StreamToggle {
-                width: parent.width
-                objectName: "sessionSafetyLockOnEnd"
-                text: qsTr("远程结束后自动锁屏")
-                Accessible.description: lockNote.text
+            SafetySetting {
+                controlName: "sessionSafetyLockOnEnd"
+                label: qsTr("远程结束后自动锁屏")
+                description: lockNote.text
+                unconfirmed: center.safetyUnconfirmed
                 setting: safety.settingFor("lockOnEnd", "lockAvailable")
                 onChangeRequested: function(enabled) {
                     center.session.sessionSafetyRequested("lock-on-end", enabled)
@@ -375,14 +412,14 @@ Column {
             }
             SafetyNote {
                 id: lockNote
-                text: safety.snapshot && safety.snapshot.lockAvailable === true
+                text: center.safetyUnconfirmed || (safety.snapshot && safety.snapshot.lockAvailable === true)
                     ? "" : qsTr("被控端暂不支持结束后锁屏。")
             }
-            StreamToggle {
-                width: parent.width
-                objectName: "sessionSafetyMute"
-                text: qsTr("被控端静音")
-                Accessible.description: muteNote.text
+            SafetySetting {
+                controlName: "sessionSafetyMute"
+                label: qsTr("被控端静音")
+                description: muteNote.text
+                unconfirmed: center.safetyUnconfirmed
                 setting: safety.settingFor("muted", "muteAvailable")
                 onChangeRequested: function(enabled) {
                     center.session.sessionSafetyRequested("mute", enabled)
@@ -390,15 +427,15 @@ Column {
             }
             SafetyNote {
                 id: muteNote
-                text: center.canMuteHostLive ? qsTr("立即静音，主控端仍可听到声音。")
+                text: center.canMuteHostLive || center.safetyUnconfirmed ? qsTr("立即静音，主控端仍可听到声音。")
                     : center.offersNextConnectionMute ? qsTr("被控端暂不支持即时静音。可在「声音」中设置下次连接时静音。")
                     : qsTr("被控端暂不支持即时静音。")
             }
-            StreamToggle {
-                width: parent.width
-                objectName: "sessionSafetyRestoreAudio"
-                text: qsTr("结束后恢复被控端声音")
-                Accessible.description: restoreNote.text
+            SafetySetting {
+                controlName: "sessionSafetyRestoreAudio"
+                label: qsTr("结束后恢复被控端声音")
+                description: restoreNote.text
+                unconfirmed: center.safetyUnconfirmed
                 setting: safety.settingFor("restoreAudio", "keepMutedAvailable")
                 onChangeRequested: function(enabled) {
                     center.session.sessionSafetyRequested("restore-audio", enabled)
@@ -407,7 +444,7 @@ Column {
             SafetyNote {
                 id: restoreNote
                 objectName: "sessionSafetyRestoreNote"
-                text: safety.snapshot && safety.snapshot.keepMutedAvailable === true
+                text: center.safetyUnconfirmed || (safety.snapshot && safety.snapshot.keepMutedAvailable === true)
                     ? qsTr("关闭此项后，被控端若已静音，结束时仍保持静音。")
                     : qsTr("被控端暂不支持在远控结束后保持静音。")
             }

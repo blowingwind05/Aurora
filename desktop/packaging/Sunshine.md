@@ -54,9 +54,13 @@ Windows CI 另从便携树运行 `Aurora.exe --check-native`，限制 PATH 并�
 
 常用设置和全部配置项会自动保存。手动重启被控组件后，新的配置才会用于之后的连接。
 
-### Windows VDD 候选
+### Windows 虚拟显示器
 
-`ede08495` 的关屏实现使用系统已识别的兼容虚拟输出，基线安装和便携打包流程没有自动部署 MttVDD 的步骤。当前并行工作树增加了 MttVDD `25.7.23` 随包支持、安装器准备待命输出及便携包的安装和移除入口。候选脚本接受 `-VirtualDisplayDriverDirectory` 指定同版本离线驱动文件，或用 `-SkipVirtualDisplayDriver` 跳过打包。候选路径校验驱动文件及发行者签名，安装器只为此次安装临时添加所需的发布者信任。计划在安装时保留物理屏布局，关屏时才启用待命输出，并在退出或断开后恢复。既有 SudoVDA 兼容适配器仍由宿主路径处理。该候选尚待完整安装器验证，以上命令以基线脚本参数为准。
+Windows x64 安装包默认尝试安装 [MttVDD 25.7.23](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/25.7.23)，由 Windows 检查驱动签名与安装策略。交互安装时，如果 Windows 显示驱动发布者提示，由用户确认。安装工具检查待命输出并恢复安装前的物理屏布局。串流时的「关闭显示器」由 Windows 被控端选用兼容的虚拟输出，退出关屏或结束会话时恢复原布局。已存在的可用 MttVDD 输出会直接复用。
+
+便携包随附 `Install Virtual Display.exe` 和 `Remove Virtual Display.exe`。在 Windows 被控电脑上手动运行安装工具一次。驱动是系统组件，可供安装版和便携版共用。需要清理时，在关屏和串流结束后运行移除工具，它只清理 Aurora 安装的设备及未被使用的驱动包。
+
+`Build-Windows.ps1` 默认下载固定版本并验证 SHA-256、发行者签名和驱动编录。离线构建可以用 `-VirtualDisplayDriverDirectory` 传入同版本已解包文件及许可证，或用 `-SkipVirtualDisplayDriver` 跳过打包。
 
 Windows 安装器提供高级隐私屏保选项，使用本机代码签名证书部署 UIAccess 遮罩。开发用临时组件仍可独立测试。 [屏保安装和测试](../runtime/host/PrivacyScreensaver.md)
 
