@@ -1,0 +1,682 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import Foundation
+import SwiftUI
+
+public enum MobileView: String, Sendable {
+    case devices
+    case account
+    case accounts
+    case more
+    case about
+    case stream
+    case terminal
+    case portForward
+    case fileHub
+}
+
+public enum BottomTab: String, CaseIterable, Sendable {
+    case devices = "设备"
+    case account = "组网"
+    case more = "更多"
+
+    public static func active(for view: MobileView) -> BottomTab {
+        switch view {
+        case .devices, .stream, .terminal, .fileHub: return .devices
+        case .account, .accounts: return .account
+        case .more, .about, .portForward: return .more
+        }
+    }
+}
+
+public enum SheetKind: String, Identifiable, Sendable {
+    case feedback
+    case addHost
+    case deviceMore
+    case deviceApps
+    case devicePower
+    case screensaver
+    case disconnect
+    case addAccount
+    case logout
+
+    public var id: String { rawValue }
+
+    public var defaultTitle: String {
+        switch self {
+        case .feedback: return "问题反馈"
+        case .addHost: return "添加电脑"
+        case .deviceMore, .devicePower: return ""
+        case .deviceApps: return "选择启动项"
+        case .screensaver: return "隐私屏保壁纸"
+        case .disconnect: return "退出远控"
+        case .addAccount: return "添加组网账户"
+        case .logout: return "退出登录"
+        }
+    }
+}
+
+public enum HostResolutionMode: String, CaseIterable, Codable, Sendable {
+    case followHost = "原始分辨率"
+    case fitScreen = "铺满全屏"
+    case p720 = "720P"
+    case p1080 = "1080P"
+    case p1440 = "2K"
+    case p2160 = "4K"
+
+    public func resolveDimensions(hostWidth: Int, hostHeight: Int) -> (width: Int, height: Int) {
+        let safeW = (hostWidth > 0 ? hostWidth : 1920) & ~1
+        let safeH = (hostHeight > 0 ? hostHeight : 1080) & ~1
+        switch self {
+        case .followHost: return (safeW, safeH)
+        case .fitScreen: return (2388, 1668)
+        case .p720: return (1280, 720)
+        case .p1080: return (1920, 1080)
+        case .p1440: return (2560, 1440)
+        case .p2160: return (3840, 2160)
+        }
+    }
+}
+
+public struct HostStreamProfile: Equatable, Codable, Sendable {
+    public var hostKey: String
+    public var resolutionMode: HostResolutionMode = .followHost
+    public var fps: Int = 60
+    public var bitrateMbps: Int = 20
+    public var codec: VideoCodecOption = .auto
+    public var hdrEnabled: Bool = false
+    public var yuv444Enabled: Bool = false
+    public var playAudioOnPhone: Bool = true
+    public var muteHostSpeakers: Bool = true
+    public var inputMode: TouchInputMode = .touchpad
+    public var activeVkPresetId: String = "fps-pro"
+    public var showCornerStats: Bool = false
+
+    public init(hostKey: String, inputMode: TouchInputMode = .touchpad) {
+        self.hostKey = hostKey
+        self.inputMode = inputMode
+    }
+}
+
+public enum VideoCodecOption: String, CaseIterable, Codable, Sendable {
+    case auto = "AUTO"
+    case av1 = "AV1"
+    case hevc = "HEVC"
+    case h264 = "H.264"
+
+    public var coreCode: UInt8 {
+        switch self {
+        case .auto: return 0
+        case .h264: return 1
+        case .hevc: return 2
+        case .av1: return 3
+        }
+    }
+}
+
+public enum FrameRateOption: Int, CaseIterable, Sendable {
+    case fps60 = 60
+    case fps90 = 90
+    case fps120 = 120
+    case fps144 = 144
+
+    public var label: String {
+        switch self {
+        case .fps60: return "60 FPS"
+        case .fps90: return "90 FPS"
+        case .fps120: return "120 FPS ProMotion"
+        case .fps144: return "144 FPS 电竞"
+        }
+    }
+}
+
+public enum TouchInputMode: String, CaseIterable, Codable, Sendable {
+    case touchpad = "触控板"
+    case directTouch = "多点直触 / Apple Pencil"
+    case gamingVkPlan = "游戏键鼠轮盘"
+    case virtualGamepad = "虚拟手柄"
+
+    public var shortLabel: String {
+        switch self {
+        case .touchpad: return "触控板"
+        case .directTouch: return "直触/笔"
+        case .gamingVkPlan: return "键鼠轮盘"
+        case .virtualGamepad: return "虚拟手柄"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .touchpad: return "非线性加速指针 + 双指滚轮 + 底部修饰键栏"
+        case .directTouch: return "原生 10 点触控 + Apple Pencil 压感与倾斜角映射"
+        case .gamingVkPlan: return "WASD 疾跑摇杆 + JSON 技能键位 (支持画布拖拽编辑)"
+        case .virtualGamepad: return "DualSense / Xbox 双摇杆 + 线性扳机 + 陀螺仪体感"
+        }
+    }
+}
+
+public enum PrivacyProtectionMode: String, CaseIterable, Sendable {
+    case off = "关闭"
+    case screensaver = "隐私屏保遮罩"
+    case displayOff = "关闭物理显示器"
+
+    public var wireAction: String {
+        switch self {
+        case .off: return "off"
+        case .screensaver: return "on"
+        case .displayOff: return "display-off"
+        }
+    }
+}
+
+public enum PowerActionKind: String, CaseIterable, Sendable {
+    case lock = "锁定屏幕"
+    case sleep = "睡眠待机"
+    case restart = "重启电脑"
+    case shutdown = "关闭电脑"
+
+    public var wireAction: String {
+        switch self {
+        case .lock: return "lock"
+        case .sleep: return "sleep"
+        case .restart: return "restart"
+        case .shutdown: return "shutdown"
+        }
+    }
+}
+
+// MARK: - JSON `vkplan` & Multi-System Extended Keyboard Models
+
+public struct VkPlanCatalog: Codable, Sendable {
+    public var schemaVersion: Int = 2
+    public var presets: [VkPlanPreset] = []
+}
+
+public struct VkPlanPreset: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var subtitle: String
+    public var category: String
+    public var controls: [VkControlSpec]
+
+    public init(id: String, name: String, subtitle: String = "", category: String = "gaming", controls: [VkControlSpec]) {
+        self.id = id
+        self.name = name
+        self.subtitle = subtitle
+        self.category = category
+        self.controls = controls
+    }
+}
+
+public struct VkControlSpec: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var type: String
+    public var label: String
+    public var vkCode: Int = 0
+    public var modifiers: Int = 0
+    public var mouseButton: Int = 1
+    public var relX: Double
+    public var relY: Double
+    public var radiusDp: Int = 24
+    public var sprintLock: Bool = false
+    public var draggableAim: Bool = false
+    public var pressAndLock: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case id, type, label, vkCode, modifiers, mouseButton, relX, relY, radiusDp, sprintLock, draggableAim, pressAndLock
+    }
+
+    public init(
+        id: String,
+        type: String,
+        label: String,
+        vkCode: Int = 0,
+        modifiers: Int = 0,
+        mouseButton: Int = 1,
+        relX: Double,
+        relY: Double,
+        radiusDp: Int = 24,
+        sprintLock: Bool = false,
+        draggableAim: Bool = false,
+        pressAndLock: Bool = false
+    ) {
+        self.id = id
+        self.type = type
+        self.label = label
+        self.vkCode = vkCode
+        self.modifiers = modifiers
+        self.mouseButton = mouseButton
+        self.relX = relX
+        self.relY = relY
+        self.radiusDp = radiusDp
+        self.sprintLock = sprintLock
+        self.draggableAim = draggableAim
+        self.pressAndLock = pressAndLock
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        type = try c.decode(String.self, forKey: .type)
+        label = try c.decode(String.self, forKey: .label)
+        vkCode = try c.decodeIfPresent(Int.self, forKey: .vkCode) ?? 0
+        modifiers = try c.decodeIfPresent(Int.self, forKey: .modifiers) ?? 0
+        mouseButton = try c.decodeIfPresent(Int.self, forKey: .mouseButton) ?? 1
+        relX = try c.decode(Double.self, forKey: .relX)
+        relY = try c.decode(Double.self, forKey: .relY)
+        radiusDp = try c.decodeIfPresent(Int.self, forKey: .radiusDp) ?? 24
+        sprintLock = try c.decodeIfPresent(Bool.self, forKey: .sprintLock) ?? false
+        draggableAim = try c.decodeIfPresent(Bool.self, forKey: .draggableAim) ?? false
+        pressAndLock = try c.decodeIfPresent(Bool.self, forKey: .pressAndLock) ?? false
+    }
+}
+
+public struct ExtendedKeyboardCatalog: Codable, Sendable {
+    public var layouts: [String: ExtendedKeyboardLayout]
+}
+
+public struct ExtendedKeyboardLayout: Codable, Equatable, Sendable {
+    public var title: String
+    public var rows: [[ExtendedKeySpec]]
+}
+
+public struct ExtendedKeySpec: Codable, Equatable, Sendable {
+    public var label: String
+    public var vk: Int
+    public var mod: Int
+    public var sticky: Bool
+    public var modBit: Int
+    public var text: String?
+    public var weight: Double
+
+    enum CodingKeys: String, CodingKey { case label, vk, mod, sticky, modBit, text, weight }
+
+    public init(label: String, vk: Int = 0, mod: Int = 0, sticky: Bool = false, modBit: Int = 0, text: String? = nil, weight: Double = 1.0) {
+        self.label = label
+        self.vk = vk
+        self.mod = mod
+        self.sticky = sticky
+        self.modBit = modBit
+        self.text = text
+        self.weight = weight
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        label = try c.decode(String.self, forKey: .label)
+        vk = try c.decodeIfPresent(Int.self, forKey: .vk) ?? 0
+        mod = try c.decodeIfPresent(Int.self, forKey: .mod) ?? 0
+        sticky = try c.decodeIfPresent(Bool.self, forKey: .sticky) ?? false
+        modBit = try c.decodeIfPresent(Int.self, forKey: .modBit) ?? 0
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+        weight = try c.decodeIfPresent(Double.self, forKey: .weight) ?? 1.0
+    }
+}
+
+public enum AuroraVkPlanRepository {
+    public static func loadBuiltInPresets() -> [VkPlanPreset] {
+        if let url = Bundle.module.url(forResource: "default_vk_plans", withExtension: "json"),
+           let data = try? Data(contentsOf: url),
+           let catalog = try? JSONDecoder().decode(VkPlanCatalog.self, from: data),
+           !catalog.presets.isEmpty {
+            return catalog.presets
+        }
+        return fallbackPresets
+    }
+
+    public static func loadKeyboards() -> [String: ExtendedKeyboardLayout] {
+        if let url = Bundle.module.url(forResource: "aurora_keyboards", withExtension: "json"),
+           let data = try? Data(contentsOf: url),
+           let catalog = try? JSONDecoder().decode(ExtendedKeyboardCatalog.self, from: data),
+           !catalog.layouts.isEmpty {
+            return catalog.layouts
+        }
+        return fallbackKeyboards
+    }
+
+    public static func exportPresetJSON(_ preset: VkPlanPreset) -> String {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? enc.encode(preset), let str = String(data: data, encoding: .utf8) else { return "{}" }
+        return str
+    }
+
+    public static func importPresetJSON(_ raw: String) -> VkPlanPreset? {
+        guard let data = raw.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(VkPlanPreset.self, from: data)
+    }
+
+    public static let fallbackPresets: [VkPlanPreset] = [
+        VkPlanPreset(
+            id: "fps-pro",
+            name: "FPS 战术竞技",
+            subtitle: "WASD 疾跑轮盘 + 划屏开火 + 跳跃换弹",
+            controls: [
+                VkControlSpec(id: "move_wheel", type: "direction_wheel", label: "WASD", relX: 18, relY: 68, radiusDp: 68, sprintLock: true),
+                VkControlSpec(id: "mouse_left", type: "mouse_button", label: "开火", mouseButton: 1, relX: 82, relY: 68, radiusDp: 36, draggableAim: true),
+                VkControlSpec(id: "mouse_right", type: "mouse_button", label: "开镜", mouseButton: 3, relX: 90, relY: 44, radiusDp: 26),
+                VkControlSpec(id: "key_space", type: "single_key", label: "跳跃", vkCode: 32, relX: 73, relY: 82, radiusDp: 24),
+                VkControlSpec(id: "key_r", type: "single_key", label: "换弹", vkCode: 82, relX: 74, relY: 48, radiusDp: 22),
+            ]
+        ),
+    ]
+
+    public static let fallbackKeyboards: [String: ExtendedKeyboardLayout] = [
+        "windows": ExtendedKeyboardLayout(
+            title: "Windows 全键盘",
+            rows: [[
+                ExtendedKeySpec(label: "Esc", vk: 27),
+                ExtendedKeySpec(label: "Tab", vk: 9),
+                ExtendedKeySpec(label: "Win", vk: 91, sticky: true, modBit: 8),
+                ExtendedKeySpec(label: "Ctrl", vk: 17, sticky: true, modBit: 2),
+                ExtendedKeySpec(label: "Alt", vk: 18, sticky: true, modBit: 4),
+                ExtendedKeySpec(label: "Shift", vk: 16, sticky: true, modBit: 1),
+                ExtendedKeySpec(label: "Del", vk: 46),
+                ExtendedKeySpec(label: "Enter", vk: 13, weight: 1.4),
+            ]]
+        ),
+        "macos": ExtendedKeyboardLayout(
+            title: "macOS 快捷键",
+            rows: [[
+                ExtendedKeySpec(label: "Esc", vk: 27),
+                ExtendedKeySpec(label: "⌘Space", vk: 32, mod: 8),
+                ExtendedKeySpec(label: "⌘Tab", vk: 9, mod: 8),
+                ExtendedKeySpec(label: "⌘C", vk: 67, mod: 8),
+                ExtendedKeySpec(label: "⌘V", vk: 86, mod: 8),
+                ExtendedKeySpec(label: "⌘Z", vk: 90, mod: 8),
+                ExtendedKeySpec(label: "Return", vk: 13, weight: 1.4),
+            ]]
+        ),
+        "terminal": ExtendedKeyboardLayout(
+            title: "极客终端",
+            rows: [[
+                ExtendedKeySpec(label: "Esc", vk: 27),
+                ExtendedKeySpec(label: "Tab", vk: 9),
+                ExtendedKeySpec(label: "Ctrl+C", vk: 67, mod: 2),
+                ExtendedKeySpec(label: "tmux ^B", vk: 66, mod: 2),
+                ExtendedKeySpec(label: "|", text: "|"),
+                ExtendedKeySpec(label: "~", text: "~"),
+                ExtendedKeySpec(label: "↑", vk: 38),
+                ExtendedKeySpec(label: "↓", vk: 40),
+            ]]
+        ),
+    ]
+}
+
+// MARK: - Device, Apps, Sidecar Tools & Active Session
+
+public struct AccountProfile: Identifiable, Equatable, Codable, Sendable {
+    public let id: String
+    public var name: String
+    public var login: String
+    public var network: String
+    public var address: String
+
+    public init(id: String, name: String, login: String, network: String, address: String) {
+        self.id = id
+        self.name = name
+        self.login = login
+        self.network = network
+        self.address = address
+    }
+
+    public var initial: String {
+        let ch = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1))
+        return ch.isEmpty ? "A" : ch
+    }
+}
+
+public struct RemoteDisplay: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let width: Int
+    public let height: Int
+    public let refreshRate: Int
+    public let wallpaperId: String
+    public let isVirtual: Bool
+
+    public init(
+        id: String,
+        name: String,
+        width: Int = 1920,
+        height: Int = 1080,
+        refreshRate: Int = 60,
+        wallpaperId: String = "mountain-valley",
+        isVirtual: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.width = width
+        self.height = height
+        self.refreshRate = refreshRate
+        self.wallpaperId = wallpaperId
+        self.isVirtual = isVirtual
+    }
+}
+
+public struct SunshineAppEntry: Identifiable, Equatable, Sendable {
+    public let id: Int
+    public let title: String
+    public let subtitle: String
+    public let isDesktop: Bool
+    public let hdrSupported: Bool
+
+    public init(id: Int, title: String, subtitle: String = "", isDesktop: Bool = false, hdrSupported: Bool = true) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.isDesktop = isDesktop
+        self.hdrSupported = hdrSupported
+    }
+}
+
+public struct AuroraDevice: Identifiable, Equatable, Sendable {
+    public let id: String
+    public var name: String
+    public var platform: String
+    public var online: Bool
+    public var canStream: Bool
+    public var lanAddress: String?
+    public var tailscaleAddress: String?
+    public var macAddress: String?
+    public var hostUuid: String
+    public var certSha256Hex: String?
+    public var supportsPower: Bool
+    public var supportsPrivacy: Bool
+    public var wallpaperId: String
+    public var displays: [RemoteDisplay]
+    public var apps: [SunshineAppEntry]
+
+    public static let defaultApps: [SunshineAppEntry] = [
+        SunshineAppEntry(id: 0, title: "桌面", subtitle: "完整桌面远控", isDesktop: true),
+    ]
+
+    public var serverCodecModeSupport: Int32
+    public var hostSupportsAv1: Bool { (serverCodecModeSupport & 0xF0000) != 0 }
+    public var hostSupportsHevc: Bool { (serverCodecModeSupport & 0x00F00) != 0 }
+    public var hostSupportsHdr10: Bool { (serverCodecModeSupport & 0xA0A00) != 0 }
+    public var hostSupportsYuv444: Bool { (serverCodecModeSupport & 0x1C0C00) != 0 }
+
+    public init(
+        id: String,
+        name: String,
+        platform: String = "windows",
+        online: Bool,
+        canStream: Bool = true,
+        lanAddress: String? = nil,
+        tailscaleAddress: String? = nil,
+        macAddress: String? = nil,
+        hostUuid: String? = nil,
+        certSha256Hex: String? = nil,
+        serverCodecModeSupport: Int32 = 1,
+        supportsPower: Bool = false,
+        supportsPrivacy: Bool = false,
+        wallpaperId: String = "mountain-valley",
+        displays: [RemoteDisplay] = [
+            RemoteDisplay(id: "primary", name: "主显示器", width: 1920, height: 1080, refreshRate: 60, wallpaperId: "mountain-valley"),
+        ],
+        apps: [SunshineAppEntry] = AuroraDevice.defaultApps
+    ) {
+        self.id = id
+        self.name = name
+        self.platform = platform
+        self.online = online
+        self.canStream = canStream
+        self.lanAddress = lanAddress
+        self.tailscaleAddress = tailscaleAddress
+        self.macAddress = macAddress
+        self.hostUuid = hostUuid ?? id
+        self.certSha256Hex = certSha256Hex
+        self.serverCodecModeSupport = serverCodecModeSupport
+        self.supportsPower = supportsPower
+        self.supportsPrivacy = supportsPrivacy
+        self.wallpaperId = wallpaperId
+        self.displays = displays
+        self.apps = apps
+    }
+}
+
+public struct PortForwardRuleItem: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let label: String
+    public let deviceName: String
+    public let targetHost: String
+    public let remotePort: Int
+    public let localPort: Int
+    public let viaTailnet: Bool
+}
+
+public struct TerminalLineItem: Identifiable, Equatable, Sendable {
+    public let id: Int64
+    public let text: String
+    public let isCommand: Bool
+    public let isSystem: Bool
+}
+
+public struct TransferQueueItem: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let fileName: String
+    public let sizeBytes: Int64
+    public let directionUpload: Bool
+    public let statusLabel: String
+    public let sha256Short: String?
+}
+
+public struct WallpaperChoice: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let customImageData: Data?
+
+    public var isCustom: Bool { customImageData != nil }
+
+    public init(id: String, title: String, customImageData: Data? = nil) {
+        self.id = id
+        self.title = title
+        self.customImageData = customImageData
+    }
+
+    public static let builtInPresets: [WallpaperChoice] = [
+        WallpaperChoice(id: "mountain-valley", title: "晴空山谷"),
+        WallpaperChoice(id: "forest-path", title: "林间小径"),
+        WallpaperChoice(id: "blossom-grove", title: "花树下"),
+        WallpaperChoice(id: "ginkgo-lakeside", title: "银杏湖畔"),
+        WallpaperChoice(id: "baikal-piano", title: "冰湖钢琴"),
+        WallpaperChoice(id: "baikal-accordion", title: "冰湖手风琴"),
+        WallpaperChoice(id: "sunflower-field", title: "向日葵花田"),
+        WallpaperChoice(id: "sunset-sky", title: "逆光云海"),
+    ]
+}
+
+public struct ActiveStreamSession: Equatable, Sendable {
+    public var device: AuroraDevice
+    public var activeApp: SunshineAppEntry
+    public var watchOnly: Bool
+    public var activeDisplay: RemoteDisplay
+    public var sessionDisplays: [RemoteDisplay]
+    public var privacyMode: PrivacyProtectionMode
+    public var resolutionLabel: String
+    public var codecLabel: String
+    public var chromaLabel: String
+    public var hdrActive: Bool
+    public var fps: Int
+    public var bitrateMbps: Int
+    public var rttMs: Int
+    public var cursorX: CGFloat
+    public var cursorY: CGFloat
+    public var zoomScale: CGFloat
+    public var panOffset: CGSize
+    public var audioMuted: Bool
+    public var extendedKeyboardVisible: Bool
+    public var activeKeyboardKey: String
+    public var stickyModifiers: Int
+    public var editingVkLayout: Bool
+    public var activeWheelMask: UInt8
+
+    public var statusText: String { watchOnly ? "观看模式" : "已连接" }
+    public var capsuleSummary: String { "\(rttMs)ms · \(fps) FPS" }
+    public var hudText: String {
+        "\(resolutionLabel) · \(fps) FPS · \(codecLabel) \(chromaLabel)\(hdrActive ? " HDR10" : "") · \(bitrateMbps) Mbps"
+    }
+
+    public init(
+        device: AuroraDevice,
+        activeApp: SunshineAppEntry? = nil,
+        watchOnly: Bool = false,
+        resolutionLabel: String = "1080p",
+        codecLabel: String = "AV1",
+        chromaLabel: String = "4:2:0",
+        hdrActive: Bool = false,
+        fps: Int = 60,
+        bitrateMbps: Int = 25,
+        rttMs: Int = 4
+    ) {
+        self.device = device
+        self.activeApp = activeApp ?? device.apps.first ?? AuroraDevice.defaultApps[0]
+        self.watchOnly = watchOnly
+        self.activeDisplay = device.displays.first ?? RemoteDisplay(id: "1", name: "主显示器")
+        self.sessionDisplays = device.displays
+        self.privacyMode = .off
+        self.resolutionLabel = resolutionLabel
+        self.codecLabel = codecLabel
+        self.chromaLabel = chromaLabel
+        self.hdrActive = hdrActive
+        self.fps = fps
+        self.bitrateMbps = bitrateMbps
+        self.rttMs = rttMs
+        self.cursorX = 0.5
+        self.cursorY = 0.5
+        self.zoomScale = 1.0
+        self.panOffset = .zero
+        self.audioMuted = false
+        self.extendedKeyboardVisible = false
+        self.activeKeyboardKey = device.platform.caseInsensitiveCompare("macOS") == .orderedSame ? "macos" : "windows"
+        self.stickyModifiers = 0
+        self.editingVkLayout = false
+        self.activeWheelMask = 0
+    }
+}
+
+public enum AuroraPalette {
+    public static let frame = Color(red: 0xED / 255.0, green: 0xF1 / 255.0, blue: 0xF8 / 255.0)
+    public static let paper = Color(red: 0xF9 / 255.0, green: 0xFA / 255.0, blue: 0xFC / 255.0)
+    public static let white = Color.white
+    public static let ink = Color(red: 0x19 / 255.0, green: 0x28 / 255.0, blue: 0x3F / 255.0)
+    public static let muted = Color(red: 0x52 / 255.0, green: 0x61 / 255.0, blue: 0x76 / 255.0)
+    public static let line = Color(red: 0xDB / 255.0, green: 0xE2 / 255.0, blue: 0xED / 255.0)
+    public static let selected = Color(red: 0xE2 / 255.0, green: 0xE7 / 255.0, blue: 0xEF / 255.0)
+    public static let presetFill = Color(red: 0xEA / 255.0, green: 0xF2 / 255.0, blue: 0xFC / 255.0)
+    public static let blue = Color(red: 0x08 / 255.0, green: 0x7C / 255.0, blue: 0xF5 / 255.0)
+    public static let primarySolid = Color(red: 0x07 / 255.0, green: 0x6B / 255.0, blue: 0xD3 / 255.0)
+    public static let strongBlue = Color(red: 0x23 / 255.0, green: 0x50 / 255.0, blue: 0xB4 / 255.0)
+    public static let statusOnline = Color(red: 0x24 / 255.0, green: 0x4F / 255.0, blue: 0xC5 / 255.0)
+    public static let avatarBg = Color(red: 0xDC / 255.0, green: 0xE8 / 255.0, blue: 0xFA / 255.0)
+    public static let disabledText = Color(red: 0x83 / 255.0, green: 0x90 / 255.0, blue: 0xA1 / 255.0)
+    public static let onlineBadgeBg = Color(red: 0xF5 / 255.0, green: 0xF7 / 255.0, blue: 0xFA / 255.0)
+    public static let destructiveText = Color(red: 0xA4 / 255.0, green: 0x3B / 255.0, blue: 0x47 / 255.0)
+    public static let dangerFill = Color(red: 0xFB / 255.0, green: 0xE7 / 255.0, blue: 0xE7 / 255.0)
+    public static let dangerText = Color(red: 0x9C / 255.0, green: 0x2B / 255.0, blue: 0x2B / 255.0)
+    public static let sheetBackdrop = Color(red: 0x19 / 255.0, green: 0x28 / 255.0, blue: 0x3F / 255.0).opacity(0.35)
+    public static let sheetHandle = Color(red: 0xD7 / 255.0, green: 0xDE / 255.0, blue: 0xEA / 255.0)
+    public static let toastBg = Color(red: 0x20 / 255.0, green: 0x26 / 255.0, blue: 0x31 / 255.0)
+    public static let streamStageBg = Color(red: 0x09 / 255.0, green: 0x0D / 255.0, blue: 0x14 / 255.0)
+    public static let streamHudBg = Color(red: 0x0F / 255.0, green: 0x17 / 255.0, blue: 0x2A / 255.0).opacity(0.78)
+}
