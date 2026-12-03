@@ -68,6 +68,7 @@ type embeddedNode struct {
 	loginErr    error
 	loggingOut  bool
 	host        *gameStreamRelay
+	agentHost   *gameStreamRelay
 	leases      map[string]nodeLease
 	aux         map[string]auxiliaryLease
 	publisher   *presencePublisher
@@ -340,6 +341,10 @@ func (n *embeddedNode) updateRoutes(next *nodeSnapshot) {
 			n.host.Close()
 			n.host = nil
 		}
+		if n.agentHost != nil {
+			n.agentHost.Close()
+			n.agentHost = nil
+		}
 		n.closeAux()
 	}
 	for lease, entry := range n.leases {
@@ -398,6 +403,10 @@ func (n *embeddedNode) setHost(ctx context.Context, enabled bool) (any, error) {
 			n.host.Close()
 			n.host = nil
 		}
+		if n.agentHost != nil {
+			n.agentHost.Close()
+			n.agentHost = nil
+		}
 		return map[string]bool{"enabled": false}, nil
 	}
 	if _, err := n.readStatus(ctx); err != nil {
@@ -407,14 +416,20 @@ func (n *embeddedNode) setHost(ctx context.Context, enabled bool) (any, error) {
 	if snapshot == nil {
 		return nil, errors.New("embedded node is not ready for hosting")
 	}
+	identify := func(ip netip.Addr) tailcfg.StableNodeID {
+		return n.inboundPeer(snapshot.account, ip)
+	}
 	if n.host == nil {
-		relay, err := startHostRelay(n.ctx, n.server, streamPort, func(ip netip.Addr) tailcfg.StableNodeID {
-			return n.inboundPeer(snapshot.account, ip)
-		})
+		relay, err := startHostRelay(n.ctx, n.server, streamPort, identify)
 		if err != nil {
 			return nil, err
 		}
 		n.host = relay
+	}
+	if n.agentHost == nil {
+		if agentRelay, err := startAgentHostRelay(n.ctx, n.server, agentSidecarPort, identify); err == nil {
+			n.agentHost = agentRelay
+		}
 	}
 	return map[string]bool{"enabled": true}, nil
 }

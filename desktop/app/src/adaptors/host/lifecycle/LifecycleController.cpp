@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "LifecycleController.h"
+#include "BundledAgent.h"
 #include "SettingsSession.h"
 
 #include <QElapsedTimer>
@@ -270,6 +271,10 @@ private:
     {
         timer_.stop();
         cancelRead();
+        if (agent_) {
+            agent_->stop();
+            agent_.reset();
+        }
         if (host_ && !host_->stop(error)) {
             if (error.isEmpty())
                 error = QStringLiteral("内置 Sunshine 进程仍在退出。");
@@ -320,6 +325,13 @@ private:
         if (!started) {
             fail(error.isEmpty() ? QStringLiteral("无法启动内置 Sunshine。") : error);
             return;
+        }
+
+        if (layout_.hasAgentPayload()) {
+            agent_ = std::make_unique<BundledAgent>(layout_);
+            QString agentError;
+            if (!agent_->start(agentError))
+                agent_.reset();
         }
 
         lastReadError_.clear();
@@ -450,6 +462,7 @@ private:
     qint64 nextReadMs_ = 0;
     QString lastReadError_;
     std::unique_ptr<BundledHost> host_;
+    std::unique_ptr<BundledAgent> agent_;
     std::unique_ptr<ReadinessAdmin> admin_;
     std::unique_ptr<SettingsSession> settings_;
 };
