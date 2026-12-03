@@ -2,7 +2,7 @@
 #include "SessionSupervisor.h"
 
 #include "../../../runtime/stream/AuroraStreamSessionProtocol.h"
-#include "MoonlightProcess.h"
+#include "StreamProcess.h"
 
 #include <algorithm>
 #include <utility>

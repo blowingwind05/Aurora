@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include "BundledAdmin.h"
+#include "HostAdminClient.h"
 #include "Enrollment.h"
 #include "SystemPairingHost.h"
 
 #include <QPointer>
 #include <QTimer>
 
-namespace Aurora::Sunshine {
+namespace Aurora::Host {
 class LifecycleController;
 }
 
@@ -34,9 +34,9 @@ public:
 
     using CurrentContext = std::function<std::optional<SystemPairingContext>()>;
 
-    SystemPairingCoordinator(Sunshine::LifecycleController &sunshine, CurrentContext currentContext,
+    SystemPairingCoordinator(Host::LifecycleController &sunshine, CurrentContext currentContext,
         QObject *parent = nullptr);
-    SystemPairingCoordinator(Sunshine::LifecycleController &sunshine, CurrentContext currentContext,
+    SystemPairingCoordinator(Host::LifecycleController &sunshine, CurrentContext currentContext,
         SystemPairingHost::Locate locate, SystemPairingHost::FindOwner findOwner, QObject *parent = nullptr);
     ~SystemPairingCoordinator() override;
 
@@ -54,9 +54,9 @@ signals:
 
 private:
     struct Attempt;
-    using PendingResult = Sunshine::BundledAdmin::PendingResult;
+    using PendingResult = Host::HostAdminClient::PendingResult;
 
-    SystemPairingCoordinator(Sunshine::LifecycleController &sunshine, CurrentContext currentContext,
+    SystemPairingCoordinator(Host::LifecycleController &sunshine, CurrentContext currentContext,
         std::unique_ptr<SystemPairingHost> transport, QObject *parent);
     bool adminIsCurrent(const SystemPairingContext &context) const;
     bool contextIsCurrent() const;
@@ -72,7 +72,7 @@ private:
     void revalidated(quint64 host, quint64 generation, quint64 connection);
     void finishAttempt();
 
-    const QPointer<Sunshine::LifecycleController> sunshine_;
+    const QPointer<Host::LifecycleController> sunshine_;
     const CurrentContext currentContext_;
     const std::unique_ptr<SystemPairingHost> transport_;
     std::optional<SystemPairingContext> context_;

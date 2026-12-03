@@ -2,7 +2,7 @@
 #include "EmbeddedPairingHost.h"
 #include "LifecycleController.h"
 #include "PairingWire.h"
-#include "../../../adaptors/sunshine/lifecycle/tests/LoopbackFixture.h"
+#include "../../../adaptors/host/lifecycle/tests/LoopbackFixture.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -20,17 +20,17 @@
 #include <cstdlib>
 #include <utility>
 
-namespace Aurora::Sunshine {
+namespace Aurora::Host {
 
-struct BundledAdminFixture
+struct HostAdminClientFixture
 {
     static auto open(const QString &profile, const QByteArray &frame, quint16 port, QString &error)
     {
-        return BundledAdmin::openAtPort(profile, frame, port, error);
+        return HostAdminClient::openAtPort(profile, frame, port, error);
     }
 };
 
-} // namespace Aurora::Sunshine
+} // namespace Aurora::Host
 
 using namespace Aurora::Pairing;
 using namespace aurora::tailscale;
@@ -39,8 +39,8 @@ namespace {
 
 using Phase = EmbeddedPairingHost::Phase;
 using Admin = HostSunshine::Admin;
-using Aurora::Sunshine::AdminIdentity;
-using Aurora::Sunshine::LifecycleController;
+using Aurora::Host::AdminIdentity;
+using Aurora::Host::LifecycleController;
 
 constexpr quint16 livePort = 51007;
 constexpr quint64 initialGeneration = 7;
@@ -88,7 +88,7 @@ struct FakeSunshine
 {
     const QString session = QStringLiteral("verified-fixture-session");
     const AdminIdentity identity{48990, QByteArray(32, 'c')};
-    QList<Aurora::Sunshine::PendingPairing> rows;
+    QList<Aurora::Host::PendingPairing> rows;
     int withRows = 0;
     int approvals = 0;
     bool pendingUnavailableOnce = false;
@@ -423,10 +423,10 @@ void testDisconnect(const QString &executable)
     test.sunshine.settle();
 }
 
-class FakeProcess final : public Aurora::Sunshine::HostProcess
+class FakeProcess final : public Aurora::Host::HostProcess
 {
 public:
-    bool start(const Aurora::Sunshine::HostLaunch &, QString &) override
+    bool start(const Aurora::Host::HostLaunch &, QString &) override
     {
         alive_ = true;
         return true;
@@ -443,7 +443,7 @@ private:
     bool alive_ = false;
 };
 
-class PinnedAdmin final : public Aurora::Sunshine::ReadinessAdmin
+class PinnedAdmin final : public Aurora::Host::ReadinessAdmin
 {
 public:
     explicit PinnedAdmin(std::unique_ptr<Admin> admin) : admin_(std::move(admin)) {}
@@ -465,7 +465,7 @@ private:
 
 void testPinnedSunshine(const QString &executable, const QDir &identities)
 {
-    using namespace Aurora::Sunshine;
+    using namespace Aurora::Host;
     const auto cert = identities.filePath(QStringLiteral("pinned-cert.pem"));
     LoopbackFixture server(cert, identities.filePath(QStringLiteral("pinned-key.pem")));
     const QTemporaryDir root(QDir::current().filePath(QStringLiteral("pair-host-admin-test-XXXXXX")));
@@ -487,7 +487,7 @@ void testPinnedSunshine(const QString &executable, const QDir &identities)
         [](HostPlatform, const PortFamily &) { return PortCheck{}; },
         [port = server.serverPort()](const QString &profile, const QByteArray &frame,
                                      QString &error) -> std::unique_ptr<ReadinessAdmin> {
-            auto admin = BundledAdminFixture::open(profile, frame, port, error);
+            auto admin = HostAdminClientFixture::open(profile, frame, port, error);
             return admin ? std::make_unique<PinnedAdmin>(std::move(admin)) : nullptr;
         }
     };

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "SessionSupervisor.h"
 
-#include "MoonlightProcess.h"
+#include "StreamProcess.h"
 
 #include <utility>
 

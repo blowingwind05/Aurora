@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NativeDesktop.h"
-#include "adaptors/moonlight/MoonlightPin.h"
+#include "adaptors/stream/StreamIdentity.h"
 #include "pairing/PairingWire.h"
 
 #include <algorithm>
@@ -124,7 +124,7 @@ bool NativeDesktop::beginTailscaleExchange(const QHostAddress &peerAddress, Requ
     request.kind = kind;
     if (connection->prepared) {
         request.leasedRoute = connection->prepared->route;
-        request.moonlightProgram = connection->prepared->executable;
+        request.streamProgram = connection->prepared->executable;
         if (kind == RequestKind::ClientGrant) {
             request.leasedRoute.certificateSha256 = connection->certificateSha256.isEmpty()
                 ? clientGrantCache.hostFingerprint(connection->peerId) : connection->certificateSha256;

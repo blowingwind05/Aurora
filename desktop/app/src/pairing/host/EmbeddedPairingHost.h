@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include "BundledAdmin.h"
+#include "HostAdminClient.h"
 #include "EmbeddedStatusClient.h"
 #include "Enrollment.h"
 
@@ -16,7 +16,7 @@
 #include <memory>
 #include <optional>
 
-namespace Aurora::Sunshine {
+namespace Aurora::Host {
 class LifecycleController;
 }
 
@@ -35,12 +35,12 @@ struct EmbeddedHostContext
 
 struct HostSunshine
 {
-    using Admin = Aurora::Sunshine::BundledAdmin;
-    using Approval = Aurora::Sunshine::SupervisorPairingApproval;
+    using Admin = Aurora::Host::HostAdminClient;
+    using Approval = Aurora::Host::SupervisorPairingApproval;
 
     // All calls and completions use the host thread. Only the approval guard
     // can run on the Sunshine worker.
-    std::function<std::optional<Aurora::Sunshine::AdminIdentity>(const QString &)> identity;
+    std::function<std::optional<Aurora::Host::AdminIdentity>(const QString &)> identity;
     std::function<bool(const QString &, Admin::PendingCompletion)> pending;
     std::function<bool(const QString &, Approval, Admin::ApprovalCompletion, Admin::ApprovalStillCurrent)> approve;
 };
@@ -56,7 +56,7 @@ public:
     using CurrentContext = std::function<std::optional<EmbeddedHostContext>()>;
 
     EmbeddedPairingHost(aurora::tailscale::EmbeddedStatusClient &client,
-                        Aurora::Sunshine::LifecycleController &sunshine,
+                        Aurora::Host::LifecycleController &sunshine,
                         CurrentContext currentContext, QObject *parent = nullptr);
     EmbeddedPairingHost(aurora::tailscale::EmbeddedStatusClient &client, HostSunshine sunshine,
                         CurrentContext currentContext, QObject *parent = nullptr);

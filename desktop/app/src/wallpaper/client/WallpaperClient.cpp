@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "WallpaperClient.h"
 
-#include "MoonlightProcess.h"
+#include "StreamProcess.h"
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -212,13 +212,13 @@ struct PreviewClient::Attempt : QObject
     const QString path;
     QDeadlineTimer deadline{TimeoutMs, Qt::PreciseTimer};
     QTimer timer;
-    Stream::MoonlightProcess process;
+    Stream::StreamProcess process;
     QByteArray output;
     QMetaObject::Connection leaseClosed;
 };
 
-PreviewClient::PreviewClient(QString dataDirectory, QString moonlightProgram, QObject *parent)
-    : QObject(parent), dataDirectory_(localDataDirectory(dataDirectory)), moonlightProgram_(std::move(moonlightProgram))
+PreviewClient::PreviewClient(QString dataDirectory, QString streamProgram, QObject *parent)
+    : QObject(parent), dataDirectory_(localDataDirectory(dataDirectory)), streamProgram_(std::move(streamProgram))
 {
 }
 
@@ -292,7 +292,7 @@ void PreviewClient::launch(Attempt *attempt, Stream::Request request)
     if (active_ != attempt)
         return;
     request.wallpaperRevision = cachedRevision(dataDirectory_, attempt->path);
-    const auto command = Stream::makeCommand(moonlightProgram_, request);
+    const auto command = Stream::makeCommand(streamProgram_, request);
     if (attempt->deadline.hasExpired())
         complete(attempt, FetchResult::TimedOut);
     else if (!command.command || !attempt->process.launch(*command.command))

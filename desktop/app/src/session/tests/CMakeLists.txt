@@ -7,9 +7,9 @@ endif()
 
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Quick Test)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Quick Test)
-add_subdirectory(../../adaptors/moonlight stream)
+add_subdirectory(../../adaptors/stream stream)
 add_subdirectory(../../adaptors/tailscale tailscale)
-add_subdirectory(../../adaptors/moonlight/control stream-control)
+add_subdirectory(../../adaptors/stream/control stream-control)
 add_subdirectory(.. session)
 
 set(stream_entry "${CMAKE_CURRENT_LIST_DIR}/../../../../runtime/stream")

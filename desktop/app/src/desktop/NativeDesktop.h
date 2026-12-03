@@ -10,8 +10,8 @@
 #include "platform/HostSleepPrevention.h"
 #include "platform/StartupRegistration.h"
 #include "session/SessionSupervisor.h"
-#include "adaptors/sunshine/lifecycle/LifecycleController.h"
-#include "adaptors/moonlight/MoonlightProcess.h"
+#include "adaptors/host/lifecycle/LifecycleController.h"
+#include "adaptors/stream/StreamProcess.h"
 #include "adaptors/tailscale/EmbeddedStatusClient.h"
 #include "ui/avatar/AvatarLoader.h"
 #include "wallpaper/host/HostWallpaper.h"
@@ -225,15 +225,15 @@ private:
     QVariantMap snapshot;
     DesktopTray tray;
     std::unique_ptr<Aurora::Platform::StartupRegistration> startup;
-    std::unique_ptr<Aurora::Sunshine::LifecycleController> host;
+    std::unique_ptr<Aurora::Host::LifecycleController> host;
     std::unique_ptr<Aurora::Wallpaper::HostWallpaperUpdater> hostWallpaper;
     bool devicesForeground = false;
     std::unique_ptr<NativeDevicePresence> localPresence;
     QString hostSettingsSession;
-    std::optional<Aurora::Sunshine::SettingsSnapshot> hostSettings;
+    std::optional<Aurora::Host::SettingsSnapshot> hostSettings;
     QJsonObject hostSettingsReceipt;
     QString hostSettingsFeedback;
-    QList<Aurora::Sunshine::PendingPairing> manualPairings;
+    QList<Aurora::Host::PendingPairing> manualPairings;
     QString hostPreferenceFeedback;
     HostRefresh hostRefresh = HostRefresh::Idle;
     bool hostRefreshForPermissions = false;
@@ -320,7 +320,7 @@ private:
         quint64 lanProbe = 0;
         quint64 opening = 0;
         std::shared_ptr<aurora::tailscale::StreamLease> lease;
-        std::unique_ptr<Aurora::Stream::MoonlightProcess> worker;
+        std::unique_ptr<Aurora::Stream::StreamProcess> worker;
         QByteArray output;
     };
     QTimer routeQualityDelay;
@@ -342,7 +342,7 @@ private:
     QTimer clientGrantRenewal;
     Aurora::Pairing::Client::ClientGrantCache clientGrantCache;
     QTimer connectionStatusRetry;
-    std::unique_ptr<Aurora::Stream::MoonlightProcess> trustCheck;
+    std::unique_ptr<Aurora::Stream::StreamProcess> trustCheck;
     QTimer trustDeadline;
     struct DevicePowerAttempt
     {
@@ -375,7 +375,7 @@ private:
         std::unique_ptr<QObject> leaseLifetime;
     };
     std::unique_ptr<Aurora::Wallpaper::PreviewClient> wallpaperClient;
-    QString wallpaperMoonlight;
+    QString wallpaperStream;
     QElapsedTimer wallpaperClock;
     QHash<QString, qint64> wallpaperChecked;
     std::optional<WallpaperAttempt> wallpaperAttempt;

@@ -52,7 +52,7 @@ https://tailscale.com/press
 Sunshine host integration (source-built Windows and macOS component)
 https://github.com/SunshineStream/Sunshine/tree/v2026.914.233613
 Sunshine and its dependencies retain their upstream licenses. The build records the
-upstream revision, bundled license files and Aurora's patches in Components/Sunshine/licenses
+upstream revision, bundled license files and Aurora's patches in Components/Host/licenses
 on Windows and AuroraHost.app/Contents/Resources/licenses on macOS.
 
 Tailscale tsnet networking integration (source-built Windows and macOS component)

@@ -16,9 +16,9 @@
 
 | 范围 | 已有入口 | 新增覆盖 |
 | --- | --- | --- |
-| 证书和配对 | [配对离线测试](../../desktop/app/src/pairing/client/PairingClientFixtures.cpp) · [宿主管理证书测试](../../desktop/app/src/adaptors/sunshine/admin/tests/BundledAdminTest.cpp) | 使用本地测试证书验证实际 Moonlight 配对 HTTPS。覆盖证书替换、重定向、缺少或禁用的客户端证书、已固定证书的旧版 404。 |
+| 证书和配对 | [配对离线测试](../../desktop/app/src/pairing/client/PairingClientFixtures.cpp) · [宿主管理证书测试](../../desktop/app/src/adaptors/host/admin/tests/HostAdminClientTest.cpp) | 使用本地测试证书验证实际 Moonlight 配对 HTTPS。覆盖证书替换、重定向、缺少或禁用的客户端证书、已固定证书的旧版 404。 |
 | 会话与路径 | [会话监督测试](../../desktop/app/src/session/tests/SupervisorTests.cpp) · [转发测试](../../desktop/tailnet/relay_test.go) · [配对来源测试](../../desktop/tailnet/pair_source_test.go) | 局域网、系统 Tailscale 直达及内置中继使用同一授权断言。覆盖控制使用原租约、失效后清理、播放进程替换和隐私遮罩保护。 |
-| 协议输入与兼容 | [控制进程测试](../../desktop/app/src/adaptors/moonlight/control/tests/ControlTest.cpp#L157) | 三端复用成功及拒绝样例。覆盖空或超长字段、重复字段、负数、溢出、上限、不可用与暂不可用、错误版本及异常响应。 |
+| 协议输入与兼容 | [控制进程测试](../../desktop/app/src/adaptors/stream/control/tests/ControlTest.cpp#L157) | 三端复用成功及拒绝样例。覆盖空或超长字段、重复字段、负数、溢出、上限、不可用与暂不可用、错误版本及异常响应。 |
 | NVENC 与失败恢复 | [Sunshine 码率候选](https://github.com/blowingwind05/Sunshine-aurora/blob/c6a2b19e8cc1ff1fd909971721b8edbea1d985c6/src/rtsp.cpp) · [会话测试](../../desktop/app/src/session/tests/SupervisorTests.cpp#L361) | 使用可控时钟和假的驱动回调验证排队、超时及晚到结果，并用支持和不支持动态调整的 Windows 环境验证编码器能力与画面连续性。 |
 
 Windows AuroraStream `d805192` 的[回环测试](../../tests/runtime-entry/Test-PinnedStreamerAccess.py)使用空宿主缓存和独立客户端证书验证双向 TLS。测试确认错误指纹在发送 HTTPS 请求前被拒绝，错误 UUID 和宿主拒绝的客户端也无法授权，选路探测的三次请求均走 HTTPS。同一证书生成的挑战签名用 OpenSSL 验证，并覆盖随机数、宿主指纹和授权范围任一字段变化后的验签失败。

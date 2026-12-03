@@ -1,7 +1,7 @@
 # Native stream session
 
 Link `aurora_native_session` from `add_subdirectory(native/session)`. Include
-`src/adaptors/moonlight/control` after the stream, server-info, and Tailscale targets
+`src/adaptors/stream/control` after the stream, server-info, and Tailscale targets
 so the session target can link `Aurora::StreamControl`.
 `SessionSupervisor` embeds the bundled worker on Windows and launches the
 bundled native Moonlight window on macOS.

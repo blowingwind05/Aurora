@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NativeDesktop.h"
-#include "adaptors/moonlight/MoonlightPin.h"
+#include "adaptors/stream/StreamIdentity.h"
 
 #include <QFileInfo>
 #include <QUrl>
@@ -28,9 +28,9 @@ bool sameRoute(const StreamHost &first, const StreamHost &second)
 
 void NativeDesktop::initializeDeviceWallpapers(const QString &runtime)
 {
-    if (!Aurora::Stream::isBundledMoonlight(runtime))
+    if (!Aurora::Stream::isBundledStreamRuntime(runtime))
         return;
-    wallpaperMoonlight = runtime;
+    wallpaperStream = runtime;
     wallpaperClock.start();
     wallpaperClient = std::make_unique<Aurora::Wallpaper::PreviewClient>(directory, runtime);
     connect(tailnet.get(), &EmbeddedStatusClient::openFinished, this, [this](quint64 generation, quint64 id, const auto &result) {
@@ -68,7 +68,7 @@ void NativeDesktop::initializeDeviceWallpapers(const QString &runtime)
         request.operation = Aurora::Stream::Operation::Wallpaper;
         request.route = route;
         request.wallpaperRevision = QStringLiteral("-");
-        const auto command = Aurora::Stream::makeCommand(wallpaperMoonlight, request);
+        const auto command = Aurora::Stream::makeCommand(wallpaperStream, request);
         if (!command.command || Aurora::Stream::readPin(*command.command, host.id).isEmpty()) {
             tryWallpaperRoute();
             return;

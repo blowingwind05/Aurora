@@ -17,8 +17,8 @@ import time
 PACKAGING = Path(__file__).resolve().parent
 DESKTOP = PACKAGING.parent
 REPOSITORY = DESKTOP.parent
-WIN_STREAM = "Components/Moonlight"
-WIN_HOST = "Components/Sunshine"
+WIN_STREAM = "Components/Stream"
+WIN_HOST = "Components/Host"
 WIN_TAILNET = "Components/Tailscale"
 
 

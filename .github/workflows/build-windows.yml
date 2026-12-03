@@ -225,10 +225,10 @@ jobs:
           $privacySetup = 'dist/Aurora-0.8-source-integrated-setup/AuroraPrivacySetup.exe'
           $entry = Join-Path $portable.FullName 'ui/desktop/app/qml/Main.qml'
           if (!(Test-Path -LiteralPath $entry -PathType Leaf)) { throw 'The packaged Aurora QML entry point is missing.' }
-          $streamer = Join-Path $portable.FullName 'Components/Moonlight'
+          $streamer = Join-Path $portable.FullName 'Components/Stream'
           $extraLaunchers = Get-ChildItem -LiteralPath $streamer -Filter 'Aurora*.exe' -File |
             Where-Object Name -ne 'AuroraStream.exe'
-          if ($extraLaunchers) { throw "Unexpected launcher in Components/Moonlight: $($extraLaunchers.Name -join ', ')." }
+          if ($extraLaunchers) { throw "Unexpected launcher in Components/Stream: $($extraLaunchers.Name -join ', ')." }
 
           $launch = [Diagnostics.ProcessStartInfo]::new((Join-Path $portable.FullName 'Aurora.exe'))
           $launch.UseShellExecute = $false

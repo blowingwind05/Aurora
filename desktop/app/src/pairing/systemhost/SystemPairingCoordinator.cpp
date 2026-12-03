@@ -12,10 +12,10 @@
 namespace Aurora::Pairing {
 namespace {
 
-using Sunshine::BundledAdmin;
-using Sunshine::LifecycleController;
-using Sunshine::PendingPairing;
-using Sunshine::SupervisorPairingApproval;
+using Host::HostAdminClient;
+using Host::LifecycleController;
+using Host::PendingPairing;
+using Host::SupervisorPairingApproval;
 
 constexpr int preflightMs = 10000;
 constexpr int pendingPollMs = 250;
@@ -378,7 +378,7 @@ void SystemPairingCoordinator::revalidated(quint64 host, quint64 generation, qui
     approvalSession_ = context_->sunshineSession;
     const QPointer<SystemPairingCoordinator> self(this);
     const bool submitted = sunshine_->approvePairing(approvalSession_, std::move(approval),
-        [self, connection](BundledAdmin::ApprovalResult result) {
+        [self, connection](HostAdminClient::ApprovalResult result) {
             if (!self || self->pendingApproval_ != connection)
                 return;
             self->pendingApproval_ = 0;

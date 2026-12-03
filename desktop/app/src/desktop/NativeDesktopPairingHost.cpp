@@ -11,7 +11,7 @@ using Aurora::Pairing::EmbeddedHostContext;
 using Aurora::Pairing::EmbeddedPairingHost;
 using Aurora::Pairing::EnrollmentResult;
 using Aurora::Pairing::Provider;
-using Aurora::Sunshine::LifecycleController;
+using Aurora::Host::LifecycleController;
 using aurora::tailscale::BackendState;
 
 bool hasValidHostIdentity(const LifecycleController::State &state)
@@ -20,13 +20,13 @@ bool hasValidHostIdentity(const LifecycleController::State &state)
         state.adminIdentity.port && state.adminIdentity.certificateSha256.size() == 32;
 }
 
-bool isManual(const Aurora::Sunshine::PendingPairing &row)
+bool isManual(const Aurora::Host::PendingPairing &row)
 {
     static const QRegularExpression automatic(QStringLiteral(R"(\Aaurora-[0-9a-f]{32}\z)"));
     return !automatic.match(row.name).hasMatch();
 }
 
-bool samePending(const Aurora::Sunshine::PendingPairing &a, const Aurora::Sunshine::PendingPairing &b)
+bool samePending(const Aurora::Host::PendingPairing &a, const Aurora::Host::PendingPairing &b)
 {
     return a.id == b.id && a.name == b.name && a.address == b.address &&
         a.sourceIpv4 == b.sourceIpv4 && a.sourcePort == b.sourcePort;
@@ -169,10 +169,10 @@ void NativeDesktop::expireHostClientGrants()
 
     const auto session = pendingHostGrantExpiration;
     hostGrantExpirationInFlight = host->approvePairing(session,
-        Aurora::Sunshine::SupervisorPairingApproval::expireClientGrants(),
+        Aurora::Host::SupervisorPairingApproval::expireClientGrants(),
         [this, session](const auto &result) {
             hostGrantExpirationInFlight = false;
-            const bool olderHost = result.error == Aurora::Sunshine::BundledAdmin::Error::HttpStatus &&
+            const bool olderHost = result.error == Aurora::Host::HostAdminClient::Error::HttpStatus &&
                 result.httpStatus == 404;
             if (pendingHostGrantExpiration == session && (result || olderHost))
                 pendingHostGrantExpiration.clear();
@@ -217,7 +217,7 @@ void NativeDesktop::readManualPairings()
         !snapshot.value(QStringLiteral("windowVisible")).toBool())
         return;
     const auto session = hostSettingsSession;
-    host->readPendingPairings(session, [this, session](Aurora::Sunshine::BundledAdmin::PendingResult result) {
+    host->readPendingPairings(session, [this, session](Aurora::Host::HostAdminClient::PendingResult result) {
         if (session != hostSettingsSession || !result)
             return;
         auto &rows = result.pairings;
@@ -232,8 +232,8 @@ void NativeDesktop::readManualPairings()
 
 void NativeDesktop::approveManualPairing(const QJsonObject &request)
 {
-    using Aurora::Sunshine::BundledAdmin;
-    using Aurora::Sunshine::SupervisorPairingApproval;
+    using Aurora::Host::HostAdminClient;
+    using Aurora::Host::SupervisorPairingApproval;
     const auto id = request.value(QStringLiteral("pairingId")).toString();
     const auto pin = request.value(QStringLiteral("pin")).toString();
     static const QRegularExpression fourDigits(QStringLiteral(R"(\A[0-9]{4}\z)"));
@@ -249,7 +249,7 @@ void NativeDesktop::approveManualPairing(const QJsonObject &request)
         return;
     const auto session = hostSettingsSession;
     const auto expected = *selected;
-    if (!host->readPendingPairings(session, [this, session, expected, pin](BundledAdmin::PendingResult result) {
+    if (!host->readPendingPairings(session, [this, session, expected, pin](HostAdminClient::PendingResult result) {
         if (session != hostSettingsSession)
             return;
         const auto count = std::count_if(result.pairings.cbegin(), result.pairings.cend(), [&expected](const auto &row) {
@@ -257,7 +257,7 @@ void NativeDesktop::approveManualPairing(const QJsonObject &request)
         });
         if (!result || count != 1 || !host->approvePairing(session,
                 SupervisorPairingApproval::authorized(expected.id, pin, QStringLiteral("Moonlight")),
-                [this, session](BundledAdmin::ApprovalResult reply) {
+                [this, session](HostAdminClient::ApprovalResult reply) {
                     if (session != hostSettingsSession)
                         return;
                     hostSettingsFeedback = reply ? tr("Moonlight 已配对。") : reply.message;
