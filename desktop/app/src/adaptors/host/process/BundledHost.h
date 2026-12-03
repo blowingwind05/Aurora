@@ -22,18 +22,22 @@ public:
     HostPlatform platform() const { return platform_; }
     const QString &payloadDirectory() const { return payload_; }
     const QString &executable() const { return executable_; }
+    const QString &agentExecutable() const { return agentExecutable_; }
     const QString &profileDirectory() const { return profile_; }
     QString configFile() const;
+    QString stateFile() const;
     QString certificateFile() const;
     QString logFile() const;
     bool hasPayload() const;
+    bool hasAgentPayload() const;
 
 private:
-    HostLayout(HostPlatform platform, QString payload, QString executable, QString profile);
+    HostLayout(HostPlatform platform, QString payload, QString executable, QString agentExecutable, QString profile);
 
     HostPlatform platform_;
     QString payload_;
     QString executable_;
+    QString agentExecutable_;
     QString profile_;
 };
 
