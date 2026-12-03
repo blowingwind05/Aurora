@@ -10,9 +10,12 @@
 #include <SDL_metal.h>
 #include <SDL_syswm.h>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QQuickStyle>
 #include <QPointer>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <atomic>
 #include <cmath>
@@ -341,10 +344,14 @@ bool testAppearanceEditor(Viewer& viewer, const std::shared_ptr<AuroraSessionPri
 bool testQtToolbar()
 {
     Viewer viewer;
+    const QTemporaryDir safetyFixture;
+    if (!check(safetyFixture.isValid(), "create the safety status fixture")) return false;
+    const auto statusReads = safetyFixture.filePath(QStringLiteral("status-reads"));
     AuroraPrivacyTarget target{QCoreApplication::applicationFilePath(), QCoreApplication::applicationDirPath(),
                                QStringLiteral("fixture-host"), QStringLiteral("fixture-uuid"),
                                QProcessEnvironment::systemEnvironment()};
     target.environment.insert(QStringLiteral("AURORA_STREAM_SAFETY_SESSION"), QString::fromLatin1(fixtureSafetySession));
+    target.environment.insert(QStringLiteral("AURORA_FIXTURE_SAFETY_READS"), statusReads);
     auto privacy = std::make_shared<AuroraSessionPrivacy>(target);
     if (!check(viewer.install(privacy), "create SDL/Metal window and install toolbar")) return false;
     if (!check(viewer.wait([&] { return privacy->state == AuroraPrivacyState::Error && !privacy->busy; }) &&
@@ -444,10 +451,16 @@ bool testQtToolbar()
         return bar && bar->rootObject()->property("panelKind").toString() == QStringLiteral("controls");
     }) && viewer.forwardedKeys == forwarded, "Space opens controls without forwarding a video key")) return false;
 
-    if (!check(viewer.wait([&] { return bar->rootObject()->property("sessionSafetySnapshot").toMap().value("muteAvailable").toBool(); }),
-               "confirm live host mute capability")) return false;
-    if (!testAudioPage(viewer, privacy)) return false;
+    if (!check(viewer.wait([&] {
+        const auto state = bar->rootObject()->property("sessionSafetySnapshot").toMap();
+        return !state.value("confirmed").toBool() && !state.value("busy").toBool() &&
+            state.value("commandAvailable").toBool() && !state.value("message").toString().isEmpty();
+    }) && QFileInfo(statusReads).size() == 1, "keep controls actionable after the initial safety read failed")) return false;
     if (!testAppearanceEditor(viewer, privacy)) return false;
+    if (!check(viewer.wait([&] {
+        const auto state = bar->rootObject()->property("sessionSafetySnapshot").toMap();
+        return state.value("confirmed").toBool() && state.value("muteAvailable").toBool();
+    }) && QFileInfo(statusReads).size() == 2, "recover the host safety state with one background read on opening Safety")) return false;
     if (!check(privacyStatusReads.load() == 1, "reuse privacy state when opening Safety")) return false;
     postKey(NSApp.keyWindow, 53, @"\033");
     if (!check(viewer.wait([&] {
@@ -456,6 +469,7 @@ bool testQtToolbar()
         }
         return false;
     }), "return to the control center home")) return false;
+    if (!testAudioPage(viewer, privacy)) return false;
     postKey(NSApp.keyWindow, 53, @"\033");
     if (!check(viewer.wait([&] { return bar && bar->rootObject()->property("panelKind").toString().isEmpty(); }),
                "close the menu before resizing")) return false;
@@ -523,8 +537,17 @@ int main(int argc, char** argv)
     if (argc == 7 && QByteArray(argv[1]) == "--aurora-runtime" && QByteArray(argv[2]) == "session-safety") {
         if (QByteArray(argv[5]) != fixtureSafetySession) return 2;
         const auto action = QByteArray(argv[6]);
-        if (action == "status") std::puts("ok 0 1 0 1 1 1");
-        else if (action == "gain-status") std::puts("gain 65");
+        if (action == "status") {
+            const auto path = qEnvironmentVariable("AURORA_FIXTURE_SAFETY_READS");
+            bool first = false;
+            if (!path.isEmpty()) {
+                QFile reads(path);
+                if (!reads.open(QIODevice::WriteOnly | QIODevice::Append)) return 2;
+                first = reads.size() == 0;
+                if (reads.write("1", 1) != 1) return 2;
+            }
+            std::puts(first ? "unavailable" : "ok 0 1 0 1 1 1");
+        } else if (action == "gain-status") std::puts("gain 65");
         else if (action == "gain-37") std::puts("gain 37");
         else if (action == "gain-51") std::puts("gain 51");
         else return 2;
