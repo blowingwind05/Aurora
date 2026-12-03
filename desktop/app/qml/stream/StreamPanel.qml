@@ -139,6 +139,7 @@ FocusScope {
     Component {
         id: controlCenter
         StreamControlCenter {
+            id: controls
             session: panel.session
             showSettingPages: !panel.nativePopup || panel.nativeSettingPages
             offerNativeSettings: panel.nativePopup && !panel.nativeSettingPages
@@ -147,7 +148,11 @@ FocusScope {
             onConnectionDetailsRequested: panel.connectionDetailsRequested()
             onNativeSettingPageRequested: function(page) { panel.nativeSettingPageRequested(page) }
             onNativeSettingsRequested: panel.session.nativeSettingsRequested()
-            onPageChangedByUser: function(reason) { panel.focusInitial(reason) }
+            onPageChangedByUser: function(reason) {
+                if (controls.page === "quality")
+                    panel.session.qualityPageOpened()
+                panel.focusInitial(reason)
+            }
         }
     }
     Component {

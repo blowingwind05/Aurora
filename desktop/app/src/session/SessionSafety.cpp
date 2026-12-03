@@ -46,7 +46,7 @@ void SessionSupervisor::refreshSessionSafety()
     if (safetyRefresh_.isActive())
         return;
     if (startSessionSafety(Action::Status)) {
-        safetyRefreshesRemaining_ = safetyRefreshLimit;
+        safetyRefreshesRemaining_ = 0;
         safetyMessage_.clear();
         emit sessionSafetyChanged();
     }
@@ -126,13 +126,14 @@ void SessionSupervisor::sessionSafetyFinished(const QUuid &token, const Control:
             result.status == Status::SafetyRejected || result.status == Status::SafetyFailed ||
             result.status == Status::TimedOut || result.status == Status::Unconfirmed;
         if (retry && safetyRefreshesRemaining_ > 0) {
-            --safetyRefreshesRemaining_;
+            // Only a host that explicitly reports pending needs repeated polls.
+            safetyRefreshesRemaining_ = result.status == Status::SafetyPending ? safetyRefreshesRemaining_ - 1 : 0;
             safetyRefresh_.start(safetyRefreshDelayMs);
         } else {
             safetyState_.reset();
             safetyRefreshesRemaining_ = 0;
             if (safetyMessage_.isEmpty())
-                safetyMessage_ = tr("会话安全状态未确认，重新打开控制中心可重试。");
+                safetyMessage_ = tr("未能读取会话安全状态，重新连接后可重试。");
         }
     }
     emit sessionSafetyChanged();

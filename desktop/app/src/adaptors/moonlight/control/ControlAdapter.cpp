@@ -16,6 +16,7 @@ namespace {
 
 constexpr int powerTimeoutMs = 12000;
 constexpr int privacyTimeoutMs = 8000;
+constexpr int privacyStatusTimeoutMs = 2500;
 constexpr int safetyTimeoutMs = 2000;
 constexpr int safetyFinishTimeoutMs = 1500;
 constexpr int relayProbeTimeoutMs = 4000;
@@ -215,7 +216,9 @@ bool Adapter::start(Authorization authorization)
 
     const auto operation = authorization.operation;
     int timeout = privacyTimeoutMs;
-    if (operation == Operation::SessionSafety)
+    if (operation == Operation::PrivacyStatus)
+        timeout = privacyStatusTimeoutMs;
+    else if (operation == Operation::SessionSafety)
         timeout = authorization.safetyAction == SessionSafetyAction::Finish ? safetyFinishTimeoutMs : safetyTimeoutMs;
     else if (isAppearance(operation) || operation == Operation::DisplayControl)
         timeout = appearanceTimeoutMs;
