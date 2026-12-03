@@ -65,6 +65,14 @@ Embedded pairing requires the UUID-bound IPv4 loopback lease. System stdio
 uses the authenticated direct Tailnet route, including for `list`, matching
 the legacy system flow.
 
+For certificate grants, the host may return the one-byte temporary status
+`0x07` after the client sends its signed proof. During initial connection,
+`TailnetExchange` can retry a temporary grant response or a transport
+interruption at most twice. It closes the old channel, authenticates a new
+one and keeps the expected peer, certificate, account epoch and route lease.
+An explicit rejection, pin mismatch, unsupported grant or revoked lease ends
+the exchange. A grant-capable host issues a fresh nonce on each exchange.
+
 ## Offline fixtures
 
 Use an installed Qt SDK and its TLS backend for certificate parsing. On

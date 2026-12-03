@@ -370,6 +370,10 @@ private:
         if (endpoint_ == Endpoint::PendingPairings)
             config = pendingObject(response_, std::move(config));
         else if (endpoint_ == Endpoint::ClientGrant &&
+                 config.value(QStringLiteral("status")) == QJsonValue(false) &&
+                 config.value(QStringLiteral("result")) == QJsonValue(QStringLiteral("unavailable")))
+            return finish(failure(Error::Unavailable, QStringLiteral("Sunshine 暂时无法处理客户端授权。"), status));
+        else if (endpoint_ == Endpoint::ClientGrant &&
                  config.value(QStringLiteral("status")) == QJsonValue(true) &&
                  config.value(QStringLiteral("result")) != QJsonValue(QStringLiteral("accepted")))
             return finish(failure(Error::InvalidResponse, QStringLiteral("Sunshine 返回了未知的客户端授权结果。"), status));

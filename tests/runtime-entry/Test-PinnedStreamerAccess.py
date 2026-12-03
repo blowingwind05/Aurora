@@ -40,19 +40,6 @@ def make_certificate(openssl, directory, name):
     return cert, key
 
 
-def store_client_identity(directory, certificate, key):
-    def pem_value(path):
-        return "@ByteArray(" + path.read_text(encoding="ascii").replace("\n", r"\n") + ")"
-
-    config = directory / "Moonlight Game Streaming Project" / "Moonlight.ini"
-    config.parent.mkdir()
-    config.write_text(
-        f"[General]\ncertificate={pem_value(certificate)}\nkey={pem_value(key)}\n",
-        encoding="ascii",
-    )
-    (directory / "portable.dat").touch()
-
-
 class GameStreamFixture(BaseHTTPRequestHandler):
     def peer_certificate(self):
         if isinstance(self.connection, ssl.SSLSocket):
@@ -145,7 +132,7 @@ def run_access(streamer, directory, endpoint, fingerprint, expected_id=HOST_ID, 
     )
 
 
-def check_client_proof(streamer, openssl, directory, host_der, client_der, client_certificate):
+def check_client_proof(streamer, openssl, directory, host_der):
     host_fingerprint = hashlib.sha256(host_der).digest()
     # Reproducible, synthetic nonce and Tailscale scope.
     challenge = b"n" * 32 + host_fingerprint + b"s" * 32
@@ -164,7 +151,9 @@ def check_client_proof(streamer, openssl, directory, host_der, client_der, clien
     assert response.returncode == 0, response.stderr
     version, encoded_certificate, encoded_signature = response.stdout.strip().split(b",")
     assert version == b"aurora-client-proof/1"
-    assert base64.b64decode(encoded_certificate, validate=True) == client_der
+    client_der = base64.b64decode(encoded_certificate, validate=True)
+    client_certificate = directory / "client.crt"
+    client_certificate.write_text(ssl.DER_cert_to_PEM_cert(client_der), encoding="ascii")
     signature = directory / "signature.bin"
     signature.write_bytes(base64.b64decode(encoded_signature, validate=True))
     public_key = directory / "client.pub"
@@ -193,6 +182,18 @@ def check_client_proof(streamer, openssl, directory, host_der, client_der, clien
         collect((bytes(32) + challenge[32:]).hex(), env),
     ):
         assert rejected.returncode != 0 and not rejected.stdout
+
+    # A separate process must prove possession of the same key after a cold
+    # controller restart. Keep the local identity but leave the host cache empty.
+    next_challenge = b"r" * 32 + challenge[32:]
+    restarted = collect(next_challenge.hex(), env)
+    assert restarted.returncode == 0, restarted.stderr
+    new_version, new_certificate, new_signature = restarted.stdout.strip().split(b",")
+    assert new_version == version and base64.b64decode(new_certificate, validate=True) == client_der
+    signature.write_bytes(base64.b64decode(new_signature, validate=True))
+    assert verify(next_challenge) == 0 and verify(challenge) != 0
+    print("Cold portable profile created one identity and a fresh process proved the same key.")
+    return client_certificate, client_der
 
 
 def check_session_controls(run, secure, host_fingerprint, client_der):
@@ -286,13 +287,11 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="aurora-stream-access-") as temp:
         directory = Path(temp)
+        (directory / "portable.dat").touch()
         host_certificate, host_key = make_certificate(args.openssl, directory, "localhost")
-        client_certificate, client_key = make_certificate(args.openssl, directory, "test-client")
-        store_client_identity(directory, client_certificate, client_key)
         host_der = ssl.PEM_cert_to_DER_cert(host_certificate.read_text(encoding="ascii"))
-        client_der = ssl.PEM_cert_to_DER_cert(client_certificate.read_text(encoding="ascii"))
         host_fingerprint = hashlib.sha256(host_der).hexdigest()
-        check_client_proof(streamer, args.openssl, directory, host_der, client_der, client_certificate)
+        client_certificate, client_der = check_client_proof(streamer, args.openssl, directory, host_der)
 
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(host_certificate, host_key)

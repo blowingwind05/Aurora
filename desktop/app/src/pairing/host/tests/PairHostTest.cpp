@@ -91,6 +91,7 @@ struct FakeSunshine
     QList<Aurora::Sunshine::PendingPairing> rows;
     int withRows = 0;
     int approvals = 0;
+    bool pendingUnavailableOnce = false;
     bool supportsClientGrant = false;
     bool changeOnConfirmation = false;
     bool changePortOnConfirmation = false;
@@ -106,6 +107,10 @@ struct FakeSunshine
             },
             [this](const QString &expected, Admin::PendingCompletion done) {
                 require(expected == session, QStringLiteral("Wrong pinned pending session."));
+                if (std::exchange(pendingUnavailableOnce, false)) {
+                    done({Admin::Error::Network, 0, {}, {}});
+                    return true;
+                }
                 auto candidate = rows;
                 if (!rows.isEmpty()) {
                     ++withRows;
@@ -131,12 +136,12 @@ struct FakeSunshine
         };
     }
 
-    void settle()
+    void settle(Admin::Error error = Admin::Error::None)
     {
         auto done = std::exchange(completion, {});
         require(bool(done), QStringLiteral("No synthetic approval to finish."));
         const bool permitted = std::exchange(stillCurrent, {})();
-        done({permitted ? Admin::Error::None : Admin::Error::Cancelled, permitted ? 200 : 0, {}});
+        done({permitted ? error : Admin::Error::Cancelled, permitted ? 200 : 0, {}});
     }
 };
 
@@ -304,6 +309,7 @@ void testClientGrant(const QString &executable)
 {
     Fixture test(executable);
     test.sunshine.supportsClientGrant = true;
+    test.sunshine.pendingUnavailableOnce = true;
     test.start();
     QTcpSocket identity;
     test.hello(identity, true, RequestKind::HostRoutes);
@@ -335,10 +341,24 @@ void testClientGrant(const QString &executable)
     await([&] { return test.sunshine.approvals == 1; }, QStringLiteral("Verified proof did not reach approval."));
     require(test.proofs() == "0\n" && !test.sunshine.withRows,
             QStringLiteral("Grant did not recheck the live peer on its original channel."));
-    test.sunshine.settle();
+    test.sunshine.settle(Admin::Error::Unavailable);
     await([&] { return client.bytesAvailable() == 1; }, QStringLiteral("Grant acknowledgement was not delivered."));
-    require(parseGrantReply(client.readAll()) == GrantReply::Accepted,
-            QStringLiteral("Unexpected grant acknowledgement."));
+    require(parseGrantReply(client.readAll()) == GrantReply::Unavailable,
+            QStringLiteral("An unavailable grant was reported as denied."));
+    await([&] { return client.state() == QAbstractSocket::UnconnectedState; },
+          QStringLiteral("Temporary grant reply kept the old channel alive."));
+    test.hello(client, true, RequestKind::ClientGrant);
+    await([&] { return client.bytesAvailable() == GrantChallengeFrameSize; },
+          QStringLiteral("New channel did not receive a grant challenge."));
+    const auto renewed = parseGrantChallenge(client.readAll());
+    require(renewed && renewed->challenge != offer->challenge && renewed->routes.grantInstance == offer->routes.grantInstance,
+            QStringLiteral("Grant retry did not refresh the nonce under the same host launch."));
+    client.write(proof);
+    client.flush();
+    await([&] { return test.sunshine.approvals == 2; }, QStringLiteral("Retried proof did not reach approval."));
+    test.sunshine.settle();
+    await([&] { return client.bytesAvailable() == 1; }, QStringLiteral("Retried grant acknowledgement was not delivered."));
+    require(parseGrantReply(client.readAll()) == GrantReply::Accepted, QStringLiteral("Rechecked grant was not accepted."));
 }
 
 void testDenied(const QString &executable, const QString &reason)

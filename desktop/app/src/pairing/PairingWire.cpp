@@ -222,13 +222,14 @@ QByteArray grantReplyFrame(GrantReply reply)
     case GrantReply::Rejected: return QByteArray(1, '\0');
     case GrantReply::Accepted: return QByteArray(1, '\5');
     case GrantReply::Unsupported: return QByteArray(1, '\6');
+    case GrantReply::Unavailable: return QByteArray(1, '\7');
     }
     return {};
 }
 
 std::optional<GrantReply> parseGrantReply(const QByteArray &frame)
 {
-    for (const auto reply : {GrantReply::Rejected, GrantReply::Accepted, GrantReply::Unsupported}) {
+    for (const auto reply : {GrantReply::Rejected, GrantReply::Accepted, GrantReply::Unsupported, GrantReply::Unavailable}) {
         if (frame == grantReplyFrame(reply))
             return reply;
     }

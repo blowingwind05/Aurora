@@ -222,10 +222,13 @@ struct Coordinator::Attempt : QObject
             if (phase == Phase::GrantReply || frame.at(0) != '\4') {
                 const auto reply = parseGrantReply(frame);
                 if (reader->bytesAvailable() || !reply ||
-                    (*reply == GrantReply::Accepted && phase != Phase::GrantReply)) {
+                    ((*reply == GrantReply::Accepted || *reply == GrantReply::Unavailable) &&
+                     phase != Phase::GrantReply)) {
                     stop(Status::InvalidOffer);
                 } else if (*reply == GrantReply::Accepted) {
                     stop(Status::ClientGranted);
+                } else if (*reply == GrantReply::Unavailable) {
+                    stop(Status::GrantUnavailable);
                 } else {
                     stop(*reply == GrantReply::Unsupported ? Status::GrantUnsupported : Status::Rejected);
                 }

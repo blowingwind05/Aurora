@@ -253,6 +253,8 @@ void SystemPairingCoordinator::pendingFinished(quint64 connection, PendingResult
         if (result) {
             supportsClientGrant_ = result.supportsClientGrant;
             openTransport();
+        } else if (HostOffer::adminTransportInterrupted(result.error)) {
+            pollTimer_.start(pendingPollMs);
         } else {
             fail(QStringLiteral("内置 Sunshine 未提供自动配对所需的待确认请求。"));
         }
@@ -315,7 +317,8 @@ void SystemPairingCoordinator::authenticated(quint64 host, quint64 generation, q
         return;
     }
     if (pendingApproval_ || attempt_) {
-        channel->write(QByteArray(1, '\0'));
+        if (peer.request == RequestKind::Pair)
+            channel->write(QByteArray(1, '\0'));
         channel->disconnectFromHost();
         return;
     }
@@ -384,10 +387,7 @@ void SystemPairingCoordinator::revalidated(quint64 host, quint64 generation, qui
                 return;
             if (self->attempt_->grantChannel && self->checkContext()) {
                 auto channel = self->attempt_->grantChannel;
-                const auto reply = result ? GrantReply::Accepted :
-                    result.error == BundledAdmin::Error::HttpStatus && result.httpStatus == 404
-                    ? GrantReply::Unsupported : GrantReply::Rejected;
-                if (channel && channel->write(grantReplyFrame(reply)) == 1) {
+                if (channel && channel->write(grantReplyFrame(HostOffer::clientGrantReply(result))) == 1) {
                     channel->disconnectFromHost();
                     return;
                 }

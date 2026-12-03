@@ -49,7 +49,7 @@ struct StartResult
 enum class Status {
     Paired, Cancelled, AuthorizationChanged, LeaseClosed, TransportError,
     BridgeTimeout, OfferTimeout, Timeout, Rejected, InvalidOffer,
-    RuntimeFailed, TrustMissing, TrustFailed, HostIdentityVerified, ClientGranted, GrantUnsupported
+    RuntimeFailed, TrustMissing, TrustFailed, HostIdentityVerified, ClientGranted, GrantUnsupported, GrantUnavailable
 };
 
 struct Result
