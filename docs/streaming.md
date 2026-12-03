@@ -24,6 +24,12 @@ Aurora 默认启用 `AURORA_QT_SESSION=1`。Windows 的 Aurora 会话窗和两�
 - 切换在同一条视频串流已协商的宽高比内进行，保留远端应用、音频和连接。目标比例不兼容时切屏置灰。主控暂停鼠标，宿主将普通 AVCapture 重建到确切的 Quartz 显示 ID。主控真正呈现新画面后，通过有序、加密的可靠鼠标通道发送 `AURORA_DISPLAY_BARRIER`，携带切换代号和已呈现帧号。宿主校验后恢复绝对坐标移动、点击、拖拽和滚轮。宿主收到首帧只表示采集就绪。 [主控会话状态](../desktop/app/src/session/SessionDisplays.cpp) · [快照解析](../desktop/runtime/stream/qt-session/AuroraDisplayControls.h)
 - Exact 捕获排除宿主系统光标，主控在切换后绘制本地指针。切换失败或确认超时会结束这次会话，并在停止采集、释放输入后回收虚拟屏。多块屏可出现在同一清单，当前会话一次采集一个目标。 [宿主实现](../desktop/upstream/sunshine-aurora/src/platform/macos/display.mm) · [Windows 和 macOS 主控实现](../desktop/upstream/moonlight-aurora)
 
+### 被控 Windows 的扩展虚拟屏
+
+两端主控都通过 Aurora 的已配对 HTTPS 接口 `/aurora-session-displays` 操作当前会话。Windows 宿主确认已经从可识别的输出发出视频帧后，才会允许新增或移除虚拟屏。新增会把 MttVDD 的一个待命输出作为扩展屏启用，优先使用当前串流的分辨率和帧率，并回读确认物理屏位置、主屏和模式。显示配置只在当前桌面生效。关闭标签或正常结束会话时回收该会话的输出。
+
+Windows 新增扩展屏时保留当前采集目标，按钮能力以响应中的 `canCreate` 为准。同会话选屏还依赖新目标首帧、主控呈现回执及输入映射换代，Windows 宿主当前发布 `canSelect: false`。 [Windows 设备与驱动](../desktop/packaging/Sunshine.md#windows-虚拟显示器)
+
 ## 已配对设备的建连优化
 
 - 让同一 Moonlight 进程验证已保存的主机证书，确认预期设备和目标应用，然后启动串流。通过进程状态区分未配对、证书变化、网络不可达和启动失败。未配对时进入首次授权流程。
