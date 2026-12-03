@@ -28,7 +28,7 @@ Aurora 默认启用 `AURORA_QT_SESSION=1`。Windows 的 Aurora 会话窗和两�
 
 两端主控都通过 Aurora 的已配对 HTTPS 接口 `/aurora-session-displays` 操作当前会话。Windows 宿主确认已经从可识别的输出发出视频帧后，才会允许新增或移除虚拟屏。新增会把 MttVDD 的一个待命输出作为扩展屏启用，优先使用当前串流的分辨率和帧率，并回读确认物理屏位置、主屏和模式。显示配置只在当前桌面生效。关闭标签或正常结束会话时回收该会话的输出。
 
-Windows 新增扩展屏时保留当前采集目标，按钮能力以响应中的 `canCreate` 为准。同会话选屏还依赖新目标首帧、主控呈现回执及输入映射换代，Windows 宿主当前发布 `canSelect: false`。 [Windows 设备与驱动](../desktop/packaging/Sunshine.md#windows-虚拟显示器)
+Windows 新增扩展屏时保留当前采集目标。能切屏的会话通过 `canSelect` 和输出的 `selectable` 报告能力。切换时宿主按稳定的显示器标识重建采集，编码按当前协商的尺寸输出，新画面首次呈现后由主控回报帧号。宿主同时核对这个帧号和新显示器的鼠标坐标映射才恢复输入。切回物理屏后可以关闭新增的虚拟屏。 [Windows 设备与驱动](../desktop/packaging/Sunshine.md#windows-虚拟显示器)
 
 ## 已配对设备的建连优化
 

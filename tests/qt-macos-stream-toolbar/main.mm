@@ -11,10 +11,12 @@
 #include <SDL_syswm.h>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QQuickStyle>
 #include <QPointer>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QTimer>
 #include <atomic>
 #include <cmath>
@@ -350,10 +352,14 @@ bool testAppearanceEditor(Viewer& viewer, const std::shared_ptr<AuroraSessionPri
 bool testQtToolbar()
 {
     Viewer viewer;
+    const QTemporaryDir safetyFixture;
+    if (!check(safetyFixture.isValid(), "create the safety status fixture")) return false;
+    const auto statusReads = safetyFixture.filePath(QStringLiteral("status-reads"));
     AuroraPrivacyTarget target{QCoreApplication::applicationFilePath(), QCoreApplication::applicationDirPath(),
                                QStringLiteral("fixture-host"), QStringLiteral("fixture-uuid"),
                                QProcessEnvironment::systemEnvironment()};
     target.environment.insert(QStringLiteral("AURORA_STREAM_SAFETY_SESSION"), QString::fromLatin1(fixtureSafetySession));
+    target.environment.insert(QStringLiteral("AURORA_FIXTURE_SAFETY_READS"), statusReads);
     auto privacy = std::make_shared<AuroraSessionPrivacy>(target);
     if (!check(viewer.install(privacy), "create SDL/Metal window and install toolbar")) return false;
     if (!check(viewer.wait([&] { return privacy->state == AuroraPrivacyState::Error && !privacy->busy; }) &&
@@ -453,10 +459,11 @@ bool testQtToolbar()
         return bar && bar->rootObject()->property("panelKind").toString() == QStringLiteral("controls");
     }) && viewer.forwardedKeys == forwarded, "Space opens controls without forwarding a video key")) return false;
 
-    if (!check(viewer.wait([&] { return bar->rootObject()->property("sessionSafetySnapshot").toMap().value("muteAvailable").toBool(); }),
-               "confirm live host mute capability")) return false;
-    if (!testAudioPage(viewer, privacy)) return false;
     if (!testAppearanceEditor(viewer, privacy)) return false;
+    if (!check(viewer.wait([&] {
+        const auto state = bar->rootObject()->property("sessionSafetySnapshot").toMap();
+        return state.value("confirmed").toBool() && state.value("muteAvailable").toBool();
+    }) && QFileInfo(statusReads).size() == 2, "recover the host safety state after the initial read failed")) return false;
     if (!check(privacyStatusReads.load() == 1, "reuse privacy state when opening Safety")) return false;
     postKey(NSApp.keyWindow, 53, @"\033");
     if (!check(viewer.wait([&] {
@@ -465,6 +472,7 @@ bool testQtToolbar()
         }
         return false;
     }), "return to the control center home")) return false;
+    if (!testAudioPage(viewer, privacy)) return false;
     postKey(NSApp.keyWindow, 53, @"\033");
     if (!check(viewer.wait([&] { return bar && bar->rootObject()->property("panelKind").toString().isEmpty(); }),
                "close the menu before resizing")) return false;
@@ -580,19 +588,26 @@ bool testUnconfirmedSafety()
     if (!check(viewer.wait([&] { return requests().count("status\n") > beforeAutomatic && retry.enabled; }),
         "continue reading status without interaction")) return false;
 
+    const auto beforeChange = requests().count("status\n");
+    [retry performClick:nil];
+    if (!check(viewer.wait([&] {
+        return requests().count("status\n") > beforeChange && !retry.enabled && dropdown.enabled;
+    }), "keep the setting actionable during a background read")) return false;
     auto* off = [dropdown itemAtIndex:2];
     [NSApp sendAction:off.action to:off.target from:off];
-    if (!check(viewer.wait([&] {
+    const auto showsConfirmation = [&] {
         auto* control = (NSSwitch*)viewWithIdentifier(panel.contentView, @"mute");
         return control && !control.hidden && control.enabled && control.state == NSControlStateValueOff &&
             dropdown.hidden && retry.hidden;
-    }), "show the regular switch once a scheduled read confirms the request")) return false;
+    };
+    if (!check(viewer.wait(showsConfirmation), "show the regular switch once a scheduled read confirms the request")) return false;
     const auto confirmedRequests = requests();
     QElapsedTimer observation;
     observation.start();
     viewer.wait([&] { return observation.hasExpired(850); });
     return check(confirmedRequests.count("mute-off\n") == 1 && confirmedRequests.endsWith("status\n") &&
-        requests() == confirmedRequests, "stop polling after confirmation and send the setting change once");
+        requests() == confirmedRequests && showsConfirmation(),
+        "ignore the previous read and stop polling after the setting change is confirmed once");
 }
 
 } // namespace
@@ -609,10 +624,19 @@ int main(int argc, char** argv)
             const bool changed = requests.readAll().contains("mute-off\n");
             const auto record = action + '\n';
             if (requests.write(record) != record.size() || !requests.flush()) return 2;
+            if (action == "status" && !changed) QThread::msleep(550);
             std::puts(action == "mute-off" ? "pending" : changed ? "ok 0 1 0 1 1 1" : "unavailable");
-        }
-        else if (action == "status") std::puts("ok 0 1 0 1 1 1");
-        else if (action == "gain-status") std::puts("gain 65");
+        } else if (action == "status") {
+            const auto path = qEnvironmentVariable("AURORA_FIXTURE_SAFETY_READS");
+            bool first = false;
+            if (!path.isEmpty()) {
+                QFile reads(path);
+                if (!reads.open(QIODevice::WriteOnly | QIODevice::Append)) return 2;
+                first = reads.size() == 0;
+                if (reads.write("1", 1) != 1) return 2;
+            }
+            std::puts(first ? "unavailable" : "ok 0 1 0 1 1 1");
+        } else if (action == "gain-status") std::puts("gain 65");
         else if (action == "gain-37") std::puts("gain 37");
         else if (action == "gain-51") std::puts("gain 51");
         else return 2;
