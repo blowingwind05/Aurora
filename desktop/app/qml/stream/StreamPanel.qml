@@ -9,10 +9,9 @@ FocusScope {
     objectName: "streamPanel"
     property var session
     property bool nativePopup: false
-    property bool nativeSettingPages: false
     property bool offerConnectionDetails: false
     signal connectionDetailsRequested()
-    signal nativeSettingPageRequested(string page)
+    signal controlPageOpened(string page)
     property bool overlayWindow: false
     property int heightLimit: session.height - placementTop - gutter
     readonly property bool controls: session.panelKind === "controls"
@@ -43,6 +42,18 @@ FocusScope {
     function layoutNativeHome() {
         if (body.item)
             body.item.layoutNativeHome()
+    }
+
+    function showControlPage(page) {
+        if (controls && body.item) {
+            body.item.previousPage = ""
+            body.item.page = page
+            scroller.contentY = 0
+        }
+    }
+
+    function goBack(reason) {
+        return controls && body.item && body.item.goBack(reason)
     }
 
     function focusInitial(reason) {
@@ -88,7 +99,7 @@ FocusScope {
     }
 
     Keys.onEscapePressed: {
-        if (!(controls && body.item && body.item.goBack(Qt.TabFocusReason)))
+        if (!goBack(Qt.TabFocusReason))
             session.closePanel(true)
     }
     Shortcut {
@@ -141,16 +152,12 @@ FocusScope {
         StreamControlCenter {
             id: controls
             session: panel.session
-            showSettingPages: !panel.nativePopup || panel.nativeSettingPages
-            offerNativeSettings: panel.nativePopup && !panel.nativeSettingPages
-            nativeSettingPages: panel.nativeSettingPages
             offerConnectionDetails: panel.offerConnectionDetails
             onConnectionDetailsRequested: panel.connectionDetailsRequested()
-            onNativeSettingPageRequested: function(page) { panel.nativeSettingPageRequested(page) }
-            onNativeSettingsRequested: panel.session.nativeSettingsRequested()
             onPageChangedByUser: function(reason) {
                 if (controls.page === "quality")
                     panel.session.qualityPageOpened()
+                panel.controlPageOpened(controls.page)
                 panel.focusInitial(reason)
             }
         }

@@ -24,7 +24,7 @@ Item {
     SignalSpy { id: cancel; target: connection; signalName: "cancelRequested" }
     SignalSpy { id: retry; target: connection; signalName: "retryRequested" }
     SignalSpy { id: quitPrevious; target: connection; signalName: "quitPreviousRequested" }
-    SignalSpy { id: page; target: menu; signalName: "nativeSettingPageRequested" }
+    SignalSpy { id: page; target: menu; signalName: "controlPageOpened" }
     SignalSpy { id: fullscreen; target: menu; signalName: "toggleFullscreenRequested" }
     SignalSpy { id: details; target: menu; signalName: "connectionDetailsRequested" }
     SignalSpy { id: disconnect; target: menu; signalName: "disconnectRequested" }
@@ -87,14 +87,18 @@ Item {
             tryVerify(function() { return menu.height > 160 })
 
             var ids = ["quality", "audio", "input", "safety"]
+            var fields = ["resolution", "audioConfiguration", "mouseMode", "privacyScreen"]
             for (var i = 0; i < ids.length; ++i) {
                 click(menu, "controlPage:" + ids[i])
-                compare(page.count, i + 1)
-                compare(page.signalArguments[i][0], ids[i])
+                compare(page.count, 2 * i + 1)
+                compare(page.signalArguments[2 * i][0], ids[i])
+                verify(findChild(menu, fields[i]).visible)
+                click(menu, "controlBack")
+                compare(page.signalArguments[2 * i + 1][0], "")
             }
 
             menu.focusInitial(Qt.TabFocusReason)
-            tryCompare(findChild(menu, "controlPage:quality"), "visualFocus", true)
+            tryCompare(findChild(menu, "controlPage:safety"), "activeFocus", true)
             click(menu, "fullScreen")
             compare(fullscreen.count, 1)
             click(menu, "disconnectRemote")

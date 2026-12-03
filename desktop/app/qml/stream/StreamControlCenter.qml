@@ -6,9 +6,6 @@ import "../common" as Aurora
 Column {
     id: center
     property var session
-    property bool showSettingPages: true
-    property bool offerNativeSettings: false
-    property bool nativeSettingPages: false
     property bool offerConnectionDetails: false
     property string page: ""
     property string previousPage: ""
@@ -27,8 +24,6 @@ Column {
         { id: "safety", label: qsTr("安全"), icon: Qt.resolvedUrl("icons/shield.svg") }
     ]
     signal pageChangedByUser(int reason)
-    signal nativeSettingsRequested()
-    signal nativeSettingPageRequested(string page)
     signal connectionDetailsRequested()
 
     function layoutNativeHome() {
@@ -47,10 +42,8 @@ Column {
                 return
             }
         }
-        if (showSettingPages)
-            categories.itemAt(0).forceActiveFocus(reason)
-        else
-            fullScreenButton.forceActiveFocus(reason)
+        const first = categories.itemAt(0) || fullScreenButton
+        first.forceActiveFocus(reason)
     }
 
     function goBack(reason) {
@@ -69,7 +62,7 @@ Column {
 
         Repeater {
             id: categories
-            model: center.showSettingPages ? center.groups : []
+            model: center.groups
             StreamButton {
                 objectName: "controlPage:" + modelData.id
                 width: parent.width
@@ -80,36 +73,17 @@ Column {
                 text: modelData.label
                 icon.source: modelData.icon
                 onClicked: {
-                    if (center.nativeSettingPages) {
-                        center.nativeSettingPageRequested(modelData.id)
-                    } else {
-                        center.page = modelData.id
-                        center.pageChangedByUser(visualFocus ? Qt.TabFocusReason : Qt.MouseFocusReason)
-                    }
+                    center.page = modelData.id
+                    center.pageChangedByUser(visualFocus ? Qt.TabFocusReason : Qt.MouseFocusReason)
                 }
             }
         }
 
-        StreamButton {
-            objectName: "nativeSessionSettings"
-            visible: center.offerNativeSettings
-            width: parent.width
-            height: 34
-            cornerRadius: 6
-            rowStyle: true
-            text: qsTr("更多串流设置")
-            icon.source: Aurora.AuroraTheme.icon("settings")
-            trailingIcon: Aurora.AuroraTheme.icon("chevron-right")
-            onClicked: center.nativeSettingsRequested()
-        }
-
         Item {
-            visible: center.showSettingPages || center.offerNativeSettings
             width: 1
             height: 5
         }
         Rectangle {
-            visible: center.showSettingPages || center.offerNativeSettings
             width: parent.width - 12
             x: 6
             height: 1
@@ -117,7 +91,6 @@ Column {
         }
 
         Item {
-            visible: center.showSettingPages || center.offerNativeSettings
             width: 1
             height: 5
         }
@@ -226,6 +199,15 @@ Column {
         sourceComponent: center.page === "quality" ? qualityPage
                        : center.page === "audio" ? audioPage
                        : center.page === "input" ? inputPage : safetyPage
+    }
+
+    StreamText {
+        x: 8
+        width: parent.width - 16
+        visible: (center.page === "audio" || center.page === "input") && text.length > 0
+        text: center.session.videoSettingsMessage || ""
+        wrapMode: Text.Wrap
+        color: Aurora.AuroraTheme.muted
     }
 
     Component {
@@ -376,6 +358,7 @@ Column {
                 color: Aurora.AuroraTheme.muted
             }
             StreamText {
+                visible: !center.session.inputSettingsApplyDuringSession
                 text: qsTr("下次连接生效")
                 font.pixelSize: 11
                 color: Aurora.AuroraTheme.muted
@@ -393,6 +376,15 @@ Column {
                 text: qsTr("反转滚轮方向")
                 setting: center.session.preferences.reverseScroll || null
                 onChangeRequested: function(enabled) { center.session.reverseScrollRequested(enabled) }
+            }
+            StreamButton {
+                width: parent.width
+                height: 32
+                visible: center.session.canReleaseMouse === true
+                rowStyle: true
+                text: qsTr("释放当前鼠标")
+                icon.source: Qt.resolvedUrl("icons/mouse.svg")
+                onClicked: center.session.releaseMouseRequested()
             }
         }
     }
@@ -425,19 +417,30 @@ Column {
             setting: row.setting
             onChangeRequested: function(enabled) { row.changeRequested(enabled) }
         }
-        StreamChoices {
+        Item {
             width: parent.width
+            height: 31
             visible: row.unconfirmed
-            objectName: row.controlName + ":unconfirmed"
-            label: row.label
-            setting: ({
-                writable: row.setting && row.setting.writable,
-                options: [
-                    {value: "on", label: qsTr("开启")},
-                    {value: "off", label: qsTr("关闭")}
-                ]
-            })
-            onRequested: function(value) { row.changeRequested(value === "on") }
+            StreamText {
+                anchors.verticalCenter: parent.verticalCenter
+                text: row.label
+            }
+            ComboBox {
+                objectName: row.controlName + ":unconfirmed"
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: 84
+                height: 26
+                enabled: !!row.setting && row.setting.writable
+                model: [qsTr("开启"), qsTr("关闭")]
+                currentIndex: -1
+                displayText: qsTr("未确认")
+                Accessible.name: row.label
+                onActivated: function(index) {
+                    row.changeRequested(index === 0)
+                    currentIndex = -1
+                }
+            }
         }
     }
 
@@ -506,11 +509,29 @@ Column {
                     ? qsTr("关闭此项后，被控端若已静音，结束时仍保持静音。")
                     : qsTr("被控端暂不支持在远控结束后保持静音。")
             }
-            SafetyNote {
-                objectName: "sessionSafetyMessage"
-                text: (safety.snapshot && safety.snapshot.message)
-                    || (safety.waiting ? qsTr("等待被控端确认…") : "")
-                color: safety.waiting ? Aurora.AuroraTheme.muted : "#A82539"
+            Row {
+                width: parent.width
+                spacing: 4
+                visible: safetyMessage.visible || retrySafety.visible
+                SafetyNote {
+                    id: safetyMessage
+                    objectName: "sessionSafetyMessage"
+                    width: parent.width - (retrySafety.visible ? retrySafety.width + parent.spacing : 0)
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: (safety.snapshot && safety.snapshot.message)
+                        || (safety.waiting ? qsTr("等待被控端确认…") : "")
+                    color: safety.waiting ? Aurora.AuroraTheme.muted : "#A82539"
+                }
+                StreamButton {
+                    id: retrySafety
+                    objectName: "retrySessionSafety"
+                    width: 68
+                    height: 26
+                    text: qsTr("重新读取")
+                    visible: center.safetyUnconfirmed && center.session.offersSafetyRefresh === true
+                    enabled: center.session.canRefreshSafety === true && !safety.waiting
+                    onClicked: center.session.refreshSafetyRequested()
+                }
             }
             Rectangle {
                 width: parent.width
@@ -537,6 +558,7 @@ Column {
                 onRequested: function(mode) { center.session.privacyModeRequested(mode) }
             }
             StreamButton {
+                objectName: "privacyAppearance"
                 width: parent.width
                 height: 32
                 rowStyle: true

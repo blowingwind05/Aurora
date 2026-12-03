@@ -29,38 +29,10 @@ Window {
             showMaximized()
     }
 
-    function picturePreferences() {
-        const current = session ? session.videoSettings : null
-        if (!current || !current.resolution)
-            return {}
-        const editable = chrome.connected && !switchingPicture && !window.finished
-        return {
-            resolution: { value: current.resolution, writable: editable, options: [
-                {value: "host", label: qsTr("跟随被控端")},
-                {value: "1280x720", label: "720p"},
-                {value: "1920x1080", label: "1080p"},
-                {value: "2560x1440", label: "1440p"},
-                {value: "3840x2160", label: "2160p"}
-            ] },
-            frameRate: {value: Number(current.fps), writable: editable, options: [
-                {value: 30, label: "30 FPS"}, {value: 60, label: "60 FPS"}
-            ]},
-            bitrate: {value: Number(current.bitrate), writable: editable, minimum: 500, maximum: 150000, step: 500},
-            codec: {value: current["video-codec"], writable: editable, options: [
-                {value: "auto", label: qsTr("自动")}, {value: "H.264", label: "H.264"},
-                {value: "HEVC", label: "HEVC"}, {value: "AV1", label: "AV1"}
-            ]},
-            hdr: {value: current.hdr === "on", writable: editable},
-            audioConfiguration: {value: current["audio-config"], writable: editable, options: [
-                {value: "stereo", label: qsTr("立体声")},
-                {value: "5.1-surround", label: qsTr("5.1 环绕声")},
-                {value: "7.1-surround", label: qsTr("7.1 环绕声")}
-            ]},
-            remoteAudioMuted: {value: current["audio-on-host"] === "off", writable: editable},
-            absoluteMouse: {value: current["absolute-mouse"] === "on", writable: editable},
-            swapMouseButtons: {value: current["mouse-buttons-swap"] === "on", writable: editable},
-            reverseScroll: {value: current["reverse-scroll-direction"] === "on", writable: editable}
-        }
+    StreamControlPreferences {
+        id: controlPreferences
+        values: session ? session.videoSettings || ({}) : ({})
+        writable: chrome.connected && !switchingPicture && !window.finished
     }
 
     function openPrivacyAppearance() {
@@ -240,13 +212,11 @@ Window {
         onCreateDisplayRequested: if (session) session.requestDisplay("create")
         onRemoveDisplayRequested: function(id) { if (session) session.requestDisplay("remove", id) }
         connectionMetrics: session ? session.connectionMetrics : ({})
-        preferences: window.picturePreferences()
-        mouseMode: preferences.absoluteMouse ? ({
-            value: preferences.absoluteMouse.value ? "desktop" : "relative",
-            writable: preferences.absoluteMouse.writable,
-            options: [{ value: "desktop", label: qsTr("桌面指针") },
-                      { value: "relative", label: qsTr("锁定鼠标") }]
-        }) : null
+        preferences: controlPreferences.values.resolution ? controlPreferences.settings : ({})
+        mouseMode: controlPreferences.values.resolution ? controlPreferences.mouseMode : null
+        offersSafetyRefresh: !!session
+        canRefreshSafety: !!session && !window.finished
+        onRefreshSafetyRequested: if (session) session.refreshSessionSafety()
         videoSettingsApplyDuringSession: !!preferences.resolution
         audioSettingsApplyDuringSession: !!preferences.audioConfiguration
         liveVideoBitrateLimit: session && session.videoSettings ? session.videoSettings.liveBitrateMaximum || 0 : 0

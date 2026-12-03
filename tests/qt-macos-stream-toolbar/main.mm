@@ -125,6 +125,19 @@ void postKey(NSWindow* window, unsigned short code, NSString* text)
     }
 }
 
+bool routeStreamKey(SDL_Window* window, SDL_Scancode scan, SDL_Keycode key)
+{
+    SDL_KeyboardEvent event{};
+    event.windowID = SDL_GetWindowID(window);
+    event.keysym.scancode = scan;
+    event.keysym.sym = key;
+    event.type = SDL_KEYDOWN;
+    const bool pressed = auroraRouteLocalSessionKey(window, event, false);
+    event.type = SDL_KEYUP;
+    const bool released = auroraRouteLocalSessionKey(window, event, false);
+    return pressed && released;
+}
+
 struct Viewer {
     SDL_Window* sdl = nullptr;
     SDL_MetalView metal = nullptr;
@@ -133,8 +146,6 @@ struct Viewer {
     NSSize videoSize = {};
     NSRect metalFrame = {};
     int releaseEvents = 0;
-    int localKeys = 0;
-    int forwardedKeys = 0;
 
     Viewer()
     {
@@ -187,27 +198,13 @@ struct Viewer {
                     ++releaseEvents;
                 if (event.type == SDL_USEREVENT && event.user.code == static_cast<Sint32>(AuroraToolbarAction::SyncFullscreenChrome))
                     syncAuroraSessionFullscreenChrome(sdl);
-                if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
-                    if (auroraRouteLocalSessionKey(sdl, event.key, false))
-                        ++localKeys;
-                    else
-                        ++forwardedKeys;
-                }
+                if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP)
+                    auroraRouteLocalSessionKey(sdl, event.key, false);
             }
         }
         return done();
     }
 };
-
-NSButton* appearanceButton(NSView* root)
-{
-    if ([root isKindOfClass:NSButton.class] && [root.identifier isEqualToString:@"auroraPrivacyAppearance"])
-        return (NSButton*)root;
-    for (NSView* child in root.subviews) {
-        if (auto* button = appearanceButton(child)) return button;
-    }
-    return nil;
-}
 
 QQuickItem* visibleItemNamed(QQuickItem* root, const QString& name)
 {
@@ -219,28 +216,36 @@ QQuickItem* visibleItemNamed(QQuickItem* root, const QString& name)
     return nullptr;
 }
 
-NSSegmentedControl* privacyMode(NSView* root)
+bool clickQuickControl(QQuickItem* item)
 {
-    if ([root isKindOfClass:NSSegmentedControl.class] && [root.identifier isEqualToString:@"auroraPrivacyMode"])
-        return (NSSegmentedControl*)root;
-    for (NSView* child in root.subviews) {
-        if (auto* control = privacyMode(child)) return control;
-    }
-    return nil;
+    return item && item->isVisible() && item->isEnabled() && QMetaObject::invokeMethod(item, "clicked");
 }
 
-NSView* viewWithIdentifier(NSView* root, NSString* identifier)
+AuroraMacControlsView* openSettingsPage(Viewer& viewer, const QString& page)
 {
-    if ([root.identifier isEqualToString:identifier]) return root;
-    for (NSView* child in root.subviews) {
-        if (auto* view = viewWithIdentifier(child, identifier)) return view;
-    }
-    return nil;
+    AuroraMacControlsView* controls = nullptr;
+    QQuickItem* entry = nullptr;
+    if (!check(viewer.wait([&] {
+        for (auto* window : QGuiApplication::allWindows()) {
+            auto* view = qobject_cast<AuroraMacControlsView*>(window);
+            if (!view || !view->isVisible()) continue;
+            entry = visibleItemNamed(view->rootObject(), QStringLiteral("controlPage:") + page);
+            if (entry) {
+                controls = view;
+                return true;
+            }
+        }
+        return false;
+    }), "find the setting category in the shared control center")) return nullptr;
+    auto* view = reinterpret_cast<NSView*>(controls->winId());
+    postClick(view, entry->mapRectToScene(QRectF(0, 0, entry->width(), entry->height())));
+    if (!check(viewer.wait([&] { return visibleItemNamed(controls->rootObject(), QStringLiteral("controlBack")); }),
+               "show the shared QML settings page")) return nullptr;
+    return controls;
 }
 
-bool emitsPlaybackReconfiguration(NSControl* control, const QByteArray& expected)
+bool emitsPlaybackReconfiguration(QQuickItem* control, const QByteArray& expected)
 {
-    if (!control || !control.enabled) return false;
     auto* capture = std::tmpfile();
     if (!capture) return false;
     std::fflush(stdout);
@@ -250,7 +255,7 @@ bool emitsPlaybackReconfiguration(NSControl* control, const QByteArray& expected
         std::fclose(capture);
         return false;
     }
-    [NSApp sendAction:control.action to:control.target from:control];
+    const bool clicked = clickQuickControl(control);
     std::fflush(stdout);
     const bool restored = dup2(saved, STDOUT_FILENO) >= 0;
     close(saved);
@@ -258,99 +263,57 @@ bool emitsPlaybackReconfiguration(NSControl* control, const QByteArray& expected
     char recorded[256];
     const auto size = std::fread(recorded, 1, sizeof(recorded), capture);
     std::fclose(capture);
-    return restored && QByteArray(recorded, static_cast<int>(size)).contains(expected);
+    return clicked && restored && QByteArray(recorded, static_cast<int>(size)).contains(expected);
 }
 
 bool testAudioPage(Viewer& viewer, const std::shared_ptr<AuroraSessionPrivacy>& privacy)
 {
-    NSPanel* panel = nil;
-    NSView* host = nil;
-    QPointer<AuroraMacControlsView> home;
-    QQuickItem* audio = nullptr;
+    auto* controls = openSettingsPage(viewer, QStringLiteral("audio"));
+    if (!controls) return false;
+    auto* root = controls->rootObject();
+    if (!check(viewer.wait([&] { return visibleItemNamed(root, QStringLiteral("audioConfiguration:stereo")); }) &&
+               !visibleItemNamed(root, QStringLiteral("remoteAudioMuted")),
+               "offer remote mute only on the shared Safety page when live mute is available")) return false;
+    QQuickItem* slider = nullptr;
     if (!check(viewer.wait([&] {
-        for (auto* window : QGuiApplication::allWindows()) {
-            auto* controls = qobject_cast<AuroraMacControlsView*>(window);
-            if (!controls || !controls->isVisible()) continue;
-            home = controls;
-            host = reinterpret_cast<NSView*>(controls->winId());
-            panel = (NSPanel*)host.window;
-            audio = visibleItemNamed(controls->rootObject(), QStringLiteral("controlPage:audio"));
-            return panel && audio;
-        }
-        return false;
-    }), "locate the audio menu entry")) return false;
-    postClick(host, audio->mapRectToScene(QRectF(0, 0, audio->width(), audio->height())));
-    if (!check(viewer.wait([&] { return viewWithIdentifier(panel.contentView, @"stereo") != nil; }) &&
-               !viewWithIdentifier(panel.contentView, @"audio-on-host"),
-               "offer remote mute only on the Safety page when live mute is available")) return false;
-    if (!check(viewer.wait([&] {
-        auto* slider = (NSSlider*)viewWithIdentifier(panel.contentView, @"capture-audio-gain");
-        return slider && slider.enabled && slider.continuous && slider.intValue == 65;
-    }), "show the confirmed live capture gain")) return false;
-    auto* slider = (NSSlider*)viewWithIdentifier(panel.contentView, @"capture-audio-gain");
+        slider = visibleItemNamed(root, QStringLiteral("captureAudioGainSlider"));
+        return slider && slider->isEnabled() && slider->property("value").toInt() == 65;
+    }), "show confirmed capture gain in the shared slider")) return false;
     for (const auto value : {37, 51}) {
-        slider.intValue = value;
-        [NSApp sendAction:slider.action to:slider.target from:slider];
+        slider->setProperty("value", value);
+        QMetaObject::invokeMethod(slider, "moved");
     }
     if (!check(viewer.wait([&] {
-        auto* confirmation = (NSTextField*)viewWithIdentifier(panel.contentView, @"capture-audio-gain-confirmed");
-        return [confirmation.stringValue isEqualToString:@"已确认 51%"];
-    }), "apply the final gain while the audio page remains open")) return false;
+        const auto state = root->property("controlState").toMap();
+        return state.value("audioGain").toMap().value("confirmedValue").toInt() == 51;
+    }), "apply the final gain while the shared audio page stays open")) return false;
     const auto previous = privacy->state;
     privacy->state = AuroraPrivacyState::Off;
-    auto* surround = (NSControl*)viewWithIdentifier(panel.contentView, @"5.1-surround");
+    auto* surround = visibleItemNamed(root, QStringLiteral("audioConfiguration:5.1-surround"));
     const bool requested = emitsPlaybackReconfiguration(surround, "aurora-stream-reconfigure/1\taudio-config\t5.1-surround\n");
     privacy->state = previous;
-    if (!check(requested, "request audio format reconfiguration from the active toolbar")) return false;
-    postKey(panel, 53, @"\033");
-    return check(viewer.wait([&] { return home && home->isVisible(); }), "return home from the audio page");
-}
-
-NSPanel* openSafetyPage(Viewer& viewer)
-{
-    NSView* homeView = nil;
-    NSPanel* panel = nil;
-    QPointer<QQuickItem> safety;
-    if (!check(viewer.wait([&] {
-        for (auto* window : QGuiApplication::allWindows()) {
-            auto* controls = qobject_cast<AuroraMacControlsView*>(window);
-            if (!controls || !controls->isVisible()) continue;
-            auto* view = reinterpret_cast<NSView*>(controls->winId());
-            safety = visibleItemNamed(controls->rootObject(), QStringLiteral("controlPage:safety"));
-            if (view.window && safety) {
-                homeView = view;
-                panel = (NSPanel*)view.window;
-                return true;
-            }
-        }
-        return false;
-    }), "locate the safety control in the attached Qt panel")) return nil;
-    postClick(homeView, safety->mapRectToScene(QRectF(0, 0, safety->width(), safety->height())));
-    if (!check(viewer.wait([&] { return appearanceButton(panel.contentView).enabled; }), "open the AppKit safety page"))
-        return nil;
-    return panel;
+    if (!check(requested, "request audio format reconfiguration from the shared control")) return false;
+    auto* host = reinterpret_cast<NSView*>(controls->winId());
+    postKey(host.window, 53, @"\033");
+    return check(viewer.wait([&] { return visibleItemNamed(root, QStringLiteral("controlPage:audio")); }),
+                 "return home from the shared audio page with Escape");
 }
 
 bool testAppearanceEditor(Viewer& viewer, const std::shared_ptr<AuroraSessionPrivacy>& privacy)
 {
-    auto* panel = openSafetyPage(viewer);
-    if (!panel) return false;
-    auto* modes = privacyMode(panel.contentView);
-    if (!check(modes && modes.enabled && modes.selectedSegment < 0, "offer privacy settings after the initial read failed"))
-        return false;
-    for (NSInteger index = 0; index < modes.segmentCount; ++index) {
-        if ([[modes labelForSegment:index] isEqualToString:@"隐私屏保"]) {
-            modes.selectedSegment = index;
-            [modes sendAction:modes.action to:modes.target];
-            break;
-        }
-    }
+    auto* controls = openSettingsPage(viewer, QStringLiteral("safety"));
+    if (!controls) return false;
+    auto* root = controls->rootObject();
+    auto* host = reinterpret_cast<NSView*>(controls->winId());
+    auto* panel = (NSPanel*)host.window;
+    auto* screensaver = visibleItemNamed(root, QStringLiteral("privacyScreen:screensaver"));
+    if (!check(screensaver && !screensaver->property("selected").toBool() && clickQuickControl(screensaver),
+               "offer privacy settings in shared QML after the initial read failed")) return false;
     if (!check(viewer.wait([&] { return privacy->state == AuroraPrivacyState::On && !privacy->busy; }) &&
                privacyStatusReads.load() == 1 && privacyEnableRequests.load() == 1,
                "confirm the requested privacy mode without another state read")) return false;
-
-    auto* button = appearanceButton(panel.contentView);
-    postClick(button, QRectF(0, 0, NSWidth(button.bounds), NSHeight(button.bounds)));
+    if (!check(clickQuickControl(visibleItemNamed(root, QStringLiteral("privacyAppearance"))),
+               "open the appearance editor from the shared safety page")) return false;
 
     QPointer<AuroraMacPrivacyAppearanceView> editor;
     if (!check(viewer.wait([&] {
@@ -367,7 +330,7 @@ bool testAppearanceEditor(Viewer& viewer, const std::shared_ptr<AuroraSessionPri
     if (!check(close, "locate the appearance editor close button")) return false;
     postClick(view, close->mapRectToScene(QRectF(0, 0, close->width(), close->height())));
     return check(viewer.wait([&] { return !auroraPrivacyEditorOwnsInput() &&
-                       appearanceButton(panel.contentView).enabled; }), "close editor and restore the safety page");
+                       visibleItemNamed(root, QStringLiteral("privacyAppearance")); }), "close editor and restore the shared safety page");
 }
 
 bool testQtToolbar()
@@ -468,17 +431,12 @@ bool testQtToolbar()
     }), "Escape restores parent focus")) return false;
 
     auroraRestoreSessionVideoFocus(viewer.sdl);
-    const int alreadyLocal = viewer.localKeys;
-    const int forwarded = viewer.forwardedKeys;
-    postKey(viewer.window, 97, [NSString stringWithFormat:@"%C", (unichar)NSF6FunctionKey]);
-    if (!check(viewer.wait([&] {
-        return bar && viewer.localKeys >= alreadyLocal + 2 &&
-            bar->activeFocusItem() && bar->activeFocusItem()->objectName() == QStringLiteral("controlCenter");
-    }) && viewer.forwardedKeys == forwarded, "F6 reaches the Qt titlebar and stays local")) return false;
-    postKey(viewer.window, 49, @" ");
-    if (!check(viewer.wait([&] {
+    if (!check(routeStreamKey(viewer.sdl, SDL_SCANCODE_F6, SDLK_F6) && viewer.wait([&] {
+        return bar && bar->activeFocusItem() && bar->activeFocusItem()->objectName() == QStringLiteral("controlCenter");
+    }), "F6 reaches the Qt titlebar and stays local")) return false;
+    if (!check(routeStreamKey(viewer.sdl, SDL_SCANCODE_SPACE, SDLK_SPACE) && viewer.wait([&] {
         return bar && bar->rootObject()->property("panelKind").toString() == QStringLiteral("controls");
-    }) && viewer.forwardedKeys == forwarded, "Space opens controls without forwarding a video key")) return false;
+    }), "Space opens controls without forwarding a video key")) return false;
 
     if (!testAppearanceEditor(viewer, privacy)) return false;
     if (!check(viewer.wait([&] {
@@ -489,7 +447,8 @@ bool testQtToolbar()
     postKey(NSApp.keyWindow, 53, @"\033");
     if (!check(viewer.wait([&] {
         for (auto* window : QGuiApplication::allWindows()) {
-            if (auto* view = qobject_cast<AuroraMacControlsView*>(window)) return view->isVisible();
+            if (auto* view = qobject_cast<AuroraMacControlsView*>(window))
+                return view->isVisible() && visibleItemNamed(view->rootObject(), QStringLiteral("controlPage:audio"));
         }
         return false;
     }), "return to the control center home")) return false;
@@ -578,52 +537,41 @@ bool testUnconfirmedSafety()
         return title && title->isVisible() && viewer.window.keyWindow && !privacy->busy && title->onControls;
     }), "show the toolbar before opening safety controls")) return false;
     title->onControls(false);
-    QPointer<AuroraMacControlsView> controls;
-    NSPanel* panel = nil;
+    auto* controls = openSettingsPage(viewer, QStringLiteral("safety"));
+    if (!controls) return false;
+    auto* root = controls->rootObject();
+    auto* host = reinterpret_cast<NSView*>(controls->winId());
+    auto* panel = (NSPanel*)host.window;
+    QQuickItem* dropdown = nullptr;
+    QQuickItem* retry = nullptr;
     if (!check(viewer.wait([&] {
-        for (auto* window : QGuiApplication::allWindows()) {
-            auto* view = qobject_cast<AuroraMacControlsView*>(window);
-            if (!view || !view->isVisible() || !view->onOpenPage) continue;
-            controls = view;
-            auto* host = reinterpret_cast<NSView*>(view->winId());
-            panel = (NSPanel*)host.window;
-            return panel != nil;
-        }
-        return false;
-    }), "show the native control panel")) return false;
-    controls->onOpenPage(4);
-
-    NSPopUpButton* dropdown = nil;
-    NSButton* retry = nil;
-    if (!check(viewer.wait([&] {
-        dropdown = (NSPopUpButton*)viewWithIdentifier(panel.contentView, @"mute:unconfirmed");
-        retry = (NSButton*)viewWithIdentifier(panel.contentView, @"auroraRetrySafetyStatus");
-        return dropdown && !dropdown.hidden && dropdown.enabled && retry && retry.enabled;
-    }), "show a compact menu and a retry button for an unread state")) return false;
-    if (!check(dropdown.numberOfItems == 3 && [[dropdown itemTitleAtIndex:0] isEqualToString:@"未确认"],
-        "reserve the initial label for an unknown state")) return false;
-    [retry performClick:nil];
-    if (!check(!retry.enabled && viewer.wait([&] { return retry.enabled; }),
+        dropdown = visibleItemNamed(root, QStringLiteral("sessionSafetyMute:unconfirmed"));
+        retry = visibleItemNamed(root, QStringLiteral("retrySessionSafety"));
+        return dropdown && dropdown->isEnabled() && retry && retry->isEnabled();
+    }), "show the shared compact menu and retry button")) return false;
+    if (!check(dropdown->property("count").toInt() == 2 && dropdown->property("currentIndex").toInt() == -1 &&
+               dropdown->property("displayText").toString() == QStringLiteral("未确认"),
+        "show no preselected state in the compact menu")) return false;
+    if (!check(clickQuickControl(retry) && !retry->isEnabled() && viewer.wait([&] { return retry->isEnabled(); }),
         "retry only a status read while remaining unconfirmed")) return false;
     const auto beforeAutomatic = requests().count("status\n");
-    if (!check(viewer.wait([&] { return requests().count("status\n") > beforeAutomatic && retry.enabled; }),
+    if (!check(viewer.wait([&] { return requests().count("status\n") > beforeAutomatic && retry->isEnabled(); }),
         "continue reading status without interaction")) return false;
 
     const auto beforeChange = requests().count("status\n");
-    [retry performClick:nil];
+    if (!clickQuickControl(retry)) return false;
     if (!check(viewer.wait([&] {
-        return requests().count("status\n") > beforeChange && !retry.enabled && dropdown.enabled;
+        return requests().count("status\n") > beforeChange && !retry->isEnabled() && dropdown->isEnabled();
     }), "keep the setting actionable during a background read")) return false;
     const CGFloat unconfirmedHeight = NSHeight(panel.contentView.bounds);
-    auto* off = [dropdown itemAtIndex:2];
-    [NSApp sendAction:off.action to:off.target from:off];
+    QMetaObject::invokeMethod(dropdown, "activated", Q_ARG(int, 1));
     const auto showsConfirmation = [&] {
-        auto* control = (NSSwitch*)viewWithIdentifier(panel.contentView, @"mute");
-        return control && !control.hidden && control.enabled && control.state == NSControlStateValueOff &&
-            dropdown.hidden && retry.hidden;
+        auto* control = visibleItemNamed(root, QStringLiteral("sessionSafetyMute"));
+        return control && control->isEnabled() && !control->property("checked").toBool() &&
+            !dropdown->isVisible() && !retry->isVisible();
     };
-    if (!check(viewer.wait(showsConfirmation), "show the regular switch once a scheduled read confirms the request")) return false;
-    if (!check(std::abs(unconfirmedHeight - NSHeight(panel.contentView.bounds) - 25) < 0.5,
+    if (!check(viewer.wait(showsConfirmation), "show the shared switch once the scheduled read confirms the request")) return false;
+    if (!check(viewer.wait([&] { return unconfirmedHeight > NSHeight(panel.contentView.bounds); }),
         "remove the empty status row after confirmation")) return false;
     const auto confirmedRequests = requests();
     QElapsedTimer observation;
