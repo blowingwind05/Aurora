@@ -20,7 +20,7 @@ Window {
     property bool customWindowChrome: AuroraTheme.windows
     property bool nativeWindowsFrame: false
     readonly property bool qmlWindowFrame: customWindowChrome && !nativeWindowsFrame
-    property int macTitleBarHeight: 52
+    readonly property int macTitleBarHeight: 52
     property var deviceModel: null
     property int deviceEpoch: -1
     property string deviceAccess: "loading"

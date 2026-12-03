@@ -38,6 +38,7 @@ configure_file("${desktop}/runtime/stream/AuroraStreamSessionProtocol.h" "${engi
 configure_file("${desktop}/runtime/stream/AuroraStreamSessionSafety.h" "${engine}/AuroraStreamSessionSafety.h" COPYONLY)
 
 add_executable(AuroraMacStreamToolbar MACOSX_BUNDLE main.mm
+    "${desktop}/app/src/platform/MacTitleBar.mm"
     "${engine}/streaming/aurora-session-toolbar.mm"
     "${engine}/qt-session/AuroraMacTitleBarView.h"
     "${engine}/qt-session/AuroraMacControlsView.h"
@@ -63,5 +64,7 @@ add_test(NAME MacStreamToolbarCocoa COMMAND $<TARGET_FILE:AuroraMacStreamToolbar
 add_test(NAME MacStreamFullscreenCocoa COMMAND $<TARGET_FILE:AuroraMacStreamToolbar> --fullscreen)
 add_test(NAME MacStreamUnconfirmedSafetyCocoa COMMAND $<TARGET_FILE:AuroraMacStreamToolbar> --unconfirmed-safety)
 add_test(NAME MacStreamRememberedSettingsCocoa COMMAND $<TARGET_FILE:AuroraMacStreamToolbar> --remembered-settings)
-set_tests_properties(MacStreamToolbarCocoa MacStreamFullscreenCocoa MacStreamUnconfirmedSafetyCocoa MacStreamRememberedSettingsCocoa
+add_test(NAME MacMainTitleBarCocoa COMMAND $<TARGET_FILE:AuroraMacStreamToolbar> --main-titlebar)
+set_tests_properties(MacStreamToolbarCocoa MacStreamFullscreenCocoa MacStreamUnconfirmedSafetyCocoa
+    MacStreamRememberedSettingsCocoa MacMainTitleBarCocoa
     PROPERTIES TIMEOUT 20 RUN_SERIAL TRUE)

@@ -24,6 +24,8 @@
 #include <cstdlib>
 #include <unistd.h>
 
+bool installMacTitleBar(QWindow &window);
+
 namespace {
 std::atomic<unsigned> privacyStatusReads{0};
 std::atomic<unsigned> privacyEnableRequests{0};
@@ -612,6 +614,7 @@ bool testUnconfirmedSafety()
     if (!check(viewer.wait([&] {
         return requests().count("status\n") > beforeChange && !retry.enabled && dropdown.enabled;
     }), "keep the setting actionable during a background read")) return false;
+    const CGFloat unconfirmedHeight = NSHeight(panel.contentView.bounds);
     auto* off = [dropdown itemAtIndex:2];
     [NSApp sendAction:off.action to:off.target from:off];
     const auto showsConfirmation = [&] {
@@ -620,6 +623,8 @@ bool testUnconfirmedSafety()
             dropdown.hidden && retry.hidden;
     };
     if (!check(viewer.wait(showsConfirmation), "show the regular switch once a scheduled read confirms the request")) return false;
+    if (!check(std::abs(unconfirmedHeight - NSHeight(panel.contentView.bounds) - 25) < 0.5,
+        "remove the empty status row after confirmation")) return false;
     const auto confirmedRequests = requests();
     QElapsedTimer observation;
     observation.start();
@@ -670,6 +675,33 @@ bool testRememberedDeviceSettings()
     return check(passed, "restore safety and gain, then follow the virtual display after display-off");
 }
 
+bool testMainWindowTitleBar()
+{
+    QWindow window;
+    window.resize(800, 500);
+    window.setProperty("macTitleBarHeight", 52);
+    if (!check(installMacTitleBar(window), "install the native main window controls")) return false;
+    window.show();
+    const auto buttonsAreCentered = [&] {
+        auto* content = reinterpret_cast<NSView*>(window.winId());
+        auto* native = content.window;
+        for (const auto type : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
+            auto* button = [native standardWindowButton:type];
+            if (!button) return false;
+            const auto bounds = [button convertRect:button.bounds toView:nil];
+            const auto centerFromTop = NSHeight(native.frame) - NSMidY(bounds);
+            if (std::abs(centerFromTop - 26) > 0.5) return false;
+        }
+        return true;
+    };
+    QCoreApplication::processEvents();
+    if (!check(window.property("macTitleBarHeight").toInt() == 52 && buttonsAreCentered(),
+        "preserve the design height and align native controls after showing the main window")) return false;
+    window.resize(900, 560);
+    QCoreApplication::processEvents();
+    return check(buttonsAreCentered(), "keep the main window controls centered after resizing");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -718,6 +750,7 @@ int main(int argc, char** argv)
     const bool fullscreenOnly = argc == 2 && QByteArray(argv[1]) == "--fullscreen";
     const bool unconfirmedSafetyOnly = argc == 2 && QByteArray(argv[1]) == "--unconfirmed-safety";
     const bool rememberedSettingsOnly = argc == 2 && QByteArray(argv[1]) == "--remembered-settings";
+    const bool mainTitleBarOnly = argc == 2 && QByteArray(argv[1]) == "--main-titlebar";
     qputenv("AURORA_QT_SESSION", "1");
     qputenv("AURORA_QT_SESSION_TOOLBAR", "1");
     qputenv("AURORA_STREAM_ROUTE_SWITCH", "1");
@@ -733,7 +766,8 @@ int main(int argc, char** argv)
     QTimer::singleShot(0, &app, [&] {
         const bool passed = fullscreenOnly ? testFullscreenTransitions() :
             unconfirmedSafetyOnly ? testUnconfirmedSafety() :
-            rememberedSettingsOnly ? testRememberedDeviceSettings() : testQtToolbar() && testNativeFallback();
+            rememberedSettingsOnly ? testRememberedDeviceSettings() :
+            mainTitleBarOnly ? testMainWindowTitleBar() : testQtToolbar() && testNativeFallback();
         if (passed) {
             std::puts(fullscreenOnly ? "PASS native fullscreen round trips reuse the SDL and Metal views"
                                      : "PASS windowed Qt titlebar, Cocoa delivery, local focus, and native fallback");
