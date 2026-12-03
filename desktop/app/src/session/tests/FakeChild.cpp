@@ -3,6 +3,7 @@
 #include "AuroraStreamSessionProtocol.h"
 #ifdef Q_OS_MACOS
 #include <QSocketNotifier>
+#include <poll.h>
 #include <unistd.h>
 #endif
 
@@ -24,6 +25,103 @@ void report(const char *line)
     std::puts(line);
     std::fflush(stdout);
 }
+
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+int fakeMacReconfigure(QCoreApplication &app, const QByteArray &mode)
+{
+    using namespace Aurora::StreamSession;
+    const auto args = app.arguments();
+    const auto value = [&](const QString &name) {
+        const auto index = args.indexOf(name);
+        return index >= 0 ? args.value(index + 1) : QString();
+    };
+    const bool resumed = qEnvironmentVariableIsSet("AURORA_STREAM_RESUME_ONLY");
+    const auto audio = value("--audio-config");
+    const auto entry = QStringList{QStringLiteral("start"), resumed ? "resume" : "initial", args.value(2), args.value(3),
+        qEnvironmentVariable("AURORA_GAMESTREAM_HOST_CERTIFICATE_SHA256"), qEnvironmentVariable("AURORA_STREAM_SAFETY_SESSION"),
+        audio, value("--bitrate"), args.contains("--mouse-buttons-swap") ? "swap" : "normal",
+        args.contains("--audio-on-host") ? "local-audio" : "quiet-host"}.join('|').toUtf8() + '\n';
+    QFile log(qEnvironmentVariable("AURORA_TEST_VIDEO_LOG"));
+    if (!log.open(QIODevice::WriteOnly | QIODevice::Append) || log.write(entry) != entry.size() || !log.flush())
+        return 70;
+    log.close();
+
+    if (resumed && mode == "mac-reconfigure-rollback" && audio == "5.1-surround")
+        return 4;
+
+    const bool legacy = mode == "mac-reconfigure-legacy";
+    char inputFrame[sizeof(SwitchRequest) - 1];
+    std::size_t filled = 0;
+    QTimer commands;
+    if (qEnvironmentVariableIntValue(SwitchChannel) == 1) {
+        QObject::connect(&commands, &QTimer::timeout, &app, [&] {
+#ifdef Q_OS_WIN
+            const auto pipe = GetStdHandle(STD_INPUT_HANDLE);
+            DWORD available = 0;
+            const auto remaining = static_cast<DWORD>(sizeof(inputFrame) - filled);
+            if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) || !available)
+                return;
+            DWORD count = 0;
+            if (!ReadFile(pipe, inputFrame + filled, available < remaining ? available : remaining, &count, nullptr))
+                return;
+#else
+            pollfd descriptor {STDIN_FILENO, POLLIN, 0};
+            if (poll(&descriptor, 1, 0) <= 0 || !(descriptor.revents & POLLIN))
+                return;
+            const auto count = read(STDIN_FILENO, inputFrame + filled, sizeof(inputFrame) - filled);
+            if (count <= 0)
+                return;
+#endif
+            filled += static_cast<std::size_t>(count);
+            if (filled != sizeof(inputFrame))
+                return;
+            filled = 0;
+            const QByteArray frame(inputFrame, sizeof(inputFrame));
+            if (frame == ReconfigureDenied) {
+                QFile denied(qEnvironmentVariable("AURORA_TEST_VIDEO_LOG") + ".denied");
+                if (!denied.open(QIODevice::WriteOnly | QIODevice::Append) || denied.write("deny\n") != 5 || !denied.flush())
+                    app.exit(72);
+                return;
+            }
+            if (frame != SwitchRequest) {
+                app.exit(72);
+                return;
+            }
+            if (mode == "mac-reconfigure-denied") {
+                report("aurora-playback/1,switch-denied-extra");
+                report(SwitchDenied);
+            } else {
+                app.exit(mode == "mac-reconfigure-loss" ? TransportLost : RouteSwitched);
+            }
+        });
+        commands.start(10);
+    }
+
+    QTimer exitGate;
+    QObject::connect(&exitGate, &QTimer::timeout, &app, [&] {
+        if (QFile::exists(qEnvironmentVariable("AURORA_TEST_PLAYBACK_EXIT")))
+            app.quit();
+    });
+    exitGate.start(15);
+
+    QTimer::singleShot(0, &app, [&] {
+        report(legacy ? PlaybackReady : SwitchReady);
+        if (resumed)
+            return;
+        report("aurora-stream-setting/1\tmouse-buttons-swap\ton");
+        report("aurora-stream-setting/1\tbitrate\t18000");
+        report("aurora-stream-reconfigure/0\tfps\t30");
+        report("aurora-stream-reconfigure/1\tfps\t030");
+        if (mode == "mac-reconfigure-bitrate")
+            report("aurora-stream-reconfigure/1\tbitrate\t16000");
+        else if (mode == "mac-reconfigure-host-audio")
+            report("aurora-stream-reconfigure/1\taudio-on-host\ton");
+        else
+            report("aurora-stream-reconfigure/1\taudio-config\t5.1-surround");
+    });
+    return app.exec();
+}
+#endif
 
 #ifdef Q_OS_WIN
 bool matchesControlRoute(char **argv)
@@ -259,6 +357,10 @@ int main(int argc, char **argv)
     }
     QCoreApplication app(argc, argv);
     const auto mode = qgetenv("AURORA_TEST_STREAM_MODE");
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    if (mode.startsWith("mac-reconfigure-"))
+        return fakeMacReconfigure(app, mode);
+#endif
 #ifdef Q_OS_WIN
     const bool recordPlayback = mode == "video" || mode == "video-ignore-stop";
     QByteArray fps;

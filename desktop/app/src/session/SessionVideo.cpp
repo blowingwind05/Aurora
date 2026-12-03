@@ -40,10 +40,22 @@ void SessionSupervisor::requestVideoSetting(QString option, QString value)
         emit videoSettingRequested(std::move(option), std::move(value));
 }
 
+void SessionSupervisor::synchronizeMacPlaybackPreferences(SessionPlaybackSettings settings)
+{
+    if (platform_ != Stream::RuntimePlatform::MacOS || phase_ != Phase::Streaming || videoChange_)
+        return;
+
+    settings = freezePlayback(std::move(settings));
+    view_.preferenceArguments = std::move(settings.preferenceArguments);
+    view_.sessionPreferences = std::move(settings.sessionPreferences);
+    confirmedVideoSettings_ = view_.sessionPreferences;
+}
+
 bool SessionSupervisor::reconfigureVideo(SessionPlaybackSettings settings)
 {
     Q_ASSERT(thread() == QThread::currentThread());
-    if (!hasWindowsVideo() || !canRestartVideo() || displaySwitch_.active())
+    const auto canApply = [this] { return hasWindowsVideo() || canChangeMacPlayback(); };
+    if (!canApply() || !canRestartVideo() || displaySwitch_.active())
         return false;
 
     const auto reject = [this](const QString &message) {
@@ -53,7 +65,7 @@ bool SessionSupervisor::reconfigureVideo(SessionPlaybackSettings settings)
     };
     const auto token = attempt_;
     settings = freezePlayback(std::move(settings));
-    if (attempt_ != token || !hasWindowsVideo() || !canRestartVideo())
+    if (attempt_ != token || !canApply() || !canRestartVideo())
         return false;
     const auto arguments = settings.preferenceArguments
         ? settings.preferenceArguments({true, true}) : QStringList();
@@ -65,7 +77,7 @@ bool SessionSupervisor::reconfigureVideo(SessionPlaybackSettings settings)
     const int requestedKbps = replacement.take(QStringLiteral("bitrate")).toInt();
     const int savedKbps = previous.take(QStringLiteral("bitrate")).toInt();
     const int previousKbps = liveBitrate_ ? liveBitrate_->requestedKbps : savedKbps;
-    if (previous == replacement && requestedKbps >= 500) {
+    if (platform_ == Stream::RuntimePlatform::Windows && previous == replacement && requestedKbps >= 500) {
         if (requestedKbps == previousKbps)
             return false;
         if (!bitrateRequest_.isNull())
@@ -85,14 +97,25 @@ bool SessionSupervisor::reconfigureVideo(SessionPlaybackSettings settings)
         }
     }
 
-    if (quitsRemoteApp(worker_->arguments()))
+    if (platform_ == Stream::RuntimePlatform::Windows && quitsRemoteApp(worker_->arguments()))
         return reject(tr("停止串流会退出远端应用，当前会话无法更改画面设置。"));
-    if (!privacyAllowsPlaybackReplacement())
+    if (platform_ == Stream::RuntimePlatform::Windows && !privacyAllowsPlaybackReplacement())
         return reject(tr("请先关闭隐私屏保并确认状态，再更改画面设置。"));
-    if (quitsRemoteApp(arguments))
+    if (platform_ == Stream::RuntimePlatform::Windows && quitsRemoteApp(arguments))
         return reject(tr("无法应用这组画面设置。"));
     if (writingAudioGain_ || queuedAudioGain_)
         return reject(tr("采集音量调整尚未确认，请稍后重试画质设置。"));
+
+    if (platform_ == Stream::RuntimePlatform::MacOS) {
+        if (!sendMacSwitchRequest())
+            return reject(tr("当前播放无法安全交接，已保留原设置。"));
+
+        // The child checks its own privacy state. Keep the active phase until it exits.
+        videoChange_ = VideoChange{std::move(settings)};
+        videoMessage_ = tr("正在重新连接以应用串流设置…");
+        emit videoSettingsChanged();
+        return true;
+    }
 
     resetVideoBitrate();
     videoChange_ = VideoChange{std::move(settings)};
@@ -107,20 +130,37 @@ bool SessionSupervisor::reconfigureVideo(SessionPlaybackSettings settings)
 
 bool SessionSupervisor::canKeepApplication() const
 {
-    return phase_ == Phase::Streaming && !videoChange_ && worker_ &&
-        !quitsRemoteApp(worker_->arguments()) &&
-        bitrateRequest_.isNull() && privacyAllowsPlaybackReplacement();
+    const bool mac = platform_ == Stream::RuntimePlatform::MacOS;
+    return phase_ == Phase::Streaming && worker_ && !quitsRemoteApp(worker_->arguments()) &&
+        (mac || (!videoChange_ && bitrateRequest_.isNull() && privacyAllowsPlaybackReplacement()));
 }
 
 bool SessionSupervisor::canChangeRoute() const
 {
-    return !writingAudioGain_ && !queuedAudioGain_ && canKeepApplication() &&
-        worker_->state() == QProcess::Running && (hasWindowsVideo() || switchState_ == SwitchState::Ready);
+    return !writingAudioGain_ && !queuedAudioGain_ && !videoChange_ && bitrateRequest_.isNull() &&
+        canKeepApplication() && worker_->state() == QProcess::Running &&
+        (hasWindowsVideo() || switchState_ == SwitchState::Ready);
 }
 
 bool SessionSupervisor::canRestartVideo() const
 {
-    return view_.owner && (!resolved_.viaEmbeddedTailnet || (lease_ && lease_->isValid()));
+    return (platform_ == Stream::RuntimePlatform::MacOS || view_.owner) &&
+        (!resolved_.viaEmbeddedTailnet || (lease_ && lease_->isValid()));
+}
+
+bool SessionSupervisor::canChangeMacPlayback() const
+{
+    return platform_ == Stream::RuntimePlatform::MacOS && phase_ == Phase::Streaming && !videoChange_ &&
+        !safetySessionId_.isEmpty() && resolved_.certificateSha256.size() == 32 &&
+        switchState_ == SwitchState::Ready && worker_ && worker_->state() == QProcess::Running;
+}
+
+void SessionSupervisor::rejectMacVideoChange(const QString &message)
+{
+    videoChange_.reset();
+    videoMessage_ = message;
+    emit videoSettingsApplied(false);
+    emit videoSettingsChanged();
 }
 
 void SessionSupervisor::restartVideo(VideoStep step)
@@ -129,11 +169,12 @@ void SessionSupervisor::restartVideo(VideoStep step)
     const auto token = attempt_;
     videoChange_->step = step;
     // Release invitations that were prepared but never bound to a running child.
-    surface_.requestStop();
+    if (platform_ == Stream::RuntimePlatform::Windows)
+        surface_.requestStop();
     if (attempt_ != token || !videoChange_ || phase_ == Phase::Stopping)
         return;
     if (!canRestartVideo())
-        return finish({view_.owner ? SessionEnd::RelayLost : SessionEnd::SurfaceLost});
+        return finish({platform_ == Stream::RuntimePlatform::MacOS || view_.owner ? SessionEnd::RelayLost : SessionEnd::SurfaceLost});
 
     metrics_.clear();
     networkPoor_ = false;
@@ -149,7 +190,7 @@ void SessionSupervisor::restartVideo(VideoStep step)
         if (attempt_ != token || phase_ != Phase::Starting || !videoChange_ || videoChange_->step != step)
             return;
         if (!canRestartVideo())
-            return finish({view_.owner ? SessionEnd::RelayLost : SessionEnd::SurfaceLost});
+            return finish({platform_ == Stream::RuntimePlatform::MacOS || view_.owner ? SessionEnd::RelayLost : SessionEnd::SurfaceLost});
         launchPlayback();
     });
 }
@@ -157,6 +198,13 @@ void SessionSupervisor::restartVideo(VideoStep step)
 void SessionSupervisor::playbackFailed(SessionResult result)
 {
     const bool running = worker_ && worker_->state() != QProcess::NotRunning;
+    if (running && platform_ == Stream::RuntimePlatform::MacOS && videoChange_ &&
+        (videoChange_->step == VideoStep::Applying || videoChange_->step == VideoStep::Restoring)) {
+        // Wait for the native launcher to report readiness or exit. A user cancel can still stop it.
+        videoMessage_ = tr("串流组件尚未确认播放状态。");
+        emit videoSettingsChanged();
+        return;
+    }
     if (phase_ != Phase::Stopping && videoChange_ && videoChange_->step == VideoStep::Applying && canRestartVideo()) {
         if (running) {
             videoChange_->step = VideoStep::Discarding;
@@ -174,7 +222,7 @@ void SessionSupervisor::playbackFailed(SessionResult result)
 void SessionSupervisor::playbackReady()
 {
     if (videoChange_ && !canRestartVideo())
-        return beginStop(view_.owner ? SessionEnd::RelayLost : SessionEnd::SurfaceLost);
+        return beginStop(platform_ == Stream::RuntimePlatform::MacOS || view_.owner ? SessionEnd::RelayLost : SessionEnd::SurfaceLost);
     const auto token = attempt_;
     startupDeadline_.stop();
     if (!videoChange_)

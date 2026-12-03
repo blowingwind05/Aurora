@@ -126,6 +126,8 @@ public:
 
     explicit SessionSupervisor(QString bundledExecutable, aurora::tailscale::EmbeddedStatusClient *tailnet = nullptr,
                                QObject *parent = nullptr);
+    SessionSupervisor(QString bundledExecutable, aurora::tailscale::EmbeddedStatusClient *tailnet,
+                      QObject *parent, Stream::RuntimePlatform platform);
     ~SessionSupervisor() override;
 
     // A null token means an attempt is already owned by this supervisor.
@@ -160,6 +162,8 @@ public:
     QString videoSettingsMessage() const { return videoMessage_; }
     // True accepts an asynchronous change. Completion follows encoder confirmation or video attachment.
     bool reconfigureVideo(SessionPlaybackSettings settings);
+    void synchronizeMacPlaybackPreferences(SessionPlaybackSettings settings);
+    void denyPlaybackReconfigure();
 
     Q_INVOKABLE void setViewport(const QRect &viewport, bool suppressed);
     Q_INVOKABLE void setFullScreen(bool enabled);
@@ -191,6 +195,7 @@ signals:
     void videoSettingsChanged();
     void videoSettingsApplied(bool success);
     void videoSettingRequested(QString option, QString value);
+    void playbackReconfigureRequested(const QString &line);
     // The preference owner validates the value and handles persistence.
     void preferenceChangeRequested(const QString &option, const QString &value);
 
@@ -216,6 +221,9 @@ private:
     bool hasWindowsVideo() const;
     bool canKeepApplication() const;
     bool canRestartVideo() const;
+    bool canChangeMacPlayback() const;
+    bool sendMacSwitchRequest();
+    void rejectMacVideoChange(const QString &message);
     void restartVideo(VideoStep step);
     static SessionPlaybackSettings freezePlayback(SessionPlaybackSettings settings);
     static bool quitsRemoteApp(const QStringList &arguments);

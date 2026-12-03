@@ -68,7 +68,13 @@ bool parseSample(const QByteArray &line, QVariantMap &metrics, bool &poor)
 
 SessionSupervisor::SessionSupervisor(QString bundledExecutable, aurora::tailscale::EmbeddedStatusClient *tailnet,
                                      QObject *parent)
-    : QObject(parent), executable_(std::move(bundledExecutable)), platform_(Stream::currentPlatform()), tailnet_(tailnet)
+    : SessionSupervisor(std::move(bundledExecutable), tailnet, parent, Stream::currentPlatform())
+{
+}
+
+SessionSupervisor::SessionSupervisor(QString bundledExecutable, aurora::tailscale::EmbeddedStatusClient *tailnet,
+                                     QObject *parent, Stream::RuntimePlatform platform)
+    : QObject(parent), executable_(std::move(bundledExecutable)), platform_(platform), tailnet_(tailnet)
 {
     qRegisterMetaType<PreparedSession>();
     qRegisterMetaType<SessionResult>();
@@ -293,7 +299,7 @@ void SessionSupervisor::launchPlayback()
 
     const bool embed = platform_ == Stream::RuntimePlatform::Windows;
     const auto token = attempt_;
-    if (embed && !videoChange_) {
+    if (!videoChange_ && (embed || (platform_ == Stream::RuntimePlatform::MacOS && resolved_.certificateSha256.size() == 32))) {
         const auto initial = freezePlayback({view_.preferenceArguments, view_.sessionPreferences});
         if (attempt_ != token || phase_ != Phase::Starting)
             return;
@@ -301,7 +307,9 @@ void SessionSupervisor::launchPlayback()
     }
     Stream::Request request;
     request.route = resolved_;
-    request.resumeOnly = resumeOnly_;
+    const bool macReplacement = platform_ == Stream::RuntimePlatform::MacOS && videoChange_ &&
+        (videoChange_->step == VideoStep::Applying || videoChange_->step == VideoStep::Restoring);
+    request.resumeOnly = resumeOnly_ || macReplacement;
     request.safetySessionId = safetySessionId_;
     request.readConnectionDetails = true;
     request.deviceName = candidate_.deviceName;
@@ -369,6 +377,7 @@ void SessionSupervisor::launchWorker(const Stream::Command &command, bool probin
 {
     probing_ = probing;
     pinnedControlAvailable_ = false;
+    switchState_ = SwitchState::Unavailable;
     output_.clear();
     discardLine_ = false;
     auto *child = new Stream::MoonlightProcess(this);
@@ -445,10 +454,27 @@ void SessionSupervisor::handleLine(QByteArray line)
         line.chop(1);
     if (line.endsWith('\r'))
         line.chop(1);
-    if (line.size() > maxLineBytes || line.contains('\0') || phase_ == Phase::Stopping ||
-        (videoChange_ && (videoChange_->step == VideoStep::Draining || videoChange_->step == VideoStep::Discarding))) {
+    if (line.size() > maxLineBytes || line.contains('\0') || phase_ == Phase::Stopping)
+        return;
+
+    if (platform_ == Stream::RuntimePlatform::MacOS &&
+        line == StreamSession::SwitchDenied && switchState_ == SwitchState::Requested) {
+        switchState_ = SwitchState::Ready;
+        if (videoChange_ && videoChange_->step == VideoStep::Draining)
+            rejectMacVideoChange(tr("当前播放无法安全交接，已保留原设置。"));
+        else
+            emit routeSwitchDenied(attempt_);
         return;
     }
+    if (platform_ == Stream::RuntimePlatform::MacOS && line.startsWith(StreamSession::Reconfigure)) {
+        if (line.size() <= 128 && canChangeMacPlayback())
+            emit playbackReconfigureRequested(QString::fromUtf8(line));
+        else
+            denyPlaybackReconfigure();
+        return;
+    }
+    if (videoChange_ && (videoChange_->step == VideoStep::Draining || videoChange_->step == VideoStep::Discarding))
+        return;
 
     if (platform_ == Stream::RuntimePlatform::Windows) {
         if (line == StreamSession::DisplayPaused || line == StreamSession::DisplayPauseDenied) {
@@ -472,11 +498,6 @@ void SessionSupervisor::handleLine(QByteArray line)
             if (line == StreamSession::SwitchReady && worker_->inputChannelMode() == QProcess::ManagedInputChannel)
                 switchState_ = SwitchState::Ready;
             playbackReady();
-            return;
-        }
-        if (line == StreamSession::SwitchDenied && switchState_ == SwitchState::Requested) {
-            switchState_ = SwitchState::Ready;
-            emit routeSwitchDenied(attempt_);
             return;
         }
     }
@@ -540,14 +561,21 @@ void SessionSupervisor::workerFinished(int code, QProcess::ExitStatus status)
         }
         return nextProbe();
     }
-    if (videoChange_ && (videoChange_->step == VideoStep::Draining || videoChange_->step == VideoStep::Discarding)) {
+    const bool macHandoff = platform_ == Stream::RuntimePlatform::MacOS && videoChange_ &&
+        videoChange_->step == VideoStep::Draining;
+    if (macHandoff && status == QProcess::NormalExit && code == StreamSession::RouteSwitched &&
+        switchState_ == SwitchState::Requested) {
+        return restartVideo(VideoStep::Applying);
+    }
+    if (!macHandoff && videoChange_ &&
+        (videoChange_->step == VideoStep::Draining || videoChange_->step == VideoStep::Discarding)) {
         const bool first = videoChange_->step == VideoStep::Draining;
         // The old process and its job must finish before creating another invitation.
         if (forcedStop_ || status != QProcess::NormalExit || (first && code != 0))
             return finish({SessionEnd::WorkerStartFailed, code, forcedStop_});
         return restartVideo(first ? VideoStep::Applying : VideoStep::Restoring);
     }
-    if (status == QProcess::NormalExit && code == StreamSession::RouteSwitched &&
+    if (!macHandoff && status == QProcess::NormalExit && code == StreamSession::RouteSwitched &&
         switchState_ == SwitchState::Requested)
         return finish({SessionEnd::RouteSwitched, code});
     if (status == QProcess::NormalExit && code == StreamSession::TransportLost)
@@ -566,6 +594,20 @@ bool SessionSupervisor::requestRouteSwitch(const QUuid &attempt)
         return true;
     }
 
+    return sendMacSwitchRequest();
+}
+
+void SessionSupervisor::denyPlaybackReconfigure()
+{
+    if (platform_ == Stream::RuntimePlatform::MacOS && phase_ != Phase::Stopping && !probing_ &&
+        resolved_.certificateSha256.size() == 32 && worker_ && worker_->state() == QProcess::Running &&
+        worker_->inputChannelMode() == QProcess::ManagedInputChannel) {
+        worker_->write(StreamSession::ReconfigureDenied, sizeof(StreamSession::ReconfigureDenied) - 1);
+    }
+}
+
+bool SessionSupervisor::sendMacSwitchRequest()
+{
     switchState_ = SwitchState::Requested;
     constexpr qint64 requestBytes = sizeof(StreamSession::SwitchRequest) - 1;
     if (worker_->write(StreamSession::SwitchRequest, requestBytes) == requestBytes)

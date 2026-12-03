@@ -358,6 +358,19 @@ void deviceVideoSettings(const QString &directory)
     CHECK((SessionControlChange{"resolution", "host"}.isVideoSetting()));
     CHECK(!(SessionControlChange{"fps", "not-a-number"}.isVideoSetting()));
     CHECK(!(SessionControlChange{"audio-on-host", "on"}.isVideoSetting()));
+    for (const auto &field : {"resolution\t1920x1080", "fps\t30", "bitrate\t15000", "video-codec\tHEVC",
+                              "hdr\ton", "audio-config\t5.1-surround", "audio-on-host\toff"}) {
+        const auto line = QStringLiteral("aurora-stream-reconfigure/1\t") + QString::fromLatin1(field);
+        const auto reconfigure = SessionControlChange::fromReconfigureLine(line);
+        CHECK(reconfigure && reconfigure->isPlaybackSetting());
+        CHECK(!SessionControlChange::fromLine(line));
+    }
+    for (const auto &line : {"aurora-stream-setting/1\tfps\t30", "aurora-stream-reconfigure/0\tfps\t30",
+                             "aurora-stream-reconfigure/1\tfps\t030", "aurora-stream-reconfigure/1\tbitrate\t0500",
+                             "aurora-stream-reconfigure/1\taudio-config\tmono", "aurora-stream-reconfigure/1\taudio-on-host\t1",
+                             "aurora-stream-reconfigure/1\tmouse-buttons-swap\ton", "aurora-stream-reconfigure/1\tfps\t30\textra"}) {
+        CHECK(!SessionControlChange::fromReconfigureLine(QString::fromLatin1(line)));
+    }
 }
 
 void windowsProvider(const QString &)

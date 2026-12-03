@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "SessionSupervisor.h"
+#include "DesktopPreferences.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -84,6 +85,7 @@ struct Fixture
 #ifdef Q_OS_WIN
     QList<QByteArray> privacyRequests() const { return records(privacyLog); }
     QList<QByteArray> videoEvents() const { return records(videoLog); }
+#endif
 
     static QList<QByteArray> records(const QString &path)
     {
@@ -93,7 +95,6 @@ struct Fixture
         const auto contents = file.readAll().trimmed();
         return contents.isEmpty() ? QList<QByteArray>() : contents.split('\n');
     }
-#endif
 };
 
 PreparedSession preparedAt(const QSignalSpy &spy, int index = 0)
@@ -180,6 +181,8 @@ private slots:
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     void routeHandoff_data();
     void routeHandoff();
+    void macPlaybackReconfiguration_data();
+    void macPlaybackReconfiguration();
 #endif
 #ifdef Q_OS_WIN
     void weakRouteObservationResets();
@@ -346,6 +349,138 @@ void SupervisorTests::routeHandoff()
         : SessionEnd::Cancelled;
     QCOMPARE(outcome(finished).reason, expected);
     QCOMPARE(outcome(finished).forced, mode == "ignore-stop");
+}
+
+void SupervisorTests::macPlaybackReconfiguration_data()
+{
+    QTest::addColumn<QByteArray>("mode");
+    QTest::newRow("surround-resume") << QByteArray("mac-reconfigure-clean");
+    QTest::newRow("planned-bitrate-resume") << QByteArray("mac-reconfigure-bitrate");
+    QTest::newRow("legacy-host-speaker-resume") << QByteArray("mac-reconfigure-host-audio");
+    QTest::newRow("privacy-denial") << QByteArray("mac-reconfigure-denied");
+    QTest::newRow("parent-denial-before-stop") << QByteArray("mac-reconfigure-parent-denial");
+    QTest::newRow("restore-original") << QByteArray("mac-reconfigure-rollback");
+    QTest::newRow("legacy-worker") << QByteArray("mac-reconfigure-legacy");
+    QTest::newRow("transport-loss-during-handoff") << QByteArray("mac-reconfigure-loss");
+}
+
+void SupervisorTests::macPlaybackReconfiguration()
+{
+    using Aurora::Preferences::SessionControlChange;
+    using Aurora::Preferences::StreamPreferenceSnapshot;
+    QFETCH(QByteArray, mode);
+    Fixture fixture;
+    QVERIFY(fixture.install(mode));
+    SessionSupervisor session(fixture.program, nullptr, nullptr, Aurora::Stream::RuntimePlatform::MacOS);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy finished(&session, &SessionSupervisor::finished);
+    QSignalSpy applied(&session, &SessionSupervisor::videoSettingsApplied);
+    QSignalSpy denied(&session, &SessionSupervisor::routeSwitchDenied);
+    QSignalSpy settingsRequests(&session, &SessionSupervisor::playbackReconfigureRequested);
+    const auto attempt = session.prepare(directCandidate());
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
+
+    StreamPreferenceSnapshot current;
+    current.overrides = {{"audio-config", "stereo"}, {"bitrate", "20000"}};
+    const auto playback = [](const StreamPreferenceSnapshot &selection) -> SessionPlaybackSettings {
+        return {[selection](Aurora::Stream::PreferenceDefaults defaults) {
+                    return selection.arguments(defaults.useViewerDefault, defaults.useBundledDefaults);
+                }, selection.sessionControlSnapshot()};
+    };
+    int savedInChild = 0;
+    connect(&session, &SessionSupervisor::preferenceChangeRequested, this,
+            [&](const QString &key, const QString &value) {
+        const SessionControlChange change{key, value};
+        if (!change.isValid())
+            return;
+        current.overrides.insert(key, value);
+        session.synchronizeMacPlaybackPreferences(playback(current));
+        ++savedInChild;
+    });
+    int accepted = 0;
+    connect(&session, &SessionSupervisor::playbackReconfigureRequested, this, [&](const QString &line) {
+        const auto change = SessionControlChange::fromReconfigureLine(line);
+        if (!change) {
+            session.denyPlaybackReconfigure();
+            return;
+        }
+        auto next = current;
+        next.overrides.insert(change->option, change->value);
+        auto requested = playback(next);
+        if (mode == "mac-reconfigure-parent-denial")
+            requested.preferenceArguments = [](Aurora::Stream::PreferenceDefaults) { return QStringList{QString(QChar::Null)}; };
+        if (session.reconfigureVideo(std::move(requested)))
+            ++accepted;
+        else
+            session.denyPlaybackReconfigure();
+    });
+
+    SessionView view;
+    view.preferenceArguments = playback(current).preferenceArguments;
+    view.sessionPreferences = current.sessionControlSnapshot();
+    const QByteArray pin(32, 'f');
+    const QString sessionId(32, 'a');
+    QVERIFY(session.start({attempt, generation, {}, pin, false, sessionId}, std::move(view)));
+    QTRY_COMPARE_WITH_TIMEOUT(savedInChild, 2, 3000);
+    const auto records = [&] { return Fixture::records(fixture.videoLog); };
+    const auto prefix = QByteArray("|192.0.2.17:48989|Desktop|") + pin.toHex() + "|" + sessionId.toLatin1();
+    const auto initial = "start|initial" + prefix + "|stereo|20000|normal|quiet-host";
+    const auto denials = [&] { return Fixture::records(fixture.videoLog + ".denied").size(); };
+    const bool legacy = mode == "mac-reconfigure-legacy";
+    const bool parentDenial = mode == "mac-reconfigure-parent-denial";
+    if (legacy || parentDenial) {
+        QTRY_COMPARE_WITH_TIMEOUT(denials(), 2, 3000);
+        QCOMPARE(session.phase(), SessionSupervisor::Phase::Streaming);
+        QCOMPARE(settingsRequests.size(), legacy ? 0 : 2);
+        QCOMPARE(accepted, 0);
+        QVERIFY(!session.videoSettingsPending());
+        QCOMPARE(records(), QList<QByteArray>{initial});
+    } else if (mode == "mac-reconfigure-loss") {
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+        QCOMPARE(outcome(finished).reason, SessionEnd::TransportLost);
+        QVERIFY(outcome(finished).canResumeAfterLoss);
+        QCOMPARE(accepted, 1);
+        QCOMPARE(records(), QList<QByteArray>{initial});
+        return;
+    } else {
+        QTRY_COMPARE_WITH_TIMEOUT(applied.size(), 1, 4000);
+        QCOMPARE(accepted, 1);
+        QCOMPARE(settingsRequests.size(), 2); // Malformed current revision and the valid request.
+        QTRY_COMPARE_WITH_TIMEOUT(denials(), 1, 3000);
+        QCOMPARE(denied.size(), 0);
+        QCOMPARE(finished.size(), 0);
+        QCOMPARE(session.phase(), SessionSupervisor::Phase::Streaming);
+        QVERIFY(!session.videoSettingsPending());
+
+        auto expected = QList<QByteArray>{initial};
+        const bool rollback = mode == "mac-reconfigure-rollback";
+        const bool rejected = mode == "mac-reconfigure-denied";
+        const bool bitrate = mode == "mac-reconfigure-bitrate";
+        const bool hostAudio = mode == "mac-reconfigure-host-audio";
+        const auto surround = !bitrate && !hostAudio;
+        if (!rejected) {
+            expected.append("start|resume" + prefix + "|" + (surround ? "5.1-surround" : "stereo") +
+                            (bitrate ? "|16000|swap|" : "|18000|swap|") + (hostAudio ? "local-audio" : "quiet-host"));
+        }
+        if (rollback)
+            expected.append("start|resume" + prefix + "|stereo|18000|swap|quiet-host");
+        QCOMPARE(records(), expected);
+        QCOMPARE(applied.first().first().toBool(), !rollback && !rejected);
+        QCOMPARE(session.videoSettings().value("audio-config").toString(),
+                 surround && !rollback && !rejected ? QString("5.1-surround") : QString("stereo"));
+        QCOMPARE(session.videoSettings().value("bitrate").toString(), bitrate ? QString("16000") : QString("18000"));
+        QCOMPARE(session.videoSettings().value("audio-on-host").toString(), hostAudio ? QString("on") : QString("off"));
+        QVERIFY(session.canChangeRoute());
+    }
+
+    QVERIFY(session.cancel(attempt));
+    // The synthetic Mac worker has no Cocoa window to receive the platform close signal.
+    QFile exitGate(fixture.exitPlayback);
+    QVERIFY(exitGate.open(QIODevice::WriteOnly));
+    exitGate.close();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+    QCOMPARE(outcome(finished).reason, SessionEnd::Cancelled);
+    QVERIFY(!outcome(finished).forced);
 }
 #endif
 
