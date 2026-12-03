@@ -36,7 +36,6 @@ Stream.StreamSessionChrome {
 | 输入 | 请求信号 | 生效时机 |
 | --- | --- | --- |
 | `preferences.resolution`、`frameRate`、`bitrate`、`codec`、`hdr` | `resolutionRequested(string resolution)`、`frameRateRequested(int fps)`、`bitrateRequested(int kbps)`、`codecRequested(string codec)`、`hdrRequested(bool enabled)` | 由会话控制器确认即时调整或同窗口重协商 |
-| `preferences.performanceOverlay` | `performanceOverlayRequested(bool enabled)` | 下次连接 |
 | `preferences.audioConfiguration`、`remoteAudioMuted` | `audioConfigurationRequested(string configuration)`、`remoteAudioMutedRequested(bool muted)` | 下次连接 |
 | `preferences.swapMouseButtons`、`reverseScroll` | `swapMouseButtonsRequested(bool enabled)`、`reverseScrollRequested(bool enabled)` | 下次连接 |
 | `mouseMode` | `mouseModeRequested(string mode)`，宿主可提供 `desktop` 和 `relative` | 当前会话 |

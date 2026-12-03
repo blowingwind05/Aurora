@@ -271,13 +271,6 @@ Column {
                 setting: center.session.preferences.hdr || null
                 onChangeRequested: function(enabled) { center.session.hdrRequested(enabled) }
             }
-            StreamToggle {
-                width: parent.width
-                objectName: "performanceOverlay"
-                text: qsTr("显示性能统计")
-                setting: center.session.preferences.performanceOverlay || null
-                onChangeRequested: function(enabled) { center.session.performanceOverlayRequested(enabled) }
-            }
         }
     }
 

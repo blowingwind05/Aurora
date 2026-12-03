@@ -87,7 +87,6 @@ Item {
     signal bitrateRequested(int kbps)
     signal codecRequested(string codec)
     signal hdrRequested(bool enabled)
-    signal performanceOverlayRequested(bool enabled)
     signal audioConfigurationRequested(string configuration)
     signal remoteAudioMutedRequested(bool muted)
     signal mouseModeRequested(string mode)
