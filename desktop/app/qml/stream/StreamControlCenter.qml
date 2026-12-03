@@ -301,6 +301,9 @@ Column {
                     value: audio.gain.value || 0
                     enabled: audio.gain.writable === true
                     Accessible.name: gainLabel.text
+                    Accessible.description: qsTr("调节主控端听到的串流声音")
+                    ToolTip.text: Accessible.description
+                    ToolTip.visible: hovered && !pressed
                     onMoved: center.session.audioGainRequested(Math.round(value))
                 }
             }
@@ -310,7 +313,7 @@ Column {
                 visible: text.length > 0
                 text: audio.gain.message || ""
                 wrapMode: Text.Wrap
-                color: "#A82539"
+                color: audio.gain.pending === true ? Aurora.AuroraTheme.muted : "#A82539"
                 font.pixelSize: 11
             }
 
