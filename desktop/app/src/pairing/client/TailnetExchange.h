@@ -28,7 +28,8 @@ public:
 
     using StillCurrent = std::function<bool()>;
     quint64 start(Request request, Discovery::NetworkSnapshot network,
-        aurora::tailscale::AccountIdentity account, bool embedded, StillCurrent stillCurrent);
+        aurora::tailscale::AccountIdentity account, bool embedded, StillCurrent stillCurrent,
+        bool retryStartup = false);
     void cancel(quint64 exchange);
 
 signals:
@@ -45,6 +46,7 @@ private:
 #endif
     bool current() const;
     void finish(Result result);
+    void closeTransport(Attempt &attempt);
     void release();
 
     QPointer<aurora::tailscale::EmbeddedStatusClient> tailnet_;

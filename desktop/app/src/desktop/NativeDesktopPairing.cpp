@@ -131,9 +131,13 @@ bool NativeDesktop::beginTailscaleExchange(const QHostAddress &peerAddress, Requ
         }
     }
 
+    const auto session = connection->attempt;
+    const bool retryStartup = !discoveryOnly && !connection->launched;
     const auto exchange = pairingClient->start(std::move(request), localPresence->network(),
         connection->account, connection->embedded,
-        [this, generation] { return ownsConnection() && tailnetGeneration == generation; });
+        [this, generation, session] {
+            return ownsConnection() && tailnetGeneration == generation && connection->attempt == session;
+        }, retryStartup);
     if (!exchange)
         return false;
 
@@ -189,7 +193,24 @@ void NativeDesktop::pairingFinished(quint64 request, const Aurora::Pairing::Clie
         if (result.status != (grant ? GrantStatus::ClientGranted : GrantStatus::HostIdentityVerified) ||
             result.pinnedSha256.size() != Aurora::Pairing::HostCertificateSha256Size) {
             if (grant) {
-                cancelConnection(tr("被控端未授予当前设备串流权限。"));
+                switch (result.status) {
+                case GrantStatus::Rejected:
+                    clientGrantCache.forgetGrant(connection->peerId);
+                    cancelConnection(tr("被控端未授予当前设备串流权限。"));
+                    break;
+                case GrantStatus::TrustFailed:
+                    cancelConnection(tr("被控端证书与已确认的证书不一致，串流已停止。"));
+                    break;
+                case GrantStatus::RuntimeFailed:
+                    cancelConnection(tr("内置串流组件无法生成客户端授权证明。"));
+                    break;
+                case GrantStatus::GrantUnsupported:
+                    cancelConnection(tr("被控端不支持此客户端授权。"));
+                    break;
+                default:
+                    cancelConnection(tr("暂时无法完成被控端串流授权，请稍后重试。"));
+                    break;
+                }
                 return;
             }
             if (connection->recoveringRoute) {
@@ -203,6 +224,10 @@ void NativeDesktop::pairingFinished(quint64 request, const Aurora::Pairing::Clie
                 return;
             }
             if (kind == RequestKind::HostRoutes) {
+                if (clientGrantCache.knowsPeer(connection->peerId)) {
+                    cancelConnection(tr("暂时无法通过 Tailscale 核对被控端串流授权。"));
+                    return;
+                }
                 if (canPairOverRoute(*connection->selected)) {
                     verifyMoonlightTrust();
                     return;

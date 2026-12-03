@@ -42,7 +42,7 @@ inline constexpr int GrantProofHeaderSize = 4;
 inline constexpr int MaxGrantProofFrameSize = GrantProofHeaderSize +
     ClientProof::MaxCertificateBytes + ClientProof::MaxSignatureBytes;
 
-enum class GrantReply { Rejected, Accepted, Unsupported };
+enum class GrantReply { Rejected, Accepted, Unsupported, Unavailable };
 struct GrantProof {
     QByteArray certificate;
     QByteArray signature;

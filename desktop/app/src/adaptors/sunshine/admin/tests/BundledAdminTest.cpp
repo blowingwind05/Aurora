@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "BundledAdmin.h"
+#include "../../../../../../protocol/identity/ClientProof.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -528,6 +529,25 @@ void testPairing(const QString &profile, const Identity &pinned, const Identity 
 
     server.responses.enqueue(reply(401, R"({"status":true})"));
     require(approve(id, pin, name).error == Error::Unauthorized, QStringLiteral("An unauthorized response acknowledged approval."));
+
+    const auto grant = [&](const QByteArray &response) {
+        server.responses.enqueue(reply(200, response));
+        return waitFor<ApprovalResult>([&](BundledAdmin::ApprovalCompletion done) {
+            return admin->approvePairing(SupervisorPairingApproval::clientGrant(
+                name, QByteArray(Aurora::ClientProof::ChallengeSize, 'n'), "certificate", "signature"), std::move(done));
+        });
+    };
+    require(grant(R"({"status":false,"result":"unavailable"})").error == Error::Unavailable,
+            QStringLiteral("Host startup was reported as a denial."));
+    for (const auto *denial : {"revoked", "conflict", "invalid-proof"}) {
+        require(grant(QByteArray(R"({"status":false,"result":")") + denial + R"("})").error == Error::Rejected,
+                QStringLiteral("A genuine grant denial became retryable."));
+    }
+    require(grant(R"({"status":true,"result":"unavailable"})").error == Error::InvalidResponse &&
+            bool(grant(R"({"status":true,"result":"accepted"})")),
+            QStringLiteral("Only an explicit accepted result can approve the grant."));
+    require(server.requests.last().startLine == "POST /api/aurora/client-grant HTTP/1.1",
+            QStringLiteral("Grant used an unexpected management endpoint."));
 
     HttpsFixture held(pinned);
     held.holdHandshake = true;

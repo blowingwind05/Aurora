@@ -41,7 +41,7 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND BUILD_TESTING)
     target_link_libraries(PairingFakeMoonlight PRIVATE Qt${QT_VERSION_MAJOR}::Core)
     add_executable(AuroraPairingClientFixtures PairingClientFixtures.cpp)
     target_link_libraries(AuroraPairingClientFixtures PRIVATE aurora_native_pairing_client aurora_native_pairing)
-    foreach(fixture embedded host-identity client-grant cached-client-grant direct-stdio rejected trust deadlines cancellation exchange-cancellation)
+    foreach(fixture embedded host-identity client-grant cached-client-grant direct-stdio rejected trust deadlines cancellation exchange-cancellation startup-grant)
         add_test(NAME pairing-client-${fixture} COMMAND AuroraPairingClientFixtures
             ${fixture} $<TARGET_FILE:PairingFakeMoonlight>
             "${CMAKE_CURRENT_SOURCE_DIR}/../../adaptors/sunshine/admin/tests/tls/pinned-cert.pem")

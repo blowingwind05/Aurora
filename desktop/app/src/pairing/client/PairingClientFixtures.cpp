@@ -11,6 +11,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QNetworkProxy>
 #include <QSslCertificate>
 #include <QTcpServer>
@@ -531,6 +534,134 @@ void exchangeCancellation(const QString &runtime, const QString &certificate)
     CHECK(fixture.trace().isEmpty());
 }
 
+void startupHelper(const QDir &state)
+{
+    QFile plan(state.filePath("grant-plan"));
+    CHECK(plan.open(QIODevice::ReadOnly));
+    const auto outcomes = plan.readAll();
+    QByteArray previousKey;
+    QString lease;
+    int dial = 0;
+    char line[2048];
+    while (std::fgets(line, sizeof line, stdin)) {
+        const auto request = QJsonDocument::fromJson(line).object();
+        const auto method = request.value("method").toString();
+        const auto params = request.value("params").toObject();
+        QJsonObject result;
+        QTcpServer server;
+        if (method == "status") {
+            result = {{"BackendState", "Running"}, {"TailscaleIPs", QJsonArray{"100.64.4.1"}},
+                {"Self", QJsonObject{{"ID", "self"}, {"UserID", 42}}},
+                {"CurrentTailnet", QJsonObject{{"StableID", "test-tailnet"}}},
+                {"Peer", QJsonObject{{"entry", QJsonObject{{"ID", "remote-peer"}, {"UserID", 42},
+                    {"HostName", "Studio"}, {"TailscaleIPs", QJsonArray{"100.64.4.8"}}}}}}};
+        } else if (method == "pair-open") {
+            CHECK(lease.isEmpty() && dial < outcomes.size());
+            CHECK(params.value("peerId") == QJsonValue("remote-peer") && params.value("address") == QJsonValue("100.64.4.8"));
+            const auto key = QByteArray::fromBase64(params.value("key").toString().toLatin1());
+            CHECK(key.size() == BridgeKeySize && key != previousKey);
+            previousKey = key;
+            server.setProxy(QNetworkProxy::NoProxy);
+            CHECK(server.listen(Loop, 0));
+            lease = QString::number(++dial).rightJustified(32, QLatin1Char('0'));
+            result = {{"leaseId", lease}, {"localPort", server.serverPort()}};
+        } else {
+            CHECK(method == "close" && !lease.isEmpty() && params.value("leaseId") == QJsonValue(lease));
+            lease.clear();
+        }
+        const auto reply = QJsonDocument(QJsonObject{{"id", request.value("id")}, {"ok", true}, {"result", result},
+            {"error", QJsonValue::Null}}).toJson(QJsonDocument::Compact) + '\n';
+        CHECK(std::fwrite(reply.constData(), 1, size_t(reply.size()), stdout) == size_t(reply.size()));
+        std::fflush(stdout);
+        if (!server.isListening())
+            continue;
+
+        CHECK(server.waitForNewConnection(2000));
+        auto *socket = server.nextPendingConnection();
+        const auto receive = [socket](qsizetype size) {
+            while (socket->bytesAvailable() < size)
+                CHECK(socket->waitForReadyRead(2000));
+            return socket->read(size);
+        };
+        const auto write = [socket](const QByteArray &data) {
+            CHECK(socket->write(data) == data.size());
+            CHECK(socket->flush());
+        };
+        write(Challenge);
+        const auto hello = dialProof(previousKey, Challenge) + requestFrame(RequestKind::ClientGrant);
+        CHECK(receive(hello.size()) == hello);
+        const char outcome = outcomes.at(dial - 1);
+        QFile trace(state.filePath("grant-dials"));
+        CHECK(trace.open(QIODevice::Append) && trace.write(&outcome, 1) == 1);
+        trace.close();
+        if (outcome == 'x')
+            continue;
+        QFile fingerprint(state.filePath("grant-host-pin"));
+        CHECK(fingerprint.open(QIODevice::ReadOnly));
+        write(grantChallenge(QByteArray(32, char(dial)), fingerprint.readAll(), 42, "test-tailnet",
+            "remote-peer", "self", {}, clientGrantInstance("restarted-host")));
+        const auto proof = grantProofFrame({QByteArrayLiteral("cert"), QByteArrayLiteral("sig")});
+        CHECK(receive(proof.size()) == proof);
+        write(grantReplyFrame(outcome == 'u' ? GrantReply::Unavailable :
+                             outcome == 'd' ? GrantReply::Rejected : GrantReply::Accepted));
+    }
+}
+
+void startupGrant(const QString &runtime, const QString &certificate)
+{
+    const auto run = [&](const QByteArray &plan, Status expected, const QByteArray &dialed, int proofs,
+                         bool revoke = false, bool retryStartup = true) {
+        Fixture fixture(runtime, certificate);
+        const QDir directory(fixture.directory.path());
+        const auto save = [&directory](const QString &name, const QByteArray &data) {
+            QFile file(directory.filePath(name));
+            CHECK(file.open(QIODevice::WriteOnly) && file.write(data) == data.size());
+        };
+        save("grant-plan", plan);
+        save("grant-host-pin", fixture.expectedPin);
+        const auto dialTrace = [&] {
+            QFile trace(directory.filePath("grant-dials"));
+            return trace.open(QIODevice::ReadOnly) ? trace.readAll() : QByteArray{};
+        };
+
+        using aurora::tailscale::EmbeddedStatusClient;
+        EmbeddedStatusClient helper(QCoreApplication::applicationFilePath(), directory.path());
+        std::optional<aurora::tailscale::AccountIdentity> account;
+        QObject::connect(&helper, &EmbeddedStatusClient::statusFinished, &helper,
+            [&account](quint64, const aurora::tailscale::StatusResult &result) {
+                if (result.status)
+                    account = result.status->account;
+            });
+        CHECK(helper.requestStatus(fixture.request.epoch));
+        CHECK(waitFor([&] { return account.has_value(); }));
+
+        TailnetExchange exchange(&helper);
+        std::optional<Result> outcome;
+        bool current = true;
+        QObject::connect(&exchange, &TailnetExchange::finished, &exchange,
+            [&outcome](quint64, const Result &result) { outcome = result; });
+        fixture.request.kind = RequestKind::ClientGrant;
+        fixture.request.leasedRoute.certificateSha256 = fixture.expectedPin;
+        CHECK(exchange.start(fixture.request, fixture.network, *account, true, [&] { return current; }, retryStartup));
+        if (revoke) {
+            CHECK(waitFor([&] { return !dialTrace().isEmpty(); }));
+            current = false;
+        }
+        CHECK(waitFor([&] { return outcome.has_value(); }, 5500));
+        CHECK(outcome->status == expected && dialTrace() == dialed);
+        CHECK(fixture.trace() == QByteArray("proof\n").repeated(proofs));
+        if (expected == Status::ClientGranted) {
+            CHECK(outcome->pinnedSha256 == fixture.expectedPin);
+            CHECK(outcome->grantInstance == clientGrantInstance("restarted-host"));
+        }
+    };
+    run("xua", Status::TransportError, "x", 0, false, false);
+    run("xua", Status::ClientGranted, "xua", 2);
+    run("uuu", Status::GrantUnavailable, "uuu", 3);
+    run("da", Status::Rejected, "d", 1);
+    run("xa", Status::AuthorizationChanged, "x", 0, true);
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -540,9 +671,14 @@ int main(int argc, char **argv)
         {"embedded", embedded},
         {"host-identity", hostIdentity}, {"client-grant", clientGrant}, {"cached-client-grant", cachedClientGrant},
         {"direct-stdio", directStdio}, {"rejected", rejected}, {"trust", trust},
-        {"deadlines", deadlines}, {"cancellation", cancellation}, {"exchange-cancellation", exchangeCancellation}
+        {"deadlines", deadlines}, {"cancellation", cancellation}, {"exchange-cancellation", exchangeCancellation},
+        {"startup-grant", startupGrant}
     };
     try {
+        if (app.arguments().size() == 3 && app.arguments().at(1) == "--state-dir") {
+            startupHelper(QDir(app.arguments().at(2)));
+            return 0;
+        }
         CHECK(app.arguments().size() == 4);
         const auto run = fixtures.value(app.arguments().at(1));
         CHECK(run);

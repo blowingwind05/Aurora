@@ -20,6 +20,24 @@ using aurora::tailscale::EmbeddedStatusClient;
 using aurora::tailscale::PairingLease;
 using aurora::tailscale::PairingLeaseResult;
 using aurora::tailscale::StatusError;
+
+constexpr std::array<int, 2> startupBackoffMs{500, 2500};
+
+bool startupRetryable(Status status)
+{
+    return status == Status::GrantUnavailable || status == Status::TransportError ||
+        status == Status::BridgeTimeout || status == Status::OfferTimeout;
+}
+
+Status startFailure(StartError error)
+{
+    switch (error) {
+    case StartError::Unauthorized: return Status::AuthorizationChanged;
+    case StartError::InvalidRoute: return Status::LeaseClosed;
+    case StartError::InvalidRuntime: return Status::RuntimeFailed;
+    default: return Status::TransportError;
+    }
+}
 }
 
 struct TailnetExchange::Attempt
@@ -40,6 +58,8 @@ struct TailnetExchange::Attempt
     quint64 relay = 0;
 #endif
     bool cancelled = false;
+    bool retryStartup = false;
+    size_t startupRetries = 0;
 };
 
 TailnetExchange::TailnetExchange(EmbeddedStatusClient *tailnet, QObject *parent)
@@ -58,9 +78,13 @@ TailnetExchange::TailnetExchange(EmbeddedStatusClient *tailnet, QObject *parent)
     using aurora::tailscale::system::SystemPairingNc;
     system_ = std::make_unique<SystemPairingNc>();
     connect(system_.get(), &SystemPairingNc::ready, this, &TailnetExchange::startStdio);
-    connect(system_.get(), &SystemPairingNc::finished, this, [this](quint64 id, const auto &) {
-        if (attempt_ && id == attempt_->relay && !attempt_->protocol)
-            finish({Status::TransportError, {}});
+    connect(system_.get(), &SystemPairingNc::finished, this, [this](quint64 id, const auto &result) {
+        if (attempt_ && id == attempt_->relay && !attempt_->protocol) {
+            using aurora::tailscale::system::PairingNcError;
+            const bool identityChanged = result.error == PairingNcError::IdentityMismatch ||
+                result.error == PairingNcError::AuthorizationChanged;
+            finish({identityChanged ? Status::AuthorizationChanged : Status::TransportError, {}});
+        }
     });
 #endif
 }
@@ -71,7 +95,7 @@ TailnetExchange::~TailnetExchange()
 }
 
 quint64 TailnetExchange::start(Request request, Discovery::NetworkSnapshot network,
-    aurora::tailscale::AccountIdentity account, bool embedded, StillCurrent stillCurrent)
+    aurora::tailscale::AccountIdentity account, bool embedded, StillCurrent stillCurrent, bool retryStartup)
 {
     if (attempt_ || !stillCurrent || !stillCurrent() || (embedded && !tailnet_))
         return 0;
@@ -80,10 +104,9 @@ quint64 TailnetExchange::start(Request request, Discovery::NetworkSnapshot netwo
         return 0;
 #endif
     const auto id = ++nextExchange_;
-    const int deadlineMs = request.kind == RequestKind::HostRoutes ? 2500 : 6000;
     attempt_.reset(new Attempt{id, std::move(request), std::move(network), std::move(account), embedded,
-        std::move(stillCurrent), QDeadlineTimer(deadlineMs)});
-    coordinator_.setAuthorization(attempt_->request.epoch, true);
+        std::move(stillCurrent)});
+    attempt_->retryStartup = retryStartup && attempt_->request.kind != RequestKind::Pair;
     QTimer::singleShot(0, this, [this, id] {
         if (attempt_ && attempt_->id == id)
             open();
@@ -95,6 +118,8 @@ void TailnetExchange::open()
 {
     if (!current())
         return finish({Status::AuthorizationChanged, {}});
+    attempt_->deadline.setRemainingTime(attempt_->request.kind == RequestKind::HostRoutes ? 2500 : 6000);
+    coordinator_.setAuthorization(attempt_->request.epoch, true);
     if (attempt_->embedded) {
         std::array<quint32, BridgeKeySize / sizeof(quint32)> words;
         QRandomGenerator::system()->fillRange(words.data(), words.size());
@@ -133,8 +158,10 @@ void TailnetExchange::embeddedChannelOpened(quint64 generation, quint64 id, cons
     attempt_->allocation = 0;
     if (!current() || generation != attempt_->request.epoch)
         return finish({Status::AuthorizationChanged, {}});
-    if (result.error != StatusError::None || !result.lease || !result.lease->isValid() || !result.lease->localPort())
+    if (result.error != StatusError::None)
         return finish({Status::TransportError, {}});
+    if (!result.lease || !result.lease->isValid() || !result.lease->localPort())
+        return finish({Status::LeaseClosed, {}});
 
     attempt_->lease = result.lease;
     auto *socket = new QTcpSocket(this);
@@ -159,7 +186,7 @@ void TailnetExchange::startLoopback()
         *lease->localPort(), std::exchange(attempt_->key, {}));
     attempt_->protocol = started.request;
     if (!started.request)
-        return finish({Status::TransportError, {}});
+        return finish({startFailure(started.error), {}});
     retry_.stop();
 }
 
@@ -173,7 +200,7 @@ void TailnetExchange::startStdio(quint64 relay, QIODevice *channel)
     const auto started = coordinator_.startStdio(attempt_->network, attempt_->request, channel, channel);
     attempt_->protocol = started.request;
     if (!started.request)
-        finish({Status::TransportError, {}});
+        finish({startFailure(started.error), {}});
 }
 #endif
 
@@ -204,31 +231,50 @@ void TailnetExchange::finish(Result result)
     else if (attempt_->lease && !attempt_->lease->isValid())
         result = {Status::LeaseClosed, {}};
     const auto id = attempt_->id;
+    if (attempt_->retryStartup && startupRetryable(result.status) &&
+        attempt_->startupRetries < startupBackoffMs.size()) {
+        const int delay = startupBackoffMs[attempt_->startupRetries++];
+        closeTransport(*attempt_);
+        // Open a new authenticated channel and obtain a new challenge. The exact
+        // peer, expected certificate, account epoch and route lease stay bound.
+        QTimer::singleShot(delay, this, [this, id] {
+            if (attempt_ && attempt_->id == id)
+                open();
+        });
+        return;
+    }
     release();
     QTimer::singleShot(0, this, [this, id, result = std::move(result)] { emit finished(id, result); });
 }
 
+void TailnetExchange::closeTransport(Attempt &attempt)
+{
+    retry_.stop();
+    attempt.protocol = 0;
+    coordinator_.setAuthorization(attempt.request.epoch, false);
+    const auto allocation = std::exchange(attempt.allocation, 0);
+    if (tailnet_ && allocation)
+        tailnet_->cancelPairing(allocation);
+    if (auto *socket = attempt.socket.data()) {
+        attempt.socket.clear();
+        disconnect(socket, nullptr, this, nullptr);
+        socket->abort();
+        socket->deleteLater();
+    }
+    if (const auto lease = std::exchange(attempt.lease, {}))
+        lease->close();
+#ifdef Q_OS_WIN
+    attempt.relay = 0;
+    if (!attempt.embedded)
+        system_->setAuthorization(attempt.request.epoch, std::nullopt);
+#endif
+    attempt.key.fill('\0');
+}
+
 void TailnetExchange::release()
 {
-    auto attempt = std::move(attempt_);
-    if (!attempt)
-        return;
-    retry_.stop();
-    coordinator_.setAuthorization(attempt->request.epoch, false);
-    if (tailnet_ && attempt->allocation)
-        tailnet_->cancelPairing(attempt->allocation);
-    if (attempt->socket) {
-        disconnect(attempt->socket, nullptr, this, nullptr);
-        attempt->socket->abort();
-        attempt->socket->deleteLater();
-    }
-    if (attempt->lease)
-        attempt->lease->close();
-#ifdef Q_OS_WIN
-    if (!attempt->embedded)
-        system_->setAuthorization(attempt->request.epoch, std::nullopt);
-#endif
-    attempt->key.fill('\0');
+    if (auto attempt = std::move(attempt_))
+        closeTransport(*attempt);
 }
 
 } // namespace Aurora::Pairing::Client

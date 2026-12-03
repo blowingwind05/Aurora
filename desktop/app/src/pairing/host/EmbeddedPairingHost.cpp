@@ -345,7 +345,8 @@ void EmbeddedPairingHost::checkSunshine()
                 return;
             host.pendingCompatibility_ = false;
             if (!result) {
-                host.fail(QStringLiteral("内置 Sunshine 未提供自动配对所需的待确认请求。"));
+                if (!HostOffer::adminTransportInterrupted(result.error))
+                    host.fail(QStringLiteral("内置 Sunshine 未提供自动配对所需的待确认请求。"));
                 return;
             }
             host.supportsClientGrant_ = result.supportsClientGrant;
@@ -478,7 +479,9 @@ void EmbeddedPairingHost::receive(Attempt *attempt)
         return;
     }
     if (pairing_ || pendingApproval_) {
-        finish(attempt, true);
+        // A request can race an in-flight approval during startup. Only a
+        // legacy PIN request expects a rejection byte before admission.
+        finish(attempt, *request == RequestKind::Pair);
         return;
     }
     pairing_ = attempt;
@@ -670,10 +673,7 @@ void EmbeddedPairingHost::approve(Attempt *attempt)
                     host.finish(waiting);
                     return;
                 }
-                const auto reply = result ? GrantReply::Accepted :
-                    result.error == HostSunshine::Admin::Error::HttpStatus && result.httpStatus == 404
-                    ? GrantReply::Unsupported : GrantReply::Rejected;
-                host.finishWithReply(waiting, grantReplyFrame(reply));
+                host.finishWithReply(waiting, grantReplyFrame(HostOffer::clientGrantReply(result)));
             });
         }, [guard = attempt->approvalGuard, expires] {
             return guard->load() && std::chrono::steady_clock::now() < expires;

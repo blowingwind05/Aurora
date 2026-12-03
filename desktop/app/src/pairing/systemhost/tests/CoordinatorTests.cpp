@@ -120,6 +120,7 @@ struct Probe
 {
     std::atomic_bool changeConfirmation{false};
     std::atomic_bool incompatible{false};
+    std::atomic_bool pendingTransportInterrupted{false};
     std::atomic_bool holdUntilExpiry{false};
     std::atomic_bool workerEntered{false};
     std::atomic_bool workerSawExpiry{false};
@@ -138,6 +139,10 @@ public:
     {
         if (probe_.incompatible)
             return false;
+        if (probe_.pendingTransportInterrupted.exchange(false)) {
+            done({BundledAdmin::Error::Network});
+            return true;
+        }
         return admin_->readPendingPairings([this, done = std::move(done)](BundledAdmin::PendingResult result) {
             if (probe_.changeConfirmation && !result.pairings.isEmpty() && ++probe_.nonemptyReads == 2)
                 result.pairings.first().id = otherId;
@@ -300,7 +305,9 @@ void approved(const QString &cli, const QDir &tls)
     CHECK(waitFor([&] { return test.coordinator->phase() == Phase::Failed; }));
     CHECK(!QFile::exists(test.path("relay-port")));
     test.probe.incompatible = false;
+    test.probe.pendingTransportInterrupted = true;
     test.start();
+    CHECK(!test.probe.pendingTransportInterrupted);
 
     for (const auto &source : {ipv4, ipv6}) {
         QTcpSocket identity;

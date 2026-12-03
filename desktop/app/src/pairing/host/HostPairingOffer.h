@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "PairingWire.h"
 #include "BundledAdmin.h"
 
 #include <QRandomGenerator>
@@ -11,6 +12,23 @@
 namespace Aurora::Pairing::HostOffer {
 
 using Aurora::Sunshine::PendingPairing;
+
+inline bool adminTransportInterrupted(Sunshine::BundledAdmin::Error error)
+{
+    using Error = Sunshine::BundledAdmin::Error;
+    return error == Error::Network || error == Error::Timeout;
+}
+
+inline GrantReply clientGrantReply(const Sunshine::BundledAdmin::ApprovalResult &result)
+{
+    if (result)
+        return GrantReply::Accepted;
+    if (result.error == Sunshine::BundledAdmin::Error::HttpStatus && result.httpStatus == 404)
+        return GrantReply::Unsupported;
+    if (result.error == Sunshine::BundledAdmin::Error::Unavailable || adminTransportInterrupted(result.error))
+        return GrantReply::Unavailable;
+    return GrantReply::Rejected;
+}
 
 template <typename SourceMatches>
 std::optional<PendingPairing> singlePending(const QList<PendingPairing> &rows,
