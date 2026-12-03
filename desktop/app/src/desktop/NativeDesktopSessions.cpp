@@ -21,6 +21,13 @@ std::optional<Endpoint> relayEndpoint(const Aurora::Stream::Route &route)
         return {};
     return Endpoint{route.address, quint16(route.port)};
 }
+
+SessionPlaybackSettings playbackSettings(const Aurora::Preferences::StreamPreferenceSnapshot &selection)
+{
+    return {[selection](Aurora::Stream::PreferenceDefaults defaults) {
+                return selection.arguments(defaults.useViewerDefault, defaults.useBundledDefaults);
+            }, selection.sessionControlSnapshot()};
+}
 }
 
 void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory)
@@ -29,13 +36,25 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
     sessionSupervisor = std::make_unique<SessionSupervisor>(runtime, tailnet.get());
     connect(sessionSupervisor.get(), &SessionSupervisor::prepared, this, &NativeDesktop::receivePrepared);
     connect(sessionSupervisor.get(), &SessionSupervisor::finished, this, &NativeDesktop::sessionFinished);
-    connect(sessionSupervisor.get(), &SessionSupervisor::videoSettingRequested, this, &NativeDesktop::changeVideoSetting);
+    connect(sessionSupervisor.get(), &SessionSupervisor::videoSettingRequested, this,
+            [this](const QString &option, const QString &value) { changeVideoSetting(option, value); });
+    connect(sessionSupervisor.get(), &SessionSupervisor::playbackReconfigureRequested, this, [this](const QString &line) {
+        const auto change = Aurora::Preferences::SessionControlChange::fromReconfigureLine(line);
+        if (!change || !changeVideoSetting(change->option, change->value))
+            sessionSupervisor->denyPlaybackReconfigure();
+    });
     connect(sessionSupervisor.get(), &SessionSupervisor::videoSettingsApplied, this, &NativeDesktop::finishVideoSetting);
     connect(sessionSupervisor.get(), &SessionSupervisor::preferenceChangeRequested, this,
             [this](const QString &option, const QString &value) {
         if (!ownsConnection() || !connection->launched)
             return;
         const Aurora::Preferences::SessionControlChange change{option, value};
+        if (!change.isValid())
+            return;
+#ifdef Q_OS_MACOS
+        connection->playbackPreferences.overrides.insert(change.option, change.value);
+        sessionSupervisor->synchronizeMacPlaybackPreferences(playbackSettings(connection->playbackPreferences));
+#endif
         const auto saved = (change.isVideoSetting() ? deviceStreamPreferences() : streamPreferences)
             .applySessionControlChange(change);
         if (saved == Aurora::Preferences::SessionControlSaveResult::SaveFailed)
@@ -323,10 +342,9 @@ void NativeDesktop::launchPreparedSession()
     SessionView view;
     const auto selection = streamPreferences.read().withHostOverrides(deviceStreamPreferences().read().overrides);
     connection->playbackPreferences = selection;
-    view.preferenceArguments = [selection](Aurora::Stream::PreferenceDefaults defaults) {
-        return selection.arguments(defaults.useViewerDefault, defaults.useBundledDefaults);
-    };
-    view.sessionPreferences = selection.sessionControlSnapshot();
+    auto initial = playbackSettings(selection);
+    view.preferenceArguments = std::move(initial.preferenceArguments);
+    view.sessionPreferences = std::move(initial.sessionPreferences);
     view.startFullScreen = selection.value(QStringLiteral("display-mode")) == QLatin1String("fullscreen");
 #ifdef Q_OS_WIN
     const auto windowError = sessionWindow.prepare(attempt.attempt, connection->name, *sessionSupervisor, view);
@@ -354,25 +372,26 @@ Aurora::Preferences::StreamPreferences NativeDesktop::deviceStreamPreferences() 
                                                               active.account.ownerId, active.selected->id);
 }
 
-void NativeDesktop::changeVideoSetting(const QString &option, const QString &value)
+bool NativeDesktop::changeVideoSetting(const QString &option, const QString &value)
 {
     const Aurora::Preferences::SessionControlChange change{option, value};
-    if (!ownsConnection() || !connection->launched || connection->pendingVideoSetting || !change.isVideoSetting())
-        return;
+    if (!ownsConnection() || !connection->launched || connection->pendingVideoSetting || !change.isPlaybackSetting())
+        return false;
 
     auto &active = *connection;
+#ifdef Q_OS_WIN
     if (sessionSupervisor->videoSettings().value(option).toString() == value)
-        return;
-    const auto updated = active.playbackPreferences.withHostOverrides({{option, value}});
+        return false;
+#endif
+    auto updated = active.playbackPreferences;
+    updated.overrides.insert(change.option, change.value);
     active.pendingVideoSetting = change;
-    SessionPlaybackSettings playback;
-    playback.preferenceArguments = [updated](Aurora::Stream::PreferenceDefaults defaults) {
-        return updated.arguments(defaults.useViewerDefault, defaults.useBundledDefaults);
-    };
-    playback.sessionPreferences = updated.sessionControlSnapshot();
     const auto attempt = active.attempt;
-    if (!sessionSupervisor->reconfigureVideo(std::move(playback)) && connection && connection->attempt == attempt)
+    if (sessionSupervisor->reconfigureVideo(playbackSettings(updated)))
+        return true;
+    if (connection && connection->attempt == attempt)
         connection->pendingVideoSetting.reset();
+    return false;
 }
 
 void NativeDesktop::finishVideoSetting(bool applied)
@@ -383,9 +402,16 @@ void NativeDesktop::finishVideoSetting(bool applied)
     if (!applied || !ownsConnection())
         return;
 
-    connection->playbackPreferences = connection->playbackPreferences.withHostOverrides({{change.option, change.value}});
-    if (deviceStreamPreferences().applySessionControlChange(change) == Aurora::Preferences::SessionControlSaveResult::SaveFailed)
-        reportConnection(tr("串流画质已应用，无法保存到此设备的设置。"), true);
+    connection->playbackPreferences.overrides.insert(change.option, change.value);
+#ifdef Q_OS_MACOS
+    sessionSupervisor->synchronizeMacPlaybackPreferences(playbackSettings(connection->playbackPreferences));
+#endif
+    const bool video = change.isVideoSetting();
+    if ((video ? deviceStreamPreferences() : streamPreferences)
+            .applySessionControlChange(change) == Aurora::Preferences::SessionControlSaveResult::SaveFailed) {
+        reportConnection(video ? tr("串流画质已应用，无法保存到此设备的设置。")
+                               : tr("串流音频已应用，无法保存音频设置。"), true);
+    }
 }
 
 bool NativeDesktop::canQueryPublicFallback() const

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "DesktopPreferences.h"
+#include "../../../runtime/stream/AuroraStreamSessionProtocol.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -326,9 +327,10 @@ QJsonObject StreamPreferenceSnapshot::sessionControlSnapshot() const
     return snapshot;
 }
 
-std::optional<SessionControlChange> SessionControlChange::fromLine(const QString &line)
+namespace {
+
+std::optional<SessionControlChange> parseSessionControlLine(const QString &line, const QString &prefix)
 {
-    static const auto prefix = QStringLiteral("aurora-stream-setting/1\t");
     if (line.size() > 128 || !line.startsWith(prefix))
         return std::nullopt;
     const auto fields = line.mid(prefix.size()).split(QLatin1Char('\t'));
@@ -336,6 +338,19 @@ std::optional<SessionControlChange> SessionControlChange::fromLine(const QString
         return std::nullopt;
     SessionControlChange change{fields.at(0), fields.at(1)};
     return change.isValid() ? std::optional<SessionControlChange>(change) : std::nullopt;
+}
+
+} // namespace
+
+std::optional<SessionControlChange> SessionControlChange::fromLine(const QString &line)
+{
+    return parseSessionControlLine(line, QStringLiteral("aurora-stream-setting/1\t"));
+}
+
+std::optional<SessionControlChange> SessionControlChange::fromReconfigureLine(const QString &line)
+{
+    const auto change = parseSessionControlLine(line, QString::fromLatin1(StreamSession::Reconfigure));
+    return change && change->isPlaybackSetting() ? change : std::nullopt;
 }
 
 bool SessionControlChange::isValid() const
@@ -347,6 +362,12 @@ bool SessionControlChange::isVideoSetting() const
 {
     return isValid() && (option == QLatin1String("resolution") || option == QLatin1String("fps") ||
         option == Bitrate || option == QLatin1String("video-codec") || option == QLatin1String("hdr"));
+}
+
+bool SessionControlChange::isPlaybackSetting() const
+{
+    return isVideoSetting() ||
+        ((option == QLatin1String("audio-config") || option == QLatin1String("audio-on-host")) && isValid());
 }
 
 StreamPreferences::StreamPreferences(const QString &directory)

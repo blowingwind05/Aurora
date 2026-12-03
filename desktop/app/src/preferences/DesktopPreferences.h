@@ -60,6 +60,8 @@ struct SessionControlChange
     static std::optional<SessionControlChange> fromLine(const QString &line);
     bool isValid() const;
     bool isVideoSetting() const;
+    static std::optional<SessionControlChange> fromReconfigureLine(const QString &line);
+    bool isPlaybackSetting() const;
 };
 
 enum class SessionControlSaveResult { Ignored, Saved, SaveFailed };

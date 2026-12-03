@@ -166,7 +166,7 @@ private:
     void pairingFinished(quint64 request, const Aurora::Pairing::Client::Result &result);
     void launchPreparedSession();
     Aurora::Preferences::StreamPreferences deviceStreamPreferences() const;
-    void changeVideoSetting(const QString &option, const QString &value);
+    bool changeVideoSetting(const QString &option, const QString &value);
     void finishVideoSetting(bool applied);
     void sessionFinished(const QUuid &attempt, quint64 generation, const Aurora::Session::SessionResult &result);
     void cancelConnection(const QString &reason = {});

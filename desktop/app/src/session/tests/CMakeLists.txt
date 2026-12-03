@@ -42,7 +42,8 @@ add_executable(AuroraSessionTailnetFixture ../../adaptors/tailscale/tests/Tailne
 target_compile_features(AuroraSessionTailnetFixture PRIVATE cxx_std_17)
 target_link_libraries(AuroraSessionTailnetFixture PRIVATE Qt${QT_VERSION_MAJOR}::Core)
 
-add_executable(AuroraSessionSupervisorTests SupervisorTests.cpp)
+add_executable(AuroraSessionSupervisorTests SupervisorTests.cpp ../../preferences/DesktopPreferences.cpp)
+target_include_directories(AuroraSessionSupervisorTests PRIVATE ../../preferences)
 set_target_properties(AuroraSessionSupervisorTests PROPERTIES AUTOMOC ON)
 target_link_libraries(AuroraSessionSupervisorTests PRIVATE aurora_native_session Qt${QT_VERSION_MAJOR}::Test)
 target_compile_definitions(AuroraSessionSupervisorTests PRIVATE
