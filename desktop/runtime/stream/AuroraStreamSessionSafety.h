@@ -2,6 +2,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <optional>
 #include <string_view>
@@ -18,6 +19,23 @@ struct SafetyState
     bool keepMutedAvailable;
     bool lockAvailable;
 };
+
+struct SafetyOption
+{
+    const char* name;
+    const char* value;
+    const char* available;
+    const char* enable;
+    const char* disable;
+    bool SafetyState::* confirmedValue;
+    bool SafetyState::* capability;
+};
+
+inline constexpr std::array<SafetyOption, 3> SafetyOptions{{
+    {"lock-on-end", "lockOnEnd", "lockAvailable", "lock-on", "lock-off", &SafetyState::lockOnEnd, &SafetyState::lockAvailable},
+    {"mute", "muted", "muteAvailable", "mute-on", "mute-off", &SafetyState::muted, &SafetyState::muteAvailable},
+    {"restore-audio", "restoreAudio", "keepMutedAvailable", "restore-on", "restore-off", &SafetyState::restoreAudio, &SafetyState::keepMutedAvailable},
+}};
 
 inline std::optional<SafetyState> parseSafetyState(std::string_view reply)
 {

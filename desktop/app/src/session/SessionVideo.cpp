@@ -40,15 +40,24 @@ void SessionSupervisor::requestVideoSetting(QString option, QString value)
         emit videoSettingRequested(std::move(option), std::move(value));
 }
 
-void SessionSupervisor::synchronizeMacPlaybackPreferences(SessionPlaybackSettings settings)
+void SessionSupervisor::rememberInputPreference(const QString &option, bool enabled)
 {
-    if (platform_ != Stream::RuntimePlatform::MacOS || phase_ != Phase::Streaming || videoChange_)
+    if (hasWindowsVideo() && (option == QLatin1String("absolute-mouse") ||
+        option == QLatin1String("mouse-buttons-swap") || option == QLatin1String("reverse-scroll-direction"))) {
+        emit preferenceChangeRequested(option, enabled ? QStringLiteral("on") : QStringLiteral("off"));
+    }
+}
+
+void SessionSupervisor::synchronizePlaybackPreferences(SessionPlaybackSettings settings)
+{
+    if (phase_ != Phase::Streaming || videoChange_)
         return;
 
     settings = freezePlayback(std::move(settings));
     view_.preferenceArguments = std::move(settings.preferenceArguments);
     view_.sessionPreferences = std::move(settings.sessionPreferences);
     confirmedVideoSettings_ = view_.sessionPreferences;
+    emit videoSettingsChanged();
 }
 
 bool SessionSupervisor::reconfigureVideo(SessionPlaybackSettings settings)

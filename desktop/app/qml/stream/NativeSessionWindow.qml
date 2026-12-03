@@ -56,7 +56,10 @@ Window {
                 {value: "5.1-surround", label: qsTr("5.1 环绕声")},
                 {value: "7.1-surround", label: qsTr("7.1 环绕声")}
             ]},
-            remoteAudioMuted: {value: current["audio-on-host"] === "off", writable: editable}
+            remoteAudioMuted: {value: current["audio-on-host"] === "off", writable: editable},
+            absoluteMouse: {value: current["absolute-mouse"] === "on", writable: editable},
+            swapMouseButtons: {value: current["mouse-buttons-swap"] === "on", writable: editable},
+            reverseScroll: {value: current["reverse-scroll-direction"] === "on", writable: editable}
         }
     }
 
@@ -238,6 +241,12 @@ Window {
         onRemoveDisplayRequested: function(id) { if (session) session.requestDisplay("remove", id) }
         connectionMetrics: session ? session.connectionMetrics : ({})
         preferences: window.picturePreferences()
+        mouseMode: preferences.absoluteMouse ? ({
+            value: preferences.absoluteMouse.value ? "desktop" : "relative",
+            writable: preferences.absoluteMouse.writable,
+            options: [{ value: "desktop", label: qsTr("桌面指针") },
+                      { value: "relative", label: qsTr("锁定鼠标") }]
+        }) : null
         videoSettingsApplyDuringSession: !!preferences.resolution
         audioSettingsApplyDuringSession: !!preferences.audioConfiguration
         liveVideoBitrateLimit: session && session.videoSettings ? session.videoSettings.liveBitrateMaximum || 0 : 0
@@ -272,6 +281,9 @@ Window {
         onHdrRequested: function(enabled) { window.requestPictureSetting("hdr", enabled ? "on" : "off") }
         onAudioConfigurationRequested: function(value) { window.requestPictureSetting("audio-config", value) }
         onRemoteAudioMutedRequested: function(muted) { window.requestPictureSetting("audio-on-host", muted ? "off" : "on") }
+        onMouseModeRequested: function(mode) { session.rememberInputPreference("absolute-mouse", mode === "desktop") }
+        onSwapMouseButtonsRequested: function(enabled) { session.rememberInputPreference("mouse-buttons-swap", enabled) }
+        onReverseScrollRequested: function(enabled) { session.rememberInputPreference("reverse-scroll-direction", enabled) }
         onPrivacyModeRequested: function(mode) {
             if (!window.finished && session)
                 session.setPrivacyMode(mode)

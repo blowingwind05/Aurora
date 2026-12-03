@@ -228,6 +228,22 @@ void SupervisorTests::displayCutoverRequiresThePendingGeneration()
         "pendingDisplayId":20,"switchGeneration":7,"firstFrame":0,)") + list + '}');
 
     QVERIFY(!old.isEmpty() && !done.isEmpty() && !pending.isEmpty() && !frame.isEmpty());
+    PrivacyDisplayRefresh privacyRefresh;
+    auto original = old;
+    auto borrowed = snapshot(QByteArrayLiteral(R"({"status":"ok","activeDisplayId":20,"canCreate":false,
+      "displays":[{"id":20,"name":"Stale output name","kind":"physical","ready":true,"removable":false}]})"));
+    privacyRefresh.begin(QStringLiteral("10"), true);
+    privacyRefresh.observe(original);
+    QVERIFY(privacyRefresh.pending());
+    privacyRefresh.observe(borrowed);
+    QVERIFY(!privacyRefresh.pending());
+    QCOMPARE(borrowed.value("displays").toList().front().toMap().value("kind").toString(), QStringLiteral("virtual"));
+    QCOMPARE(borrowed.value("displays").toList().front().toMap().value("name").toString(), QStringLiteral("Aurora Virtual Display"));
+    privacyRefresh.begin(QStringLiteral("20"), false);
+    privacyRefresh.observe(borrowed);
+    QVERIFY(privacyRefresh.pending());
+    privacyRefresh.observe(original);
+    QVERIFY(!privacyRefresh.pending());
     DisplaySwitch switching;
     switching.begin(QStringLiteral("20"));
     QCOMPARE(switching.observe(done), SwitchProgress::Uncertain);
@@ -412,7 +428,7 @@ void SupervisorTests::macPlaybackReconfiguration()
         if (!change.isValid())
             return;
         current.overrides.insert(key, value);
-        session.synchronizeMacPlaybackPreferences(playback(current));
+        session.synchronizePlaybackPreferences(playback(current));
         ++savedInChild;
     });
     int accepted = 0;

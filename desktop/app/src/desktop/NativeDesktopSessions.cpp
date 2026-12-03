@@ -51,12 +51,9 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
         const Aurora::Preferences::SessionControlChange change{option, value};
         if (!change.isValid())
             return;
-#ifdef Q_OS_MACOS
         connection->playbackPreferences.overrides.insert(change.option, change.value);
-        sessionSupervisor->synchronizeMacPlaybackPreferences(playbackSettings(connection->playbackPreferences));
-#endif
-        const auto saved = (change.isVideoSetting() ? deviceStreamPreferences() : streamPreferences)
-            .applySessionControlChange(change);
+        sessionSupervisor->synchronizePlaybackPreferences(playbackSettings(connection->playbackPreferences));
+        const auto saved = deviceStreamPreferences().applySessionControlChange(change);
         if (saved == Aurora::Preferences::SessionControlSaveResult::SaveFailed)
             reportConnection(tr("无法保存串流设置。"), true);
     });
@@ -403,14 +400,11 @@ void NativeDesktop::finishVideoSetting(bool applied)
         return;
 
     connection->playbackPreferences.overrides.insert(change.option, change.value);
-#ifdef Q_OS_MACOS
-    sessionSupervisor->synchronizeMacPlaybackPreferences(playbackSettings(connection->playbackPreferences));
-#endif
+    sessionSupervisor->synchronizePlaybackPreferences(playbackSettings(connection->playbackPreferences));
     const bool video = change.isVideoSetting();
-    if ((video ? deviceStreamPreferences() : streamPreferences)
-            .applySessionControlChange(change) == Aurora::Preferences::SessionControlSaveResult::SaveFailed) {
+    if (deviceStreamPreferences().applySessionControlChange(change) == Aurora::Preferences::SessionControlSaveResult::SaveFailed) {
         reportConnection(video ? tr("串流画质已应用，无法保存到此设备的设置。")
-                               : tr("串流音频已应用，无法保存音频设置。"), true);
+                               : tr("串流音频已应用，无法保存到此设备的设置。"), true);
     }
 }
 

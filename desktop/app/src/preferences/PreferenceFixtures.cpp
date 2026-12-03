@@ -284,7 +284,7 @@ void sessionControl(const QString &directory)
         {"resolution", "host"}, {"fps", "60"}, {"bitrate", "10000"}, {"video-codec", "auto"},
         {"hdr", "off"}, {"performance-overlay", "off"}, {"audio-config", "stereo"},
         {"audio-on-host", "off"}, {"mute-on-focus-loss", "off"}, {"absolute-mouse", "on"},
-        {"mouse-buttons-swap", "off"}, {"reverse-scroll-direction", "off"}
+        {"mouse-buttons-swap", "off"}, {"reverse-scroll-direction", "off"}, {"display-mode", "windowed"}
     };
     CHECK(fresh.sessionControlSnapshot() == defaults);
     CHECK(!QFileInfo::exists(directory));
@@ -350,6 +350,20 @@ void deviceVideoSettings(const QString &directory)
     const auto anotherTailnet = StreamPreferences::forDevice(directory, "other-tailnet", 25, "host-a");
     CHECK(global.set("bitrate", "25000"));
     CHECK(first.applySessionControlChange({"bitrate", "16000"}) == SessionControlSaveResult::Saved);
+    for (const auto &setting : {SessionControlChange{"audio-config", "5.1-surround"}, {"absolute-mouse", "off"},
+                               {"display-mode", "fullscreen"}, {"lock-on-end", "on"}, {"mute", "off"},
+                               {"restore-audio", "off"}, {"capture-audio-gain", "75"}, {"privacy-mode", "display-off"}}) {
+        const auto line = QStringLiteral("aurora-stream-setting/1\t") + setting.option + '\t' + setting.value;
+        CHECK(SessionControlChange::fromLine(line).has_value());
+        CHECK(first.applySessionControlChange(setting) == SessionControlSaveResult::Saved);
+        CHECK(sameDevice.read().sessionControlSnapshot().value(setting.option).toString() == setting.value);
+    }
+    CHECK(first.applySessionControlChange({"capture-audio-gain", "075"}) == SessionControlSaveResult::Ignored);
+    CHECK(first.applySessionControlChange({"capture-audio-gain", "101"}) == SessionControlSaveResult::Ignored);
+    CHECK(first.applySessionControlChange({"privacy-mode", "disabled"}) == SessionControlSaveResult::Ignored);
+    const auto args = sameDevice.read().arguments();
+    for (const auto &flag : {"--lock-on-end", "--no-mute", "--no-restore-audio", "--capture-audio-gain", "--privacy-mode"})
+        CHECK(!args.contains(QString::fromLatin1(flag)));
     CHECK(sameDevice.read().value("bitrate") == "16000");
     CHECK(second.read().overrides.isEmpty() && anotherOwner.read().overrides.isEmpty());
     CHECK(anotherTailnet.read().overrides.isEmpty());
@@ -359,7 +373,7 @@ void deviceVideoSettings(const QString &directory)
     CHECK(!(SessionControlChange{"fps", "not-a-number"}.isVideoSetting()));
     CHECK(!(SessionControlChange{"audio-on-host", "on"}.isVideoSetting()));
     for (const auto &field : {"resolution\t1920x1080", "fps\t30", "bitrate\t15000", "video-codec\tHEVC",
-                              "hdr\ton", "audio-config\t5.1-surround", "audio-on-host\toff"}) {
+                              "hdr\ton", "audio-config\t5.1-surround", "audio-on-host\toff", "absolute-mouse\ton"}) {
         const auto line = QStringLiteral("aurora-stream-reconfigure/1\t") + QString::fromLatin1(field);
         const auto reconfigure = SessionControlChange::fromReconfigureLine(line);
         CHECK(reconfigure && reconfigure->isPlaybackSetting());

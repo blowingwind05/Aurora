@@ -126,9 +126,13 @@ void SessionSupervisor::displayFinished(const QUuid &token, const Control::Resul
     if (!hasWindowsVideo())
         return;
 
-    const auto snapshot = AuroraDisplayControls::snapshot(result.displaySnapshot);
-    if (!snapshot.isEmpty())
+    auto snapshot = AuroraDisplayControls::snapshot(result.displaySnapshot);
+    if (!snapshot.isEmpty()) {
+        privacyDisplayRefresh_.observe(snapshot);
         displaySnapshot_ = snapshot;
+    }
+    if (privacyDisplayRefresh_.pending())
+        privacyDisplayPoll_.start(250);
     if (displaySwitch_.active()) {
         using Progress = AuroraDisplayControls::SwitchProgress;
         const auto progress = displaySwitch_.observe(snapshot);
@@ -180,6 +184,8 @@ void SessionSupervisor::finishDisplaySwitch(const QString &message, bool uncerta
 
 void SessionSupervisor::resetDisplays()
 {
+    privacyDisplayPoll_.stop();
+    privacyDisplayRefresh_.clear();
     if (!displayRequest_.isNull())
         displayControl_->cancel(displayRequest_);
     displayPausePending_ = false;
@@ -187,6 +193,12 @@ void SessionSupervisor::resetDisplays()
     displaySnapshot_.clear();
     displayMessage_.clear();
     emit displaysChanged();
+}
+
+void SessionSupervisor::refreshPrivacyDisplay()
+{
+    if (privacyDisplayRefresh_.pending() && !requestDisplay(QStringLiteral("list")))
+        privacyDisplayPoll_.start(250);
 }
 
 } // namespace Aurora::Session
