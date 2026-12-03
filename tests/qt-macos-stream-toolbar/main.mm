@@ -281,7 +281,7 @@ bool testAudioPage(Viewer& viewer, const std::shared_ptr<AuroraSessionPrivacy>& 
     return check(viewer.wait([&] { return home && home->isVisible(); }), "return home from the audio page");
 }
 
-bool testAppearanceEditor(Viewer& viewer, const std::shared_ptr<AuroraSessionPrivacy>& privacy)
+NSPanel* openSafetyPage(Viewer& viewer)
 {
     NSView* homeView = nil;
     NSPanel* panel = nil;
@@ -299,10 +299,17 @@ bool testAppearanceEditor(Viewer& viewer, const std::shared_ptr<AuroraSessionPri
             }
         }
         return false;
-    }), "locate the safety control in the attached Qt panel")) return false;
+    }), "locate the safety control in the attached Qt panel")) return nil;
     postClick(homeView, safety->mapRectToScene(QRectF(0, 0, safety->width(), safety->height())));
     if (!check(viewer.wait([&] { return appearanceButton(panel.contentView).enabled; }), "open the AppKit safety page"))
-        return false;
+        return nil;
+    return panel;
+}
+
+bool testAppearanceEditor(Viewer& viewer, const std::shared_ptr<AuroraSessionPrivacy>& privacy)
+{
+    auto* panel = openSafetyPage(viewer);
+    if (!panel) return false;
     auto* modes = privacyMode(panel.contentView);
     if (!check(modes && modes.enabled && modes.selectedSegment < 0, "offer privacy settings after the initial read failed"))
         return false;
@@ -516,6 +523,60 @@ bool testFullscreenTransitions()
                  "preserve the SDL window and its Metal view through fullscreen changes");
 }
 
+bool testUnconfirmedSafety()
+{
+    Viewer viewer;
+    AuroraPrivacyTarget target{QCoreApplication::applicationFilePath(), QCoreApplication::applicationDirPath(),
+                               QStringLiteral("fixture-host"), QStringLiteral("fixture-uuid"),
+                               QProcessEnvironment::systemEnvironment()};
+    target.environment.insert(QStringLiteral("AURORA_STREAM_SAFETY_SESSION"), QString::fromLatin1(fixtureSafetySession));
+    target.environment.insert(QStringLiteral("AURORA_TEST_SAFETY_UNCONFIRMED"), QStringLiteral("1"));
+    auto privacy = std::make_shared<AuroraSessionPrivacy>(target);
+    if (!check(viewer.install(privacy), "install toolbar for unconfirmed safety controls")) return false;
+    QPointer<AuroraMacTitleBarView> title;
+    if (!check(viewer.wait([&] {
+        for (auto* window : QGuiApplication::allWindows())
+            if (auto* view = qobject_cast<AuroraMacTitleBarView*>(window)) title = view;
+        return title && title->isVisible() && viewer.window.keyWindow && !privacy->busy && title->onControls;
+    }), "show the toolbar before opening safety controls")) return false;
+    title->onControls(false);
+    QPointer<AuroraMacControlsView> controls;
+    NSPanel* panel = nil;
+    if (!check(viewer.wait([&] {
+        for (auto* window : QGuiApplication::allWindows()) {
+            auto* view = qobject_cast<AuroraMacControlsView*>(window);
+            if (!view || !view->isVisible() || !view->onOpenPage) continue;
+            controls = view;
+            auto* host = reinterpret_cast<NSView*>(view->winId());
+            panel = (NSPanel*)host.window;
+            return panel != nil;
+        }
+        return false;
+    }), "show the native control panel")) return false;
+    controls->onOpenPage(4);
+
+    NSPopUpButton* dropdown = nil;
+    NSButton* retry = nil;
+    if (!check(viewer.wait([&] {
+        dropdown = (NSPopUpButton*)viewWithIdentifier(panel.contentView, @"mute:unconfirmed");
+        retry = (NSButton*)viewWithIdentifier(panel.contentView, @"auroraRetrySafetyStatus");
+        return dropdown && !dropdown.hidden && dropdown.enabled && retry && retry.enabled;
+    }), "show a compact menu and a retry button for an unread state")) return false;
+    if (!check(dropdown.numberOfItems == 3 && [[dropdown itemTitleAtIndex:0] isEqualToString:@"未确认"],
+        "reserve the initial label for an unknown state")) return false;
+    [retry performClick:nil];
+    if (!check(!retry.enabled && viewer.wait([&] { return retry.enabled; }),
+        "retry only a status read while remaining unconfirmed")) return false;
+
+    auto* off = [dropdown itemAtIndex:2];
+    [NSApp sendAction:off.action to:off.target from:off];
+    return check(viewer.wait([&] {
+        auto* control = (NSSwitch*)viewWithIdentifier(panel.contentView, @"mute");
+        return control && !control.hidden && control.enabled && control.state == NSControlStateValueOff &&
+            dropdown.hidden && retry.hidden;
+    }), "show the regular switch once the host confirms the requested setting");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -523,7 +584,9 @@ int main(int argc, char** argv)
     if (argc == 7 && QByteArray(argv[1]) == "--aurora-runtime" && QByteArray(argv[2]) == "session-safety") {
         if (QByteArray(argv[5]) != fixtureSafetySession) return 2;
         const auto action = QByteArray(argv[6]);
-        if (action == "status") std::puts("ok 0 1 0 1 1 1");
+        if (action == "status") std::puts(qEnvironmentVariableIsSet("AURORA_TEST_SAFETY_UNCONFIRMED")
+            ? "unavailable" : "ok 0 1 0 1 1 1");
+        else if (action == "mute-off") std::puts("ok 0 1 0 1 1 1");
         else if (action == "gain-status") std::puts("gain 65");
         else if (action == "gain-37") std::puts("gain 37");
         else if (action == "gain-51") std::puts("gain 51");
@@ -531,6 +594,7 @@ int main(int argc, char** argv)
         return 0;
     }
     const bool fullscreenOnly = argc == 2 && QByteArray(argv[1]) == "--fullscreen";
+    const bool unconfirmedSafetyOnly = argc == 2 && QByteArray(argv[1]) == "--unconfirmed-safety";
     qputenv("AURORA_QT_SESSION", "1");
     qputenv("AURORA_QT_SESSION_TOOLBAR", "1");
     qputenv("AURORA_STREAM_ROUTE_SWITCH", "1");
@@ -542,7 +606,8 @@ int main(int argc, char** argv)
     SDL_SetMainReady();
     if (!check(SDL_Init(SDL_INIT_VIDEO) == 0, SDL_GetError())) return 1;
     QTimer::singleShot(0, &app, [&] {
-        const bool passed = fullscreenOnly ? testFullscreenTransitions() : testQtToolbar() && testNativeFallback();
+        const bool passed = fullscreenOnly ? testFullscreenTransitions() :
+            unconfirmedSafetyOnly ? testUnconfirmedSafety() : testQtToolbar() && testNativeFallback();
         if (passed) {
             std::puts(fullscreenOnly ? "PASS native fullscreen round trips reuse the SDL and Metal views"
                                      : "PASS windowed Qt titlebar, Cocoa delivery, local focus, and native fallback");
