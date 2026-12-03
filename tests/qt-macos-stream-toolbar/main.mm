@@ -434,7 +434,10 @@ bool testQtToolbar()
     if (!check(routeStreamKey(viewer.sdl, SDL_SCANCODE_F6, SDLK_F6) && viewer.wait([&] {
         return bar && bar->activeFocusItem() && bar->activeFocusItem()->objectName() == QStringLiteral("controlCenter");
     }), "F6 reaches the Qt titlebar and stays local")) return false;
-    if (!check(routeStreamKey(viewer.sdl, SDL_SCANCODE_SPACE, SDLK_SPACE) && viewer.wait([&] {
+    const bool spaceStaysLocal = routeStreamKey(viewer.sdl, SDL_SCANCODE_SPACE, SDLK_SPACE);
+    // SDL consumes the video copy of the event. Cocoa delivers Space to Qt.
+    postKey(viewer.window, 49, @" ");
+    if (!check(spaceStaysLocal && viewer.wait([&] {
         return bar && bar->rootObject()->property("panelKind").toString() == QStringLiteral("controls");
     }), "Space opens controls without forwarding a video key")) return false;
 
