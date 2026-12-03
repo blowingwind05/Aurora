@@ -232,6 +232,19 @@ bool testAudioPage(Viewer& viewer)
     if (!check(viewer.wait([&] { return viewWithIdentifier(panel.contentView, @"stereo") != nil; }) &&
                !viewWithIdentifier(panel.contentView, @"audio-on-host"),
                "offer remote mute only on the Safety page when live mute is available")) return false;
+    if (!check(viewer.wait([&] {
+        auto* slider = (NSSlider*)viewWithIdentifier(panel.contentView, @"capture-audio-gain");
+        return slider && slider.enabled && slider.continuous && slider.intValue == 65;
+    }), "show the confirmed live capture gain")) return false;
+    auto* slider = (NSSlider*)viewWithIdentifier(panel.contentView, @"capture-audio-gain");
+    for (const auto value : {37, 51}) {
+        slider.intValue = value;
+        [NSApp sendAction:slider.action to:slider.target from:slider];
+    }
+    if (!check(viewer.wait([&] {
+        auto* confirmation = (NSTextField*)viewWithIdentifier(panel.contentView, @"capture-audio-gain-confirmed");
+        return [confirmation.stringValue isEqualToString:@"已确认 51%"];
+    }), "apply the final gain while the audio page remains open")) return false;
     postKey(panel, 53, @"\033");
     return check(viewer.wait([&] { return home && home->isVisible(); }), "return home from the audio page");
 }
@@ -442,8 +455,13 @@ bool testNativeFallback()
 int main(int argc, char** argv)
 {
     if (argc == 7 && QByteArray(argv[1]) == "--aurora-runtime" && QByteArray(argv[2]) == "session-safety") {
-        if (QByteArray(argv[5]) != fixtureSafetySession || QByteArray(argv[6]) != "status") return 2;
-        std::puts("ok 0 1 0 1 1 1");
+        if (QByteArray(argv[5]) != fixtureSafetySession) return 2;
+        const auto action = QByteArray(argv[6]);
+        if (action == "status") std::puts("ok 0 1 0 1 1 1");
+        else if (action == "gain-status") std::puts("gain 65");
+        else if (action == "gain-37") std::puts("gain 37");
+        else if (action == "gain-51") std::puts("gain 51");
+        else return 2;
         return 0;
     }
     qputenv("AURORA_QT_SESSION", "1");

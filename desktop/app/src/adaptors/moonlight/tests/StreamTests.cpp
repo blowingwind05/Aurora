@@ -193,6 +193,24 @@ void checkCommands(const QDir &root)
     CHECK(result.command->environment.value("AURORA_GAMESTREAM_HOST_CERTIFICATE_SHA256") ==
           QString::fromLatin1(safety.route.certificateSha256.toHex()));
     CHECK(makeCommand(fallback, safety, windows, environment).error == CommandError::BundledRuntimeRequired);
+    safety.safetyAction = SessionSafetyAction::GainStatus;
+    result = makeCommand(program, safety, windows, environment);
+    CHECK(result.command && result.command->arguments.last() == "gain-status");
+    safety.safetyAction = SessionSafetyAction::GainSet;
+    CHECK(makeCommand(program, safety, windows, environment).error == CommandError::InvalidArguments);
+    for (const auto gain : {0, 37, 100}) {
+        safety.audioGain = gain;
+        result = makeCommand(program, safety, windows, environment);
+        CHECK(result.command && result.command->arguments.join('|') ==
+              "--aurora-runtime|session-safety|[2001:db8::5]:48989|" + uuid + "|" + pairId +
+                  "|gain-" + QString::number(gain));
+    }
+    for (const auto gain : {-1, 101}) {
+        safety.audioGain = gain;
+        CHECK(makeCommand(program, safety, windows, environment).error == CommandError::InvalidArguments);
+    }
+    safety.audioGain.reset();
+    safety.safetyAction = SessionSafetyAction::RestoreOff;
     safety.safetySessionId = pairId.toUpper();
     CHECK(makeCommand(program, safety, windows, environment).error == CommandError::InvalidArguments);
     safety.safetySessionId = pairId;

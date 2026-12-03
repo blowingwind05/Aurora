@@ -29,6 +29,10 @@ int main(int argc, char **argv)
         std::puts(mode == "probe-bad" ? "aurora-gamestream-relay/0" : "aurora-gamestream-relay/1");
         return 0;
     }
+    if (args.size() == 6 && args.first() == "--aurora-runtime" && args.at(1) == "session-safety") {
+        std::puts(mode.constData());
+        return 0;
+    }
     if (args.size() >= 5 && args.first() == "--aurora-runtime" && args.at(1) == "bitrate") {
         const QByteArray token(32, 'a');
         if (mode == "bitrate-unsupported" || mode == "bitrate-unavailable" || mode == "bitrate-stale" ||

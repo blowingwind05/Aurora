@@ -45,6 +45,7 @@ bool SessionSupervisor::canUseActiveSafetyControls() const
 
 void SessionSupervisor::refreshSessionSafety()
 {
+    refreshAudioGain();
     if (safetyRefresh_.isActive())
         return;
     if (startSessionSafety(Action::Status)) {
@@ -80,8 +81,17 @@ void SessionSupervisor::requestSessionSafety(const QString &option, bool enabled
 
 bool SessionSupervisor::startSessionSafety(Action action)
 {
+    if (!safetyControl_ || !startSafetyCommand(*safetyControl_, safetyRequest_, action))
+        return false;
+    safetyAction_ = action;
+    return true;
+}
+
+bool SessionSupervisor::startSafetyCommand(Control::Adapter &adapter, QUuid &request, Action action,
+                                           std::optional<int> gain)
+{
     const bool finishing = action == Action::Finish;
-    if (!safetyRequest_.isNull() || !canUseSafetyControls() ||
+    if (!request.isNull() || !canUseSafetyControls() ||
         (finishing ? phase_ != Phase::Stopping || !pendingFinish_ : !canUseActiveSafetyControls())) {
         return false;
     }
@@ -89,15 +99,14 @@ bool SessionSupervisor::startSessionSafety(Action action)
     const auto token = QUuid::createUuid();
     const auto attempt = attempt_;
     Control::Authorization grant{token, Control::Operation::SessionSafety, executable_, controlRoute_->selected,
-        controlRoute_->revalidated, controlRoute_->checkedRelay, lease_, [this, attempt, finishing](const QUuid &current) {
-            return attempt_ == attempt && safetyRequest_ == current && canUseSafetyControls() &&
+        controlRoute_->revalidated, controlRoute_->checkedRelay, lease_, [this, attempt, finishing, &request](const QUuid &current) {
+            return attempt_ == attempt && request == current && canUseSafetyControls() &&
                 (finishing ? phase_ == Phase::Stopping && pendingFinish_.has_value() : canUseActiveSafetyControls());
-        }, {}, resolved_.certificateSha256, {}, {}, safetySessionId_, action};
-    if (!safetyControl_->start(std::move(grant)))
+        }, {}, resolved_.certificateSha256, {}, {}, safetySessionId_, action, gain};
+    if (!adapter.start(std::move(grant)))
         return false;
 
-    safetyRequest_ = token;
-    safetyAction_ = action;
+    request = token;
     return true;
 }
 
@@ -158,6 +167,103 @@ void SessionSupervisor::revokeSessionSafety()
     safetyMessage_.clear();
     if (!safetyRequest_.isNull())
         safetyControl_->cancel(safetyRequest_);
+}
+
+QVariantMap SessionSupervisor::audioGain() const
+{
+    if (phase_ != Phase::Streaming)
+        return {};
+    const bool writable = confirmedAudioGain_.has_value() && canUseActiveSafetyControls() &&
+        (audioGainRequest_.isNull() || writingAudioGain_.has_value());
+    return {{QStringLiteral("available"), confirmedAudioGain_.has_value()},
+            {QStringLiteral("writable"), writable},
+            {QStringLiteral("value"), queuedAudioGain_.value_or(writingAudioGain_.value_or(confirmedAudioGain_.value_or(0)))},
+            {QStringLiteral("message"), audioGainMessage_}};
+}
+
+void SessionSupervisor::refreshAudioGain()
+{
+    if (!audioGainProbed_ && startAudioGain())
+        audioGainProbed_ = true;
+}
+
+bool SessionSupervisor::startAudioGain(std::optional<int> gain)
+{
+    if (!audioGainControl_ ||
+        !startSafetyCommand(*audioGainControl_, audioGainRequest_, gain ? Action::GainSet : Action::GainStatus, gain)) {
+        return false;
+    }
+    writingAudioGain_ = gain;
+    return true;
+}
+
+void SessionSupervisor::requestAudioGain(int gain)
+{
+    if (gain < 0 || gain > 100 || !confirmedAudioGain_ || !canUseActiveSafetyControls() ||
+        (!audioGainRequest_.isNull() && !writingAudioGain_)) {
+        return;
+    }
+    audioGainMessage_.clear();
+    queuedAudioGain_ = gain;
+    sendQueuedAudioGain();
+    emit audioGainChanged();
+}
+
+void SessionSupervisor::sendQueuedAudioGain()
+{
+    if (!audioGainRequest_.isNull() || !queuedAudioGain_)
+        return;
+
+    const auto gain = std::exchange(queuedAudioGain_, std::nullopt);
+    if (gain != confirmedAudioGain_ && !startAudioGain(gain))
+        audioGainMessage_ = tr("暂时无法调整采集音量。");
+}
+
+void SessionSupervisor::audioGainFinished(const QUuid &token, const Control::Result &result)
+{
+    if (token != audioGainRequest_)
+        return;
+    audioGainRequest_ = {};
+    const auto written = std::exchange(writingAudioGain_, std::nullopt);
+    if (pendingFinish_) {
+        completeFinish();
+        return;
+    }
+    if (!canUseActiveSafetyControls())
+        return;
+    // A playback restart can become ready before its previous control process is reaped.
+    if (!audioGainProbed_) {
+        refreshAudioGain();
+        return;
+    }
+
+    if (result.audioGain && (!written || written == result.audioGain)) {
+        confirmedAudioGain_ = result.audioGain;
+        audioGainMessage_.clear();
+        sendQueuedAudioGain();
+    } else if (written) {
+        audioGainMessage_ = tr("被控端未确认采集音量调整。");
+        // A lost reply may follow a successful write. Read back before sending any queued value.
+        if (result.status == Control::Status::CapabilityUnavailable || !startAudioGain()) {
+            confirmedAudioGain_.reset();
+            queuedAudioGain_.reset();
+        }
+    } else {
+        confirmedAudioGain_.reset();
+        queuedAudioGain_.reset();
+    }
+    emit audioGainChanged();
+}
+
+void SessionSupervisor::revokeAudioGain()
+{
+    audioGainProbed_ = false;
+    confirmedAudioGain_.reset();
+    writingAudioGain_.reset();
+    queuedAudioGain_.reset();
+    audioGainMessage_.clear();
+    if (!audioGainRequest_.isNull())
+        audioGainControl_->cancel(audioGainRequest_);
 }
 
 } // namespace Aurora::Session

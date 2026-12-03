@@ -82,6 +82,9 @@ SessionSupervisor::SessionSupervisor(QString bundledExecutable, aurora::tailscal
         safetyControl_ = std::make_unique<Stream::Control::Adapter>();
         connect(safetyControl_.get(), &Stream::Control::Adapter::finished,
                 this, &SessionSupervisor::sessionSafetyFinished, Qt::QueuedConnection);
+        audioGainControl_ = std::make_unique<Stream::Control::Adapter>();
+        connect(audioGainControl_.get(), &Stream::Control::Adapter::finished,
+                this, &SessionSupervisor::audioGainFinished, Qt::QueuedConnection);
         safetyRefresh_.setSingleShot(true);
         connect(&safetyRefresh_, &QTimer::timeout, this, [this] {
             if (!startSessionSafety(Stream::SessionSafetyAction::Status)) {
@@ -160,6 +163,7 @@ SessionSupervisor::~SessionSupervisor()
     displayControl_.reset();
     bitrateControl_.reset();
     safetyControl_.reset();
+    audioGainControl_.reset();
     disconnect(&surface_, nullptr, this, nullptr);
     if (tailnet_) {
         disconnect(tailnet_, nullptr, this, nullptr);
@@ -709,11 +713,15 @@ void SessionSupervisor::setPhase(Phase phase)
         return;
     const bool wasStreaming = phase_ == Phase::Streaming;
     phase_ = phase;
-    if (wasStreaming)
+    if (wasStreaming) {
         revokeSessionSafety();
+        revokeAudioGain();
+    }
     emit phaseChanged();
-    if (wasStreaming || phase_ == Phase::Streaming)
+    if (wasStreaming || phase_ == Phase::Streaming) {
         emit sessionSafetyChanged();
+        emit audioGainChanged();
+    }
     if (phase_ == Phase::Streaming)
         refreshPrivacyScreen();
 }
