@@ -6,6 +6,8 @@ param(
     [Parameter(Mandatory)][string] $TailscaleDirectory,
     [string] $Qmake = 'qmake',
     [string] $GamepadInstaller,
+    [string] $VirtualDisplayDriverDirectory,
+    [switch] $SkipVirtualDisplayDriver,
     [switch] $Setup,
     [string] $InnoSetupCompiler
 )
@@ -82,6 +84,16 @@ if ((Get-FileHash -LiteralPath $GamepadInstaller -Algorithm SHA256).Hash -ne $ga
     throw 'The ViGEmBus installer failed SHA-256 verification. Supply an unmodified official 1.22.0 installer.'
 }
 
+if ($SkipVirtualDisplayDriver -and $VirtualDisplayDriverDirectory) {
+    throw 'Choose either -SkipVirtualDisplayDriver or -VirtualDisplayDriverDirectory.'
+}
+$virtualDisplay = $null
+if (-not $SkipVirtualDisplayDriver) {
+    $virtualDisplay = & (Join-Path $PSScriptRoot 'Get-VirtualDisplayDriver.ps1') `
+        -CacheDirectory (Join-Path $desktop 'obj/MttVDD-25.7.23') `
+        -VirtualDisplayDriverDirectory $VirtualDisplayDriverDirectory
+}
+
 $repository = Split-Path -Parent $desktop
 $output = Join-Path $repository 'dist/Aurora-0.8-source-integrated'
 if ((Test-Path -LiteralPath $output) -or (Test-Path -LiteralPath ($output + '-setup'))) {
@@ -89,8 +101,10 @@ if ((Test-Path -LiteralPath $output) -or (Test-Path -LiteralPath ($output + '-se
 }
 # Keep the build path short for MSVC's generated Qt object paths.
 $build = Join-Path $desktop ('obj/w-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+$buildVirtualDisplay = if ($virtualDisplay) { 'ON' } else { 'OFF' }
 & $cmake -S $desktop -B $build -G $generator '-DCMAKE_BUILD_TYPE=Release' `
-    "-DCMAKE_PREFIX_PATH=$qtPrefix" "-DQT_DIR=$qtPackage" "-DQt${qtMajor}_DIR=$qtPackage"
+    "-DCMAKE_PREFIX_PATH=$qtPrefix" "-DQT_DIR=$qtPackage" "-DQt${qtMajor}_DIR=$qtPackage" `
+    "-DAURORA_BUILD_VIRTUAL_DISPLAY_SETUP=$buildVirtualDisplay"
 if ($LASTEXITCODE -ne 0) { throw 'Configuring the native Aurora launcher failed.' }
 if ($Setup) {
     $cache = Get-Content -LiteralPath (Join-Path $build 'CMakeCache.txt') -Raw
@@ -101,6 +115,7 @@ if ($Setup) {
 }
 
 $buildArgs = @('--build', $build, '--config', 'Release', '--target', 'Aurora')
+if ($virtualDisplay) { $buildArgs += 'AuroraVirtualDisplaySetup' }
 if ($ninja) {
     $buildArgs += @('--parallel', [string][Math]::Min(8, [Environment]::ProcessorCount))
 }
@@ -122,6 +137,19 @@ if ((Get-FileHash -LiteralPath $bundledInstaller -Algorithm SHA256).Hash -ne $ga
     throw 'The bundled ViGEmBus installer failed SHA-256 verification.'
 }
 Copy-Item -LiteralPath (Join-Path $desktop 'licenses/ViGEmBus.LICENSE.txt') -Destination (Join-Path $gamepadDirectory 'LICENSE.txt')
+
+$applicationSetupDefines = @()
+if ($virtualDisplay) {
+    $driverDirectory = Join-Path $output 'Components/VirtualDisplay'
+    $null = New-Item -ItemType Directory -Path $driverDirectory
+    foreach ($name in $virtualDisplay.FileNames) {
+        Copy-Item -LiteralPath (Join-Path $virtualDisplay.Directory $name) -Destination $driverDirectory
+    }
+    $driverTool = Join-Path $build 'bin/AuroraVirtualDisplaySetup.exe'
+    Copy-Item -LiteralPath $driverTool -Destination (Join-Path $output 'Install Virtual Display.exe')
+    Copy-Item -LiteralPath $driverTool -Destination (Join-Path $output 'Remove Virtual Display.exe')
+    $applicationSetupDefines += '/DAuroraVirtualDisplay=1'
+}
 
 $checksums = Join-Path $PSScriptRoot 'Artifact-Checksums.ps1'
 & $checksums -Path $output | Out-Null
@@ -170,9 +198,13 @@ try { $program = $reader.ReadToEnd() } finally { $reader.Dispose() }
         [IO.File]::WriteAllText($include, '  Result := ' + ($chunks -join " +`r`n    ") + ";`r`n", [Text.Encoding]::ASCII)
 
         $script = Join-Path $PSScriptRoot "$($installer.Key).iss"
-        & $InnoSetupCompiler "/DAuroraSourceDir=$output" "/DAuroraIcon=$icon" "/DAuroraVersion=$auroraVersion" `
-            "/DAuroraPrivacyOverlay=$overlay" "/DAuroraPrivacyOverlaySha256=$overlayHash" `
-            "/DAuroraPrivacyCommandInclude=$include" "/O$setupOutput" $script | Out-Host
+        $compilerArgs = @(
+            "/DAuroraSourceDir=$output", "/DAuroraIcon=$icon", "/DAuroraVersion=$auroraVersion",
+            "/DAuroraPrivacyOverlay=$overlay", "/DAuroraPrivacyOverlaySha256=$overlayHash",
+            "/DAuroraPrivacyCommandInclude=$include", "/O$setupOutput"
+        )
+        if ($installer.Key -eq 'AuroraSetup') { $compilerArgs += $applicationSetupDefines }
+        & $InnoSetupCompiler @compilerArgs $script | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "$($installer.Key) compilation failed ($LASTEXITCODE)." }
         $setupPackage = Join-Path $setupOutput "$($installer.Key).exe"
         & $checksums -Path $setupPackage | Out-Null
