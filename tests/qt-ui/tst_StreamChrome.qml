@@ -103,7 +103,6 @@ Item {
                     {value: "auto", label: "自动"}, {value: "h264", label: "H.264"},
                     {value: "hevc", label: "HEVC"}, {value: "av1", label: "AV1"} ] },
                 hdr: {value: false, writable: true},
-                performanceOverlay: {value: false, writable: false},
                 audioConfiguration: {value: "stereo", writable: true, options: [
                     {value: "stereo", label: "立体声"}, {value: "5.1", label: "5.1 声道"} ] },
                 remoteAudioMuted: {value: true, writable: true},
@@ -295,7 +294,7 @@ Item {
             click("hdr")
             compare(hdrSpy.signalArguments[0][0], true)
             compare(lookup("hdr").Accessible.checked, false)
-            verify(!lookup("performanceOverlay").enabled)
+            compare(findChild(chrome, "performanceOverlay"), null)
             var slider = lookup("bitrateSlider")
             slider.forceActiveFocus(Qt.TabFocusReason)
             keyClick(Qt.Key_Right)

@@ -55,7 +55,6 @@ Item {
                 {value: "auto", label: qsTr("自动")}, {value: "h264", label: "H.264"},
                 {value: "hevc", label: "HEVC"}, {value: "av1", label: "AV1"} ]},
             hdr: {value: false, writable: true},
-            performanceOverlay: {value: false, writable: true},
             audioConfiguration: {value: "stereo", writable: true, options: [
                 {value: "stereo", label: qsTr("立体声")}, {value: "5.1", label: qsTr("5.1 声道")}, {value: "7.1", label: qsTr("7.1 声道")} ]},
             remoteAudioMuted: {value: true, writable: true},
