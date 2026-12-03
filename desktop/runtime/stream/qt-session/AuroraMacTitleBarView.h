@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "../AuroraStreamSessionSafety.h"
+
 #include <QQuickItem>
 #include <QQuickView>
 #include <QVariantMap>
@@ -26,18 +28,16 @@ inline constexpr std::array<Option, 3> Options{{
 
 inline QVariantMap confirmedSnapshot(const QByteArray& reply)
 {
-    if (reply.size() != 14 || !reply.startsWith("ok ")) return {};
-    for (int offset = 3; offset < reply.size(); offset += 2) {
-        if ((reply[offset] != '0' && reply[offset] != '1') ||
-            (offset + 1 < reply.size() && reply[offset + 1] != ' ')) return {};
-    }
+    const auto state = Aurora::StreamSession::parseSafetyState(
+        {reply.constData(), static_cast<std::size_t>(reply.size())});
+    if (!state) return {};
     return {
-        {QStringLiteral("muted"), reply[3] == '1'},
-        {QStringLiteral("restoreAudio"), reply[5] == '1'},
-        {QStringLiteral("lockOnEnd"), reply[7] == '1'},
-        {QStringLiteral("muteAvailable"), reply[9] == '1'},
-        {QStringLiteral("keepMutedAvailable"), reply[11] == '1'},
-        {QStringLiteral("lockAvailable"), reply[13] == '1'},
+        {QStringLiteral("muted"), state->muted},
+        {QStringLiteral("restoreAudio"), state->restoreAudio},
+        {QStringLiteral("lockOnEnd"), state->lockOnEnd},
+        {QStringLiteral("muteAvailable"), state->muteAvailable},
+        {QStringLiteral("keepMutedAvailable"), state->keepMutedAvailable},
+        {QStringLiteral("lockAvailable"), state->lockAvailable},
     };
 }
 

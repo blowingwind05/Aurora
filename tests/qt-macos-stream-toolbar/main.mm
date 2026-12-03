@@ -10,9 +10,11 @@
 #include <SDL_metal.h>
 #include <SDL_syswm.h>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QGuiApplication>
 #include <QQuickStyle>
 #include <QPointer>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <atomic>
 #include <cmath>
@@ -526,11 +528,18 @@ bool testFullscreenTransitions()
 bool testUnconfirmedSafety()
 {
     Viewer viewer;
+    QTemporaryDir log;
+    if (!check(log.isValid(), "create temporary safety fixture state")) return false;
+    const auto requestsPath = log.filePath(QStringLiteral("requests"));
+    const auto requests = [&] {
+        QFile file(requestsPath);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
     AuroraPrivacyTarget target{QCoreApplication::applicationFilePath(), QCoreApplication::applicationDirPath(),
                                QStringLiteral("fixture-host"), QStringLiteral("fixture-uuid"),
                                QProcessEnvironment::systemEnvironment()};
     target.environment.insert(QStringLiteral("AURORA_STREAM_SAFETY_SESSION"), QString::fromLatin1(fixtureSafetySession));
-    target.environment.insert(QStringLiteral("AURORA_TEST_SAFETY_UNCONFIRMED"), QStringLiteral("1"));
+    target.environment.insert(QStringLiteral("AURORA_TEST_SAFETY_REQUESTS"), requestsPath);
     auto privacy = std::make_shared<AuroraSessionPrivacy>(target);
     if (!check(viewer.install(privacy), "install toolbar for unconfirmed safety controls")) return false;
     QPointer<AuroraMacTitleBarView> title;
@@ -567,14 +576,23 @@ bool testUnconfirmedSafety()
     [retry performClick:nil];
     if (!check(!retry.enabled && viewer.wait([&] { return retry.enabled; }),
         "retry only a status read while remaining unconfirmed")) return false;
+    const auto beforeAutomatic = requests().count("status\n");
+    if (!check(viewer.wait([&] { return requests().count("status\n") > beforeAutomatic && retry.enabled; }),
+        "continue reading status without interaction")) return false;
 
     auto* off = [dropdown itemAtIndex:2];
     [NSApp sendAction:off.action to:off.target from:off];
-    return check(viewer.wait([&] {
+    if (!check(viewer.wait([&] {
         auto* control = (NSSwitch*)viewWithIdentifier(panel.contentView, @"mute");
         return control && !control.hidden && control.enabled && control.state == NSControlStateValueOff &&
             dropdown.hidden && retry.hidden;
-    }), "show the regular switch once the host confirms the requested setting");
+    }), "show the regular switch once a scheduled read confirms the request")) return false;
+    const auto confirmedRequests = requests();
+    QElapsedTimer observation;
+    observation.start();
+    viewer.wait([&] { return observation.hasExpired(850); });
+    return check(confirmedRequests.count("mute-off\n") == 1 && confirmedRequests.endsWith("status\n") &&
+        requests() == confirmedRequests, "stop polling after confirmation and send the setting change once");
 }
 
 } // namespace
@@ -584,9 +602,16 @@ int main(int argc, char** argv)
     if (argc == 7 && QByteArray(argv[1]) == "--aurora-runtime" && QByteArray(argv[2]) == "session-safety") {
         if (QByteArray(argv[5]) != fixtureSafetySession) return 2;
         const auto action = QByteArray(argv[6]);
-        if (action == "status") std::puts(qEnvironmentVariableIsSet("AURORA_TEST_SAFETY_UNCONFIRMED")
-            ? "unavailable" : "ok 0 1 0 1 1 1");
-        else if (action == "mute-off") std::puts("ok 0 1 0 1 1 1");
+        const auto requestsPath = qEnvironmentVariable("AURORA_TEST_SAFETY_REQUESTS");
+        if (!requestsPath.isEmpty() && (action == "status" || action == "mute-off")) {
+            QFile requests(requestsPath);
+            if (!requests.open(QIODevice::ReadWrite | QIODevice::Append) || !requests.seek(0)) return 2;
+            const bool changed = requests.readAll().contains("mute-off\n");
+            const auto record = action + '\n';
+            if (requests.write(record) != record.size() || !requests.flush()) return 2;
+            std::puts(action == "mute-off" ? "pending" : changed ? "ok 0 1 0 1 1 1" : "unavailable");
+        }
+        else if (action == "status") std::puts("ok 0 1 0 1 1 1");
         else if (action == "gain-status") std::puts("gain 65");
         else if (action == "gain-37") std::puts("gain 37");
         else if (action == "gain-51") std::puts("gain 51");

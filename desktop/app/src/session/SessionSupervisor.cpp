@@ -92,12 +92,7 @@ SessionSupervisor::SessionSupervisor(QString bundledExecutable, aurora::tailscal
         connect(audioGainControl_.get(), &Stream::Control::Adapter::finished,
                 this, &SessionSupervisor::audioGainFinished, Qt::QueuedConnection);
         safetyRefresh_.setSingleShot(true);
-        connect(&safetyRefresh_, &QTimer::timeout, this, [this] {
-            if (!startSessionSafety(Stream::SessionSafetyAction::Status)) {
-                safetyState_.reset();
-                emit sessionSafetyChanged();
-            }
-        });
+        connect(&safetyRefresh_, &QTimer::timeout, this, &SessionSupervisor::retryUnconfirmedSessionSafety);
         bitrateControl_ = std::make_unique<Stream::Control::Adapter>();
         connect(bitrateControl_.get(), &Stream::Control::Adapter::finished,
                 this, &SessionSupervisor::videoBitrateFinished, Qt::QueuedConnection);
