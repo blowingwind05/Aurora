@@ -107,9 +107,11 @@ bool SessionSupervisor::startDisplayOperation(const QString &operation, const QS
 
     displayRequest_ = token;
     displayOperation_ = operation;
-    displayMessage_.clear();
-    if (operation != QLatin1String("list"))
+    if (operation != QLatin1String("list")) {
+        recheckingDisplays_ = false;
+        displayMessage_.clear();
         emit displaysChanged();
+    }
     return true;
 }
 
@@ -134,6 +136,7 @@ void SessionSupervisor::displayFinished(const QUuid &token, const Control::Resul
     if (privacyDisplayRefresh_.pending())
         privacyDisplayPoll_.start(250);
     if (displaySwitch_.active()) {
+        recheckingDisplays_ = false;
         using Progress = AuroraDisplayControls::SwitchProgress;
         const auto progress = displaySwitch_.observe(snapshot);
         if (progress == Progress::Applied)
@@ -157,13 +160,16 @@ void SessionSupervisor::displayFinished(const QUuid &token, const Control::Resul
         emit displaysChanged();
         return;
     }
+    const bool rechecking = std::exchange(recheckingDisplays_, false);
     if (!snapshot.isEmpty()) {
-        if (snapshot.value(QStringLiteral("status")).toString() != QLatin1String("ok"))
+        if (snapshot.value(QStringLiteral("status")).toString() != QLatin1String("ok") || rechecking)
             displayMessage_ = tr("被控端未确认显示器变更。");
+        else
+            displayMessage_.clear();
     } else if (operation != QLatin1String("list")) {
-        const bool refreshing = requestDisplay(QStringLiteral("list"));
-        displayMessage_ = refreshing ? tr("正在重新确认显示器状态…") : tr("未收到显示器变更确认。");
-    } else if (!displayMessage_.isEmpty()) {
+        recheckingDisplays_ = requestDisplay(QStringLiteral("list"));
+        displayMessage_ = recheckingDisplays_ ? tr("正在重新确认显示器状态…") : tr("未收到显示器变更确认。");
+    } else if (rechecking || !displayMessage_.isEmpty()) {
         displayMessage_ = tr("未能重新确认显示器状态。");
     }
     emit displaysChanged();
@@ -172,6 +178,7 @@ void SessionSupervisor::displayFinished(const QUuid &token, const Control::Resul
 void SessionSupervisor::finishDisplaySwitch(const QString &message, bool uncertain)
 {
     displayPausePending_ = false;
+    recheckingDisplays_ = false;
     displaySwitch_.clear();
     displayMessage_ = message;
     if (uncertain || !sendDisplayCommand(StreamSession::DisplayRelease)) {
@@ -189,6 +196,7 @@ void SessionSupervisor::resetDisplays()
     if (!displayRequest_.isNull())
         displayControl_->cancel(displayRequest_);
     displayPausePending_ = false;
+    recheckingDisplays_ = false;
     displaySwitch_.clear();
     displaySnapshot_.clear();
     displayMessage_.clear();
