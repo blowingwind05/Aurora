@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 2,
+  "presets": [
+    {
+      "id": "fps-pro",
+      "name": "FPS 战术竞技",
+      "subtitle": "WASD 疾跑锁定轮盘 + 左右键开火/开镜 + 滚轮切枪",
+      "category": "gaming",
+      "controls": [
+        { "id": "move_wheel", "type": "direction_wheel", "label": "WASD", "relX": 18.0, "relY": 68.0, "radiusDp": 68, "sprintLock": true },
+        { "id": "mouse_left", "type": "mouse_button", "label": "开火", "mouseButton": 1, "relX": 82.0, "relY": 68.0, "radiusDp": 36, "draggableAim": true },
+        { "id": "mouse_right", "type": "mouse_button", "label": "开镜", "mouseButton": 3, "relX": 90.0, "relY": 44.0, "radiusDp": 26, "pressAndLock": false },
+        { "id": "key_space", "type": "single_key", "label": "跳跃", "vkCode": 32, "relX": 73.0, "relY": 82.0, "radiusDp": 24 },
+        { "id": "key_c", "type": "single_key", "label": "下蹲", "vkCode": 67, "relX": 88.0, "relY": 84.0, "radiusDp": 22, "pressAndLock": true },
+        { "id": "key_r", "type": "single_key", "label": "换弹", "vkCode": 82, "relX": 74.0, "relY": 48.0, "radiusDp": 22 },
+        { "id": "key_f", "type": "single_key", "label": "交互 F", "vkCode": 70, "relX": 66.0, "relY": 62.0, "radiusDp": 22 },
+        { "id": "key_q", "type": "single_key", "label": "Q", "vkCode": 81, "relX": 12.0, "relY": 34.0, "radiusDp": 20 },
+        { "id": "key_e", "type": "single_key", "label": "E", "vkCode": 69, "relX": 22.0, "relY": 34.0, "radiusDp": 20 },
+        { "id": "key_1", "type": "single_key", "label": "1", "vkCode": 49, "relX": 40.0, "relY": 88.0, "radiusDp": 19 },
+        { "id": "key_2", "type": "single_key", "label": "2", "vkCode": 50, "relX": 48.0, "relY": 88.0, "radiusDp": 19 },
+        { "id": "key_3", "type": "single_key", "label": "3", "vkCode": 51, "relX": 56.0, "relY": 88.0, "radiusDp": 19 },
+        { "id": "key_tab", "type": "single_key", "label": "Tab", "vkCode": 9, "relX": 16.0, "relY": 15.0, "radiusDp": 20 },
+        { "id": "key_esc", "type": "single_key", "label": "Esc", "vkCode": 27, "relX": 7.0, "relY": 15.0, "radiusDp": 20 },
+        { "id": "wheel_scroll", "type": "scroll_strip", "label": "滚轮", "relX": 94.0, "relY": 68.0, "radiusDp": 24 }
+      ]
+    },
+    {
+      "id": "arpg-moba",
+      "name": "ARPG / 动作开放世界",
+      "subtitle": "原神 / 黑神话 / 暗黑 / 艾尔登键鼠布局",
+      "category": "gaming",
+      "controls": [
+        { "id": "move_wheel", "type": "direction_wheel", "label": "WASD", "relX": 18.0, "relY": 70.0, "radiusDp": 66, "sprintLock": true },
+        { "id": "mouse_left", "type": "mouse_button", "label": "普攻", "mouseButton": 1, "relX": 82.0, "relY": 74.0, "radiusDp": 34, "draggableAim": true },
+        { "id": "key_shift", "type": "single_key", "label": "闪避", "vkCode": 16, "relX": 71.0, "relY": 84.0, "radiusDp": 25 },
+        { "id": "key_space", "type": "single_key", "label": "跳跃", "vkCode": 32, "relX": 90.0, "relY": 56.0, "radiusDp": 24 },
+        { "id": "key_e", "type": "single_key", "label": "战技 E", "vkCode": 69, "relX": 73.0, "relY": 58.0, "radiusDp": 25 },
+        { "id": "key_q", "type": "single_key", "label": "爆发 Q", "vkCode": 81, "relX": 81.0, "relY": 44.0, "radiusDp": 26 },
+        { "id": "key_f", "type": "single_key", "label": "拾取 F", "vkCode": 70, "relX": 64.0, "relY": 68.0, "radiusDp": 22 },
+        { "id": "key_1", "type": "single_key", "label": "1", "vkCode": 49, "relX": 92.0, "relY": 22.0, "radiusDp": 19 },
+        { "id": "key_2", "type": "single_key", "label": "2", "vkCode": 50, "relX": 92.0, "relY": 32.0, "radiusDp": 19 },
+        { "id": "key_3", "type": "single_key", "label": "3", "vkCode": 51, "relX": 92.0, "relY": 42.0, "radiusDp": 19 },
+        { "id": "key_m", "type": "single_key", "label": "地图", "vkCode": 77, "relX": 16.0, "relY": 16.0, "radiusDp": 20 },
+        { "id": "key_esc", "type": "single_key", "label": "Esc", "vkCode": 27, "relX": 7.0, "relY": 16.0, "radiusDp": 20 }
+      ]
+    },
+    {
+      "id": "creative-cad",
+      "name": "创意设计 / 剪辑快捷盘",
+      "subtitle": "Photoshop / Blender / Premiere 单手辅助键",
+      "category": "productivity",
+      "controls": [
+        { "id": "combo_undo", "type": "combo_key", "label": "撤销", "vkCode": 90, "modifiers": 2, "relX": 10.0, "relY": 32.0, "radiusDp": 23 },
+        { "id": "combo_redo", "type": "combo_key", "label": "重做", "vkCode": 89, "modifiers": 2, "relX": 10.0, "relY": 48.0, "radiusDp": 23 },
+        { "id": "key_space", "type": "single_key", "label": "抓手/播放", "vkCode": 32, "relX": 10.0, "relY": 66.0, "radiusDp": 25, "pressAndLock": true },
+        { "id": "key_alt", "type": "single_key", "label": "Alt 取色", "vkCode": 18, "relX": 10.0, "relY": 82.0, "radiusDp": 23, "pressAndLock": true },
+        { "id": "mouse_middle", "type": "mouse_button", "label": "中键旋转", "mouseButton": 2, "relX": 20.0, "relY": 82.0, "radiusDp": 23, "pressAndLock": true },
+        { "id": "wheel_scroll", "type": "scroll_strip", "label": "缩放滚轮", "relX": 93.0, "relY": 58.0, "radiusDp": 26 }
+      ]
+    }
+  ]
+}

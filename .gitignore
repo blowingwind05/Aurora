@@ -11,6 +11,17 @@ artifacts/
 dist/
 desktop/bin/
 desktop/obj/
+mobile/obj/
+mobile/android/.gradle/
+mobile/android/.kotlin/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/app/.cxx/
+mobile/android/local.properties
+mobile/android/app/src/main/jniLibs/
+mobile/ios/.build/
+mobile/ios/DerivedData/
+mobile/ios/*.xcodeproj/
 .DS_Store
 *.app/
 tests/windows-visual/bin/
