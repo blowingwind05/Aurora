@@ -488,7 +488,8 @@ Column {
             }
             SafetyNote {
                 id: muteNote
-                text: center.canMuteHostLive || center.safetyUnconfirmed ? qsTr("立即静音，主控端仍可听到声音。")
+                objectName: "sessionSafetyMuteNote"
+                text: center.canMuteHostLive || center.safetyUnconfirmed ? ""
                     : center.offersNextConnectionMute ? qsTr("被控端暂不支持即时静音。可在「声音」中设置下次连接时静音。")
                     : qsTr("被控端暂不支持即时静音。")
             }
@@ -506,8 +507,7 @@ Column {
                 id: restoreNote
                 objectName: "sessionSafetyRestoreNote"
                 text: center.safetyUnconfirmed || (safety.snapshot && safety.snapshot.keepMutedAvailable === true)
-                    ? qsTr("关闭此项后，被控端若已静音，结束时仍保持静音。")
-                    : qsTr("被控端暂不支持在远控结束后保持静音。")
+                    ? "" : qsTr("被控端暂不支持在远控结束后保持静音。")
             }
             Row {
                 width: parent.width

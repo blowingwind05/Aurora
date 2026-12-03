@@ -381,6 +381,10 @@ Item {
             click("controlBack")
             click("controlPage:safety")
             const choice = lookup("sessionSafetyMute:unconfirmed")
+            const muteNote = lookup("sessionSafetyMuteNote")
+            const restoreNote = lookup("sessionSafetyRestoreNote")
+            verify(!muteNote.visible)
+            verify(!restoreNote.visible)
             verify(choice.visible && choice.enabled)
             compare(choice.currentIndex, -1)
             choice.activated(1)
@@ -393,6 +397,14 @@ Item {
             chrome.sessionSafety = ({confirmed: true, muteAvailable: true, muted: false})
             verify(lookup("sessionSafetyMute").visible)
             verify(!choice.visible)
+            verify(!muteNote.visible)
+            verify(restoreNote.visible)
+            verify(!lookup("sessionSafetyRestoreAudio").enabled)
+            chrome.sessionSafety = ({confirmed: true, keepMutedAvailable: true, restoreAudio: true})
+            verify(lookup("sessionSafetyRestoreAudio").enabled)
+            verify(!restoreNote.visible)
+            verify(!lookup("sessionSafetyMute").enabled)
+            verify(muteNote.visible)
         }
 
         function test_privacyModesUseConfirmedState() {
