@@ -113,6 +113,18 @@ Item {
             compare(lookup("sunshineRestartDialog").visible, false)
         }
 
+        function test_portableLockScreenOnlyOffersRetryAfterFailure() {
+            const state = hostState(false, "disabled")
+            page.hostState = state
+            verify(!lookup("hostProvisionService").visible)
+            state.provisionRetryAvailable = true
+            page.hostState = Object.assign({}, state)
+            click("hostProvisionService")
+            compare(hostAction.count, 1)
+            compare(hostAction.signalArguments[0][0], "hostProvisionRetry")
+            verify(!lookup("hostProvisionDialog").visible)
+        }
+
         function test_lockScreenServiceRequiresExplicitMigrationConsent() {
             const state = hostState(false, "disabled")
             state.provisionAvailable = true

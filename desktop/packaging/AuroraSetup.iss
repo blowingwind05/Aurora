@@ -105,7 +105,7 @@ begin
   Result := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
 end;
 
-function RunHostSetup(const Mode, PipeName: String; Migrate: Boolean): Boolean;
+function RunHostSetup(const Mode: String; Migrate: Boolean): Boolean;
 var
   Code: Integer;
   Payload, Consent: String;
@@ -121,7 +121,6 @@ begin
       Payload := ExpandConstant('{tmp}\' + HostPayloadName);
     end;
     if not SetHostSetupEnvironment('AURORA_HOST_SETUP_MODE', Mode) or
-       not SetHostSetupEnvironment('AURORA_HOST_SETUP_PIPE', PipeName) or
        not SetHostSetupEnvironment('AURORA_HOST_SETUP_PAYLOAD', Payload) or
        not SetHostSetupEnvironment('AURORA_HOST_SETUP_MIGRATE', Consent) then
       RaiseException('Could not prepare the Aurora host service installer environment.');
@@ -137,35 +136,18 @@ begin
     Log('Aurora host service installer: ' + GetExceptionMessage);
   end;
   SetHostSetupEnvironment('AURORA_HOST_SETUP_MODE', '');
-  SetHostSetupEnvironment('AURORA_HOST_SETUP_PIPE', '');
   SetHostSetupEnvironment('AURORA_HOST_SETUP_PAYLOAD', '');
   SetHostSetupEnvironment('AURORA_HOST_SETUP_MIGRATE', '');
 end;
 
 function VerifyHostSetupUser: Boolean;
-var
-  Client, PipeName: String;
-  Code: Integer;
 begin
-  Result := False;
-  PipeName := 'AuroraHostSetup-' + Uppercase(GetSHA256OfString(ExpandConstant('{tmp}')));
-  { This child sends one byte. The elevated server obtains its SID from the Windows pipe token. }
-  Client := '$p=[IO.Pipes.NamedPipeClientStream]::new(''.'',''' + PipeName +
-    ''',([IO.Pipes.PipeAccessRights]''WriteData, Synchronize''),[IO.Pipes.PipeOptions]::None,' +
-    '[Security.Principal.TokenImpersonationLevel]::Impersonation,[IO.HandleInheritability]::None);' +
-    'try{$p.Connect(10000);$p.WriteByte(1)}finally{$p.Dispose()}';
-  try
-    if ExecAsOriginalUser(PowershellPath, '-NoLogo -NoProfile -NonInteractive -Command "' + Client + '"',
-      ExpandConstant('{sys}'), SW_HIDE, ewNoWait, Code) then
-      Result := RunHostSetup('Verify', PipeName, False);
-  except
-    Log('Could not verify the original Windows user: ' + GetExceptionMessage);
-  end;
+  Result := RunHostSetup('Verify', False);
 end;
 
 procedure ApplyHostSetup(const Mode: String; Migrate: Boolean);
 begin
-  if RunHostSetup(Mode, '', Migrate) then Exit;
+  if RunHostSetup(Mode, Migrate) then Exit;
   HostServiceError := True;
   SuppressibleMsgBox('Could not configure the Aurora host service. See the Setup log for details.',
     mbError, MB_OK, IDOK);
@@ -194,7 +176,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   if EnableHost and not VerifyHostSetupUser then
-    Result := 'Start this action from Aurora without elevation and approve elevation for the same Windows user.';
+    Result := 'Open Aurora on the active Windows console and approve elevation for the same Windows sign-in.';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -476,7 +458,7 @@ begin
   if WizardIsTaskSelected(HostServiceTask) then
   begin
     if not HostServiceDeferred then
-      HostServiceError := not RunHostSetup('Install', '', WizardIsTaskSelected(HostMigrationTask));
+      HostServiceError := not RunHostSetup('Install', WizardIsTaskSelected(HostMigrationTask));
   end
   else if RegKeyExists(HKLM, HostServiceKey) or DirExists(ExpandConstant(HostProfileDirectory)) or
      DirExists(ExpandConstant(HostServiceDirectory)) or DirExists(ExpandConstant(HostControlDirectory)) or
@@ -518,7 +500,7 @@ begin
        ExpandConstant(ProtectedInstallerDirectory)) <> 0) then Exit;
   if (RegKeyExists(HKLM, HostServiceKey) or DirExists(ExpandConstant(HostProfileDirectory)) or
      DirExists(ExpandConstant(HostServiceDirectory)) or DirExists(ExpandConstant(HostControlDirectory)) or
-     DirExists(ExpandConstant(HostServiceDirectory + '.previous'))) and not RunHostSetup('Remove', '', False) then
+     DirExists(ExpandConstant(HostServiceDirectory + '.previous'))) and not RunHostSetup('Remove', False) then
     RaiseException('Could not remove the Aurora host service. See the uninstall log and retry uninstalling.');
   if DirExists(ExpandConstant(PrivacyDirectory)) then
     if not RunPrivacyProvisioning('Remove', '') then

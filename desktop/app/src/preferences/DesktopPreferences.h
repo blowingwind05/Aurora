@@ -35,6 +35,8 @@ public:
     bool startupInitialized() const;
     StartupClaim claimStartupInitialization() const;
     StartupClaim claimPortableHostProvisioning() const;
+    bool portableHostProvisioningFailed() const;
+    bool setPortableHostProvisioningFailed(bool failed) const;
 
 private:
     QString directory_;

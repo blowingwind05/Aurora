@@ -17,12 +17,12 @@ public:
     ~HostServiceProvisioner() override;
     bool available() const;
     bool portablePackage() const;
-    bool start(Mode mode, QString &error);
+    bool start(Mode mode, bool &cancelled, QString &error);
     // This is an offer check only. Setup revalidates the original-user files during migration.
     static bool canOfferMigration(const QString &profileDirectory);
 
 signals:
-    void finished(bool success, const QString &message);
+    void finished(bool success, bool cancelled, const QString &message);
 
 private:
     QString executable() const;

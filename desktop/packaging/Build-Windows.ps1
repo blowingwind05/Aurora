@@ -220,7 +220,7 @@ $data = [IO.MemoryStream]::new([Convert]::FromBase64String('__SCRIPT__'))
 $zip = [IO.Compression.GZipStream]::new($data, [IO.Compression.CompressionMode]::Decompress)
 $reader = [IO.StreamReader]::new($zip)
 try { $program = $reader.ReadToEnd() } finally { $reader.Dispose() }
-& ([scriptblock]::Create($program)) -Mode $env:AURORA_HOST_SETUP_MODE -IdentityPipe $env:AURORA_HOST_SETUP_PIPE -Payload $env:AURORA_HOST_SETUP_PAYLOAD -PayloadHash '__HASH__' -MigratePairs:($env:AURORA_HOST_SETUP_MIGRATE -eq '1')
+& ([scriptblock]::Create($program)) -Mode $env:AURORA_HOST_SETUP_MODE -Payload $env:AURORA_HOST_SETUP_PAYLOAD -PayloadHash '__HASH__' -MigratePairs:($env:AURORA_HOST_SETUP_MIGRATE -eq '1')
 '@
     $hostCommand = Join-Path $build 'HostServiceCommand.iss'
     $hostBootstrap = $hostBootstrap.Replace('__HASH__', $payloadHash)
