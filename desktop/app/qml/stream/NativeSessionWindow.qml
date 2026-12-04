@@ -214,9 +214,6 @@ Window {
         connectionMetrics: session ? session.connectionMetrics : ({})
         preferences: controlPreferences.values.resolution ? controlPreferences.settings : ({})
         mouseMode: controlPreferences.values.resolution ? controlPreferences.mouseMode : null
-        offersSafetyRefresh: !!session
-        canRefreshSafety: !!session && !window.finished
-        onRefreshSafetyRequested: if (session) session.refreshSessionSafety()
         videoSettingsApplyDuringSession: !!preferences.resolution
         audioSettingsApplyDuringSession: !!preferences.audioConfiguration
         liveVideoBitrateLimit: session && session.videoSettings ? session.videoSettings.liveBitrateMaximum || 0 : 0

@@ -10,13 +10,14 @@ Column {
     property string page: ""
     property string previousPage: ""
     readonly property var sessionSafety: session && session.sessionSafety ? session.sessionSafety : null
+    readonly property bool safetyCapabilitiesKnown: sessionSafety !== null &&
+        (sessionSafety.capabilitiesKnown === true || sessionSafety.confirmed === true)
     readonly property bool canMuteHostLive: sessionSafety !== null && sessionSafety.muteAvailable === true
-    readonly property bool safetyUnconfirmed: sessionSafety !== null && sessionSafety.confirmed === false
-        && sessionSafety.commandAvailable === true
     readonly property var nextConnectionMute: session && session.preferences
         ? session.preferences.remoteAudioMuted || null : null
-    readonly property bool offersNextConnectionMute: !canMuteHostLive && !safetyUnconfirmed && nextConnectionMute !== null
-        && typeof nextConnectionMute.value === "boolean" && nextConnectionMute.writable === true
+    readonly property bool offersNextConnectionMute: !canMuteHostLive &&
+        (safetyCapabilitiesKnown || sessionSafety === null || sessionSafety.commandAvailable === false) &&
+        nextConnectionMute !== null && typeof nextConnectionMute.value === "boolean" && nextConnectionMute.writable === true
     readonly property var groups: [
         { id: "quality", label: qsTr("画质"), icon: Aurora.AuroraTheme.icon("monitor") },
         { id: "audio", label: qsTr("声音"), icon: Qt.resolvedUrl("icons/volume.svg") },
@@ -401,90 +402,42 @@ Column {
         color: Aurora.AuroraTheme.muted
     }
 
-    component SafetySetting: Column {
-        id: row
-        width: parent.width
-        property string label
-        property string controlName
-        property string description
-        property var setting
-        property bool unconfirmed: false
-        signal changeRequested(bool enabled)
-
-        StreamToggle {
-            width: parent.width
-            visible: !row.unconfirmed
-            objectName: row.controlName
-            text: row.label
-            Accessible.description: row.description
-            setting: row.setting
-            onChangeRequested: function(enabled) { row.changeRequested(enabled) }
-        }
-        Item {
-            width: parent.width
-            height: 31
-            visible: row.unconfirmed
-            StreamText {
-                anchors.verticalCenter: parent.verticalCenter
-                text: row.label
-            }
-            ComboBox {
-                objectName: row.controlName + ":unconfirmed"
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                width: 84
-                height: 26
-                enabled: !!row.setting && row.setting.writable
-                model: [qsTr("开启"), qsTr("关闭")]
-                currentIndex: -1
-                displayText: qsTr("未确认")
-                Accessible.name: row.label
-                onActivated: function(index) {
-                    row.changeRequested(index === 0)
-                    currentIndex = -1
-                }
-            }
-        }
-    }
-
     Component {
         id: safetyPage
         Column {
             id: safety
             spacing: 5
             readonly property var snapshot: center.sessionSafety
-            readonly property bool waiting: snapshot !== null && snapshot.busy === true
-
-            function settingFor(valueKey, capabilityKey) {
-                if (!snapshot)
-                    return null
+            function settingFor(valueKey, capabilityKey, defaultValue) {
+                const pending = snapshot && snapshot.requested ? snapshot.requested[valueKey] : undefined
+                const value = snapshot ? snapshot[valueKey] : undefined
                 return {
-                    value: snapshot[valueKey],
-                    writable: !waiting && (center.safetyUnconfirmed || snapshot[capabilityKey] === true)
+                    value: typeof pending === "boolean" ? pending : typeof value === "boolean" ? value : defaultValue,
+                    writable: typeof pending !== "boolean" && !!snapshot && snapshot[capabilityKey] === true
                 }
             }
 
-            SafetySetting {
-                controlName: "sessionSafetyLockOnEnd"
-                label: qsTr("远程结束后自动锁屏")
-                description: lockNote.text
-                unconfirmed: center.safetyUnconfirmed
-                setting: safety.settingFor("lockOnEnd", "lockAvailable")
+            StreamToggle {
+                width: parent.width
+                objectName: "sessionSafetyLockOnEnd"
+                text: qsTr("远程结束后自动锁屏")
+                Accessible.description: lockNote.text
+                setting: safety.settingFor("lockOnEnd", "lockAvailable", false)
                 onChangeRequested: function(enabled) {
                     center.session.sessionSafetyRequested("lock-on-end", enabled)
                 }
             }
             SafetyNote {
                 id: lockNote
-                text: center.safetyUnconfirmed || (safety.snapshot && safety.snapshot.lockAvailable === true)
-                    ? "" : qsTr("被控端暂不支持结束后锁屏。")
+                text: center.safetyCapabilitiesKnown && safety.snapshot.lockAvailable !== true
+                    ? qsTr("被控端暂不支持结束后锁屏。") : ""
             }
-            SafetySetting {
-                controlName: "sessionSafetyMute"
-                label: qsTr("被控端静音")
-                description: muteNote.text
-                unconfirmed: center.safetyUnconfirmed
-                setting: safety.settingFor("muted", "muteAvailable")
+            StreamToggle {
+                width: parent.width
+                objectName: "sessionSafetyMute"
+                text: qsTr("被控端静音")
+                Accessible.description: muteNote.text
+                setting: safety.settingFor("muted", "muteAvailable", false)
                 onChangeRequested: function(enabled) {
                     center.session.sessionSafetyRequested("mute", enabled)
                 }
@@ -492,16 +445,16 @@ Column {
             SafetyNote {
                 id: muteNote
                 objectName: "sessionSafetyMuteNote"
-                text: center.canMuteHostLive || center.safetyUnconfirmed ? ""
+                text: !center.safetyCapabilitiesKnown || center.canMuteHostLive ? ""
                     : center.offersNextConnectionMute ? qsTr("被控端暂不支持即时静音。可在「声音」中设置下次连接时静音。")
                     : qsTr("被控端暂不支持即时静音。")
             }
-            SafetySetting {
-                controlName: "sessionSafetyRestoreAudio"
-                label: qsTr("结束后恢复被控端声音")
-                description: restoreNote.text
-                unconfirmed: center.safetyUnconfirmed
-                setting: safety.settingFor("restoreAudio", "keepMutedAvailable")
+            StreamToggle {
+                width: parent.width
+                objectName: "sessionSafetyRestoreAudio"
+                text: qsTr("结束后恢复被控端声音")
+                Accessible.description: restoreNote.text
+                setting: safety.settingFor("restoreAudio", "keepMutedAvailable", true)
                 onChangeRequested: function(enabled) {
                     center.session.sessionSafetyRequested("restore-audio", enabled)
                 }
@@ -509,32 +462,13 @@ Column {
             SafetyNote {
                 id: restoreNote
                 objectName: "sessionSafetyRestoreNote"
-                text: center.safetyUnconfirmed || (safety.snapshot && safety.snapshot.keepMutedAvailable === true)
-                    ? "" : qsTr("被控端暂不支持在远控结束后保持静音。")
+                text: center.safetyCapabilitiesKnown && safety.snapshot.keepMutedAvailable !== true
+                    ? qsTr("被控端暂不支持在远控结束后保持静音。") : ""
             }
-            Row {
-                width: parent.width
-                spacing: 4
-                visible: safetyMessage.visible || retrySafety.visible
-                SafetyNote {
-                    id: safetyMessage
-                    objectName: "sessionSafetyMessage"
-                    width: parent.width - (retrySafety.visible ? retrySafety.width + parent.spacing : 0)
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: (safety.snapshot && safety.snapshot.message)
-                        || (safety.waiting ? qsTr("等待被控端确认…") : "")
-                    color: safety.waiting ? Aurora.AuroraTheme.muted : "#A82539"
-                }
-                StreamButton {
-                    id: retrySafety
-                    objectName: "retrySessionSafety"
-                    width: 68
-                    height: 26
-                    text: qsTr("重新读取")
-                    visible: center.safetyUnconfirmed && center.session.offersSafetyRefresh === true
-                    enabled: center.session.canRefreshSafety === true && !safety.waiting
-                    onClicked: center.session.refreshSafetyRequested()
-                }
+            SafetyNote {
+                objectName: "sessionSafetyMessage"
+                text: (safety.snapshot && safety.snapshot.message) || ""
+                color: "#A82539"
             }
             Rectangle {
                 width: parent.width

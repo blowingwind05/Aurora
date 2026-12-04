@@ -22,6 +22,7 @@ find_library(sdl SDL2 PATHS "${frameworks}" NO_DEFAULT_PATH REQUIRED)
 find_library(appkit AppKit REQUIRED)
 find_library(quartz QuartzCore REQUIRED)
 find_library(foundation CoreFoundation REQUIRED)
+find_library(metal Metal REQUIRED)
 
 # Mirror the source layout assembled by Build-Mac-Streamer.
 set(engine "${CMAKE_CURRENT_BINARY_DIR}/engine")
@@ -29,7 +30,10 @@ foreach(name aurora-session-toolbar.mm aurora-session-toolbar.h aurora-session-t
              aurora-session-privacy.h aurora-connection-details.h)
     configure_file("${moonlight}/app/streaming/${name}" "${engine}/streaming/${name}" COPYONLY)
 endforeach()
-foreach(name AuroraMacTitleBarView.h AuroraMacControlsView.h AuroraMacPrivacyAppearanceView.h
+foreach(name aurora-mac-window.h aurora-mac-window.mm)
+    configure_file("${moonlight}/app/cli/${name}" "${engine}/cli/${name}" COPYONLY)
+endforeach()
+foreach(name AuroraConnectionView.h AuroraMacConnectionDrag.h AuroraMacTitleBarView.h AuroraMacControlsView.h AuroraMacPrivacyAppearanceView.h
              AuroraPrivacyArtwork.h AuroraDisplayControls.h)
     configure_file("${desktop}/runtime/stream/qt-session/${name}" "${engine}/qt-session/${name}" COPYONLY)
 endforeach()
@@ -39,14 +43,16 @@ configure_file("${desktop}/runtime/stream/AuroraStreamSessionSafety.h" "${engine
 
 add_executable(AuroraMacStreamToolbar MACOSX_BUNDLE main.mm
     "${desktop}/app/src/platform/MacTitleBar.mm"
+    "${engine}/cli/aurora-mac-window.mm"
     "${engine}/streaming/aurora-session-toolbar.mm"
+    "${engine}/qt-session/AuroraConnectionView.h"
     "${engine}/qt-session/AuroraMacTitleBarView.h"
     "${engine}/qt-session/AuroraMacControlsView.h"
     "${engine}/qt-session/AuroraMacPrivacyAppearanceView.h")
 target_include_directories(AuroraMacStreamToolbar PRIVATE "${engine}" "${frameworks}/SDL2.framework/Versions/A/Headers")
 target_link_libraries(AuroraMacStreamToolbar PRIVATE Qt${QT_VERSION_MAJOR}::Quick
     Qt${QT_VERSION_MAJOR}::QuickControls2 Qt${QT_VERSION_MAJOR}::Svg
-    "${sdl}" "${appkit}" "${quartz}" "${foundation}")
+    "${sdl}" "${appkit}" "${quartz}" "${foundation}" "${metal}")
 set_target_properties(AuroraMacStreamToolbar PROPERTIES BUILD_RPATH "${frameworks}")
 
 set(ui "$<TARGET_BUNDLE_CONTENT_DIR:AuroraMacStreamToolbar>/Resources/ui/desktop")
@@ -65,6 +71,7 @@ add_test(NAME MacStreamFullscreenCocoa COMMAND $<TARGET_FILE:AuroraMacStreamTool
 add_test(NAME MacStreamUnconfirmedSafetyCocoa COMMAND $<TARGET_FILE:AuroraMacStreamToolbar> --unconfirmed-safety)
 add_test(NAME MacStreamRememberedSettingsCocoa COMMAND $<TARGET_FILE:AuroraMacStreamToolbar> --remembered-settings)
 add_test(NAME MacMainTitleBarCocoa COMMAND $<TARGET_FILE:AuroraMacStreamToolbar> --main-titlebar)
+add_test(NAME MacConnectionTitleDragCocoa COMMAND $<TARGET_FILE:AuroraMacStreamToolbar> --connection-drag)
 set_tests_properties(MacStreamToolbarCocoa MacStreamFullscreenCocoa MacStreamUnconfirmedSafetyCocoa
-    MacStreamRememberedSettingsCocoa MacMainTitleBarCocoa
+    MacStreamRememberedSettingsCocoa MacMainTitleBarCocoa MacConnectionTitleDragCocoa
     PROPERTIES TIMEOUT 20 RUN_SERIAL TRUE)

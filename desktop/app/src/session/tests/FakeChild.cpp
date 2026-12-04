@@ -204,6 +204,13 @@ int fakeSafety(int argc, char **argv)
         return 0;
     }
     if (action == "lock-on") {
+        if (mode == "retry-lock") {
+            QFile requests(qEnvironmentVariable("AURORA_TEST_SAFETY_LOG"));
+            if (requests.open(QIODevice::ReadOnly) && requests.readAll().count("lock-on ") == 1) {
+                report("failed");
+                return 0;
+            }
+        }
         state[4] = '1';
         if (!stateFile.open(QIODevice::WriteOnly) || stateFile.write(state) != state.size())
             return 27;

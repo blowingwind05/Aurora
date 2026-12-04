@@ -8,11 +8,11 @@
 
 确认配对时，Aurora 调用 `Moonlight list`。启动串流时，Moonlight 再解析主机和目标应用。内置 Tailscale 的配对检查和串流共用所选路由的[转发租约](../desktop/app/src/session/SessionSupervisor.cpp)。[启动警告处理](https://github.com/blowingwind05/moonlight-aurora/blob/f89e322c4b7de55fc0aaa3ccca11419e4f8a12eb/app/cli/commandlineparser.cpp) 将警告写入日志并让 CLI 继续执行。
 
-[串流偏好](../desktop/app/src/preferences/DesktopPreferences.cpp) 保存手动选择。默认的「跟随被控端」会在连接时使用已配对 Windows 或 macOS 宿主报告的采集尺寸。源尺寸有效时，运行时按实际宽高比建立视频流。手动指定尺寸优先。旧宿主缺少尺寸信息时沿用串流组件的偏好。Windows 把视频嵌入 [Aurora 会话窗](../desktop/app/qml/stream/NativeSessionWindow.qml)。窗口化时，Windows 和 macOS 都根据实际视频宽高比调整视口。macOS 的串流组件使用 [Aurora 原生连接窗口](https://github.com/blowingwind05/moonlight-aurora/blob/f89e322c4b7de55fc0aaa3ccca11419e4f8a12eb/app/cli/aurora-mac-stream.mm) 显示进度与失败，出画时交给 SDL 视频窗及其 AppKit 控制中心。原生连接入口在当前 Mac 入口中省略了 QML 提示所需的 1.5 秒等待。窗口化时从连接状态打开详情。全屏时可从悬浮控制中心打开同一详情。面板使用当前会话的实测指标，缺失值隐藏。隐私保护由被控端确认是否支持和开启。
+[串流偏好](../desktop/app/src/preferences/DesktopPreferences.cpp) 保存手动选择。默认的「跟随被控端」会在连接时使用已配对 Windows 或 macOS 宿主报告的采集尺寸。源尺寸有效时，运行时按实际宽高比建立视频流。手动指定尺寸优先。旧宿主缺少尺寸信息时沿用串流组件的偏好。Windows 把视频嵌入 [Aurora 会话窗](../desktop/app/qml/stream/NativeSessionWindow.qml)。窗口化时，Windows 和 macOS 都根据实际视频宽高比调整视口。macOS 在发起连接时打开 SDL 串流窗口，在窗口内显示连接进度或失败状态。首个视频帧可显示时收起连接页，继续使用原窗口及其 AppKit 控制中心。原生连接入口在当前 Mac 入口中省略了 QML 提示所需的 1.5 秒等待。窗口化时从连接状态打开详情。全屏时可从悬浮控制中心打开同一详情。面板使用当前会话的实测指标，缺失值隐藏。隐私保护由被控端确认是否支持和开启。
 
 ## Qt Quick 会话界面
 
-Aurora 默认启用 `AURORA_QT_SESSION=1`。Windows 的 Aurora 会话窗和两端的串流组件共用 [QML 连接页](../desktop/app/qml/stream/ConnectionStage.qml)。Windows 在 Aurora 会话窗中嵌入串流画面。macOS 的 AuroraStream 用 Qt Quick 绘制连接页顶栏，并在开始播放时交给 SDL 视频窗口。连接页、已连接顶栏和控制中心的全部页面共用 Qt Quick。macOS 的系统窗控、全屏悬浮入口和控制中心浮层由 AppKit 管理。
+Aurora 默认启用 `AURORA_QT_SESSION=1`。Windows 的 Aurora 会话窗和两端的串流组件共用 [QML 连接页](../desktop/app/qml/stream/ConnectionStage.qml)。Windows 在 Aurora 会话窗中嵌入串流画面。macOS 的 AuroraStream 把 Qt Quick 连接页嵌入 SDL 串流窗口，播放时在同一窗口显示视频。连接页、已连接顶栏和控制中心的全部页面共用 Qt Quick。macOS 的系统窗控、全屏悬浮入口和控制中心浮层由 AppKit 管理。
 
 桌面指针模式在已配对的 HTTPS 启动或恢复请求中协商。Windows WGC 和 macOS 常规 AVCapture 能确认采集帧排除桌面指针时，主控用本地指针显示操作位置。鼠标离开视频区后，远端物理屏继续显示系统指针。未确认排除指针的采集后端继续使用视频内指针。
 

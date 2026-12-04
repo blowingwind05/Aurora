@@ -2,11 +2,17 @@
 #define SDL_MAIN_HANDLED
 #include "streaming/aurora-session-toolbar.h"
 #include "streaming/aurora-session-privacy.h"
+#include "backend/aurora-bitrate.h"
+#include "qt-session/AuroraConnectionView.h"
+#include "cli/aurora-mac-window.h"
 #include "qt-session/AuroraMacTitleBarView.h"
 #include "qt-session/AuroraMacControlsView.h"
 #include "qt-session/AuroraMacPrivacyAppearanceView.h"
 
 #import <AppKit/AppKit.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
+#import <objc/runtime.h>
 #include <SDL_metal.h>
 #include <SDL_syswm.h>
 #include <QElapsedTimer>
@@ -88,9 +94,11 @@ QByteArray runAuroraDisplayCommand(const AuroraPrivacyTarget& target, const QStr
     std::abort();
 }
 
-QByteArray runAuroraBitrateCommand(const AuroraPrivacyTarget&, const AuroraBitrate::Request&,
-                                  const std::atomic<bool>&)
+QByteArray runAuroraBitrateCommand(const AuroraPrivacyTarget& target, const AuroraBitrate::Request& request,
+                                  const std::atomic<bool>& live)
 {
+    if (isToolbarFixture(target) && !request.setting() && live)
+        return QByteArrayLiteral("unsupported");
     std::abort();
 }
 
@@ -545,46 +553,30 @@ bool testUnconfirmedSafety()
     auto* controls = openSettingsPage(viewer, QStringLiteral("safety"));
     if (!controls) return false;
     auto* root = controls->rootObject();
-    auto* host = reinterpret_cast<NSView*>(controls->winId());
-    auto* panel = (NSPanel*)host.window;
-    QQuickItem* dropdown = nullptr;
-    QQuickItem* retry = nullptr;
-    if (!check(viewer.wait([&] {
-        dropdown = visibleItemNamed(root, QStringLiteral("sessionSafetyMute:unconfirmed"));
-        retry = visibleItemNamed(root, QStringLiteral("retrySessionSafety"));
-        return dropdown && dropdown->isEnabled() && retry && retry->isEnabled();
-    }), "show the shared compact menu and retry button")) return false;
-    if (!check(dropdown->property("count").toInt() == 2 && dropdown->property("currentIndex").toInt() == -1 &&
-               dropdown->property("displayText").toString() == QStringLiteral("未确认"),
-        "show no preselected state in the compact menu")) return false;
-    if (!check(clickQuickControl(retry) && !retry->isEnabled() && viewer.wait([&] { return retry->isEnabled(); }),
-        "retry only a status read while remaining unconfirmed")) return false;
-    const auto beforeAutomatic = requests().count("status\n");
-    if (!check(viewer.wait([&] { return requests().count("status\n") > beforeAutomatic && retry->isEnabled(); }),
-        "continue reading status without interaction")) return false;
+    auto* mute = visibleItemNamed(root, QStringLiteral("sessionSafetyMute"));
+    auto* lock = visibleItemNamed(root, QStringLiteral("sessionSafetyLockOnEnd"));
+    const auto selected = [&] { return mute->property("setting").toMap().value("value").toBool(); };
+    if (!check(mute && lock && viewer.wait([&] {
+        return requests().count("status\n") >= 2 && mute->isEnabled() && selected();
+    }), "update the same switch after the automatic status read")) return false;
+    const auto initialY = mute->y();
+    if (!check(clickQuickControl(mute) && viewer.wait([&] {
+        return requests().count("mute-off\n") == 1 && !mute->isEnabled() && !selected() && lock->isEnabled();
+    }), "show the requested value and keep other switches usable")) return false;
+    const bool confirmed = viewer.wait([&] {
+        return requests().count("mute-off\n") == 2 && mute->isEnabled() && !selected();
+    });
+    if (!confirmed)
+        std::fprintf(stderr, "Safety commands:\n%s", requests().constData());
+    if (!check(confirmed, "read back the unchanged value, retry the write, and confirm it")) return false;
 
-    const auto beforeChange = requests().count("status\n");
-    if (!clickQuickControl(retry)) return false;
-    if (!check(viewer.wait([&] {
-        return requests().count("status\n") > beforeChange && !retry->isEnabled() && dropdown->isEnabled();
-    }), "keep the setting actionable during a background read")) return false;
-    const CGFloat unconfirmedHeight = NSHeight(panel.contentView.bounds);
-    QMetaObject::invokeMethod(dropdown, "activated", Q_ARG(int, 1));
-    const auto showsConfirmation = [&] {
-        auto* control = visibleItemNamed(root, QStringLiteral("sessionSafetyMute"));
-        return control && control->isEnabled() && !control->property("checked").toBool() &&
-            !dropdown->isVisible() && !retry->isVisible();
-    };
-    if (!check(viewer.wait(showsConfirmation), "show the shared switch once the scheduled read confirms the request")) return false;
-    if (!check(viewer.wait([&] { return unconfirmedHeight > NSHeight(panel.contentView.bounds); }),
-        "remove the empty status row after confirmation")) return false;
     const auto confirmedRequests = requests();
     QElapsedTimer observation;
     observation.start();
     viewer.wait([&] { return observation.hasExpired(850); });
-    return check(confirmedRequests.count("mute-off\n") == 1 && confirmedRequests.endsWith("status\n") &&
-        requests() == confirmedRequests && showsConfirmation(),
-        "ignore the previous read and stop polling after the setting change is confirmed once");
+    return check(confirmedRequests.endsWith("status\n") && requests() == confirmedRequests &&
+        mute == visibleItemNamed(root, QStringLiteral("sessionSafetyMute")) && mute->y() == initialY,
+        "stop after confirmation without replacing the switch or moving it");
 }
 
 bool testRememberedDeviceSettings()
@@ -625,7 +617,11 @@ bool testRememberedDeviceSettings()
             recorded.constData(), restoredPrivacyRequests.load(), postSwitchDisplayReads.load(),
             display.value("activeDisplayId").toString().toUtf8().constData(), safety.value("lockOnEnd").toBool());
     }
-    return check(passed, "restore safety and gain, then follow the virtual display after display-off");
+    const auto firstStatus = recorded.indexOf("status\n");
+    const auto readyStatus = recorded.indexOf("status\n", firstStatus + 7);
+    return check(passed && firstStatus >= 0 && readyStatus > firstStatus &&
+        recorded.indexOf("lock-on\n") > readyStatus && recorded.indexOf("gain-51\n") > readyStatus,
+        "wait for ready safety before restoring settings, then follow the virtual display after display-off");
 }
 
 bool testMainWindowTitleBar()
@@ -655,6 +651,118 @@ bool testMainWindowTitleBar()
     return check(buttonsAreCentered(), "keep the main window controls centered after resizing");
 }
 
+bool testConnectionTitleDrag()
+{
+    auto* stage = [[AuroraConnectWindow alloc] initWithDeviceName:@"Fixture"];
+    if (!check(stage != nil, "create the SDL window for the connection stage")) return false;
+    [stage showTitle:@"Connecting" detail:@"" progress:YES failure:NO offerQuit:NO];
+    [NSApp activateIgnoringOtherApps:YES];
+    QCoreApplication::processEvents();
+
+    auto* window = stage.window;
+    auto* sdl = stage->playbackWindow;
+    const auto windowId = SDL_GetWindowID(sdl);
+    AuroraConnectionView* connection = nullptr;
+    for (auto* candidate : QGuiApplication::allWindows())
+        if (auto* quick = qobject_cast<AuroraConnectionView*>(candidate)) connection = quick;
+    auto* view = connection ? reinterpret_cast<NSView*>(connection->winId()) : nil;
+    if (!check(view.window == window && view != window.contentView && windowId,
+               "the Qt connection page is attached to the SDL window")) {
+        [stage finish];
+        [stage release];
+        return false;
+    }
+
+    // Observe the AppKit handoff on this window. Posted test events do not
+    // hold down the physical mouse button for a WindowServer drag.
+    int dragCount = 0;
+    auto* drags = &dragCount;
+    const auto drag = @selector(performWindowDragWithEvent:);
+    const auto method = class_getInstanceMethod(object_getClass(window), drag);
+    const auto original = method_getImplementation(method);
+    auto implementation = imp_implementationWithBlock(^(NSWindow* target, NSEvent* event) {
+        if (target != window)
+            reinterpret_cast<void(*)(NSWindow*, SEL, NSEvent*)>(original)(target, drag, event);
+        else if (event.type == NSEventTypeLeftMouseDown && event.window == target)
+            ++*drags;
+    });
+    method_setImplementation(method, implementation);
+    int dismissed = 0;
+    const bool passed = [&] {
+        const auto click = [&](const QRectF& bounds) {
+            postClick(view, bounds);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+        };
+        stage->dismiss = [&] { ++dismissed; };
+        const QRectF titleSpace(400, 22, 2, 2);
+        click(titleSpace);
+        if (!check(dragCount == 1, "blank connecting title bar passes the Cocoa mouse-down to system drag"))
+            return false;
+
+        click(QRectF(400, 90, 2, 2));
+        auto* cancel = visibleItemNamed(connection->rootObject(), QStringLiteral("endSession"));
+        if (!check(cancel != nullptr, "connecting still offers Cancel")) return false;
+        click(cancel->mapRectToScene(cancel->boundingRect()));
+        if (!check(dragCount == 1 && dismissed == 1, "body and Cancel do not start a drag")) return false;
+
+        [stage showTitle:@"Connection failed" detail:@"test" progress:NO failure:YES offerQuit:NO];
+        QCoreApplication::processEvents();
+        click(titleSpace);
+        if (!check(dragCount == 2, "failure stage retains the draggable title bar")) return false;
+
+        [stage showTitle:@"Connecting again" detail:@"" progress:YES failure:NO offerQuit:NO];
+        if (!check(view.window == window && SDL_GetWindowID(sdl) == windowId,
+                   "retry uses the existing window")) return false;
+
+        auto metal = SDL_Metal_CreateView(sdl);
+        if (!check(metal != nullptr, "the renderer can attach while the connection stage is visible")) return false;
+        auto* videoView = reinterpret_cast<NSView*>(metal);
+        const bool attachedBefore = videoView.window == window && view.window == window &&
+            view.superview == window.contentView.superview && [view.superview.subviews indexOfObject:view] >
+            [view.superview.subviews indexOfObject:window.contentView];
+        auto* device = [MTLCreateSystemDefaultDevice() autorelease];
+        bool frameReady = true;
+        if (device) {
+            auto* layer = reinterpret_cast<CAMetalLayer*>(SDL_Metal_GetLayer(metal));
+            layer.device = device;
+            auto* drawable = [layer nextDrawable];
+            auto* queue = [[device newCommandQueue] autorelease];
+            auto* command = [queue commandBuffer];
+            auto* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            pass.colorAttachments[0].texture = drawable.texture;
+            pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+            if (drawable) {
+                [[command renderCommandEncoderWithDescriptor:pass] endEncoding];
+                [command presentDrawable:drawable];
+                [command commit];
+                [command waitUntilCompleted];
+            }
+            frameReady = drawable && command.status == MTLCommandBufferStatusCompleted;
+        }
+        [window setFrameOrigin:NSMakePoint(NSMinX(window.frame) + 32, NSMinY(window.frame) + 12)];
+        const auto frame = window.frame;
+        [stage showPlayback];
+        const bool installed = installAuroraSessionToolbar(sdl, QStringLiteral("Fixture"), false, {}, 800, 450, true);
+        QCoreApplication::processEvents();
+        const bool reused = attachedBefore && frameReady && installed && stage.window == window && window.visible &&
+            SDL_GetWindowID(sdl) == windowId && videoView.window == window && !view.superview &&
+            NSEqualRects(window.frame, frame);
+        if (!reused) {
+            NSLog(@"Playback handoff: attached=%d rendered=%d toolbar=%d sameWindow=%d sameId=%d videoAttached=%d stageDetached=%d before=%@ after=%@",
+                attachedBefore, frameReady, installed, stage.window == window, SDL_GetWindowID(sdl) == windowId,
+                videoView.window == window, !view.superview, NSStringFromRect(frame), NSStringFromRect(window.frame));
+        }
+        SDL_Metal_DestroyView(metal);
+        return check(reused, "playback reuses the native window, renderer view, and window position");
+    }();
+    method_setImplementation(method, original);
+    imp_removeBlock(implementation);
+    [stage finish];
+    [stage release];
+    return passed;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -681,10 +789,12 @@ int main(int argc, char** argv)
         const auto devicePath = qEnvironmentVariable("AURORA_FIXTURE_DEVICE_SETTINGS");
         if (!devicePath.isEmpty()) {
             QFile requests(devicePath);
-            if (!requests.open(QIODevice::WriteOnly | QIODevice::Append)) return 2;
+            if (!requests.open(QIODevice::ReadWrite | QIODevice::Append) || !requests.seek(0)) return 2;
+            const auto prior = requests.readAll().split('\n');
             const auto record = action + '\n';
             if (requests.write(record) != record.size() || !requests.flush()) return 2;
-            if (action == "status") std::puts("ok 0 1 0 1 1 1");
+            if (action == "status")
+                std::puts(prior.contains("status") ? "ok 0 1 0 1 1 1" : "starting 0 1 0 0 0 1");
             else if (action == "lock-on") std::puts("ok 0 1 1 1 1 1");
             else if (action == "gain-status") std::puts("gain 65");
             else if (action == "gain-51") std::puts("gain 51");
@@ -695,11 +805,13 @@ int main(int argc, char** argv)
         if (!requestsPath.isEmpty() && (action == "status" || action == "mute-off")) {
             QFile requests(requestsPath);
             if (!requests.open(QIODevice::ReadWrite | QIODevice::Append) || !requests.seek(0)) return 2;
-            const bool changed = requests.readAll().contains("mute-off\n");
+            const auto prior = requests.readAll().split('\n');
+            const bool changed = prior.count("mute-off") >= 2;
             const auto record = action + '\n';
             if (requests.write(record) != record.size() || !requests.flush()) return 2;
-            if (action == "status" && !changed) QThread::msleep(550);
-            std::puts(action == "mute-off" ? "pending" : changed ? "ok 0 1 0 1 1 1" : "unavailable");
+            if (action == "mute-off") std::puts("pending");
+            else if (!prior.contains("status")) std::puts("unavailable");
+            else std::puts(changed ? "ok 0 1 0 1 1 1" : "ok 1 1 0 1 1 1");
         } else if (action == "status") {
             const auto path = qEnvironmentVariable("AURORA_FIXTURE_SAFETY_READS");
             bool first = false;
@@ -720,6 +832,7 @@ int main(int argc, char** argv)
     const bool unconfirmedSafetyOnly = argc == 2 && QByteArray(argv[1]) == "--unconfirmed-safety";
     const bool rememberedSettingsOnly = argc == 2 && QByteArray(argv[1]) == "--remembered-settings";
     const bool mainTitleBarOnly = argc == 2 && QByteArray(argv[1]) == "--main-titlebar";
+    const bool connectionDragOnly = argc == 2 && QByteArray(argv[1]) == "--connection-drag";
     qputenv("AURORA_QT_SESSION", "1");
     qputenv("AURORA_QT_SESSION_TOOLBAR", "1");
     qputenv("AURORA_STREAM_ROUTE_SWITCH", "1");
@@ -736,6 +849,7 @@ int main(int argc, char** argv)
         const bool passed = fullscreenOnly ? testFullscreenTransitions() :
             unconfirmedSafetyOnly ? testUnconfirmedSafety() :
             rememberedSettingsOnly ? testRememberedDeviceSettings() :
+            connectionDragOnly ? testConnectionTitleDrag() :
             mainTitleBarOnly ? testMainWindowTitleBar() : testQtToolbar() && testNativeFallback();
         if (passed) {
             std::puts(fullscreenOnly ? "PASS native fullscreen round trips reuse the SDL and Metal views"

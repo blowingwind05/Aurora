@@ -1013,8 +1013,9 @@ void SupervisorTests::sessionSafetyReconcilesHostState()
     session.requestSessionSafety("mute", true);
     const auto status = "status " + id.toLatin1();
     QTRY_VERIFY_WITH_TIMEOUT(Fixture::records(fixture.safetyLog).count(status) >= 5 && !field("busy"), 8000);
-    QVERIFY(!field("muteAvailable"));
-    QVERIFY(!session.sessionSafety().value("message").toString().isEmpty());
+    QVERIFY(field("muteAvailable"));
+    QVERIFY(!field("confirmed"));
+    QVERIFY(session.sessionSafety().value("message").toString().isEmpty());
     const auto entries = Fixture::records(fixture.safetyLog);
     QCOMPARE(entries.count("mute-on " + id.toLatin1()), 1);
     QVERIFY(entries.count(status) >= 5);
@@ -1026,13 +1027,16 @@ void SupervisorTests::sessionSafetyReconcilesHostState()
     const auto beforeRead = Fixture::records(fixture.safetyLog).count("status " + id.toLatin1());
     qputenv("AURORA_TEST_SAFETY_MODE", "malformed");
     session.refreshSessionSafety();
-    QTRY_VERIFY_WITH_TIMEOUT(!field("busy") && !field("muteAvailable"), 4000);
+    QTRY_VERIFY_WITH_TIMEOUT(!field("busy") && !field("confirmed"), 4000);
     QCOMPARE(Fixture::records(fixture.safetyLog).count("status " + id.toLatin1()), beforeRead + 1);
     QVERIFY(field("commandAvailable") && !field("confirmed"));
-    qunsetenv("AURORA_TEST_SAFETY_MODE");
+    qputenv("AURORA_TEST_SAFETY_MODE", "retry-lock");
     session.requestSessionSafety("lock-on-end", true);
-    QTRY_VERIFY_WITH_TIMEOUT(field("lockOnEnd") && field("confirmed"), 3000);
-    QVERIFY(Fixture::records(fixture.safetyLog).contains("lock-on " + id.toLatin1()));
+    QVERIFY(session.sessionSafety().value("requested").toMap().value("lockOnEnd").toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(field("lockOnEnd") && field("confirmed"), 6000);
+    QCOMPARE(Fixture::records(fixture.safetyLog).count("lock-on " + id.toLatin1()), 2);
+    QVERIFY(session.sessionSafety().value("requested").toMap().isEmpty());
+    qunsetenv("AURORA_TEST_SAFETY_MODE");
 
     QVERIFY(session.cancel(attempt));
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);

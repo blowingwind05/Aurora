@@ -44,7 +44,6 @@ public:
             connect(menu, SIGNAL(bitrateRequested(int)), this, SLOT(requestBitrate(int)));
             connect(menu, SIGNAL(audioGainRequested(int)), this, SLOT(requestAudioGain(int)));
             connect(menu, SIGNAL(safetyRequested(QString,bool)), this, SLOT(requestSafety(QString,bool)));
-            connect(menu, SIGNAL(safetyRefreshRequested()), this, SLOT(refreshSafety()));
             connect(menu, SIGNAL(privacyRequested(QString)), this, SLOT(requestPrivacy(QString)));
             connect(menu, SIGNAL(privacyAppearanceRequested()), this, SLOT(openPrivacyAppearance()));
             connect(menu, SIGNAL(releaseMouseRequested()), this, SLOT(releaseMouse()));
@@ -84,7 +83,6 @@ public:
     std::function<void(int)> onBitrate;
     std::function<void(int)> onAudioGain;
     std::function<void(const QString&, bool)> onSafety;
-    std::function<void()> onSafetyRefresh;
     std::function<void(const QString&)> onPrivacy;
     std::function<void()> onPrivacyAppearance;
     std::function<void()> onReleaseMouse;
@@ -112,7 +110,6 @@ private slots:
     void requestBitrate(int kbps) { if (onBitrate) onBitrate(kbps); }
     void requestAudioGain(int gain) { if (onAudioGain) onAudioGain(gain); }
     void requestSafety(const QString& name, bool enabled) { if (onSafety) onSafety(name, enabled); }
-    void refreshSafety() { if (onSafetyRefresh) onSafetyRefresh(); }
     void requestPrivacy(const QString& mode) { if (onPrivacy) onPrivacy(mode); }
     void openPrivacyAppearance() { if (onPrivacyAppearance) onPrivacyAppearance(); }
     void releaseMouse() { if (onReleaseMouse) onReleaseMouse(); }

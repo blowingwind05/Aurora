@@ -26,6 +26,7 @@ inline QVariantMap confirmedSnapshot(const QByteArray& reply)
         {QStringLiteral("muteAvailable"), state->muteAvailable},
         {QStringLiteral("keepMutedAvailable"), state->keepMutedAvailable},
         {QStringLiteral("lockAvailable"), state->lockAvailable},
+        {QStringLiteral("starting"), state->starting},
     };
 }
 

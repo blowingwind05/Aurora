@@ -17,7 +17,6 @@ StreamPanel {
     signal bitrateRequested(int kbps)
     signal audioGainRequested(int gain)
     signal safetyRequested(string name, bool enabled)
-    signal safetyRefreshRequested()
     signal privacyRequested(string mode)
     signal privacyAppearanceRequested()
     signal releaseMouseRequested()
@@ -51,8 +50,6 @@ StreamPanel {
         readonly property string videoSettingsMessage: menu.controlState.videoSettingsMessage || ""
         readonly property var audioGain: menu.controlState.audioGain || ({})
         readonly property var sessionSafety: menu.controlState.sessionSafety || ({})
-        readonly property bool offersSafetyRefresh: true
-        readonly property bool canRefreshSafety: menu.controlState.canRefreshSafety === true
         readonly property var privacyScreen: menu.controlState.privacyScreen || null
         readonly property string privacyScreenMessage: menu.controlState.privacyScreenMessage || ""
         readonly property bool privacyAppearanceAvailable: menu.controlState.privacyAppearanceAvailable === true
@@ -77,7 +74,6 @@ StreamPanel {
         function reverseScrollRequested(enabled) { menu.settingRequested("reverse-scroll-direction", enabled ? "on" : "off") }
         function releaseMouseRequested() { menu.releaseMouseRequested() }
         function sessionSafetyRequested(option, enabled) { menu.safetyRequested(option, enabled) }
-        function refreshSafetyRequested() { menu.safetyRefreshRequested() }
         function privacyModeRequested(mode) { menu.privacyRequested(mode) }
         function privacyAppearanceRequested() { menu.privacyAppearanceRequested() }
     }
