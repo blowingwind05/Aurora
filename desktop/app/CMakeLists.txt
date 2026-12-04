@@ -29,7 +29,8 @@ if(WIN32)
     enable_language(RC)
     configure_file(src/ui/aurora-icon.rc.in aurora-icon.rc @ONLY)
     target_sources(Aurora PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/aurora-icon.rc")
-    target_sources(Aurora PRIVATE src/platform/WindowsWindowFrame.cpp src/platform/WindowsWindowFrame.h)
+    target_sources(Aurora PRIVATE src/platform/WindowsWindowFrame.cpp src/platform/WindowsWindowFrame.h
+        src/desktop/NativeDesktopHostProvisioning.cpp)
     target_link_libraries(Aurora PRIVATE dwmapi ole32 uuid)
     set_target_properties(Aurora PROPERTIES WIN32_EXECUTABLE ON)
     target_link_options(Aurora PRIVATE "/ENTRY:mainCRTStartup" "/MANIFEST:EMBED"

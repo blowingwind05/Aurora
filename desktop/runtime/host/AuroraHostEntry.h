@@ -10,7 +10,7 @@ public:
     AuroraHostBootstrap(const AuroraHostBootstrap&) = delete;
     AuroraHostBootstrap& operator=(const AuroraHostBootstrap&) = delete;
 
-    bool initialize();
+    bool initialize(bool serviceWorker = false);
     bool waitForStop() const;
     const std::string& password() const { return password_; }
     void clearPassword();
@@ -18,10 +18,15 @@ public:
 private:
     std::string password_;
 #ifdef _WIN32
+    bool initializeService();
     void* stopEvent_ = nullptr;
+    void* readyEvent_ = nullptr;
 #endif
 };
 
 // The Sunshine adapter keeps the existing profile and service initialization.
 bool auroraHostProfileReady();
+bool auroraHostServiceMode();
+bool auroraHostServiceDesktopAllowed();
+void auroraHostServiceReady();
 int runAuroraHost(AuroraHostBootstrap& bootstrap, int argc, char** argv);

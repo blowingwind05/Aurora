@@ -25,6 +25,7 @@ const auto HostSleepMode = QStringLiteral("host-sleep-mode");
 const auto AllowManagedHost = QStringLiteral("allow-managed-host");
 const auto PrivacyUiAccessTest = QStringLiteral("Sunshine/Bundled/config/privacy-uiaccess-test");
 const auto StartupInitialized = QStringLiteral("startup-initialized");
+const auto PortableHostProvisioning = QStringLiteral("portable-host-setup-asked");
 const auto StreamFile = QStringLiteral("stream-preferences.json");
 const auto Bitrate = QStringLiteral("bitrate");
 
@@ -257,6 +258,11 @@ bool GeneralPreferences::startupInitialized() const
 StartupClaim GeneralPreferences::claimStartupInitialization() const
 {
     return createMarker(preferencePath(directory_, StartupInitialized));
+}
+
+StartupClaim GeneralPreferences::claimPortableHostProvisioning() const
+{
+    return createMarker(preferencePath(directory_, PortableHostProvisioning));
 }
 
 QString StreamPreferenceSnapshot::value(const QString &option) const

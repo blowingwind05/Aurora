@@ -4,12 +4,14 @@ param(
     [Parameter(Mandatory)][string] $StreamerDirectory,
     [Parameter(Mandatory)][string] $SunshineDirectory,
     [Parameter(Mandatory)][string] $TailscaleDirectory,
+    [string] $AgentDirectory,
     [string] $Qmake = 'qmake',
     [string] $GamepadInstaller,
     [string] $VirtualDisplayDriverDirectory,
     [switch] $SkipVirtualDisplayDriver,
     [switch] $Setup,
-    [string] $InnoSetupCompiler
+    [string] $InnoSetupCompiler,
+    [string] $OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,6 +24,8 @@ if (-not $IsWindows -or $env:VSCMD_ARG_TGT_ARCH -ne 'x64' -or
 $StreamerDirectory = (Resolve-Path -LiteralPath $StreamerDirectory).Path
 $SunshineDirectory = (Resolve-Path -LiteralPath $SunshineDirectory).Path
 $TailscaleDirectory = (Resolve-Path -LiteralPath $TailscaleDirectory).Path
+$serviceBinary = Join-Path $SunshineDirectory 'AuroraHostService.exe'
+$includeHostService = Test-Path -LiteralPath $serviceBinary -PathType Leaf
 $python = (Get-Command python -CommandType Application -TotalCount 1).Source
 $cmake = (Get-Command cmake -CommandType Application -TotalCount 1).Source
 $ninja = Get-Command ninja.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -39,7 +43,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $qtPackage "Qt${qtMajor}Config.cmake
     throw "Qt $qtMajor development files were not found under the selected qmake prefix: $qtPrefix"
 }
 
-if ($Setup) {
+if ($Setup -or $includeHostService) {
     if (-not $InnoSetupCompiler) {
         $compiler = Get-Command ISCC.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($compiler) { $InnoSetupCompiler = $compiler.Source }
@@ -95,7 +99,8 @@ if (-not $SkipVirtualDisplayDriver) {
 }
 
 $repository = Split-Path -Parent $desktop
-$output = Join-Path $repository 'dist/Aurora-0.8-source-integrated'
+$output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) }
+          else { Join-Path $repository 'dist/Aurora-0.8-source-integrated' }
 if ((Test-Path -LiteralPath $output) -or (Test-Path -LiteralPath ($output + '-setup'))) {
     $output += '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
 }
@@ -106,7 +111,7 @@ $buildVirtualDisplay = if ($virtualDisplay) { 'ON' } else { 'OFF' }
     "-DCMAKE_PREFIX_PATH=$qtPrefix" "-DQT_DIR=$qtPackage" "-DQt${qtMajor}_DIR=$qtPackage" `
     "-DAURORA_BUILD_VIRTUAL_DISPLAY_SETUP=$buildVirtualDisplay"
 if ($LASTEXITCODE -ne 0) { throw 'Configuring the native Aurora launcher failed.' }
-if ($Setup) {
+if ($Setup -or $includeHostService) {
     $cache = Get-Content -LiteralPath (Join-Path $build 'CMakeCache.txt') -Raw
     if ($cache -notmatch '(?m)^CMAKE_PROJECT_VERSION:[^=]+=(?<version>[0-9]+(?:\.[0-9]+){1,3})\r?$') {
         throw 'Could not read the Aurora project version for Inno Setup.'
@@ -123,9 +128,24 @@ if ($ninja) {
 if ($LASTEXITCODE -ne 0) { throw 'Building the native Aurora launcher failed.' }
 
 $assembler = Join-Path $PSScriptRoot 'Build-NativeDesktop.py'
-& $python $assembler windows --launcher (Join-Path $build 'bin/Aurora.exe') `
-    --streamer-directory $StreamerDirectory --sunshine-directory $SunshineDirectory `
-    --tailscale-directory $TailscaleDirectory --output $output
+if ($AgentDirectory) {
+    $AgentDirectory = (Resolve-Path -LiteralPath $AgentDirectory).Path
+} elseif (Get-Command go -CommandType Application -ErrorAction SilentlyContinue) {
+    $autoAgentOut = Join-Path $desktop ('obj/aurora-agent/staged-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    & (Join-Path $repository 'agent/Build-Agent.ps1') -Runtime win-x64 -OutputDirectory $autoAgentOut | Out-Null
+    $AgentDirectory = $autoAgentOut
+}
+$assembleArgs = @(
+    'windows', '--launcher', (Join-Path $build 'bin/Aurora.exe'),
+    '--streamer-directory', $StreamerDirectory,
+    '--sunshine-directory', $SunshineDirectory,
+    '--tailscale-directory', $TailscaleDirectory,
+    '--output', $output
+)
+if ($AgentDirectory) {
+    $assembleArgs += @('--agent-directory', $AgentDirectory)
+}
+& $python $assembler @assembleArgs
 if ($LASTEXITCODE -ne 0) { throw 'Assembling the native Aurora package failed.' }
 
 $gamepadDirectory = Join-Path $output 'Components/ViGEmBus'
@@ -151,11 +171,76 @@ if ($virtualDisplay) {
     $applicationSetupDefines += '/DAuroraVirtualDisplay=1'
 }
 
+function New-EmbeddedSetupCommand([string] $Source, [string] $Bootstrap, [string] $Include) {
+    $scriptBytes = [IO.File]::ReadAllBytes($Source)
+    $compressed = [IO.MemoryStream]::new()
+    try {
+        $zip = [IO.Compression.GZipStream]::new($compressed, [IO.Compression.CompressionMode]::Compress, $true)
+        try { $zip.Write($scriptBytes, 0, $scriptBytes.Length) } finally { $zip.Dispose() }
+        $data = [Convert]::ToBase64String($compressed.ToArray())
+    } finally { $compressed.Dispose() }
+    # Only this fixed loader and base64 data appear on the PowerShell command line.
+    $command = $Bootstrap.Replace('__SCRIPT__', $data).Trim() -replace '\r?\n', '; '
+    if ($command.Length -gt 29000) { throw "The embedded Setup command for $Source exceeds the Windows command line limit." }
+    $chunks = for ($offset = 0; $offset -lt $command.Length; $offset += 200) {
+        "'" + $command.Substring($offset, [Math]::Min(200, $command.Length - $offset)).Replace("'", "''") + "'"
+    }
+    $separator = [Environment]::NewLine + '    + '
+    [IO.File]::WriteAllText($Include, '  Result := ' + ($chunks -join $separator) + ';', [Text.Encoding]::ASCII)
+}
+
+$hostSetupDefines = @()
+if ($Setup -or $includeHostService) {
+    $payloadHash = ''
+    $hostDirectory = Join-Path $output 'Components/Host'
+    if ($includeHostService) {
+        $payload = Join-Path $build 'AuroraHostServicePayload.zip'
+        $archive = [IO.Compression.ZipFile]::Open($payload, 'Create')
+        try {
+            $assets = Join-Path $hostDirectory 'assets'
+            $assetEntries = @(Get-Item -LiteralPath $assets -Force) + @(Get-ChildItem -LiteralPath $assets -Recurse -Force)
+            $files = @(Get-Item -LiteralPath (Join-Path $hostDirectory 'AuroraHostService.exe'),
+                (Join-Path $hostDirectory 'AuroraHost.exe'), (Join-Path $hostDirectory 'zlib1.dll') -Force) + $assetEntries
+            foreach ($file in $files) {
+                if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    throw "The host service payload cannot contain a filesystem link: $($file.FullName)"
+                }
+                if ($file.PSIsContainer) { continue }
+                $entry = [IO.Path]::GetRelativePath($hostDirectory, $file.FullName).Replace('\', '/')
+                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry, 'NoCompression')
+            }
+        } finally { $archive.Dispose() }
+        $payloadHash = (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash
+        $hostSetupDefines += "/DAuroraHostServicePayload=$payload"
+        Remove-Item -LiteralPath (Join-Path $hostDirectory 'AuroraHostService.exe')
+    }
+    $hostBootstrap = @'
+$ErrorActionPreference = 'Stop'
+$data = [IO.MemoryStream]::new([Convert]::FromBase64String('__SCRIPT__'))
+$zip = [IO.Compression.GZipStream]::new($data, [IO.Compression.CompressionMode]::Decompress)
+$reader = [IO.StreamReader]::new($zip)
+try { $program = $reader.ReadToEnd() } finally { $reader.Dispose() }
+& ([scriptblock]::Create($program)) -Mode $env:AURORA_HOST_SETUP_MODE -IdentityPipe $env:AURORA_HOST_SETUP_PIPE -Payload $env:AURORA_HOST_SETUP_PAYLOAD -PayloadHash '__HASH__' -MigratePairs:($env:AURORA_HOST_SETUP_MIGRATE -eq '1')
+'@
+    $hostCommand = Join-Path $build 'HostServiceCommand.iss'
+    $hostBootstrap = $hostBootstrap.Replace('__HASH__', $payloadHash)
+    New-EmbeddedSetupCommand (Join-Path $PSScriptRoot 'Install-HostService.ps1') $hostBootstrap $hostCommand
+    $hostSetupDefines += "/DAuroraHostServiceCommandInclude=$hostCommand"
+    $icon = Join-Path $desktop 'Assets/Aurora.ico'
+    if ($includeHostService) {
+        $portableArgs = $hostSetupDefines + @(
+            '/DAuroraPortableHostProvisioner=1', "/DAuroraIcon=$icon", "/DAuroraVersion=$auroraVersion", "/O$hostDirectory"
+        )
+        & $InnoSetupCompiler @portableArgs (Join-Path $PSScriptRoot 'AuroraSetup.iss') | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Compiling the bundled host service provisioner failed ($LASTEXITCODE)." }
+        [IO.File]::WriteAllText((Join-Path $hostDirectory 'portable-host-setup'), '')
+    }
+}
+
 $checksums = Join-Path $PSScriptRoot 'Artifact-Checksums.ps1'
 & $checksums -Path $output | Out-Null
 if ($Setup) {
     $setupOutput = $output + '-setup'
-    $icon = Join-Path $desktop 'Assets/Aurora.ico'
     $overlaySource = Join-Path $desktop 'runtime/host/privacy-overlay'
     $overlayBuild = Join-Path $build 'privacy-overlay'
     $overlayBin = Join-Path $overlayBuild 'bin'
@@ -203,7 +288,7 @@ try { $program = $reader.ReadToEnd() } finally { $reader.Dispose() }
             "/DAuroraPrivacyOverlay=$overlay", "/DAuroraPrivacyOverlaySha256=$overlayHash",
             "/DAuroraPrivacyCommandInclude=$include", "/O$setupOutput"
         )
-        if ($installer.Key -eq 'AuroraSetup') { $compilerArgs += $applicationSetupDefines }
+        if ($installer.Key -eq 'AuroraSetup') { $compilerArgs += $applicationSetupDefines + $hostSetupDefines }
         & $InnoSetupCompiler @compilerArgs $script | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "$($installer.Key) compilation failed ($LASTEXITCODE)." }
         $setupPackage = Join-Path $setupOutput "$($installer.Key).exe"

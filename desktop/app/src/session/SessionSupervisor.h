@@ -311,6 +311,7 @@ private:
     std::unique_ptr<Stream::Control::Adapter> displayControl_;
     QUuid displayRequest_;
     bool displayPausePending_ = false;
+    bool recheckingDisplays_ = false;
     AuroraDisplayControls::DisplaySwitch displaySwitch_;
     AuroraDisplayControls::PrivacyDisplayRefresh privacyDisplayRefresh_;
     QTimer privacyDisplayPoll_{this};

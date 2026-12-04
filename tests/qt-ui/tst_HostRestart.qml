@@ -113,6 +113,36 @@ Item {
             compare(lookup("sunshineRestartDialog").visible, false)
         }
 
+        function test_lockScreenServiceRequiresExplicitMigrationConsent() {
+            const state = hostState(false, "disabled")
+            state.provisionAvailable = true
+            state.provisionMigrationAvailable = true
+            page.hostState = state
+            const action = lookup("hostProvisionService")
+            const dialog = lookup("hostProvisionDialog")
+
+            tryCompare(action, "visible", true)
+            click("hostProvisionService")
+            tryCompare(dialog, "visible", true)
+            compare(hostAction.count, 1)
+            compare(hostAction.signalArguments[0][0], "hostProvisionCheckMigration")
+            click("hostProvisionDialog:cancel")
+            tryCompare(dialog, "visible", false)
+            compare(hostAction.count, 1)
+
+            click("hostProvisionService")
+            tryCompare(dialog, "visible", true)
+            click("hostProvisionDialog:option")
+            click("hostProvisionDialog:confirm")
+            tryCompare(dialog, "visible", false)
+            compare(hostAction.signalArguments[2][0], "hostProvisionMigrate")
+
+            click("hostProvisionService")
+            tryCompare(dialog, "visible", true)
+            click("hostProvisionDialog:confirm")
+            compare(hostAction.signalArguments[4][0], "hostProvisionInstall")
+        }
+
         function test_runningWindows_usesSettingsRestart() {
             page.hostState = hostState(false, "running", "ready")
             tryCompare(lookup("sunshineRestart"), "visible", true)

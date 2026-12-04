@@ -102,7 +102,20 @@ try {
     Copy-Item -LiteralPath (Join-Path $stage 'sunshine.exe') -Destination $executable
     Copy-Item -LiteralPath (Join-Path $stage 'zlib1.dll'), (Join-Path $stage 'assets') -Destination $deploy -Recurse
 
-    foreach ($binary in @($executable, (Join-Path $deploy 'zlib1.dll'))) {
+    $serviceBuild = Join-Path $work 'aurora-host-service'
+    $serviceSource = Join-Path $desktop 'runtime/host/windows-service'
+    Invoke-BuildTool $cmake @('-S', $serviceSource, '-B', $serviceBuild, '-G', 'Ninja',
+        "-DCMAKE_MAKE_PROGRAM:FILEPATH=$ninja", "-DCMAKE_CXX_COMPILER:FILEPATH=$gxx",
+        '-DCMAKE_BUILD_TYPE=Release') 'Configuring AuroraHostService failed'
+    Invoke-BuildTool $cmake @('--build', $serviceBuild, '--config', 'Release') 'Compiling AuroraHostService failed'
+    $service = Join-Path $deploy 'AuroraHostService.exe'
+    Copy-Item -LiteralPath (Join-Path $serviceBuild 'AuroraHostService.exe') -Destination $service
+    $serviceInfo = & $service --aurora-runtime-info
+    if ($LASTEXITCODE -ne 0 -or $serviceInfo -cne 'aurora-host-service/1') {
+        throw 'The AuroraHostService entry point is missing.'
+    }
+
+    foreach ($binary in @($executable, $service, (Join-Path $deploy 'zlib1.dll'))) {
         $header = @(& $objdump -p $binary)
         if ($LASTEXITCODE -ne 0 -or -not ($header -match 'file format pei-x86-64')) {
             throw "Expected an x64 PE binary at $binary."
