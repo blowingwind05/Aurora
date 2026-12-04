@@ -55,7 +55,10 @@ Source: "{#AuroraSourceDir}\Components\VirtualDisplay\MttVDD.cat"; Flags: dontco
 Source: "{#AuroraSourceDir}\Components\VirtualDisplay\MttVDD.dll"; Flags: dontcopy
 #endif
 Source: "{#AuroraSourceDir}\Components\ViGEmBus\{#ViGEmBusInstaller}"; DestDir: "{app}\Components\ViGEmBus"; Flags: ignoreversion
-Source: "{#AuroraSourceDir}\*"; DestDir: "{app}"; Excludes: "\Components\ViGEmBus\{#ViGEmBusInstaller}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#AuroraSourceDir}\*"; DestDir: "{app}"; Excludes: "\Components\ViGEmBus\{#ViGEmBusInstaller},\Components\Host\portable-host-setup"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+Type: files; Name: "{app}\Components\Host\portable-host-setup"
 
 [Dirs]
 Name: "{commonpf64}\Aurora Installer"; Check: HasProtectedUninstaller; Flags: uninsalwaysuninstall
@@ -170,7 +173,7 @@ end;
 
 #ifdef AuroraPortableHostProvisioner
 var
-  EnableHost, RemoveHost, MigrateHost: Boolean;
+  EnableHost, RemoveHost, MigrateHost, OfferMigration: Boolean;
 
 function InitializeSetup: Boolean;
 var
@@ -181,8 +184,10 @@ begin
     if CompareText(ParamStr(I), '/AuroraHostEnable') = 0 then EnableHost := True;
     if CompareText(ParamStr(I), '/AuroraHostRemove') = 0 then RemoveHost := True;
     if CompareText(ParamStr(I), '/AuroraMigratePairs') = 0 then MigrateHost := True;
+    if CompareText(ParamStr(I), '/AuroraOfferPairMigration') = 0 then OfferMigration := True;
   end;
-  Result := (EnableHost <> RemoveHost) and (not MigrateHost or EnableHost) and WizardSilent;
+  Result := (EnableHost <> RemoveHost) and (not (MigrateHost or OfferMigration) or EnableHost) and
+    not (MigrateHost and OfferMigration) and WizardSilent;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -195,7 +200,13 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssPostInstall then Exit;
-  if EnableHost then ApplyHostSetup('Install', MigrateHost)
+  if EnableHost then
+  begin
+    if OfferMigration then
+      MigrateHost := MsgBox('Keep the existing Aurora remote-control pairings for the Windows lock-screen service?',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+    ApplyHostSetup('Install', MigrateHost);
+  end
   else ApplyHostSetup('Remove', False);
 end;
 

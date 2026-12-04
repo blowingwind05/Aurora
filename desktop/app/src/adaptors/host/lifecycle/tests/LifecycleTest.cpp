@@ -318,7 +318,9 @@ void testRetryAndRestart(const QDir &fixtures)
     replay->portBusy = false;
     require(controller.start(), QStringLiteral("Explicit retry was not accepted."));
     awaitPhase(controller, Phase::Failed);
-    require(replay->reads == 2 && replay->stops == 1, QStringLiteral("Transport retry or auth refusal behaved incorrectly."));
+    require(replay->reads == 2 && replay->stops == 1,
+            QStringLiteral("Expected two admin reads and one stop, got %1 and %2 (%3).")
+                .arg(replay->reads.load()).arg(replay->stops.load()).arg(controller.state().error));
 
     require(controller.start(), QStringLiteral("Retry after auth failure was not accepted."));
     awaitPhase(controller, Phase::Ready);
@@ -679,6 +681,9 @@ void testProvisionerMigrationOffer(const QDir &fixtures, const QDir &identities)
     require(QDir().mkpath(QFileInfo(helper).absolutePath()), QStringLiteral("Could not stage the helper path."));
     write(helper, "Fixture placeholder, never executed.");
     require(provisioner.available(), QStringLiteral("The exact package-relative helper was not recognized."));
+    require(!provisioner.portablePackage(), QStringLiteral("An installed package must not auto-elevate."));
+    write(root.filePath(QStringLiteral("Components/Host/portable-host-setup")), {});
+    require(provisioner.portablePackage(), QStringLiteral("The portable setup marker was not recognized."));
 
     QFile publicCert(identities.filePath(QStringLiteral("pinned-cert.pem")));
     require(publicCert.open(QIODevice::ReadOnly), QStringLiteral("Could not read the synthetic public certificate."));

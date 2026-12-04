@@ -432,8 +432,8 @@ private:
             return;
         }
 
-        if (layout_.hasAgentPayload()) {
-            agent_ = std::make_unique<BundledAgent>(layout_);
+        if (layout_->hasAgentPayload()) {
+            agent_ = std::make_unique<BundledAgent>(*layout_);
             QString agentError;
             if (!agent_->start(agentError))
                 agent_.reset();

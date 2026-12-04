@@ -55,6 +55,8 @@ private:
     void initializeHost();
 #ifdef Q_OS_WIN
     void initializeHostProvisioning();
+    void offerPortableHostProvisioning();
+    void beginHostProvisioning(Aurora::Host::HostServiceProvisioner::Mode mode, bool enableHosting);
     bool handleHostProvisioning(const QString &action);
     void advanceHostProvisioning();
     void hostProvisionerFinished(bool success, const QString &message);
@@ -241,11 +243,14 @@ private:
         Aurora::Host::HostServiceProvisioner::Mode mode;
         HostProvisionStage stage;
         bool resumePortableOnFailure;
+        bool enableHosting;
     };
     std::unique_ptr<Aurora::Host::HostServiceProvisioner> hostProvisioner;
     std::optional<HostProvisionRequest> hostProvision;
     QTimer hostProvisionDeadline;
     bool hostMigrationAvailable = false;
+    bool portableHostPackage = false;
+    bool portableHostOfferPending = false;
     QString hostProvisionFeedback;
     bool hostProvisionFailed = false;
 #endif
