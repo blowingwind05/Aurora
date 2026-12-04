@@ -67,6 +67,7 @@ struct DisplayChange
 {
     QString operation;
     quint32 id = 0;
+    quint32 createRequest = 0;
 };
 
 enum class SessionSafetyAction { Status, MuteOn, MuteOff, RestoreOn, RestoreOff, LockOn, LockOff, Finish, GainStatus, GainSet };

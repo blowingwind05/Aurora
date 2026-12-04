@@ -185,9 +185,15 @@ QStringList operationArguments(const Request &request, const QString &endpoint)
     case Operation::DisplayControl: {
         const auto &display = request.display;
         QStringList args{QStringLiteral("display-control"), endpoint, id, display.operation};
-        if (display.id == 0 && (display.operation == QLatin1String("list") || display.operation == QLatin1String("create")))
+        if (display.id == 0 && display.operation == QLatin1String("create")) {
+            if (display.createRequest)
+                args.append(QString::number(display.createRequest));
             return args;
-        if (display.id != 0 && (display.operation == QLatin1String("select") || display.operation == QLatin1String("remove"))) {
+        }
+        if (display.id == 0 && !display.createRequest && display.operation == QLatin1String("list"))
+            return args;
+        if (display.id != 0 && !display.createRequest &&
+            (display.operation == QLatin1String("select") || display.operation == QLatin1String("remove"))) {
             args.append(QString::number(display.id));
             return args;
         }

@@ -265,6 +265,7 @@ private:
     void videoBitrateFinished(const QUuid &token, const Stream::Control::Result &result);
     void resetVideoBitrate();
     bool sessionControlBusy() const;
+    void schedulePrivacyStatusRead();
     void revokePrivacy();
     void displayFinished(const QUuid &token, const Stream::Control::Result &result);
     void resetDisplays();
@@ -304,9 +305,12 @@ private:
     std::optional<SessionControlRoute> controlRoute_;
     bool pinnedControlAvailable_ = false;
     std::optional<Stream::Control::PrivacyState> privacyState_;
+    QTimer privacyStatusPoll_{this};
+    StreamSession::SafetyReadBackoff privacyStatusBackoff_;
     QUuid privacyRequest_;
     std::optional<Stream::Control::PrivacyState> privacyTarget_;
     bool privacyPreferencePending_ = false;
+    bool privacyDisplayOffConfirmed_ = false;
     QString privacyFeedback_;
     QVariantMap privacyAppearance_;
     std::optional<Stream::Control::Operation> appearanceRequest_;

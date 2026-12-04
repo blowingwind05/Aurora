@@ -204,6 +204,7 @@ private slots:
     void audioGainCoalescesAndReconciles();
     void sessionSafetyFollowsLogicalConnection();
     void privacyTracksWorkerState();
+    void privacyRetriesReadUntilConfirmed();
     void privacySupportsScreensaverOnly();
     void privacyRequiresThePreparedRoute();
     void publicIpv6SessionControls_data();
@@ -1149,6 +1150,41 @@ void SupervisorTests::sessionSafetyFollowsLogicalConnection()
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 2, 4000);
     QCOMPARE(outcome(finished, 1).reason, SessionEnd::Cancelled);
     QCOMPARE(Fixture::records(fixture.safetyLog).count(finish), 1);
+}
+
+void SupervisorTests::privacyRetriesReadUntilConfirmed()
+{
+    Fixture fixture;
+    QVERIFY(fixture.install());
+    qputenv("AURORA_TEST_PRIVACY_MODE", "unavailable");
+    QWindow owner;
+    SessionSupervisor session(fixture.program);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy finished(&session, &SessionSupervisor::finished);
+    const auto attempt = session.prepare(directCandidate());
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
+    QVERIFY(session.start({attempt, generation, privacyRoute(preparedAt(prepared))}, makeView(owner)));
+
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.privacyRequests().size() >= 2, 3500);
+    qputenv("AURORA_TEST_PRIVACY_MODE", "failed");
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.privacyRequests().size() >= 3, 4500);
+    qunsetenv("AURORA_TEST_PRIVACY_MODE");
+    QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, false), 5000);
+    const auto confirmed = fixture.privacyRequests();
+    for (const auto &read : confirmed)
+        QVERIFY(read.startsWith("status "));
+    QTest::qWait(600);
+    QCOMPARE(fixture.privacyRequests(), confirmed);
+
+    qputenv("AURORA_TEST_PRIVACY_MODE", "unsupported");
+    session.refreshPrivacyScreen();
+    QTRY_VERIFY_WITH_TIMEOUT(!session.privacyScreen().isValid(), 3000);
+    const auto unsupported = fixture.privacyRequests();
+    QCOMPARE(unsupported.size(), confirmed.size() + 1);
+    QTest::qWait(600);
+    QCOMPARE(fixture.privacyRequests(), unsupported);
+    session.requestStop();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
 }
 
 void SupervisorTests::privacyTracksWorkerState()
