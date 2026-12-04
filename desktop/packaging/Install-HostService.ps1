@@ -188,7 +188,7 @@ function Assert-SafeAcl([string] $Path, [bool] $Directory, [bool] $Parent = $fal
         throw 'An Aurora service directory has an unexpected security descriptor.'
     }
     foreach ($ace in $raw.DiscretionaryAcl) {
-        if ($Parent -and ($ace.AceFlags -band [Security.AccessControl.AceFlags]::InheritOnly)) { continue }
+        if ($Parent -and ([int]$ace.AceFlags -band [int][Security.AccessControl.AceFlags]::InheritOnly)) { continue }
         if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.IsCallback) {
             throw 'An Aurora service path has an unsupported access rule.'
         }
@@ -674,7 +674,9 @@ try {
     }
     exit 0
 } catch {
-    [Console]::Error.WriteLine($_.Exception.Message)
+    $cause = $_.Exception.GetBaseException()
+    [Console]::Error.WriteLine("Aurora host setup $Mode failed at line $($_.InvocationInfo.ScriptLineNumber) ($($cause.GetType().Name)).")
+    [Console]::Error.WriteLine($cause.Message)
     exit 1
 } finally {
     if ($locked) { $mutex.ReleaseMutex() }
