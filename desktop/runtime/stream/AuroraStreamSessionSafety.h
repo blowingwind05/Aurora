@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -12,12 +13,13 @@ namespace Aurora::StreamSession {
 
 struct SafetyState
 {
-    bool muted;
-    bool restoreAudio;
-    bool lockOnEnd;
-    bool muteAvailable;
-    bool keepMutedAvailable;
-    bool lockAvailable;
+    bool muted = false;
+    bool restoreAudio = true;
+    bool lockOnEnd = false;
+    bool muteAvailable = false;
+    bool keepMutedAvailable = false;
+    bool lockAvailable = false;
+    bool starting = false;
 };
 
 struct SafetyOption
@@ -37,17 +39,34 @@ inline constexpr std::array<SafetyOption, 3> SafetyOptions{{
     {"restore-audio", "restoreAudio", "keepMutedAvailable", "restore-on", "restore-off", &SafetyState::restoreAudio, &SafetyState::keepMutedAvailable},
 }};
 
+struct SafetyChange
+{
+    static constexpr unsigned MaxAttempts = 3;
+    bool enabled;
+    bool userInitiated;
+    unsigned attempts = 0;
+    std::chrono::steady_clock::time_point deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(20);
+
+    bool expired() const { return std::chrono::steady_clock::now() >= deadline; }
+};
+
 inline std::optional<SafetyState> parseSafetyState(std::string_view reply)
 {
-    if (reply.size() != 14 || reply.substr(0, 3) != "ok ")
+    constexpr std::string_view startingPrefix = "starting ";
+    constexpr std::string_view confirmedPrefix = "ok ";
+    const bool starting = reply.substr(0, startingPrefix.size()) == startingPrefix;
+    const auto prefix = starting ? startingPrefix : confirmedPrefix;
+    if (reply.size() != prefix.size() + 11 || reply.substr(0, prefix.size()) != prefix)
         return {};
-    for (std::size_t offset = 3; offset < reply.size(); offset += 2) {
+    reply.remove_prefix(prefix.size());
+    for (std::size_t offset = 0; offset < reply.size(); offset += 2) {
         if ((reply[offset] != '0' && reply[offset] != '1') ||
             (offset + 1 < reply.size() && reply[offset + 1] != ' '))
             return {};
     }
-    return SafetyState{reply[3] == '1', reply[5] == '1', reply[7] == '1',
-                       reply[9] == '1', reply[11] == '1', reply[13] == '1'};
+    return SafetyState{reply[0] == '1', reply[2] == '1', reply[4] == '1',
+                       reply[6] == '1', reply[8] == '1', reply[10] == '1', starting};
 }
 
 inline std::optional<int> parseCaptureGain(std::string_view reply)

@@ -373,38 +373,48 @@ Item {
             compare(chrome.panelKind, "displays")
         }
 
-        function test_unconfirmedSafetyCanSendExplicitSettings() {
-            chrome.privacyScreen = ({writable: true})
+        function test_safetySwitchesStayInPlaceDuringRefreshAndWrite() {
             chrome.sessionSafety = ({confirmed: false, commandAvailable: true})
-            menu("audio")
-            verify(!lookup("remoteAudioMuted").visible)
-            click("controlBack")
-            click("controlPage:safety")
-            const choice = lookup("sessionSafetyMute:unconfirmed")
-            const muteNote = lookup("sessionSafetyMuteNote")
-            const restoreNote = lookup("sessionSafetyRestoreNote")
-            verify(!muteNote.visible)
-            verify(!restoreNote.visible)
-            verify(choice.visible && choice.enabled)
-            compare(choice.currentIndex, -1)
-            choice.activated(1)
+            menu("safety")
+            const mute = lookup("sessionSafetyMute")
+            const lock = lookup("sessionSafetyLockOnEnd")
+            const note = lookup("sessionSafetyMessage")
+            verify(mute.visible && lock.visible && !mute.enabled)
+            verify(!note.visible)
+            const originalY = mute.y
+
+            chrome.sessionSafety = ({confirmed: true, muted: false, muteAvailable: true,
+                                     lockAvailable: true, lockOnEnd: false, keepMutedAvailable: true})
+            verify(mute.enabled && lock.enabled)
+            click("sessionSafetyMute")
             compare(safetySpy.count, 1)
             compare(safetySpy.signalArguments[0][0], "mute")
-            compare(safetySpy.signalArguments[0][1], false)
-            click("privacyScreen:screensaver")
-            compare(privacySpy.signalArguments[0][0], "screensaver")
-            verify(!lookup("privacyScreen:screensaver").selected)
-            chrome.sessionSafety = ({confirmed: true, muteAvailable: true, muted: false})
-            verify(lookup("sessionSafetyMute").visible)
-            verify(!choice.visible)
-            verify(!muteNote.visible)
-            verify(restoreNote.visible)
-            verify(!lookup("sessionSafetyRestoreAudio").enabled)
-            chrome.sessionSafety = ({confirmed: true, keepMutedAvailable: true, restoreAudio: true})
-            verify(lookup("sessionSafetyRestoreAudio").enabled)
-            verify(!restoreNote.visible)
-            verify(!lookup("sessionSafetyMute").enabled)
-            verify(muteNote.visible)
+            compare(safetySpy.signalArguments[0][1], true)
+
+            chrome.sessionSafety = ({confirmed: false, capabilitiesKnown: true, muted: false, muteAvailable: true,
+                                     lockAvailable: true, lockOnEnd: false, keepMutedAvailable: true,
+                                     requested: { muted: true }})
+            compare(lookup("sessionSafetyMute"), mute)
+            compare(mute.y, originalY)
+            verify(mute.visible && mute.setting.value && !mute.enabled)
+            verify(lock.enabled && !note.visible)
+
+            chrome.sessionSafety = ({confirmed: true, muted: true, muteAvailable: true,
+                                     lockAvailable: true, lockOnEnd: false, keepMutedAvailable: true})
+            verify(mute.visible && mute.setting.value && mute.enabled)
+            verify(!note.visible)
+        }
+
+        function test_startingSafetyShowsKnownPolicy() {
+            chrome.sessionSafety = ({starting: true, confirmed: false, commandAvailable: true,
+                                     lockOnEnd: true, restoreAudio: true, lockAvailable: true})
+            menu("safety")
+            const lock = lookup("sessionSafetyLockOnEnd")
+            verify(lock.visible && lock.setting.value)
+            const mute = lookup("sessionSafetyMute")
+            verify(mute.visible && !mute.enabled)
+            verify(!lookup("sessionSafetyMuteNote").visible)
+            compare(safetySpy.count, 0)
         }
 
         function test_privacyModesUseConfirmedState() {

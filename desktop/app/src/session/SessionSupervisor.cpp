@@ -95,6 +95,8 @@ SessionSupervisor::SessionSupervisor(QString bundledExecutable, aurora::tailscal
                 this, &SessionSupervisor::audioGainFinished, Qt::QueuedConnection);
         safetyRefresh_.setSingleShot(true);
         connect(&safetyRefresh_, &QTimer::timeout, this, &SessionSupervisor::retryUnconfirmedSessionSafety);
+        audioGainRefresh_.setSingleShot(true);
+        connect(&audioGainRefresh_, &QTimer::timeout, this, &SessionSupervisor::refreshAudioGain);
         bitrateControl_ = std::make_unique<Stream::Control::Adapter>();
         connect(bitrateControl_.get(), &Stream::Control::Adapter::finished,
                 this, &SessionSupervisor::videoBitrateFinished, Qt::QueuedConnection);
@@ -276,13 +278,13 @@ bool SessionSupervisor::start(const SessionAuthorization &authorization, Session
     resumeOnly_ = authorization.resumeOnly;
     safetySessionId_ = authorization.safetySessionId;
     view_ = std::move(view);
-    safetyToRestore_ = {};
+    safetyChanges_.clear();
     for (const auto &setting : StreamSession::SafetyOptions) {
         const auto key = QString::fromLatin1(setting.name);
-        if (view_.sessionPreferences.contains(key))
-            safetyToRestore_.insert(key, view_.sessionPreferences.value(key));
+        const auto saved = view_.sessionPreferences.value(key).toString();
+        if (saved == QLatin1String("on") || saved == QLatin1String("off"))
+            safetyChanges_.insert(key, {saved == QLatin1String("on"), false});
     }
-    safetyRestoreWait_.invalidate();
     privacyPreferencePending_ = view_.sessionPreferences.contains(QStringLiteral("privacy-mode"));
     audioGainPreferencePending_ = view_.sessionPreferences.contains(QStringLiteral("capture-audio-gain"));
     if (platform_ == Stream::RuntimePlatform::MacOS)
@@ -405,6 +407,8 @@ void SessionSupervisor::launchWorker(const Stream::Command &command, bool probin
         // The renderer can become ready during StreamSurface's started handler.
         if (phase_ == Phase::Connecting && surface_.videoReady())
             playbackReady();
+        else if (phase_ == Phase::Connecting)
+            refreshSessionSafety();
     });
     connect(child, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart)
@@ -761,8 +765,9 @@ void SessionSupervisor::setPhase(Phase phase)
     if (phase_ == phase)
         return;
     const bool wasStreaming = phase_ == Phase::Streaming;
+    const bool wasConnecting = phase_ == Phase::Connecting;
     phase_ = phase;
-    if (wasStreaming) {
+    if (wasStreaming || (wasConnecting && phase_ != Phase::Streaming)) {
         revokeSessionSafety();
         revokeAudioGain();
     }

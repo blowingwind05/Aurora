@@ -48,8 +48,6 @@ Item {
     property bool audioSettingsApplyDuringSession: false
     property bool inputSettingsApplyDuringSession: false
     property bool canReleaseMouse: false
-    property bool offersSafetyRefresh: false
-    property bool canRefreshSafety: false
     property int liveVideoBitrateLimit: 0
     property string videoSettingsMessage
     property var mouseMode: null
@@ -102,7 +100,6 @@ Item {
     signal reverseScrollRequested(bool enabled)
     signal sessionSafetyRequested(string option, bool enabled)
     signal releaseMouseRequested()
-    signal refreshSafetyRequested()
     signal privacyModeRequested(string mode)
     signal privacyAppearanceRequested()
 

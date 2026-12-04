@@ -242,13 +242,15 @@ private:
     bool canQueryPrivacy() const;
     bool canTurnOffPrivacyDisplay() const;
     bool canUseSafetyControls() const;
+    bool canReadSafetyControls() const;
     bool canUseActiveSafetyControls() const;
     bool startSessionSafety(Stream::SessionSafetyAction action);
     void retryUnconfirmedSessionSafety();
-    bool restoreSessionSafety();
+    bool sendPendingSafetyChange();
     bool startSafetyCommand(Stream::Control::Adapter &adapter, QUuid &request, Stream::SessionSafetyAction action,
                             std::optional<int> gain = {});
     void refreshAudioGain();
+    void restoreAudioGain();
     bool startAudioGain(std::optional<int> gain = {});
     void sendQueuedAudioGain();
     void audioGainFinished(const QUuid &token, const Stream::Control::Result &result);
@@ -326,9 +328,10 @@ private:
     bool safetyUnsupported_ = false;
     QTimer safetyRefresh_{this};
     StreamSession::SafetyReadBackoff safetyReadBackoff_;
-    QJsonObject safetyToRestore_;
-    QMap<QString, bool> safetyToRemember_;
-    QElapsedTimer safetyRestoreWait_;
+    QTimer audioGainRefresh_{this};
+    StreamSession::SafetyReadBackoff audioGainReadBackoff_;
+    bool safetyConfirmed_ = false;
+    QMap<QString, StreamSession::SafetyChange> safetyChanges_;
     QString safetyMessage_;
     bool finishSafetyOnStop_ = false;
     std::unique_ptr<Stream::Control::Adapter> audioGainControl_;

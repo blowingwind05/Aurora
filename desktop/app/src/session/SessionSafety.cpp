@@ -23,13 +23,22 @@ QVariantMap SessionSupervisor::sessionSafety() const
 {
     const auto state = phase_ == Phase::Streaming ? safetyState_.value_or(Control::SessionSafetyState{})
                                                  : Control::SessionSafetyState{};
+    QVariantMap requested;
+    for (const auto &setting : StreamSession::SafetyOptions) {
+        const auto change = safetyChanges_.constFind(QString::fromLatin1(setting.name));
+        if (change != safetyChanges_.cend())
+            requested.insert(QLatin1String(setting.value), change->enabled);
+    }
     return {{QStringLiteral("lockOnEnd"), state.lockOnEnd},
             {QStringLiteral("muted"), state.muted},
             {QStringLiteral("restoreAudio"), state.restoreAudio},
             {QStringLiteral("lockAvailable"), state.lockAvailable},
             {QStringLiteral("muteAvailable"), state.muteAvailable},
             {QStringLiteral("keepMutedAvailable"), state.keepMutedAvailable},
-            {QStringLiteral("confirmed"), phase_ == Phase::Streaming && safetyState_.has_value()},
+            {QStringLiteral("confirmed"), phase_ == Phase::Streaming && safetyConfirmed_},
+            {QStringLiteral("capabilitiesKnown"), safetyState_ && !state.starting},
+            {QStringLiteral("starting"), phase_ == Phase::Streaming && state.starting},
+            {QStringLiteral("requested"), requested},
             {QStringLiteral("commandAvailable"), canUseActiveSafetyControls() && !safetyUnsupported_},
             {QStringLiteral("busy"), phase_ == Phase::Streaming && !safetyRequest_.isNull()},
             {QStringLiteral("message"), safetyMessage_}};
@@ -43,79 +52,77 @@ bool SessionSupervisor::canUseSafetyControls() const
 
 bool SessionSupervisor::canUseActiveSafetyControls() const
 {
-    return canUseSafetyControls() && phase_ == Phase::Streaming && surface_.videoReady() &&
+    return canReadSafetyControls() && phase_ == Phase::Streaming && surface_.videoReady();
+}
+
+bool SessionSupervisor::canReadSafetyControls() const
+{
+    return canUseSafetyControls() && (phase_ == Phase::Connecting || phase_ == Phase::Streaming) &&
         worker_ && worker_->state() == QProcess::Running;
 }
 
 void SessionSupervisor::refreshSessionSafety()
 {
     refreshAudioGain();
-    if (!safetyUnsupported_ && startSessionSafety(Action::Status)) {
-        safetyMessage_.clear();
+    if (!safetyUnsupported_ && (sendPendingSafetyChange() || startSessionSafety(Action::Status))) {
         emit sessionSafetyChanged();
-    } else if (!safetyUnsupported_ && !safetyState_ && safetyRequest_.isNull() &&
-               !safetyRefresh_.isActive() && canUseActiveSafetyControls()) {
+    } else if (!safetyUnsupported_ && !safetyConfirmed_ && safetyRequest_.isNull() &&
+               !safetyRefresh_.isActive() && canReadSafetyControls()) {
         safetyRefresh_.start(safetyReadBackoff_.nextDelayMs());
     }
 }
 
 void SessionSupervisor::retryUnconfirmedSessionSafety()
 {
-    if (!canUseActiveSafetyControls() || (safetyState_ && safetyToRestore_.isEmpty()) ||
-        safetyUnsupported_ || !safetyRequest_.isNull())
+    if (!canReadSafetyControls() || safetyUnsupported_ || !safetyRequest_.isNull())
         return;
-    if (startSessionSafety(Action::Status))
-        emit sessionSafetyChanged();
-    else
+    const bool sent = sendPendingSafetyChange() || (!safetyConfirmed_ && startSessionSafety(Action::Status));
+    if (!sent && (!safetyConfirmed_ || (canUseActiveSafetyControls() && !safetyChanges_.isEmpty())))
         safetyRefresh_.start(safetyReadBackoff_.nextDelayMs());
+    emit sessionSafetyChanged();
 }
 
 void SessionSupervisor::requestSessionSafety(const QString &option, bool enabled)
 {
-    if (safetyUnsupported_)
+    if (safetyUnsupported_ || !canUseActiveSafetyControls() || safetyChanges_.contains(option))
         return;
 
     for (const auto &setting : StreamSession::SafetyOptions) {
-        const auto key = QLatin1String(setting.name);
-        if (option != key)
+        if (option != QLatin1String(setting.name))
             continue;
-        if (safetyState_ && (!((*safetyState_).*setting.capability) || (*safetyState_).*setting.confirmedValue == enabled))
+        if (safetyState_ && !safetyState_->starting &&
+            (!((*safetyState_).*setting.capability) || (*safetyState_).*setting.confirmedValue == enabled))
             return;
-        if (startSessionSafety(safetySettingAction(key, enabled))) {
-            safetyToRestore_.remove(option);
-            safetyToRemember_.insert(option, enabled);
-            safetyReadBackoff_.reset();
-            safetyMessage_.clear();
-            emit sessionSafetyChanged();
-        }
+        safetyChanges_.insert(option, {enabled, true});
+        safetyMessage_.clear();
+        if (!safetyRefresh_.isActive())
+            retryUnconfirmedSessionSafety();
+        emit sessionSafetyChanged();
         return;
     }
 }
 
-bool SessionSupervisor::restoreSessionSafety()
+bool SessionSupervisor::sendPendingSafetyChange()
 {
-    if (!safetyState_ || safetyToRestore_.isEmpty())
+    if (!safetyConfirmed_ || !canUseActiveSafetyControls() || !safetyRequest_.isNull())
         return false;
-    if (!safetyRestoreWait_.isValid())
-        safetyRestoreWait_.start();
 
     for (const auto &setting : StreamSession::SafetyOptions) {
         const auto key = QString::fromLatin1(setting.name);
-        const auto saved = safetyToRestore_.value(key);
-        if (!saved.isString())
+        auto change = safetyChanges_.find(key);
+        if (change == safetyChanges_.end())
             continue;
-        const bool enabled = saved.toString() == QLatin1String("on");
-        if ((*safetyState_).*setting.confirmedValue == enabled) {
-            safetyToRestore_.remove(key);
-        } else if ((*safetyState_).*setting.capability) {
-            if (startSessionSafety(safetySettingAction(QLatin1String(setting.name), enabled))) {
-                safetyToRestore_.remove(key);
-                return true;
-            }
+        if (change->expired()) {
+            if (change->userInitiated)
+                safetyMessage_ = tr("被控端未能应用这项安全设置。");
+            safetyChanges_.erase(change);
+            continue;
+        }
+        if (startSessionSafety(safetySettingAction(QLatin1String(setting.name), change->enabled))) {
+            ++change->attempts;
+            return true;
         }
     }
-    if (safetyRestoreWait_.hasExpired(5000))
-        safetyToRestore_ = {};
     return false;
 }
 
@@ -132,17 +139,21 @@ bool SessionSupervisor::startSafetyCommand(Control::Adapter &adapter, QUuid &req
                                            std::optional<int> gain)
 {
     const bool finishing = action == Action::Finish;
-    if (!request.isNull() || !canUseSafetyControls() ||
-        (finishing ? phase_ != Phase::Stopping || !pendingFinish_ : !canUseActiveSafetyControls())) {
+    const bool reading = action == Action::Status || action == Action::GainStatus;
+    const auto allowed = [this, finishing, reading] {
+        if (finishing)
+            return canUseSafetyControls() && phase_ == Phase::Stopping && pendingFinish_.has_value();
+        return reading ? canReadSafetyControls() : canUseActiveSafetyControls();
+    };
+    if (!request.isNull() || !allowed()) {
         return false;
     }
 
     const auto token = QUuid::createUuid();
     const auto attempt = attempt_;
     Control::Authorization grant{token, Control::Operation::SessionSafety, executable_, controlRoute_->selected,
-        controlRoute_->revalidated, controlRoute_->checkedRelay, lease_, [this, attempt, finishing, &request](const QUuid &current) {
-            return attempt_ == attempt && request == current && canUseSafetyControls() &&
-                (finishing ? phase_ == Phase::Stopping && pendingFinish_.has_value() : canUseActiveSafetyControls());
+        controlRoute_->revalidated, controlRoute_->checkedRelay, lease_, [this, attempt, allowed, &request](const QUuid &current) {
+            return attempt_ == attempt && request == current && allowed();
         }, {}, resolved_.certificateSha256, {}, {}, safetySessionId_, action, gain};
     if (!adapter.start(std::move(grant)))
         return false;
@@ -160,48 +171,49 @@ void SessionSupervisor::sessionSafetyFinished(const QUuid &token, const Control:
         completeFinish();
         return;
     }
-    if (!canUseActiveSafetyControls())
+    if (!canReadSafetyControls())
         return;
 
     using Control::Status;
-    if (result.safety) {
-        safetyState_ = result.safety;
-        safetyUnsupported_ = false;
+    const bool reading = safetyAction_ == Action::Status;
+    const bool unsupported = result.status == Status::CapabilityUnavailable;
+    // A missing reply may follow a successful write. Recheck before sending it again.
+    safetyConfirmed_ = result.safety && !result.safety->starting;
+    if (safetyConfirmed_)
         safetyReadBackoff_.reset();
-        safetyMessage_.clear();
-        for (const auto &setting : StreamSession::SafetyOptions) {
-            const auto key = QString::fromLatin1(setting.name);
-            const auto requested = safetyToRemember_.find(key);
-            if (requested == safetyToRemember_.end())
-                continue;
-            if ((*safetyState_).*setting.confirmedValue == requested.value()) {
-                const auto value = requested.value() ? QStringLiteral("on") : QStringLiteral("off");
-                safetyToRemember_.erase(requested);
-                emit preferenceChangeRequested(key, value);
-            } else if (safetyAction_ == Action::Status) {
-                safetyToRemember_.erase(requested);
-            }
-        }
-    } else if (result.status == Status::CapabilityUnavailable) {
-        if (safetyAction_ == Action::Status) {
-            safetyUnsupported_ = true;
-            safetyState_.reset();
-            safetyReadBackoff_.reset();
-            safetyMessage_ = tr("当前会话不支持结束保护和远端音频控制。");
-        } else {
-            safetyMessage_ = tr("被控端不支持这项设置。");
-        }
-    } else {
+    if (result.safety && (!result.safety->starting || !safetyState_))
+        safetyState_ = result.safety;
+    if (reading && unsupported) {
+        safetyUnsupported_ = true;
         safetyState_.reset();
-        if (result.status == Status::SafetyRejected || result.status == Status::SafetyFailed)
-            safetyMessage_ = tr("被控端未能应用会话安全设置。");
-        else if (safetyMessage_.isEmpty())
-            safetyMessage_ = tr("会话安全状态暂未确认，正在重试。");
     }
-    // Reconcile uncertain commands with status only. Never replay a setting change.
-    if (!restoreSessionSafety() && !safetyUnsupported_ && (!safetyState_ || !safetyToRestore_.isEmpty()))
+    for (const auto &setting : StreamSession::SafetyOptions) {
+        const auto key = QString::fromLatin1(setting.name);
+        auto change = safetyChanges_.find(key);
+        if (change == safetyChanges_.end())
+            continue;
+        const bool applied = safetyConfirmed_ && (*safetyState_).*setting.confirmedValue == change->enabled;
+        const bool rejected = !reading && safetyAction_ == safetySettingAction(QLatin1String(setting.name), change->enabled) &&
+            (unsupported || result.status == Status::SafetyRejected);
+        const bool failed = safetyUnsupported_ || rejected || change->expired() || (safetyConfirmed_ &&
+            (!((*safetyState_).*setting.capability) || change->attempts >= StreamSession::SafetyChange::MaxAttempts));
+        if (applied && change->userInitiated)
+            emit preferenceChangeRequested(key, change->enabled ? QStringLiteral("on") : QStringLiteral("off"));
+        else if (failed && change->userInitiated)
+            safetyMessage_ = tr("被控端未能应用这项安全设置。");
+        if (applied || failed)
+            safetyChanges_.erase(change);
+    }
+    if (canUseActiveSafetyControls()) {
+        refreshAudioGain();
+        restoreAudioGain();
+    }
+    if (!safetyUnsupported_ && (!safetyConfirmed_ || (canUseActiveSafetyControls() && !safetyChanges_.isEmpty())))
         safetyRefresh_.start(safetyReadBackoff_.nextDelayMs());
+    else
+        safetyReadBackoff_.reset();
     emit sessionSafetyChanged();
+    emit audioGainChanged();
 }
 
 void SessionSupervisor::revokeSessionSafety()
@@ -209,7 +221,7 @@ void SessionSupervisor::revokeSessionSafety()
     safetyRefresh_.stop();
     safetyReadBackoff_.reset();
     safetyState_.reset();
-    safetyToRemember_.clear();
+    safetyConfirmed_ = false;
     safetyUnsupported_ = false;
     safetyMessage_.clear();
     if (!safetyRequest_.isNull())
@@ -221,6 +233,7 @@ QVariantMap SessionSupervisor::audioGain() const
     if (phase_ != Phase::Streaming)
         return {};
     const bool writable = confirmedAudioGain_.has_value() && canUseActiveSafetyControls() &&
+        safetyState_ && !safetyState_->starting &&
         (audioGainRequest_.isNull() || writingAudioGain_.has_value());
     return {{QStringLiteral("available"), confirmedAudioGain_.has_value()},
             {QStringLiteral("writable"), writable},
@@ -230,8 +243,25 @@ QVariantMap SessionSupervisor::audioGain() const
 
 void SessionSupervisor::refreshAudioGain()
 {
-    if (!audioGainProbed_ && startAudioGain())
+    if (!audioGainProbed_ && startAudioGain()) {
+        audioGainRefresh_.stop();
         audioGainProbed_ = true;
+    }
+}
+
+void SessionSupervisor::restoreAudioGain()
+{
+    if (!audioGainPreferencePending_ || !confirmedAudioGain_ || !safetyState_ || safetyState_->starting ||
+        !canUseActiveSafetyControls())
+        return;
+    audioGainPreferencePending_ = false;
+    if (queuedAudioGain_)
+        return;
+    const auto gain = view_.sessionPreferences.value(QStringLiteral("capture-audio-gain")).toString().toInt();
+    if (gain != *confirmedAudioGain_) {
+        queuedAudioGain_ = gain;
+        sendQueuedAudioGain();
+    }
 }
 
 bool SessionSupervisor::startAudioGain(std::optional<int> gain)
@@ -246,7 +276,7 @@ bool SessionSupervisor::startAudioGain(std::optional<int> gain)
 
 void SessionSupervisor::requestAudioGain(int gain)
 {
-    if (gain < 0 || gain > 100 || !confirmedAudioGain_ || !canUseActiveSafetyControls() ||
+    if (gain < 0 || gain > 100 || !confirmedAudioGain_ || !safetyState_ || safetyState_->starting || !canUseActiveSafetyControls() ||
         (!audioGainRequest_.isNull() && !writingAudioGain_)) {
         return;
     }
@@ -276,7 +306,7 @@ void SessionSupervisor::audioGainFinished(const QUuid &token, const Control::Res
         completeFinish();
         return;
     }
-    if (!canUseActiveSafetyControls())
+    if (!canReadSafetyControls())
         return;
     // A playback restart can become ready before its previous control process is reaped.
     if (!audioGainProbed_) {
@@ -285,15 +315,13 @@ void SessionSupervisor::audioGainFinished(const QUuid &token, const Control::Res
     }
 
     if (result.audioGain && (!written || written == result.audioGain)) {
+        audioGainReadBackoff_.reset();
         confirmedAudioGain_ = result.audioGain;
         audioGainMessage_.clear();
         if (written)
             emit preferenceChangeRequested(QStringLiteral("capture-audio-gain"), QString::number(*written));
-        if (!written && std::exchange(audioGainPreferencePending_, false) && !queuedAudioGain_) {
-            const auto gain = view_.sessionPreferences.value(QStringLiteral("capture-audio-gain")).toString().toInt();
-            if (gain != *confirmedAudioGain_)
-                queuedAudioGain_ = gain;
-        }
+        if (!written)
+            restoreAudioGain();
         sendQueuedAudioGain();
     } else if (written) {
         audioGainMessage_ = tr("被控端未确认采集音量调整。");
@@ -304,6 +332,10 @@ void SessionSupervisor::audioGainFinished(const QUuid &token, const Control::Res
         }
     } else {
         confirmedAudioGain_.reset();
+        if (result.status != Control::Status::CapabilityUnavailable) {
+            audioGainProbed_ = false;
+            audioGainRefresh_.start(audioGainReadBackoff_.nextDelayMs());
+        }
         queuedAudioGain_.reset();
     }
     emit audioGainChanged();
@@ -311,6 +343,8 @@ void SessionSupervisor::audioGainFinished(const QUuid &token, const Control::Res
 
 void SessionSupervisor::revokeAudioGain()
 {
+    audioGainRefresh_.stop();
+    audioGainReadBackoff_.reset();
     audioGainProbed_ = false;
     confirmedAudioGain_.reset();
     writingAudioGain_.reset();
