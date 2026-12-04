@@ -24,20 +24,44 @@ void NativeDesktop::initializeHostProvisioning()
     auto provisioner = std::make_unique<HostServiceProvisioner>(QCoreApplication::applicationDirPath());
     if (!provisioner->available())
         return;
+    portableHostPackage = provisioner->portablePackage();
+    portableHostOfferPending = portableHostPackage && portableHostAvailable;
     hostProvisioner = std::move(provisioner);
     connect(hostProvisioner.get(), &HostServiceProvisioner::finished, this, &NativeDesktop::hostProvisionerFinished);
-    connect(host.get(), &Aurora::Host::LifecycleController::stateChanged, this, &NativeDesktop::advanceHostProvisioning);
+    connect(host.get(), &Aurora::Host::LifecycleController::stateChanged, this, [this] {
+        offerPortableHostProvisioning();
+        advanceHostProvisioning();
+    });
     hostProvisionDeadline.setSingleShot(true);
     connect(&hostProvisionDeadline, &QTimer::timeout, this, [this] {
         finishHostProvisioning(tr("安装程序已退出，但暂未能确认 Windows 服务状态。"), true);
     });
 }
 
+void NativeDesktop::offerPortableHostProvisioning()
+{
+    if (!portableHostOfferPending || hostProvision || !snapshot.value(QStringLiteral("windowVisible")).toBool())
+        return;
+    const auto state = host->state();
+    if (state.backend == Backend::Detecting ||
+        (state.backend == Backend::WindowsService && !state.serviceStatusKnown) ||
+        state.phase == Phase::Starting || state.phase == Phase::Stopping || state.phase == Phase::Restarting)
+        return;
+
+    portableHostOfferPending = false;
+    if (preferences.claimPortableHostProvisioning() != Aurora::Preferences::StartupClaim::Claimed ||
+        state.backend != Backend::Portable)
+        return;
+
+    beginHostProvisioning(canOfferMigration() ? Mode::OfferMigration : Mode::Install, false);
+}
+
 bool NativeDesktop::handleHostProvisioning(const QString &action)
 {
     if (!action.startsWith(QLatin1String("hostProvision")))
         return false;
-    if (!hostProvisioner || hostProvision)
+    if (!hostProvisioner || hostProvision ||
+        (portableHostPackage && action != QLatin1String("hostProvisionRemove")))
         return true;
 
     const auto state = host->state();
@@ -63,10 +87,18 @@ bool NativeDesktop::handleHostProvisioning(const QString &action)
         return true;
     }
 
-    hostProvisionFeedback = remove ? tr("正在卸载锁屏服务…") : tr("正在启用锁屏远控…");
+    beginHostProvisioning(remove ? Mode::Remove : migrate ? Mode::Migrate : Mode::Install, !remove);
+    return true;
+}
+
+void NativeDesktop::beginHostProvisioning(Mode mode, bool enableHosting)
+{
+    const auto state = host->state();
+    const bool remove = mode == Mode::Remove;
+    hostProvisionFeedback = remove ? tr("正在卸载锁屏服务…") : tr("正在准备锁屏远控…");
     hostProvisionFailed = false;
-    hostProvision = HostProvisionRequest{remove ? Mode::Remove : migrate ? Mode::Migrate : Mode::Install,
-        HostProvisionStage::StoppingPortable, !remove && state.phase == Phase::Ready};
+    hostProvision = HostProvisionRequest{mode, HostProvisionStage::StoppingPortable,
+        !remove && preferences.managedHostAllowed(), enableHosting};
     if (!remove && (state.phase == Phase::Ready || state.cleanupPending)) {
         if (!host->stop())
             finishHostProvisioning(tr("请先关闭便携被控，再启用锁屏远控。"), true);
@@ -74,7 +106,6 @@ bool NativeDesktop::handleHostProvisioning(const QString &action)
         advanceHostProvisioning();
     }
     publishHostState();
-    return true;
 }
 
 void NativeDesktop::advanceHostProvisioning()
@@ -112,10 +143,11 @@ void NativeDesktop::advanceHostProvisioning()
             finishHostProvisioning(tr("锁屏服务已卸载。"), false, preferences.managedHostAllowed());
         }
     } else if (state.backend == Backend::WindowsService && state.serviceStatusKnown) {
-        const bool remembered = preferences.setManagedHostAllowed(true);
+        const bool enableHosting = hostProvision->enableHosting;
+        const bool remembered = !enableHosting || preferences.setManagedHostAllowed(true);
         finishHostProvisioning(remembered ? tr("锁屏服务已安装。")
             : tr("锁屏服务已安装，但无法保存本机被控状态。"), !remembered);
-        if (!state.serviceActive)
+        if (!state.serviceActive && (enableHosting || preferences.managedHostAllowed()))
             host->start();
     }
 }

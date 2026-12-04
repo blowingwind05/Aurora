@@ -66,6 +66,9 @@ void fresh(const QString &directory)
     CHECK(general.claimStartupInitialization() == StartupClaim::Claimed);
     CHECK(general.claimStartupInitialization() == StartupClaim::AlreadyInitialized);
     CHECK(readFile(QDir(directory).filePath("startup-initialized")).isEmpty());
+    CHECK(general.claimPortableHostProvisioning() == StartupClaim::Claimed);
+    CHECK(GeneralPreferences(directory).claimPortableHostProvisioning() == StartupClaim::AlreadyInitialized);
+    CHECK(!general.managedHostAllowed());
     CHECK(general.setCloseToTray(false));
     CHECK(general.setSleepMode(SleepMode::OnAc));
     CHECK(general.setManagedHostAllowed(true));

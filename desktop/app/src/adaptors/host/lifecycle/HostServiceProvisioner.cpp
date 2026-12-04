@@ -135,6 +135,15 @@ bool HostServiceProvisioner::available() const
     return !executable().isEmpty();
 }
 
+bool HostServiceProvisioner::portablePackage() const
+{
+    const auto path = executable();
+    if (path.isEmpty())
+        return false;
+    const QFileInfo marker(QDir(QFileInfo(path).absolutePath()).filePath(QStringLiteral("portable-host-setup")));
+    return marker.isFile() && !marker.isSymLink();
+}
+
 bool HostServiceProvisioner::start(Mode mode, QString &error)
 {
     const auto path = executable();
@@ -149,6 +158,8 @@ bool HostServiceProvisioner::start(Mode mode, QString &error)
     arguments += mode == Mode::Remove ? L"/AuroraHostRemove" : L"/AuroraHostEnable";
     if (mode == Mode::Migrate)
         arguments += L" /AuroraMigratePairs";
+    else if (mode == Mode::OfferMigration)
+        arguments += L" /AuroraOfferPairMigration";
 
     SHELLEXECUTEINFOW launch{};
     launch.cbSize = sizeof(launch);

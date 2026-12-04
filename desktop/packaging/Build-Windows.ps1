@@ -233,6 +233,7 @@ try { $program = $reader.ReadToEnd() } finally { $reader.Dispose() }
         )
         & $InnoSetupCompiler @portableArgs (Join-Path $PSScriptRoot 'AuroraSetup.iss') | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "Compiling the bundled host service provisioner failed ($LASTEXITCODE)." }
+        [IO.File]::WriteAllText((Join-Path $hostDirectory 'portable-host-setup'), '')
     }
 }
 

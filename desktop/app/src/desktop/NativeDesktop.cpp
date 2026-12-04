@@ -330,7 +330,7 @@ void NativeDesktop::publishHostState()
 #endif
         {QStringLiteral("hint"), hint},
 #ifdef Q_OS_WIN
-        {QStringLiteral("provisionAvailable"), bool(hostProvisioner)},
+        {QStringLiteral("provisionAvailable"), bool(hostProvisioner) && (serviceMode || !portableHostPackage)},
         {QStringLiteral("provisionMigrationAvailable"), hostMigrationAvailable},
         {QStringLiteral("feedback"), hostProvisionFeedback},
         {QStringLiteral("feedbackFailed"), hostProvisionFailed},
@@ -1411,6 +1411,10 @@ void NativeDesktop::activate(const QString &page)
     snapshot.insert(QStringLiteral("windowActivation"),
                     snapshot.value(QStringLiteral("windowActivation")).toInt() + 1);
     emit stateChanged(snapshot);
+#ifdef Q_OS_WIN
+    if (portableHostOfferPending)
+        QTimer::singleShot(0, this, &NativeDesktop::offerPortableHostProvisioning);
+#endif
 }
 
 void NativeDesktop::handleRequest(const QJsonObject &request)

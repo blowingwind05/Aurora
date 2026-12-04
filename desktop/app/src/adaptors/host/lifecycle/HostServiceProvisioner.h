@@ -11,11 +11,12 @@ class HostServiceProvisioner final : public QObject
     Q_OBJECT
 
 public:
-    enum class Mode { Install, Migrate, Remove };
+    enum class Mode { Install, Migrate, OfferMigration, Remove };
 
     explicit HostServiceProvisioner(QString applicationDirectory);
     ~HostServiceProvisioner() override;
     bool available() const;
+    bool portablePackage() const;
     bool start(Mode mode, QString &error);
     // This is an offer check only. Setup revalidates the original-user files during migration.
     static bool canOfferMigration(const QString &profileDirectory);

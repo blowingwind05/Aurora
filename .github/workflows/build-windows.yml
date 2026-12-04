@@ -95,7 +95,7 @@ jobs:
           $cache = Join-Path $env:RUNNER_TEMP 'aurora-windows-runtimes'
           foreach ($runtime in @(
               @{ id='streamer'; hit=$env:STREAMER_HIT; folder='Moonlight'; engine='moonlight'; files=@('AuroraStream.exe') },
-              @{ id='host'; hit=$env:HOST_HIT; folder='Sunshine'; engine='sunshine'; files=@('AuroraHost.exe','zlib1.dll','assets/apps.json','assets/box.png') },
+              @{ id='host'; hit=$env:HOST_HIT; folder='Sunshine'; engine='sunshine'; files=@('AuroraHost.exe','AuroraHostService.exe','zlib1.dll','assets/apps.json','assets/box.png') },
               @{ id='tailnet'; hit=$env:TAILNET_HIT; folder='Tailscale'; binary='AuroraTailnet.exe'; files=@('AuroraTailnet.exe') },
               @{ id='agent'; hit=$env:AGENT_HIT; folder='Agent'; binary='AuroraAgent.exe'; files=@('AuroraAgent.exe') }
           )) {
@@ -251,6 +251,11 @@ jobs:
           $privacySetup = 'dist/Aurora-0.8-source-integrated-setup/AuroraPrivacySetup.exe'
           $entry = Join-Path $portable.FullName 'ui/desktop/app/qml/Main.qml'
           if (!(Test-Path -LiteralPath $entry -PathType Leaf)) { throw 'The packaged Aurora QML entry point is missing.' }
+          foreach ($file in 'AuroraHostServiceProvisioner.exe', 'portable-host-setup') {
+            if (!(Test-Path -LiteralPath (Join-Path $portable.FullName "Components/Host/$file") -PathType Leaf)) {
+              throw "The portable host setup file $file is missing."
+            }
+          }
           $agentExe = Join-Path $portable.FullName 'Components/Agent/AuroraAgent.exe'
           if (!(Test-Path -LiteralPath $agentExe -PathType Leaf)) { throw 'The packaged AuroraAgent binary is missing.' }
           $streamer = Join-Path $portable.FullName 'Components/Stream'
