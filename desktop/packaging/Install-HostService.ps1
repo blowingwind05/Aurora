@@ -1,0 +1,574 @@
+# Embedded in Aurora Setup and the portable package's elevated service entry point.
+param(
+    [Parameter(Mandatory)][ValidateSet('Verify', 'Install', 'Remove')][string] $Mode,
+    [string] $IdentityPipe,
+    [string] $Payload,
+    [string] $PayloadHash,
+    [switch] $MigratePairs
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'
+$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
+Microsoft.PowerShell.Core\Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1"
+
+$service = 'AuroraHostService'
+$directoryName = 'Aurora Host Service'
+$imageRoot = [IO.Path]::Combine([Environment]::GetFolderPath('ProgramFiles'), $directoryName)
+$profile = [IO.Path]::Combine([Environment]::GetFolderPath('CommonApplicationData'), $directoryName)
+$controlRoot = [IO.Path]::Combine([Environment]::GetFolderPath('CommonApplicationData'), 'Aurora Host Control')
+$previousImage = "$imageRoot.previous"
+$image = [IO.Path]::Combine($imageRoot, "$service.exe")
+$ownerFile = [IO.Path]::Combine($profile, 'owner.sid')
+$system = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+$admins = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+$trustedParents = @($system.Value, $admins.Value, 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+$directoryAcl = 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+$utf8 = [Text.UTF8Encoding]::new($false, $true)
+$serviceKey = "SYSTEM\CurrentControlSet\Services\$service"
+
+function Confirm-OriginalUser([Security.Principal.SecurityIdentifier] $Sid) {
+    if ($IdentityPipe -cnotmatch '^AuroraHostSetup-[A-F0-9]{64}$') { throw 'Missing Setup identity channel.' }
+    $security = [IO.Pipes.PipeSecurity]::new()
+    $security.SetOwner($admins)
+    $security.SetAccessRuleProtection($true, $false)
+    foreach ($principal in @($admins, $system)) {
+        $security.AddAccessRule([IO.Pipes.PipeAccessRule]::new($principal, 'FullControl', 'Allow'))
+    }
+    $security.AddAccessRule([IO.Pipes.PipeAccessRule]::new($Sid, 'WriteData, Synchronize', 'Allow'))
+    $pipe = [IO.Pipes.NamedPipeServerStream]::new($IdentityPipe, 'In', 1, 'Byte', 'Asynchronous', 0, 0, $security)
+    try {
+        if (-not $pipe.WaitForConnectionAsync().Wait(12000)) { throw 'The original Windows user could not connect.' }
+        $byte = [byte[]]::new(1)
+        $read = $pipe.ReadAsync($byte, 0, 1)
+        if (-not $read.Wait(3000) -or $read.Result -ne 1) { throw 'The original Windows user did not respond.' }
+        $verified = @{ SameUser = $false }
+        $pipe.RunAsClient([IO.Pipes.PipeStreamImpersonationWorker]{
+            $original = [Security.Principal.WindowsIdentity]::GetCurrent($true)
+            if ($null -eq $original) { return }
+            try {
+                $principal = [Security.Principal.WindowsPrincipal]::new($original)
+                $verified.SameUser = $original.User.Value -eq $Sid.Value -and -not $principal.IsInRole($admins)
+            } finally { $original.Dispose() }
+        })
+        if (-not $verified.SameUser) { throw 'Setup must be started normally and elevated by the same Windows user.' }
+    } finally { $pipe.Dispose() }
+}
+
+function Get-PlainDirectory([string] $Path) {
+    try { $attributes = [IO.File]::GetAttributes($Path) }
+    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return $false }
+    if (($attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        -not ($attributes -band [IO.FileAttributes]::Directory)) {
+        throw 'An Aurora service directory has an unexpected file type.'
+    }
+    return $true
+}
+
+function Assert-SafeAcl([string] $Path, [bool] $Directory, [bool] $Parent = $false,
+                         [bool] $Root = $false, [string] $Reader = '') {
+    $sections = [Security.AccessControl.AccessControlSections]'Access, Owner'
+    $acl = if ($Directory) { [IO.Directory]::GetAccessControl($Path, $sections) }
+           else { [IO.File]::GetAccessControl($Path, $sections) }
+    $raw = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+    $owners = if ($Parent) { $trustedParents } else { @($system.Value, $admins.Value) }
+    if ($raw.Owner.Value -notin $owners -or $null -eq $raw.DiscretionaryAcl -or
+        ($Root -and -not $acl.AreAccessRulesProtected)) {
+        throw 'An Aurora service directory has an unexpected security descriptor.'
+    }
+    foreach ($ace in $raw.DiscretionaryAcl) {
+        if ($Parent -and ($ace.AceFlags -band [Security.AccessControl.AceFlags]::InheritOnly)) { continue }
+        if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.IsCallback) {
+            throw 'An Aurora service path has an unsupported access rule.'
+        }
+        if ($ace.AceQualifier -ne 'AccessAllowed' -or $ace.SecurityIdentifier.Value -in $owners) { continue }
+        if ($Reader -and $ace.SecurityIdentifier.Value -eq $Reader -and -not ($ace.AccessMask -band 0xffedff56)) { continue }
+        if (-not $Parent -or ($ace.AccessMask -band 0x500D0040)) {
+            throw 'An Aurora service path allows untrusted access or replacement.'
+        }
+    }
+}
+
+function Assert-SafeParent([string] $Path) {
+    if ($Path -notmatch '^[A-Za-z]:\\[^:]+$' -or
+        [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Path)).DriveType -ne 'Fixed') {
+        throw 'Aurora service directories must be on local fixed drives.'
+    }
+    for ($parent = [IO.Path]::GetDirectoryName($Path); $parent; $parent = [IO.Path]::GetDirectoryName($parent)) {
+        if (-not (Get-PlainDirectory $parent)) { throw 'A parent of an Aurora service directory is missing.' }
+        Assert-SafeAcl $parent $true -Parent $true
+    }
+}
+
+function Assert-PrivateTree([string] $Path, [bool] $Root = $true, [string] $Reader = '') {
+    if (-not (Get-PlainDirectory $Path)) { throw 'An Aurora service directory is missing.' }
+    Assert-SafeAcl $Path $true -Root $Root -Reader $Reader
+    foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($Path)) {
+        $attributes = [IO.File]::GetAttributes($entry)
+        if ($attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Links in Aurora service directories are not supported.' }
+        if ($attributes -band [IO.FileAttributes]::Directory) { Assert-PrivateTree $entry $false $Reader }
+        else { Assert-SafeAcl $entry $false -Reader $Reader }
+    }
+}
+
+function New-PrivateStage([string] $Target) {
+    $stage = $Target + '.stage-' + [Guid]::NewGuid().ToString('N')
+    $security = [Security.AccessControl.DirectorySecurity]::new()
+    $security.SetSecurityDescriptorSddlForm($directoryAcl)
+    [void][IO.Directory]::CreateDirectory($stage, $security)
+    Assert-SafeAcl $stage $true -Root $true
+    return $stage
+}
+
+function Set-StageOwners([string] $Path) {
+    foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($Path)) {
+        $attributes = [IO.File]::GetAttributes($entry)
+        if ($attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Links in Aurora service staging are not supported.' }
+        if ($attributes -band [IO.FileAttributes]::Directory) {
+            $acl = [IO.Directory]::GetAccessControl($entry)
+            $acl.SetOwner($admins)
+            [IO.Directory]::SetAccessControl($entry, $acl)
+            Set-StageOwners $entry
+        } else {
+            $acl = [IO.File]::GetAccessControl($entry)
+            $acl.SetOwner($admins)
+            [IO.File]::SetAccessControl($entry, $acl)
+        }
+    }
+}
+
+function Remove-PrivateTree([string] $Path, [string] $Reader = '') {
+    if ($Path -and (Get-PlainDirectory $Path)) {
+        Assert-PrivateTree $Path -Reader $Reader
+        [IO.Directory]::Delete($Path, $true)
+    }
+}
+
+function Invoke-Sc([string] $Command, [string] $Options = '', [int[]] $Allowed = @(0)) {
+    $start = [Diagnostics.ProcessStartInfo]::new([IO.Path]::Combine([Environment]::SystemDirectory, 'sc.exe'))
+    $start.Arguments = "$Command $service $Options"
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $output = $process.StandardOutput.ReadToEnd()
+        $process.WaitForExit()
+        if ($process.ExitCode -notin $Allowed) { throw "Windows service operation $Command returned $($process.ExitCode)." }
+        return $output
+    } finally { $process.Dispose() }
+}
+
+function Get-ServiceStartup {
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($serviceKey)
+    if ($null -eq $key) { return $null }
+    try {
+        if ($key.GetValue('ImagePath', '', 'DoNotExpandEnvironmentNames') -ne ('"' + $image + '"') -or
+            $key.GetValue('ObjectName', '') -ne 'LocalSystem' -or $key.GetValue('Type', 0) -ne 16) {
+            throw 'The AuroraHostService name is already in use by an unexpected service.'
+        }
+        switch ($key.GetValue('Start')) {
+            3 { return 'demand' }
+            4 { return 'disabled' }
+            default { throw 'AuroraHostService has an unexpected startup mode.' }
+        }
+    } finally { $key.Dispose() }
+}
+
+function Stop-HostService {
+    [void](Invoke-Sc config 'start= disabled')
+    [void](Invoke-Sc stop -Allowed @(0, 1061, 1062))
+    $controller = [ServiceProcess.ServiceController]::new($service)
+    try { $controller.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30)) }
+    finally { $controller.Dispose() }
+}
+
+function Expand-ServicePayload([string] $Destination) {
+    if ($PayloadHash -cnotmatch '^[A-F0-9]{64}$' -or -not $Payload) { throw 'The embedded service payload is missing.' }
+    $inputFile = [IO.File]::Open($Payload, 'Open', 'Read', 'Read')
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = [BitConverter]::ToString($sha.ComputeHash($inputFile)).Replace('-', '')
+        if ($hash -cne $PayloadHash) { throw 'The embedded service payload failed SHA-256 verification.' }
+        $inputFile.Position = 0
+        # The build creates this digest-bound archive from the staged host files.
+        $archive = [IO.Compression.ZipArchive]::new($inputFile, 'Read', $true)
+        try {
+            foreach ($entry in $archive.Entries) {
+                if ($entry.FullName -notmatch '^(AuroraHostService\.exe|AuroraHost\.exe|zlib1\.dll|assets/[^:\\]+)$') {
+                    throw 'The embedded service payload contains an unexpected file.'
+                }
+                if (($entry.FullName.Split('/') -contains '..') -or ($entry.FullName.Split('/') -contains '.') -or
+                    ($entry.FullName.Split('/') -contains '')) {
+                    throw 'The embedded service payload contains an unsafe path.'
+                }
+                $path = [IO.Path]::GetFullPath([IO.Path]::Combine($Destination, $entry.FullName))
+                if (-not $path.StartsWith("$Destination\", [StringComparison]::OrdinalIgnoreCase)) {
+                    throw 'The embedded service payload contains an unsafe path.'
+                }
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+                $output = [IO.File]::Open($path, 'CreateNew', 'Write', 'None')
+                try {
+                    $content = $entry.Open()
+                    try { $content.CopyTo($output) } finally { $content.Dispose() }
+                } finally { $output.Dispose() }
+            }
+        } finally { $archive.Dispose() }
+    } finally { $sha.Dispose(); $inputFile.Dispose() }
+    foreach ($required in @("$service.exe", 'AuroraHost.exe', 'zlib1.dll', 'assets\apps.json', 'assets\box.png')) {
+        if (-not [IO.File]::Exists([IO.Path]::Combine($Destination, $required))) { throw 'The embedded service payload is incomplete.' }
+    }
+}
+
+function Add-MigrationReader([string] $PrivateTemp) {
+    if ('AuroraMigrationReader' -as [type]) { return }
+    # Every component must resolve without a reparse point. Read only a checked,
+    # single-link file handle and keep it open against replacement.
+    $source = @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+public static class AuroraMigrationReader {
+    [StructLayout(LayoutKind.Sequential)]
+    struct UnicodeString { public ushort Length, MaximumLength; public IntPtr Buffer; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct ObjectAttributes {
+        public int Length;
+        public IntPtr RootDirectory, Name;
+        public uint Attributes;
+        public IntPtr SecurityDescriptor, QualityOfService;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct IoStatus { public IntPtr Status, Information; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileInfo {
+        public uint Attributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+    [DllImport("ntdll.dll")]
+    static extern int NtCreateFile(out SafeFileHandle handle, uint access, ref ObjectAttributes attributes,
+        out IoStatus status, IntPtr size, uint flags, uint sharing, uint disposition, uint options,
+        IntPtr extendedAttributes, uint extendedAttributesLength);
+    [DllImport("ntdll.dll")]
+    static extern int RtlNtStatusToDosError(int status);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInfo info);
+
+    public static FileStream Open(string file, int maximumBytes) {
+        string ntPath = @"\??\" + file;
+        int length = checked(ntPath.Length * 2);
+        IntPtr buffer = Marshal.StringToHGlobalUni(ntPath);
+        IntPtr name = IntPtr.Zero;
+        SafeFileHandle handle = null;
+        try {
+            var value = new UnicodeString {
+                Length = checked((ushort)length), MaximumLength = checked((ushort)(length + 2)), Buffer = buffer
+            };
+            name = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(UnicodeString)));
+            Marshal.StructureToPtr(value, name, false);
+            var attributes = new ObjectAttributes {
+                Length = Marshal.SizeOf(typeof(ObjectAttributes)), Name = name,
+                Attributes = 0x1040 // OBJ_DONT_REPARSE | OBJ_CASE_INSENSITIVE
+            };
+            IoStatus status;
+            int result = NtCreateFile(out handle, 0x120089, ref attributes, out status, IntPtr.Zero,
+                0, 1, 1, 0x60, IntPtr.Zero, 0); // Open existing, share read, synchronous non-directory.
+            if (result < 0) {
+                int error = RtlNtStatusToDosError(result);
+                if (error == 2 || error == 3) return null;
+                throw new Win32Exception(error);
+            }
+            FileInfo info;
+            if (!GetFileInformationByHandle(handle, out info)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if ((info.Attributes & 0x410) != 0 || info.Links != 1 ||
+                info.SizeHigh != 0 || info.SizeLow == 0 || info.SizeLow > maximumBytes)
+                throw new IOException("A pairing migration file has an invalid type or size.");
+            var stream = new FileStream(handle, FileAccess.Read);
+            handle = null;
+            return stream;
+        } finally {
+            if (handle != null) handle.Dispose();
+            Marshal.FreeHGlobal(name);
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+}
+'@
+    $oldTemp = $env:TEMP
+    $oldTmp = $env:TMP
+    try {
+        $env:TEMP = $PrivateTemp
+        $env:TMP = $PrivateTemp
+        Add-Type -TypeDefinition $source
+    } finally { $env:TEMP = $oldTemp; $env:TMP = $oldTmp }
+}
+
+function Read-MigrationText([IO.Stream] $Stream) {
+    $buffer = [byte[]]::new([int]$Stream.Length)
+    $offset = 0
+    while ($offset -lt $buffer.Length) {
+        $read = $Stream.Read($buffer, $offset, $buffer.Length - $offset)
+        if ($read -le 0) { throw 'An existing pairing file changed during migration.' }
+        $offset += $read
+    }
+    return $utf8.GetString($buffer).TrimStart([char]0xfeff)
+}
+
+function Test-Pem([string] $Value, [string] $Label) {
+    if ($Value -cnotmatch "\A\s*-----BEGIN ($Label)-----\s*([A-Za-z0-9+/=\r\n]+)\s*-----END \1-----\s*\z") {
+        throw 'A pairing migration file contains invalid PEM data.'
+    }
+    $bytes = [Convert]::FromBase64String($Matches[2])
+    if ($bytes.Length -lt 16) { throw 'A pairing migration file contains incomplete PEM data.' }
+    if ($Label -eq 'CERTIFICATE' -and
+        [Security.Cryptography.X509Certificates.X509Certificate2]::GetCertContentType($bytes) -ne 'Cert') {
+        throw 'A pairing migration file contains an invalid certificate.'
+    }
+}
+
+function Read-Flag($Value, [bool] $Default) {
+    if ($null -eq $Value) { return $Default }
+    if ($Value -is [bool]) { return $Value }
+    if ($Value -is [string] -and $Value -in @('true', 'false')) { return [bool]::Parse($Value) }
+    throw 'A pairing migration flag is invalid.'
+}
+
+function Copy-PairingIdentity([string] $Destination, [string] $Local) {
+    if ($local -notmatch '^[A-Za-z]:\\[^:]+$' -or
+        [IO.DriveInfo]::new([IO.Path]::GetPathRoot($local)).DriveType -ne 'Fixed') {
+        throw 'The original user must have a local Windows application data directory.'
+    }
+    Add-MigrationReader $Destination
+    $source = [IO.Path]::Combine($local, 'Aurora\Sunshine\Bundled\config')
+    $state = $cert = $key = $null
+    try {
+        $state = [AuroraMigrationReader]::Open([IO.Path]::Combine($source, 'sunshine_state.json'), 1MB)
+        $cert = [AuroraMigrationReader]::Open([IO.Path]::Combine($source, 'credentials\cacert.pem'), 32KB)
+        $key = [AuroraMigrationReader]::Open([IO.Path]::Combine($source, 'credentials\cakey.pem'), 32KB)
+        if ($null -eq $state -and $null -eq $cert -and $null -eq $key) { return }
+        if ($null -eq $state -or $null -eq $cert -or $null -eq $key) { throw 'The existing pairing identity is incomplete.' }
+
+        Add-Type -AssemblyName System.Web.Extensions
+        $json = [Web.Script.Serialization.JavaScriptSerializer]::new()
+        $json.MaxJsonLength = 1MB
+        $json.RecursionLimit = 20
+        $parsed = $json.DeserializeObject((Read-MigrationText $state))
+        $root = $parsed['root']
+        $uuid = [Guid]::Empty
+        if ($root -isnot [Collections.IDictionary] -or $root['uniqueid'] -isnot [string] -or
+            -not [Guid]::TryParseExact($root['uniqueid'], 'D', [ref]$uuid) -or $uuid -eq [Guid]::Empty) {
+            throw 'The existing pairing identity has no valid host UUID.'
+        }
+        $devices = $root['named_devices']
+        # Boost property_tree emits an empty string for an empty array.
+        if ($devices -is [string] -and $devices.Length -eq 0) { $devices = $null }
+        if ($null -ne $devices -and ($devices -isnot [array] -or $devices.Length -gt 128)) {
+            throw 'The existing pairing list is invalid or exceeds the migration limit.'
+        }
+        $approved = [Collections.Generic.List[object]]::new()
+        foreach ($device in $devices) {
+            if ($device -isnot [Collections.IDictionary]) { throw 'An existing pairing entry is invalid.' }
+            $scope = $device['aurora_tailnet_scope']
+            if ($null -ne $scope -and ($scope -isnot [string] -or $scope.Length -gt 256)) {
+                throw 'An existing pairing scope is invalid.'
+            }
+            $id = [Guid]::Empty
+            if ($device['name'] -isnot [string] -or $device['name'].Length -gt 512 -or
+                $device['cert'] -isnot [string] -or $device['cert'].Length -gt 16KB -or
+                $device['uuid'] -isnot [string] -or -not [Guid]::TryParseExact($device['uuid'], 'D', [ref]$id) -or
+                $id -eq [Guid]::Empty) { throw 'An existing pairing entry is invalid.' }
+            Test-Pem $device['cert'] 'CERTIFICATE'
+            $entry = @{ name = $device['name']; cert = $device['cert']; uuid = $device['uuid']
+                        enabled = Read-Flag $device['enabled'] $true }
+            if ($null -ne $scope) { $entry.aurora_tailnet_scope = $scope }
+            if ($device.ContainsKey('aurora_unpaired')) {
+                $entry.aurora_unpaired = Read-Flag $device['aurora_unpaired'] $false
+            }
+            # Retain scope and revocation, and leave the in-memory lease expired.
+            $approved.Add($entry)
+        }
+        $certPem = Read-MigrationText $cert
+        $keyPem = Read-MigrationText $key
+        Test-Pem $certPem 'CERTIFICATE'
+        Test-Pem $keyPem '(?:RSA |EC )?PRIVATE KEY'
+        $credentials = [IO.Path]::Combine($Destination, 'credentials')
+        [void][IO.Directory]::CreateDirectory($credentials)
+        [IO.File]::WriteAllText([IO.Path]::Combine($credentials, 'cacert.pem'), $certPem, $utf8)
+        [IO.File]::WriteAllText([IO.Path]::Combine($credentials, 'cakey.pem'), $keyPem, $utf8)
+        $sanitized = $json.Serialize(@{ root = @{ uniqueid = $root['uniqueid']; named_devices = $approved.ToArray() } })
+        [IO.File]::WriteAllText([IO.Path]::Combine($Destination, 'sunshine_state.json'), $sanitized, $utf8)
+    } catch {
+        throw 'Could not safely copy the existing Aurora pairing identity. Retry with migration unchecked to start with a fresh identity.'
+    } finally {
+        foreach ($stream in @($state, $cert, $key)) { if ($null -ne $stream) { $stream.Dispose() } }
+    }
+}
+
+function Read-ProfileOwner {
+    if (-not (Get-PlainDirectory $profile)) { return '' }
+    if (-not [IO.File]::Exists($ownerFile) -or [IO.FileInfo]::new($ownerFile).Length -gt 256) {
+        throw 'The existing Aurora host service profile has no valid owner.sid.'
+    }
+    return [Security.Principal.SecurityIdentifier]::new([IO.File]::ReadAllText($ownerFile, $utf8).Trim()).Value
+}
+
+function Install-HostService([string] $Sid, [string] $Startup, [string] $PreviousOwner) {
+    $imageStage = $profileStage = $controlStage = $oldDacl = $null
+    $imagePublished = $profilePublished = $controlPublished = $created = $parked = $disabled = $false
+    try {
+        if ($PreviousOwner -and $PreviousOwner -cne $Sid) {
+            throw 'The existing Aurora host service profile belongs to a different Windows user.'
+        }
+        $imageStage = New-PrivateStage $imageRoot
+        Expand-ServicePayload $imageStage
+        Set-StageOwners $imageStage
+        Assert-PrivateTree $imageStage
+        if (-not $PreviousOwner) {
+            $profileStage = New-PrivateStage $profile
+            [void][IO.Directory]::CreateDirectory([IO.Path]::Combine($profileStage, 'credentials'))
+            if ($MigratePairs) {
+                Copy-PairingIdentity $profileStage ([Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify'))
+            }
+            [IO.File]::WriteAllText([IO.Path]::Combine($profileStage, 'owner.sid'), $Sid + [Environment]::NewLine, $utf8)
+            Set-StageOwners $profileStage
+            Assert-PrivateTree $profileStage
+        }
+        if ($Startup) {
+            $descriptor = (Invoke-Sc sdshow).Trim()
+            $oldDacl = [Security.AccessControl.RawSecurityDescriptor]::new($descriptor).GetSddlForm('Access')
+            $disabled = $true
+            Stop-HostService
+        }
+        if (-not (Get-PlainDirectory $controlRoot)) {
+            $controlStage = New-PrivateStage $controlRoot
+            $publicCredentials = [IO.Path]::Combine($controlStage, 'credentials')
+            [void][IO.Directory]::CreateDirectory($publicCredentials)
+            $identityProfile = if ($profileStage) { $profileStage } else { $profile }
+            $certificate = [IO.Path]::Combine($identityProfile, 'credentials\cacert.pem')
+            if ([IO.File]::Exists($certificate)) {
+                if ([IO.FileInfo]::new($certificate).Length -gt 32KB) { throw 'The protected host certificate is too large.' }
+                $publicPem = [IO.File]::ReadAllText($certificate, $utf8)
+                Test-Pem $publicPem 'CERTIFICATE'
+                [IO.File]::WriteAllText([IO.Path]::Combine($publicCredentials, 'cacert.pem'), $publicPem, $utf8)
+            }
+            Set-StageOwners $controlStage
+            $controlAcl = [IO.Directory]::GetAccessControl($controlStage)
+            $reader = [Security.Principal.SecurityIdentifier]::new($Sid)
+            $controlAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                $reader, 'ReadAndExecute, Synchronize', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+            [IO.Directory]::SetAccessControl($controlStage, $controlAcl)
+            Assert-PrivateTree $controlStage -Reader $Sid
+        }
+        if (Get-PlainDirectory $previousImage) {
+            if (Get-PlainDirectory $imageRoot) { Remove-PrivateTree $previousImage }
+            else { [IO.Directory]::Move($previousImage, $imageRoot) }
+        }
+        if (Get-PlainDirectory $imageRoot) {
+            [IO.Directory]::Move($imageRoot, $previousImage)
+            $parked = $true
+        }
+        [IO.Directory]::Move($imageStage, $imageRoot)
+        $imagePublished = $true
+        if ($profileStage) {
+            [IO.Directory]::Move($profileStage, $profile)
+            $profilePublished = $true
+        }
+        if ($controlStage) {
+            [IO.Directory]::Move($controlStage, $controlRoot)
+            $controlPublished = $true
+        }
+        if (-not $Startup) {
+            $binPath = 'binPath= "\"' + $image + '\""'
+            [void](Invoke-Sc create "$binPath start= disabled obj= LocalSystem")
+            $created = $true
+        }
+        # OWNER RIGHTS suppresses the object's implicit WRITE_DAC for its owner.
+        $dacl = "D:P(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;LC;;;S-1-3-4)(A;;LCRPWP;;;$Sid)"
+        [void](Invoke-Sc sdset $dacl)
+        [void](Invoke-Sc config 'start= demand')
+    } catch {
+        $failure = $_.Exception.Message
+        try {
+            if ($created) { [void](Invoke-Sc delete) }
+            if ($imagePublished) { Remove-PrivateTree $imageRoot }
+            if ($parked) { [IO.Directory]::Move($previousImage, $imageRoot) }
+            if ($controlPublished) { Remove-PrivateTree $controlRoot $Sid }
+            if ($profilePublished) { Remove-PrivateTree $profile }
+            if ($disabled) {
+                [void](Invoke-Sc sdset $oldDacl)
+                [void](Invoke-Sc config "start= $Startup")
+            }
+        } catch { throw "$failure The service rollback also failed. Retry Setup from the same Windows account." }
+        throw $failure
+    } finally {
+        foreach ($pending in @($imageStage, $profileStage, $controlStage)) {
+            if ($pending -and (Get-PlainDirectory $pending)) {
+                Set-StageOwners $pending
+                $reader = if ($pending -eq $controlStage) { $Sid } else { '' }
+                Remove-PrivateTree $pending $reader
+            }
+        }
+    }
+    try { Remove-PrivateTree $previousImage }
+    catch { [Console]::WriteLine('The previous service image will be cleaned up the next time Setup runs.') }
+}
+
+$mutex = $null
+$locked = $false
+try {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try {
+        $isAdmin = [Security.Principal.WindowsPrincipal]::new($identity).IsInRole($admins)
+        $sid = $identity.User
+    } finally { $identity.Dispose() }
+    if (-not [Environment]::Is64BitProcess -or -not $isAdmin) { throw 'Aurora host service requires elevated 64-bit Setup.' }
+    if ($Mode -eq 'Verify') {
+        Confirm-OriginalUser $sid
+        exit 0
+    }
+
+    Add-Type -AssemblyName System.ServiceProcess, System.IO.Compression
+    $mutex = [Threading.Mutex]::new($false, 'Global\Aurora.HostService.Setup')
+    try { $locked = $mutex.WaitOne([TimeSpan]::FromSeconds(30)) }
+    catch [Threading.AbandonedMutexException] { $locked = $true }
+    if (-not $locked) { throw 'Another Aurora installer is configuring the host service.' }
+
+    $startup = Get-ServiceStartup
+    foreach ($path in @($imageRoot, $previousImage, $profile, $controlRoot)) {
+        Assert-SafeParent $path
+    }
+    foreach ($path in @($imageRoot, $previousImage, $profile)) {
+        if (Get-PlainDirectory $path) { Assert-PrivateTree $path }
+    }
+    $previousOwner = Read-ProfileOwner
+    if (Get-PlainDirectory $controlRoot) { Assert-PrivateTree $controlRoot -Reader $previousOwner }
+    if ($Mode -eq 'Install') {
+        Install-HostService $sid.Value $startup $previousOwner
+    } else {
+        if ($startup) {
+            try {
+                Stop-HostService
+                [void](Invoke-Sc delete -Allowed @(0, 1072))
+            } catch {
+                [void](Invoke-Sc config "start= $startup")
+                throw
+            }
+        }
+        Remove-PrivateTree $imageRoot
+        Remove-PrivateTree $previousImage
+        Remove-PrivateTree $controlRoot $previousOwner
+        Remove-PrivateTree $profile
+    }
+    exit 0
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+} finally {
+    if ($locked) { $mutex.ReleaseMutex() }
+    if ($null -ne $mutex) { $mutex.Dispose() }
+}

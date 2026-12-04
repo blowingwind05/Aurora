@@ -10,6 +10,8 @@ Popup {
     property string message
     property string action
     property bool confirmed: false
+    property string optionLabel: ""
+    readonly property bool optionChecked: optionLabel.length > 0 && option.checked
     signal accepted()
     signal canceled()
 
@@ -20,7 +22,10 @@ Popup {
     modal: true
     focus: true
     closePolicy: Popup.CloseOnEscape
-    onAboutToShow: confirmed = false
+    onAboutToShow: {
+        confirmed = false
+        option.checked = false
+    }
     onOpened: cancel.forceActiveFocus(Qt.TabFocusReason)
     onClosed: {
         if (!confirmed)
@@ -51,6 +56,15 @@ Popup {
             text: dialog.message
             wrapMode: Text.Wrap
             color: AuroraTheme.muted
+            font.family: AuroraTheme.font
+            font.pixelSize: 13
+        }
+        CheckBox {
+            id: option
+            objectName: dialog.objectName + ":option"
+            visible: dialog.optionLabel.length > 0
+            Layout.fillWidth: true
+            text: dialog.optionLabel
             font.family: AuroraTheme.font
             font.pixelSize: 13
         }

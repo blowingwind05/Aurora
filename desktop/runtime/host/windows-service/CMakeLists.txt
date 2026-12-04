@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-only
+cmake_minimum_required(VERSION 3.21)
+project(AuroraHostService LANGUAGES CXX)
+if(NOT WIN32)
+    message(FATAL_ERROR "AuroraHostService is only available on Windows")
+endif()
+
+add_executable(AuroraHostService AuroraHostService.cpp)
+target_compile_features(AuroraHostService PRIVATE cxx_std_20)
+target_compile_definitions(AuroraHostService PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00)
+target_link_libraries(AuroraHostService PRIVATE advapi32 shell32 user32 wtsapi32)
+if(MSVC)
+    target_compile_options(AuroraHostService PRIVATE /W4 /permissive-)
+    set_property(TARGET AuroraHostService PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+else()
+    target_compile_options(AuroraHostService PRIVATE -Wall -Wextra)
+    target_link_options(AuroraHostService PRIVATE -municode -static -static-libgcc -static-libstdc++)
+endif()
