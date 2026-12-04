@@ -27,6 +27,44 @@ $directoryAcl = 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $serviceKey = "SYSTEM\CurrentControlSet\Services\$service"
 
+function Remove-CompilerStage([string] $Path) {
+    for ($attempt = 0; $attempt -lt 3; ++$attempt) {
+        try {
+            if (Get-PlainDirectory $Path) {
+                Set-StageOwners $Path
+                Remove-PrivateTree $Path
+            }
+            return
+        } catch {
+            $cause = $_.Exception.GetBaseException()
+            if (($cause -is [IO.FileNotFoundException] -or $cause -is [IO.DirectoryNotFoundException]) -and $attempt -lt 2) {
+                # CodeDOM can remove a temporary entry after enumeration.
+                continue
+            }
+            [Console]::WriteLine('Aurora Setup could not remove its protected compiler scratch directory.')
+            return
+        }
+    }
+}
+
+function Import-HostSetupType([string] $Source) {
+    # CodeDOM loads its compiled assembly. Give each compilation a private
+    # directory, separate from the service image and pairing profile.
+    Assert-SafeParent $profile
+    $privateTemp = New-PrivateStage ($profile + '.compiler')
+    $oldTemp = $env:TEMP
+    $oldTmp = $env:TMP
+    try {
+        $env:TEMP = $privateTemp
+        $env:TMP = $privateTemp
+        Add-Type -TypeDefinition $Source
+    } finally {
+        $env:TEMP = $oldTemp
+        $env:TMP = $oldTmp
+        Remove-CompilerStage $privateTemp
+    }
+}
+
 function Add-ConsoleIdentityReader {
     if ('AuroraConsoleIdentity' -as [type]) { return }
     $source = @'
@@ -140,22 +178,7 @@ public static class AuroraConsoleIdentity {
     }
 }
 '@
-    # CodeDOM loads its compiled assembly. Use the same protected ProgramData
-    # staging as other Setup writes so the compiler's files cannot be replaced.
-    Assert-SafeParent $profile
-    $privateTemp = New-PrivateStage $profile
-    $oldTemp = $env:TEMP
-    $oldTmp = $env:TMP
-    try {
-        $env:TEMP = $privateTemp
-        $env:TMP = $privateTemp
-        Add-Type -TypeDefinition $source
-    } finally {
-        $env:TEMP = $oldTemp
-        $env:TMP = $oldTmp
-        Set-StageOwners $privateTemp
-        Remove-PrivateTree $privateTemp
-    }
+    Import-HostSetupType $source
 }
 
 function Confirm-ConsoleUser([Security.Principal.SecurityIdentifier] $Sid) {
@@ -331,7 +354,7 @@ function Expand-ServicePayload([string] $Destination) {
     }
 }
 
-function Add-MigrationReader([string] $PrivateTemp) {
+function Add-MigrationReader {
     if ('AuroraMigrationReader' -as [type]) { return }
     # Every component must resolve without a reparse point. Read only a checked,
     # single-link file handle and keep it open against replacement.
@@ -409,13 +432,7 @@ public static class AuroraMigrationReader {
     }
 }
 '@
-    $oldTemp = $env:TEMP
-    $oldTmp = $env:TMP
-    try {
-        $env:TEMP = $PrivateTemp
-        $env:TMP = $PrivateTemp
-        Add-Type -TypeDefinition $source
-    } finally { $env:TEMP = $oldTemp; $env:TMP = $oldTmp }
+    Import-HostSetupType $source
 }
 
 function Read-MigrationText([IO.Stream] $Stream) {
@@ -453,7 +470,7 @@ function Copy-PairingIdentity([string] $Destination, [string] $Local) {
         [IO.DriveInfo]::new([IO.Path]::GetPathRoot($local)).DriveType -ne 'Fixed') {
         throw 'The original user must have a local Windows application data directory.'
     }
-    Add-MigrationReader $Destination
+    Add-MigrationReader
     $source = [IO.Path]::Combine($local, 'Aurora\Sunshine\Bundled\config')
     $state = $cert = $key = $null
     try {
