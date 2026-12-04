@@ -94,6 +94,21 @@ public static class AuroraConsoleIdentity {
     [DllImport("advapi32.dll", SetLastError = true)]
     static extern bool GetTokenInformation(SafeAccessTokenHandle token, int kind, IntPtr buffer, int size, out int returned);
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct SecurityAttributes {
+        public uint Length;
+        public IntPtr Descriptor;
+        public bool InheritHandle;
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(
+        string sddl, uint revision, out IntPtr descriptor, out uint size);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateDirectory(string path, ref SecurityAttributes attributes);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr LocalFree(IntPtr value);
+
     public struct Login {
         public SecurityIdentifier Sid;
         public uint Session, Elevation;
@@ -103,6 +118,23 @@ public static class AuroraConsoleIdentity {
     static Win32Exception WindowsError(string step) {
         int error = Marshal.GetLastWin32Error();
         return new Win32Exception(error, step + " (Windows error " + error + ").");
+    }
+
+    public static void CreatePrivateDirectory(string path, string sddl) {
+        IntPtr descriptor;
+        uint size;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out descriptor, out size))
+            throw WindowsError("Could not prepare the Aurora directory security descriptor");
+        try {
+            var attributes = new SecurityAttributes {
+                Length = (uint)Marshal.SizeOf(typeof(SecurityAttributes)),
+                Descriptor = descriptor,
+                InheritHandle = false
+            };
+            // A failure on an existing name must never adopt someone else's directory.
+            if (!CreateDirectory(path, ref attributes))
+                throw WindowsError("Could not create the protected Aurora directory");
+        } finally { LocalFree(descriptor); }
     }
 
     static SafeAccessTokenHandle OpenToken(IntPtr process) {
@@ -252,6 +284,12 @@ function New-PrivateStage([string] $Target) {
     [void][IO.Directory]::CreateDirectory($stage, $security)
     Assert-SafeAcl $stage $true -Root $true
     return $stage
+}
+
+function New-InstallationDirectory([string] $Destination, [bool] $Fresh) {
+    if (-not $Fresh) { return New-PrivateStage $Destination }
+    [AuroraConsoleIdentity]::CreatePrivateDirectory($Destination, $directoryAcl)
+    return $Destination
 }
 
 function Set-StageOwners([string] $Path) {
@@ -547,23 +585,33 @@ function Read-ProfileOwner {
 function Install-HostService([string] $Sid, [string] $Startup, [string] $PreviousOwner) {
     $imageStage = $profileStage = $controlStage = $oldDacl = $null
     $imagePublished = $profilePublished = $controlPublished = $created = $parked = $disabled = $false
+    $profileDirectory = $profile
+    $fresh = -not $Startup -and -not $PreviousOwner -and
+        -not (Get-PlainDirectory $imageRoot) -and -not (Get-PlainDirectory $previousImage) -and
+        -not (Get-PlainDirectory $profile) -and -not (Get-PlainDirectory $controlRoot)
     try {
         if ($PreviousOwner -and $PreviousOwner -cne $Sid) {
             throw 'The existing Aurora host service profile belongs to a different Windows user.'
         }
-        $imageStage = New-PrivateStage $imageRoot
-        Expand-ServicePayload $imageStage
-        Set-StageOwners $imageStage
-        Assert-PrivateTree $imageStage
+        # No service can observe a fresh image until all three directories
+        # are populated and validated. An upgrade still stages its replacement.
+        $imageDirectory = New-InstallationDirectory $imageRoot $fresh
+        if ($fresh) { $imagePublished = $true } else { $imageStage = $imageDirectory }
+        Assert-PrivateTree $imageDirectory
+        Expand-ServicePayload $imageDirectory
+        Set-StageOwners $imageDirectory
+        Assert-PrivateTree $imageDirectory
         if (-not $PreviousOwner) {
-            $profileStage = New-PrivateStage $profile
-            [void][IO.Directory]::CreateDirectory([IO.Path]::Combine($profileStage, 'credentials'))
+            $profileDirectory = New-InstallationDirectory $profile $fresh
+            if ($fresh) { $profilePublished = $true } else { $profileStage = $profileDirectory }
+            Assert-PrivateTree $profileDirectory
+            [void][IO.Directory]::CreateDirectory([IO.Path]::Combine($profileDirectory, 'credentials'))
             if ($MigratePairs) {
-                Copy-PairingIdentity $profileStage ([Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify'))
+                Copy-PairingIdentity $profileDirectory ([Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify'))
             }
-            [IO.File]::WriteAllText([IO.Path]::Combine($profileStage, 'owner.sid'), $Sid + [Environment]::NewLine, $utf8)
-            Set-StageOwners $profileStage
-            Assert-PrivateTree $profileStage
+            [IO.File]::WriteAllText([IO.Path]::Combine($profileDirectory, 'owner.sid'), $Sid + [Environment]::NewLine, $utf8)
+            Set-StageOwners $profileDirectory
+            Assert-PrivateTree $profileDirectory
         }
         if ($Startup) {
             $descriptor = (Invoke-Sc sdshow).Trim()
@@ -572,42 +620,45 @@ function Install-HostService([string] $Sid, [string] $Startup, [string] $Previou
             Stop-HostService
         }
         if (-not (Get-PlainDirectory $controlRoot)) {
-            $controlStage = New-PrivateStage $controlRoot
-            $publicCredentials = [IO.Path]::Combine($controlStage, 'credentials')
+            $controlDirectory = New-InstallationDirectory $controlRoot $fresh
+            if ($fresh) { $controlPublished = $true } else { $controlStage = $controlDirectory }
+            Assert-PrivateTree $controlDirectory
+            $publicCredentials = [IO.Path]::Combine($controlDirectory, 'credentials')
             [void][IO.Directory]::CreateDirectory($publicCredentials)
-            $identityProfile = if ($profileStage) { $profileStage } else { $profile }
-            $certificate = [IO.Path]::Combine($identityProfile, 'credentials\cacert.pem')
+            $certificate = [IO.Path]::Combine($profileDirectory, 'credentials\cacert.pem')
             if ([IO.File]::Exists($certificate)) {
                 if ([IO.FileInfo]::new($certificate).Length -gt 32KB) { throw 'The protected host certificate is too large.' }
                 $publicPem = [IO.File]::ReadAllText($certificate, $utf8)
                 Test-Pem $publicPem 'CERTIFICATE'
                 [IO.File]::WriteAllText([IO.Path]::Combine($publicCredentials, 'cacert.pem'), $publicPem, $utf8)
             }
-            Set-StageOwners $controlStage
-            $controlAcl = [IO.Directory]::GetAccessControl($controlStage)
+            Set-StageOwners $controlDirectory
+            $controlAcl = [IO.Directory]::GetAccessControl($controlDirectory)
             $reader = [Security.Principal.SecurityIdentifier]::new($Sid)
             $controlAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
                 $reader, 'ReadAndExecute, Synchronize', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
-            [IO.Directory]::SetAccessControl($controlStage, $controlAcl)
-            Assert-PrivateTree $controlStage -Reader $Sid
+            [IO.Directory]::SetAccessControl($controlDirectory, $controlAcl)
+            Assert-PrivateTree $controlDirectory -Reader $Sid
         }
-        if (Get-PlainDirectory $previousImage) {
-            if (Get-PlainDirectory $imageRoot) { Remove-PrivateTree $previousImage }
-            else { [IO.Directory]::Move($previousImage, $imageRoot) }
-        }
-        if (Get-PlainDirectory $imageRoot) {
-            [IO.Directory]::Move($imageRoot, $previousImage)
-            $parked = $true
-        }
-        [IO.Directory]::Move($imageStage, $imageRoot)
-        $imagePublished = $true
-        if ($profileStage) {
-            [IO.Directory]::Move($profileStage, $profile)
-            $profilePublished = $true
-        }
-        if ($controlStage) {
-            [IO.Directory]::Move($controlStage, $controlRoot)
-            $controlPublished = $true
+        if (-not $fresh) {
+            if (Get-PlainDirectory $previousImage) {
+                if (Get-PlainDirectory $imageRoot) { Remove-PrivateTree $previousImage }
+                else { [IO.Directory]::Move($previousImage, $imageRoot) }
+            }
+            if (Get-PlainDirectory $imageRoot) {
+                [IO.Directory]::Move($imageRoot, $previousImage)
+                $parked = $true
+            }
+            [IO.Directory]::Move($imageStage, $imageRoot)
+            $imagePublished = $true
+            if ($profileStage) {
+                [IO.Directory]::Move($profileStage, $profile)
+                $profilePublished = $true
+            }
+            if ($controlStage) {
+                [IO.Directory]::Move($controlStage, $controlRoot)
+                $controlPublished = $true
+            }
         }
         if (-not $Startup) {
             $binPath = 'binPath= "\"' + $image + '\""'
@@ -622,16 +673,25 @@ function Install-HostService([string] $Sid, [string] $Startup, [string] $Previou
         $failure = $_.Exception.Message
         try {
             if ($created) { [void](Invoke-Sc delete) }
-            if ($imagePublished) { Remove-PrivateTree $imageRoot }
+            if ($imagePublished) {
+                if ($fresh) { Set-StageOwners $imageRoot }
+                Remove-PrivateTree $imageRoot
+            }
             if ($parked) { [IO.Directory]::Move($previousImage, $imageRoot) }
-            if ($controlPublished) { Remove-PrivateTree $controlRoot $Sid }
-            if ($profilePublished) { Remove-PrivateTree $profile }
+            if ($controlPublished) {
+                if ($fresh) { Set-StageOwners $controlRoot }
+                Remove-PrivateTree $controlRoot $Sid
+            }
+            if ($profilePublished) {
+                if ($fresh) { Set-StageOwners $profile }
+                Remove-PrivateTree $profile
+            }
             if ($disabled) {
                 [void](Invoke-Sc sdset $oldDacl)
                 [void](Invoke-Sc config "start= $Startup")
             }
         } catch { throw "$failure The service rollback also failed. Retry Setup from the same Windows account." }
-        throw $failure
+        throw
     } finally {
         foreach ($pending in @($imageStage, $profileStage, $controlStage)) {
             if ($pending -and (Get-PlainDirectory $pending)) {
