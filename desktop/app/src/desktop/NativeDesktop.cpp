@@ -273,6 +273,14 @@ void NativeDesktop::publishHostState()
     const bool allowed = serviceMode ? current.serviceActive : portableHostAvailable && preferences.managedHostAllowed();
 #ifdef Q_OS_WIN
     const bool provisioning = hostProvision.has_value();
+    if (serviceMode && ready && !provisioning) {
+        if (hostProvisionFailure == HostProvisionFailure::Install) {
+            hostProvisionFailure = HostProvisionFailure::None;
+            hostProvisionFeedback.clear();
+        }
+        if (portableHostPackage && preferences.portableHostProvisioningFailed())
+            preferences.setPortableHostProvisioningFailed(false);
+    }
 #else
     constexpr bool provisioning = false;
 #endif
@@ -335,7 +343,7 @@ void NativeDesktop::publishHostState()
             current.backend == Backend::Portable && preferences.portableHostProvisioningFailed()},
         {QStringLiteral("provisionMigrationAvailable"), hostMigrationAvailable},
         {QStringLiteral("feedback"), hostProvisionFeedback},
-        {QStringLiteral("feedbackFailed"), hostProvisionFailed},
+        {QStringLiteral("feedbackFailed"), hostProvisionFailure != HostProvisionFailure::None},
 #endif
     };
     if (ready && !hostSettingsSession.isEmpty()) {
