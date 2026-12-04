@@ -181,6 +181,16 @@ void checkCommands(const QDir &root)
     CHECK(result.command && result.command->arguments.join('|') ==
           "--aurora-runtime|privacy|[fd7a:115c:a1e0::123]:48989|" + uuid + "|off");
 
+    Request display;
+    display.route = localRoute();
+    display.operation = Operation::DisplayControl;
+    display.display = {QStringLiteral("create"), 0, 73};
+    result = makeCommand(program, display, windows);
+    CHECK(result.command && result.command->arguments.join('|') ==
+        QStringLiteral("--aurora-runtime|display-control|192.0.2.4:48989|") + uuid + QStringLiteral("|create|73"));
+    display.display = {QStringLiteral("select"), 4, 73};
+    CHECK(makeCommand(program, display, windows).error == CommandError::InvalidArguments);
+
     Request safety;
     safety.route = {QHostAddress(QStringLiteral("2001:db8::5")), 48989, uuid, false, QByteArray(32, 's')};
     safety.safetySessionId = pairId;

@@ -82,6 +82,8 @@ SessionSupervisor::SessionSupervisor(QString bundledExecutable, aurora::tailscal
         privacyControl_ = std::make_unique<Stream::Control::Adapter>();
         connect(privacyControl_.get(), &Stream::Control::Adapter::finished,
                 this, &SessionSupervisor::privacyFinished, Qt::QueuedConnection);
+        privacyStatusPoll_.setSingleShot(true);
+        connect(&privacyStatusPoll_, &QTimer::timeout, this, &SessionSupervisor::refreshPrivacyScreen);
         displayControl_ = std::make_unique<Stream::Control::Adapter>();
         connect(displayControl_.get(), &Stream::Control::Adapter::finished,
                 this, &SessionSupervisor::displayFinished, Qt::QueuedConnection);

@@ -16,7 +16,7 @@ namespace {
 
 constexpr int powerTimeoutMs = 12000;
 constexpr int privacyTimeoutMs = 8000;
-constexpr int privacyStatusTimeoutMs = 2500;
+constexpr int privacyStatusTimeoutMs = 4000;
 constexpr int safetyTimeoutMs = 2000;
 constexpr int safetyFinishTimeoutMs = 1500;
 constexpr int relayProbeTimeoutMs = 4000;

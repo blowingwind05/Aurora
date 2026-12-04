@@ -101,7 +101,8 @@ bool SessionSupervisor::startDisplayOperation(const QString &operation, const QS
     Control::Authorization grant{token, Control::Operation::DisplayControl, executable_, route.selected, route.revalidated,
         route.checkedRelay, lease_, [this, attempt](const QUuid &request) {
             return attempt_ == attempt && displayRequest_ == request && canUseSessionControls() && hasWindowsVideo();
-        }, {}, resolved_.certificateSha256, {}, {operation, id.toUInt()}};
+        }, {}, resolved_.certificateSha256, {}, {operation, id.toUInt(),
+            operation == QLatin1String("create") ? (token.data1 ? token.data1 : 1u) : 0u}};
     if (!displayControl_->start(std::move(grant)))
         return false;
 
@@ -162,7 +163,12 @@ void SessionSupervisor::displayFinished(const QUuid &token, const Control::Resul
     }
     const bool rechecking = std::exchange(recheckingDisplays_, false);
     if (!snapshot.isEmpty()) {
-        if (snapshot.value(QStringLiteral("status")).toString() != QLatin1String("ok") || rechecking)
+        const auto status = snapshot.value(QStringLiteral("status")).toString();
+        if (operation == QLatin1String("create") && status == QLatin1String("capacity"))
+            displayMessage_ = tr("当前会话已达到虚拟显示器上限。");
+        else if (operation == QLatin1String("create") && status == QLatin1String("unavailable"))
+            displayMessage_ = tr("被控端当前没有可用的虚拟显示器。");
+        else if (status != QLatin1String("ok") || rechecking)
             displayMessage_ = tr("被控端未确认显示器变更。");
         else
             displayMessage_.clear();
