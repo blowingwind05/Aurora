@@ -10,7 +10,7 @@ if(NOT TARGET Aurora::HostConfig)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_BINARY_DIR}/catalog")
 endif()
 
-add_library(aurora_host_process STATIC BundledHost.cpp BundledHost.h HostProfile.cpp NativeHostProcess.cpp)
+add_library(aurora_host_process STATIC BundledHost.cpp BundledHost.h BundledAgent.cpp BundledAgent.h HostProfile.cpp NativeHostProcess.cpp)
 add_library(Aurora::HostProcess ALIAS aurora_host_process)
 target_compile_features(aurora_host_process PUBLIC cxx_std_17)
 set_target_properties(aurora_host_process PROPERTIES CXX_EXTENSIONS OFF)

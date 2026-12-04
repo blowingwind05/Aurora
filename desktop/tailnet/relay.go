@@ -28,6 +28,7 @@ const (
 	gameStreamDialTimeout = 5 * time.Second
 	gameStreamUDPIdle     = 45 * time.Second
 	gameStreamPeerLimit   = 32 // per listening port
+	agentSidecarPort      = 43827
 )
 
 type gameStreamNode interface {
@@ -142,6 +143,45 @@ func startHostRelay(ctx context.Context, node gameStreamNode, basePort int,
 	sources := &gameStreamPairSources{identify: identifyPeer, byPort: make(map[uint16]*gameStreamPairSource)}
 	allowPeer := func(ip netip.Addr) bool { return identifyPeer(ip) != "" }
 	return runGameStream(ctx, bindings, basePort, gameStreamLoopback, basePort, dialer.DialContext, allowPeer, sources)
+}
+
+func startAgentHostRelay(parent context.Context, node gameStreamNode, port int,
+	identifyPeer func(netip.Addr) tailcfg.StableNodeID,
+) (*gameStreamRelay, error) {
+	if identifyPeer == nil {
+		return nil, errors.New("AuroraAgent host requires a peer authorization callback")
+	}
+	localIP, _ := node.TailscaleIPs()
+	if !gameStreamTailnet.Contains(localIP) {
+		return nil, errors.New("AuroraAgent host requires a ready tsnet IPv4 address")
+	}
+	if port <= 0 || port > 65535 {
+		return nil, fmt.Errorf("invalid AuroraAgent port %d", port)
+	}
+	if err := parent.Err(); err != nil {
+		return nil, err
+	}
+	ln, err := node.Listen("tcp4", gameStreamAddress(localIP, port))
+	if err != nil {
+		return nil, fmt.Errorf("bind AuroraAgent TCP %d: %w", port, err)
+	}
+	ctx, cancel := context.WithCancel(parent)
+	relay := &gameStreamRelay{BasePort: port, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	target := gameStreamAddress(gameStreamLoopback, port)
+	dialer := &net.Dialer{}
+	allowPeer := func(ip netip.Addr) bool { return identifyPeer(ip) != "" }
+	var workers sync.WaitGroup
+	workers.Go(func() {
+		defer cancel()
+		forwardGameStreamTCP(ctx, ln, target, dialer.DialContext, allowPeer, nil)
+	})
+	go func() {
+		<-ctx.Done()
+		_ = ln.Close()
+		workers.Wait()
+		close(relay.done)
+	}()
+	return relay, nil
 }
 
 func startControllerRelay(ctx context.Context, node gameStreamNode, peer netip.Addr, basePort int) (*gameStreamRelay, error) {
