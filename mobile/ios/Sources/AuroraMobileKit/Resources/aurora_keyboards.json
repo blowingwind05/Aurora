@@ -1,0 +1,81 @@
+{
+  "layouts": {
+    "windows": {
+      "title": "Windows 专业全键盘",
+      "rows": [
+        [
+          { "label": "Esc", "vk": 27 },
+          { "label": "F1", "vk": 112 }, { "label": "F2", "vk": 113 }, { "label": "F3", "vk": 114 }, { "label": "F4", "vk": 115 },
+          { "label": "F5", "vk": 116 }, { "label": "F8", "vk": 119 }, { "label": "F11", "vk": 122 }, { "label": "F12", "vk": 123 },
+          { "label": "Del", "vk": 46 }, { "label": "任务视图", "vk": 9, "mod": 8 }
+        ],
+        [
+          { "label": "Tab", "vk": 9, "weight": 1.2 },
+          { "label": "Q", "vk": 81 }, { "label": "W", "vk": 87 }, { "label": "E", "vk": 69 }, { "label": "R", "vk": 82 },
+          { "label": "T", "vk": 84 }, { "label": "Y", "vk": 89 }, { "label": "U", "vk": 85 }, { "label": "I", "vk": 73 },
+          { "label": "O", "vk": 79 }, { "label": "P", "vk": 80 }, { "label": "⌫", "vk": 8, "weight": 1.3 }
+        ],
+        [
+          { "label": "Shift", "vk": 16, "sticky": true, "modBit": 1, "weight": 1.4 },
+          { "label": "A", "vk": 65 }, { "label": "S", "vk": 83 }, { "label": "D", "vk": 68 }, { "label": "F", "vk": 70 },
+          { "label": "G", "vk": 71 }, { "label": "H", "vk": 72 }, { "label": "J", "vk": 74 }, { "label": "K", "vk": 75 },
+          { "label": "L", "vk": 76 }, { "label": "Enter", "vk": 13, "weight": 1.5 }
+        ],
+        [
+          { "label": "Ctrl", "vk": 17, "sticky": true, "modBit": 2, "weight": 1.2 },
+          { "label": "Win", "vk": 91, "sticky": true, "modBit": 8, "weight": 1.1 },
+          { "label": "Alt", "vk": 18, "sticky": true, "modBit": 4, "weight": 1.1 },
+          { "label": "Z", "vk": 90 }, { "label": "X", "vk": 88 }, { "label": "C", "vk": 67 }, { "label": "V", "vk": 86 },
+          { "label": "Space", "vk": 32, "weight": 2.4 },
+          { "label": "←", "vk": 37 }, { "label": "↑", "vk": 38 }, { "label": "↓", "vk": 40 }, { "label": "→", "vk": 39 }
+        ]
+      ]
+    },
+    "macos": {
+      "title": "macOS 原生快捷键键盘",
+      "rows": [
+        [
+          { "label": "Esc", "vk": 27 },
+          { "label": "聚焦 ⌘Space", "vk": 32, "mod": 8, "weight": 1.6 },
+          { "label": "复制 ⌘C", "vk": 67, "mod": 8, "weight": 1.3 },
+          { "label": "粘贴 ⌘V", "vk": 86, "mod": 8, "weight": 1.3 },
+          { "label": "撤销 ⌘Z", "vk": 90, "mod": 8, "weight": 1.3 },
+          { "label": "切应用 ⌘Tab", "vk": 9, "mod": 8, "weight": 1.5 },
+          { "label": "⌫", "vk": 8, "weight": 1.2 }
+        ],
+        [
+          { "label": "⌃ Ctrl", "vk": 17, "sticky": true, "modBit": 2, "weight": 1.2 },
+          { "label": "⌥ Opt", "vk": 18, "sticky": true, "modBit": 4, "weight": 1.2 },
+          { "label": "⇧ Shift", "vk": 16, "sticky": true, "modBit": 1, "weight": 1.2 },
+          { "label": "⌘ Cmd", "vk": 91, "sticky": true, "modBit": 8, "weight": 1.3 },
+          { "label": "Space", "vk": 32, "weight": 2.2 },
+          { "label": "Return", "vk": 13, "weight": 1.4 },
+          { "label": "←", "vk": 37 }, { "label": "↑", "vk": 38 }, { "label": "↓", "vk": 40 }, { "label": "→", "vk": 39 }
+        ]
+      ]
+    },
+    "terminal": {
+      "title": "极客终端扩展键盘 (tmux / Shell)",
+      "rows": [
+        [
+          { "label": "Esc", "vk": 27 },
+          { "label": "Tab", "vk": 9 },
+          { "label": "Ctrl+C", "vk": 67, "mod": 2, "weight": 1.2 },
+          { "label": "Ctrl+D", "vk": 68, "mod": 2, "weight": 1.2 },
+          { "label": "Ctrl+Z", "vk": 90, "mod": 2, "weight": 1.2 },
+          { "label": "Ctrl+L", "vk": 76, "mod": 2, "weight": 1.2 },
+          { "label": "tmux ^B", "vk": 66, "mod": 2, "weight": 1.3 },
+          { "label": "|", "text": "|" }, { "label": "~", "text": "~" }, { "label": "/", "text": "/" }, { "label": "-", "text": "-" }
+        ],
+        [
+          { "label": "Ctrl", "vk": 17, "sticky": true, "modBit": 2, "weight": 1.2 },
+          { "label": "Alt", "vk": 18, "sticky": true, "modBit": 4, "weight": 1.1 },
+          { "label": "`", "text": "`" }, { "label": "_", "text": "_" }, { "label": "=", "text": "=" },
+          { "label": "$", "text": "$" }, { "label": "&", "text": "&" }, { "label": "*", "text": "*" },
+          { "label": "PgUp", "vk": 33 }, { "label": "PgDn", "vk": 34 },
+          { "label": "←", "vk": 37 }, { "label": "↑", "vk": 38 }, { "label": "↓", "vk": 40 }, { "label": "→", "vk": 39 }
+        ]
+      ]
+    }
+  }
+}

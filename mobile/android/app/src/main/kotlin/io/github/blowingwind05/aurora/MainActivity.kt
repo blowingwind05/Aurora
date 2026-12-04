@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package io.github.blowingwind05.aurora
+
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
+import io.github.blowingwind05.aurora.ui.AuroraAppRoot
+import io.github.blowingwind05.aurora.ui.theme.AuroraMobileTheme
+import io.github.blowingwind05.aurora.viewmodel.AuroraMobileViewModel
+
+class MainActivity : ComponentActivity() {
+    private val viewModel: AuroraMobileViewModel by viewModels()
+
+    private val localNetworkLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        if (grants.values.any { it }) {
+            viewModel.refreshDevices()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.WHITE, Color.LTGRAY),
+        )
+        requestLocalNetworkAccessIfNeeded()
+        setContent {
+            AuroraMobileTheme {
+                AuroraAppRoot(vm = viewModel)
+            }
+        }
+    }
+
+    private fun requestLocalNetworkAccessIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 36) {
+            val localNetPerm = "android.permission.ACCESS_LOCAL_NETWORK"
+            if (ContextCompat.checkSelfPermission(this, localNetPerm) != PackageManager.PERMISSION_GRANTED) {
+                runCatching { localNetworkLauncher.launch(arrayOf(localNetPerm)) }
+            }
+        }
+    }
+}

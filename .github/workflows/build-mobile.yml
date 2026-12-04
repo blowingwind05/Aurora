@@ -1,0 +1,103 @@
+name: Build Aurora Mobile & Agent (Android, iOS & Sidecar)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-mobile.yml'
+      - 'agent/**'
+      - 'mobile/**'
+      - 'desktop/tailnet/**'
+      - 'desktop/Assets/Wallpapers/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: AuroraAgent, C17 Core & Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Initialize Moonlight Common-C Submodules
+        run: |
+          git submodule update --init desktop/upstream/moonlight-aurora
+          git -C desktop/upstream/moonlight-aurora submodule update --init moonlight-common-c/moonlight-common-c
+          git -C desktop/upstream/moonlight-aurora/moonlight-common-c/moonlight-common-c submodule update --init enet
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Verify AuroraAgent Sidecar (Go)
+        working-directory: agent
+        run: go test -v ./...
+
+      - name: Verify C17 AuroraCore & Moonlight Bridge
+        run: |
+          cmake -S mobile/core -B mobile/obj/core-test -G Ninja
+          cmake --build mobile/obj/core-test
+          ctest --test-dir mobile/obj/core-test --output-on-failure
+
+      - name: Install Android SDK & NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platform-tools" "platforms;android-36" "platforms;android-37.0" "build-tools;36.0.0" "cmake;3.31.6" "ndk;27.3.13750724"
+
+      - name: Build AuroraTailnet Android Libraries
+        run: |
+          pwsh -NoProfile -File ./mobile/tailnet/Build-MobileTailnet.ps1 -Runtime host-test -RunTests
+          pwsh -NoProfile -File ./mobile/tailnet/Build-MobileTailnet.ps1 -Runtime android-arm64 -OutputDirectory ./mobile/android/app/src/main/jniLibs -NdkDirectory "$ANDROID_SDK_ROOT/ndk/27.3.13750724"
+          pwsh -NoProfile -File ./mobile/tailnet/Build-MobileTailnet.ps1 -Runtime android-x64 -OutputDirectory ./mobile/android/app/src/main/jniLibs -NdkDirectory "$ANDROID_SDK_ROOT/ndk/27.3.13750724"
+
+      - name: Test, Lint & Assemble Android APK
+        working-directory: mobile/android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest lintVitalRelease assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-Android-debug-apk
+          path: mobile/android/app/build/outputs/apk/debug/*.apk
+
+  ios:
+    name: iOS SwiftPM & Simulator Build
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Initialize Moonlight Common-C Submodules
+        run: |
+          git submodule update --init desktop/upstream/moonlight-aurora
+          git -C desktop/upstream/moonlight-aurora submodule update --init moonlight-common-c/moonlight-common-c
+          git -C desktop/upstream/moonlight-aurora/moonlight-common-c/moonlight-common-c submodule update --init enet
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build & Test Aurora iOS
+        run: bash ./mobile/ios/Build-iOS.sh
