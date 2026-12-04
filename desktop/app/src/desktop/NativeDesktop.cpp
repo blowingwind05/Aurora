@@ -331,6 +331,8 @@ void NativeDesktop::publishHostState()
         {QStringLiteral("hint"), hint},
 #ifdef Q_OS_WIN
         {QStringLiteral("provisionAvailable"), bool(hostProvisioner) && (serviceMode || !portableHostPackage)},
+        {QStringLiteral("provisionRetryAvailable"), bool(hostProvisioner) && portableHostPackage &&
+            current.backend == Backend::Portable && preferences.portableHostProvisioningFailed()},
         {QStringLiteral("provisionMigrationAvailable"), hostMigrationAvailable},
         {QStringLiteral("feedback"), hostProvisionFeedback},
         {QStringLiteral("feedbackFailed"), hostProvisionFailed},

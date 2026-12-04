@@ -26,6 +26,7 @@ const auto AllowManagedHost = QStringLiteral("allow-managed-host");
 const auto PrivacyUiAccessTest = QStringLiteral("Sunshine/Bundled/config/privacy-uiaccess-test");
 const auto StartupInitialized = QStringLiteral("startup-initialized");
 const auto PortableHostProvisioning = QStringLiteral("portable-host-setup-asked");
+const auto PortableHostProvisioningFailure = QStringLiteral("portable-host-setup-failed");
 const auto StreamFile = QStringLiteral("stream-preferences.json");
 const auto Bitrate = QStringLiteral("bitrate");
 
@@ -263,6 +264,16 @@ StartupClaim GeneralPreferences::claimStartupInitialization() const
 StartupClaim GeneralPreferences::claimPortableHostProvisioning() const
 {
     return createMarker(preferencePath(directory_, PortableHostProvisioning));
+}
+
+bool GeneralPreferences::portableHostProvisioningFailed() const
+{
+    return QFileInfo(preferencePath(directory_, PortableHostProvisioningFailure)).isFile();
+}
+
+bool GeneralPreferences::setPortableHostProvisioningFailed(bool failed) const
+{
+    return setMarker(preferencePath(directory_, PortableHostProvisioningFailure), failed);
 }
 
 QString StreamPreferenceSnapshot::value(const QString &option) const

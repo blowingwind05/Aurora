@@ -59,7 +59,7 @@ private:
     void beginHostProvisioning(Aurora::Host::HostServiceProvisioner::Mode mode, bool enableHosting);
     bool handleHostProvisioning(const QString &action);
     void advanceHostProvisioning();
-    void hostProvisionerFinished(bool success, const QString &message);
+    void hostProvisionerFinished(bool success, bool cancelled, const QString &message);
     void finishHostProvisioning(const QString &message, bool failed, bool resumePortable = false);
 #endif
     void refreshHostWallpaper();

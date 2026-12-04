@@ -1,7 +1,6 @@
 # Embedded in Aurora Setup and the portable package's elevated service entry point.
 param(
     [Parameter(Mandatory)][ValidateSet('Verify', 'Install', 'Remove')][string] $Mode,
-    [string] $IdentityPipe,
     [string] $Payload,
     [string] $PayloadHash,
     [switch] $MigratePairs
@@ -28,32 +27,143 @@ $directoryAcl = 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $serviceKey = "SYSTEM\CurrentControlSet\Services\$service"
 
-function Confirm-OriginalUser([Security.Principal.SecurityIdentifier] $Sid) {
-    if ($IdentityPipe -cnotmatch '^AuroraHostSetup-[A-F0-9]{64}$') { throw 'Missing Setup identity channel.' }
-    $security = [IO.Pipes.PipeSecurity]::new()
-    $security.SetOwner($admins)
-    $security.SetAccessRuleProtection($true, $false)
-    foreach ($principal in @($admins, $system)) {
-        $security.AddAccessRule([IO.Pipes.PipeAccessRule]::new($principal, 'FullControl', 'Allow'))
+function Add-ConsoleIdentityReader {
+    if ('AuroraConsoleIdentity' -as [type]) { return }
+    $source = @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
+
+public static class AuroraConsoleIdentity {
+    const uint QueryToken = 0x0008, QueryProcess = 0x1000;
+    const int TokenUser = 1, TokenStatistics = 10, TokenSessionId = 12, TokenElevationType = 18, TokenLinkedToken = 19;
+    public const uint FullToken = 2, LimitedToken = 3;
+
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern SafeProcessHandle OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")]
+    static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("user32.dll")]
+    static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenProcessToken(IntPtr process, uint access, out SafeAccessTokenHandle token);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetTokenInformation(SafeAccessTokenHandle token, int kind, IntPtr buffer, int size, out int returned);
+
+    public struct Login {
+        public SecurityIdentifier Sid;
+        public uint Session, Elevation;
+        public long AuthenticationId;
     }
-    $security.AddAccessRule([IO.Pipes.PipeAccessRule]::new($Sid, 'WriteData, Synchronize', 'Allow'))
-    $pipe = [IO.Pipes.NamedPipeServerStream]::new($IdentityPipe, 'In', 1, 'Byte', 'Asynchronous', 0, 0, $security)
+
+    static Win32Exception WindowsError(string step) {
+        int error = Marshal.GetLastWin32Error();
+        return new Win32Exception(error, step + " (Windows error " + error + ").");
+    }
+
+    static SafeAccessTokenHandle OpenToken(IntPtr process) {
+        SafeAccessTokenHandle token;
+        if (!OpenProcessToken(process, QueryToken, out token)) throw WindowsError("Could not read the Windows process token");
+        return token;
+    }
+
+    static T TokenInfo<T>(SafeAccessTokenHandle token, int kind, Func<IntPtr, T> read) {
+        int size;
+        GetTokenInformation(token, kind, IntPtr.Zero, 0, out size);
+        if (size <= 0 || size > 4096) throw WindowsError("Could not size Windows token information " + kind);
+        IntPtr buffer = Marshal.AllocHGlobal(size);
+        try {
+            if (!GetTokenInformation(token, kind, buffer, size, out size))
+                throw WindowsError("Could not query Windows token information " + kind);
+            return read(buffer);
+        } finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    static Login ReadLogin(SafeAccessTokenHandle token) {
+        return new Login {
+            Sid = TokenInfo(token, TokenUser, p => new SecurityIdentifier(Marshal.ReadIntPtr(p))),
+            Session = TokenInfo(token, TokenSessionId, p => unchecked((uint)Marshal.ReadInt32(p))),
+            Elevation = TokenInfo(token, TokenElevationType, p => unchecked((uint)Marshal.ReadInt32(p))),
+            // TOKEN_STATISTICS begins with TokenId and AuthenticationId, two eight-byte LUIDs.
+            AuthenticationId = TokenInfo(token, TokenStatistics, p => Marshal.ReadInt64(p, 8))
+        };
+    }
+
+    public static Login ReadCurrentLogin() {
+        using (var token = OpenToken(GetCurrentProcess())) return ReadLogin(token);
+    }
+
+    public static Login ReadConsoleLogin(out uint session, out IntPtr window) {
+        session = WTSGetActiveConsoleSessionId();
+        window = GetShellWindow();
+        if (session == 0 || session == uint.MaxValue || window == IntPtr.Zero)
+            throw new InvalidOperationException("There is no active Windows console shell to verify.");
+        uint pid;
+        if (GetWindowThreadProcessId(window, out pid) == 0 || pid == 0)
+            throw WindowsError("Could not identify the Windows console shell");
+        using (var process = OpenProcess(QueryProcess, false, pid)) {
+            if (process.IsInvalid) throw WindowsError("Could not open the Windows console shell");
+            using (var token = OpenToken(process.DangerousGetHandle())) return ReadLogin(token);
+        }
+    }
+
+    public static bool SameConsoleLogin(Login linked, Login shell, uint session) {
+        return linked.Session == session && shell.Session == session &&
+            linked.Elevation == LimitedToken && shell.Elevation == LimitedToken &&
+            linked.Sid.Equals(shell.Sid) && linked.AuthenticationId == shell.AuthenticationId;
+    }
+
+    public static string Verify() {
+        uint session;
+        IntPtr window;
+        var shell = ReadConsoleLogin(out session, out window);
+        using (var token = OpenToken(GetCurrentProcess())) {
+            var elevated = ReadLogin(token);
+            if (elevated.Session != session || shell.Session != session || !elevated.Sid.Equals(shell.Sid))
+                throw new InvalidOperationException("Setup and the active console belong to different Windows accounts or sessions.");
+            if (elevated.Elevation != FullToken || shell.Elevation != LimitedToken)
+                throw new InvalidOperationException("Setup requires the active console user's UAC split token.");
+            using (var linked = TokenInfo(token, TokenLinkedToken, p => new SafeAccessTokenHandle(Marshal.ReadIntPtr(p)))) {
+                if (linked.IsInvalid || !SameConsoleLogin(ReadLogin(linked), shell, session))
+                    throw new InvalidOperationException("Setup elevation is not linked to the active console user's sign-in.");
+            }
+            if (WTSGetActiveConsoleSessionId() != session || GetShellWindow() != window)
+                throw new InvalidOperationException("The active Windows console changed during Setup verification.");
+            return elevated.Sid.Value;
+        }
+    }
+}
+'@
+    # CodeDOM loads its compiled assembly. Use the same protected ProgramData
+    # staging as other Setup writes so the compiler's files cannot be replaced.
+    Assert-SafeParent $profile
+    $privateTemp = New-PrivateStage $profile
+    $oldTemp = $env:TEMP
+    $oldTmp = $env:TMP
     try {
-        if (-not $pipe.WaitForConnectionAsync().Wait(12000)) { throw 'The original Windows user could not connect.' }
-        $byte = [byte[]]::new(1)
-        $read = $pipe.ReadAsync($byte, 0, 1)
-        if (-not $read.Wait(3000) -or $read.Result -ne 1) { throw 'The original Windows user did not respond.' }
-        $verified = @{ SameUser = $false }
-        $pipe.RunAsClient([IO.Pipes.PipeStreamImpersonationWorker]{
-            $original = [Security.Principal.WindowsIdentity]::GetCurrent($true)
-            if ($null -eq $original) { return }
-            try {
-                $principal = [Security.Principal.WindowsPrincipal]::new($original)
-                $verified.SameUser = $original.User.Value -eq $Sid.Value -and -not $principal.IsInRole($admins)
-            } finally { $original.Dispose() }
-        })
-        if (-not $verified.SameUser) { throw 'Setup must be started normally and elevated by the same Windows user.' }
-    } finally { $pipe.Dispose() }
+        $env:TEMP = $privateTemp
+        $env:TMP = $privateTemp
+        Add-Type -TypeDefinition $source
+    } finally {
+        $env:TEMP = $oldTemp
+        $env:TMP = $oldTmp
+        Set-StageOwners $privateTemp
+        Remove-PrivateTree $privateTemp
+    }
+}
+
+function Confirm-ConsoleUser([Security.Principal.SecurityIdentifier] $Sid) {
+    Add-ConsoleIdentityReader
+    try { $verified = [AuroraConsoleIdentity]::Verify() }
+    catch { throw $_.Exception.GetBaseException().Message }
+    if ($verified -cne $Sid.Value) { throw 'The Windows Setup account changed during verification.' }
+    [Console]::WriteLine('Verified the UAC-linked sign-in of the active Windows console.')
 }
 
 function Get-PlainDirectory([string] $Path) {
@@ -527,16 +637,14 @@ try {
         $sid = $identity.User
     } finally { $identity.Dispose() }
     if (-not [Environment]::Is64BitProcess -or -not $isAdmin) { throw 'Aurora host service requires elevated 64-bit Setup.' }
-    if ($Mode -eq 'Verify') {
-        Confirm-OriginalUser $sid
-        exit 0
-    }
+    if ($Mode -eq 'Verify') { Confirm-ConsoleUser $sid; exit 0 }
 
     Add-Type -AssemblyName System.ServiceProcess, System.IO.Compression
     $mutex = [Threading.Mutex]::new($false, 'Global\Aurora.HostService.Setup')
     try { $locked = $mutex.WaitOne([TimeSpan]::FromSeconds(30)) }
     catch [Threading.AbandonedMutexException] { $locked = $true }
     if (-not $locked) { throw 'Another Aurora installer is configuring the host service.' }
+    if ($Mode -eq 'Install') { Confirm-ConsoleUser $sid }
 
     $startup = Get-ServiceStartup
     foreach ($path in @($imageRoot, $previousImage, $profile, $controlRoot)) {

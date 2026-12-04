@@ -60,14 +60,20 @@ bool NativeDesktop::handleHostProvisioning(const QString &action)
 {
     if (!action.startsWith(QLatin1String("hostProvision")))
         return false;
-    if (!hostProvisioner || hostProvision ||
-        (portableHostPackage && action != QLatin1String("hostProvisionRemove")))
+    if (!hostProvisioner || hostProvision)
         return true;
 
     const auto state = host->state();
     if (state.backend == Backend::Detecting || state.phase == Phase::Starting ||
         state.phase == Phase::Stopping || state.phase == Phase::Restarting)
         return true;
+
+    if (portableHostPackage && action != QLatin1String("hostProvisionRemove")) {
+        if (action == QLatin1String("hostProvisionRetry") && state.backend == Backend::Portable &&
+            preferences.portableHostProvisioningFailed())
+            beginHostProvisioning(canOfferMigration() ? Mode::OfferMigration : Mode::Install, false);
+        return true;
+    }
 
     if (action == QLatin1String("hostProvisionCheckMigration")) {
         hostMigrationAvailable = state.backend == Backend::Portable && canOfferMigration();
@@ -131,8 +137,9 @@ void NativeDesktop::advanceHostProvisioning()
 
         hostProvision->stage = HostProvisionStage::RunningSetup;
         QString error;
-        if (!hostProvisioner->start(mode, error))
-            hostProvisionerFinished(false, error);
+        bool cancelled = false;
+        if (!hostProvisioner->start(mode, cancelled, error))
+            hostProvisionerFinished(false, cancelled, error);
         return;
     }
 
@@ -152,12 +159,12 @@ void NativeDesktop::advanceHostProvisioning()
     }
 }
 
-void NativeDesktop::hostProvisionerFinished(bool success, const QString &message)
+void NativeDesktop::hostProvisionerFinished(bool success, bool cancelled, const QString &message)
 {
     if (!hostProvision)
         return;
     if (!success) {
-        finishHostProvisioning(message, true, hostProvision->resumePortableOnFailure);
+        finishHostProvisioning(message, !cancelled, hostProvision->resumePortableOnFailure);
         return;
     }
     hostProvision->stage = HostProvisionStage::CheckingService;
@@ -168,6 +175,8 @@ void NativeDesktop::hostProvisionerFinished(bool success, const QString &message
 void NativeDesktop::finishHostProvisioning(const QString &message, bool failed, bool resumePortable)
 {
     hostProvisionDeadline.stop();
+    if (portableHostPackage && hostProvision && hostProvision->mode != Mode::Remove)
+        preferences.setPortableHostProvisioningFailed(failed);
     hostProvision.reset();
     hostMigrationAvailable = false;
     hostProvisionFeedback = message;

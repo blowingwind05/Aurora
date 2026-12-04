@@ -397,12 +397,18 @@ Item {
                     }
                     AuroraButton {
                         objectName: "hostProvisionService"
-                        visible: page.hostState.provisionAvailable === true
+                        readonly property bool retrySetup: page.hostState.provisionRetryAvailable === true
+                        visible: page.hostState.provisionAvailable === true || retrySetup
                         enabled: !page.busy
                         quiet: true
-                        text: page.serviceMode ? qsTr("卸载锁屏服务") : qsTr("启用锁屏远控")
+                        text: retrySetup ? qsTr("重试启用锁屏远控")
+                            : page.serviceMode ? qsTr("卸载锁屏服务") : qsTr("启用锁屏远控")
                         onClicked: {
                             sunshineEditor.finish(function() {
+                                if (retrySetup) {
+                                    page.actionRequested("hostProvisionRetry")
+                                    return
+                                }
                                 if (!page.serviceMode)
                                     page.actionRequested("hostProvisionCheckMigration")
                                 provisionDialog.removeService = page.serviceMode

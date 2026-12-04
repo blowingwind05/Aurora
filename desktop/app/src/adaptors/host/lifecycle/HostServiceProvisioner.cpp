@@ -105,10 +105,12 @@ HostServiceProvisioner::HostServiceProvisioner(QString applicationDirectory)
         process_.setHandle(nullptr);
         DWORD code = 0;
         if (!GetExitCodeProcess(handle.get(), &code)) {
-            emit finished(false, tr("无法确认锁屏服务安装程序的结果。"));
+            emit finished(false, false, tr("无法确认锁屏服务安装程序的结果。"));
             return;
         }
-        emit finished(code == 0, code == 0 ? QString{} : tr("锁屏服务操作未完成（安装程序退出码 %1）。").arg(code));
+        const bool cancelled = code == 2 || code == 5 || code == ERROR_CANCELLED;
+        emit finished(code == 0, cancelled, code == 0 ? QString{} :
+            cancelled ? tr("已取消锁屏服务操作。") : tr("锁屏服务操作未完成（安装程序退出码 %1）。").arg(code));
     });
 }
 
@@ -144,8 +146,9 @@ bool HostServiceProvisioner::portablePackage() const
     return marker.isFile() && !marker.isSymLink();
 }
 
-bool HostServiceProvisioner::start(Mode mode, QString &error)
+bool HostServiceProvisioner::start(Mode mode, bool &cancelled, QString &error)
 {
+    cancelled = false;
     const auto path = executable();
     if (path.isEmpty() || process_.handle()) {
         error = tr("当前无法启动包内的 Aurora 锁屏服务安装程序。");
@@ -172,7 +175,8 @@ bool HostServiceProvisioner::start(Mode mode, QString &error)
     launch.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&launch) || !launch.hProcess) {
         const auto code = GetLastError();
-        error = code == ERROR_CANCELLED ? tr("已取消锁屏服务操作。")
+        cancelled = code == ERROR_CANCELLED;
+        error = cancelled ? tr("已取消锁屏服务操作。")
             : tr("无法启动锁屏服务安装程序（Windows 错误 %1）。").arg(code);
         return false;
     }

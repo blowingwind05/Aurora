@@ -68,6 +68,11 @@ void fresh(const QString &directory)
     CHECK(readFile(QDir(directory).filePath("startup-initialized")).isEmpty());
     CHECK(general.claimPortableHostProvisioning() == StartupClaim::Claimed);
     CHECK(GeneralPreferences(directory).claimPortableHostProvisioning() == StartupClaim::AlreadyInitialized);
+    CHECK(!general.portableHostProvisioningFailed());
+    CHECK(general.setPortableHostProvisioningFailed(true));
+    CHECK(GeneralPreferences(directory).portableHostProvisioningFailed());
+    CHECK(general.setPortableHostProvisioningFailed(false));
+    CHECK(!GeneralPreferences(directory).portableHostProvisioningFailed());
     CHECK(!general.managedHostAllowed());
     CHECK(general.setCloseToTray(false));
     CHECK(general.setSleepMode(SleepMode::OnAc));
