@@ -5,6 +5,7 @@ param(
     [string] $Architecture = 'arm64',
     [string] $Qmake = 'qmake',
     [string] $TailscaleDirectory,
+    [string] $AgentDirectory,
     [switch] $WithoutStreamer,
     [switch] $WithoutHost,
     [string] $StreamerContents,
@@ -25,6 +26,14 @@ if ($TailscaleDirectory) {
     foreach ($file in @('AuroraTailnet', 'licenses/SOURCE.txt')) {
         if (-not (Test-Path -LiteralPath (Join-Path $TailscaleDirectory $file) -PathType Leaf)) {
             throw "The Tailscale build is missing $file."
+        }
+    }
+}
+if ($AgentDirectory) {
+    $AgentDirectory = (Resolve-Path -LiteralPath $AgentDirectory).Path
+    foreach ($file in @('AuroraAgent', 'licenses/SOURCE.txt')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $AgentDirectory $file) -PathType Leaf)) {
+            throw "The AuroraAgent build is missing $file."
         }
     }
 }
@@ -57,6 +66,9 @@ try {
         '--architecture', $Architecture, '--output', $stagedBundle)
     if ($TailscaleDirectory) {
         $assemble += @('--tailscale-directory', $TailscaleDirectory)
+    }
+    if ($AgentDirectory) {
+        $assemble += @('--agent-directory', $AgentDirectory)
     }
 
     if ($WithoutStreamer) {
@@ -101,6 +113,11 @@ try {
         $tailnet = Join-Path $contents 'MacOS/AuroraTailnet'
         Invoke-Native /bin/chmod +x $tailnet
         Invoke-Native /usr/bin/codesign --force --sign '-' $tailnet
+    }
+    if ($AgentDirectory) {
+        $agentBin = Join-Path $contents 'MacOS/AuroraAgent'
+        Invoke-Native /bin/chmod +x $agentBin
+        Invoke-Native /usr/bin/codesign --force --sign '-' $agentBin
     }
     if (-not $WithoutStreamer) {
         Invoke-Native /usr/bin/codesign --force --sign '-' (Join-Path $contents 'MacOS/AuroraStream')

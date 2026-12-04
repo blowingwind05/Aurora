@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "LifecycleController.h"
+#include "BundledAgent.h"
 #include "SettingsSession.h"
 
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
 #include <QMetaObject>
 #include <QPointer>
 #include <QThread>
@@ -16,6 +20,18 @@ namespace Aurora::Host {
 namespace {
 
 using Phase = LifecycleController::Phase;
+using Backend = LifecycleController::Backend;
+using ServicePhase = InstalledHostService::Phase;
+using ServiceStatus = InstalledHostService::Status;
+
+LifecycleDependencies productionDependencies()
+{
+    LifecycleDependencies dependencies;
+#ifdef Q_OS_WIN
+    dependencies.makeService = makeWindowsHostService;
+#endif
+    return dependencies;
+}
 
 class BundledReadinessAdmin final : public ReadinessAdmin
 {
@@ -109,7 +125,7 @@ class LifecycleWorker final : public QObject
     Q_OBJECT
 
 public:
-    LifecycleWorker(HostLayout layout, LifecycleDependencies dependencies, LifecycleTiming timing,
+    LifecycleWorker(std::optional<HostLayout> layout, LifecycleDependencies dependencies, LifecycleTiming timing,
                     std::shared_ptr<std::atomic<quint64>> latest)
         : layout_(std::move(layout)), dependencies_(std::move(dependencies)), timing_(timing), latest_(std::move(latest))
     {
@@ -120,18 +136,73 @@ public:
             dependencies_.checkPortOwnership = checkPorts;
         if (!dependencies_.openAdmin)
             dependencies_.openAdmin = openPinnedAdmin;
+        if (dependencies_.makeService)
+            service_ = dependencies_.makeService();
         timer_.setInterval(timing_.pollMs);
         timer_.setTimerType(Qt::PreciseTimer);
         connect(&timer_, &QTimer::timeout, this, [this] { poll(); });
     }
 
-    void handle(LifecycleController::Action action, quint64 request)
+    void initialize(bool restoreHosting)
+    {
+        if (service_) {
+            serviceClock_.start();
+            timer_.start();
+            if (current()) {
+                const auto observed = service_->status();
+                if (restoreHosting && observed.phase == ServicePhase::Stopped)
+                    beginServiceOperation(ServiceOperation::Start);
+                if (observeService(observed))
+                    return;
+            }
+        }
+        if (current()) {
+            if (restoreHosting && layout_)
+                beginStart(Phase::Starting);
+            else if (service_)
+                publish(Phase::Stopped);
+        }
+    }
+
+    void handle(LifecycleController::Action action, quint64 request, Backend expectedBackend)
     {
         using Action = LifecycleController::Action;
         if (latest_->load() != request)
             return;
         request_ = request;
         lastAutomaticRestart_.invalidate();
+        if (action == Action::Shutdown) {
+            timer_.stop();
+            QString error;
+            cleanUp(error);
+            host_.reset();
+            QThread::currentThread()->quit();
+            return;
+        }
+
+        if (service_) {
+            const auto observed = service_->status();
+            if (!current())
+                return;
+            if (observed.phase != ServicePhase::Absent) {
+                if (expectedBackend != Backend::WindowsService) {
+                    // This request was issued against the portable host before SCM selection changed.
+                    observeService(observed);
+                    return;
+                }
+                serviceError_.clear();
+                const auto operation = action == Action::Start ? ServiceOperation::Start
+                    : action == Action::Restart ? ServiceOperation::RestartStop : ServiceOperation::Stop;
+                beginServiceOperation(operation);
+                observeService(observed);
+                return;
+            }
+            if (expectedBackend == Backend::WindowsService) {
+                observeService(observed);
+                publish(Phase::Stopped, QStringLiteral("Aurora 锁屏服务已移除。"));
+                return;
+            }
+        }
 
         if (action == Action::Start || action == Action::Restart) {
             beginStart(action == Action::Start ? Phase::Starting : Phase::Restarting);
@@ -141,11 +212,14 @@ public:
         QString error;
         const bool stopped = cleanUp(error);
         publish(stopped ? Phase::Stopped : Phase::Failed, error, !stopped);
-        if (action == Action::Shutdown) {
-            // Dispose the backend on its own thread, including its final process/lease cleanup.
-            host_.reset();
-            QThread::currentThread()->quit();
-        }
+    }
+
+    void refreshService()
+    {
+        if (serviceOperation_ == ServiceOperation::None)
+            serviceError_.clear();
+        poll();
+        emit serviceRefreshed();
     }
 
     void readSettings(quint64 request, quint64 operation, const QString &session)
@@ -198,7 +272,8 @@ private:
                     return;
                 (this->*signal)(operation, result);
                 if (lostAuthentication(result.error)) {
-                    publish(Phase::Stopping);
+                    if (backend_ == Backend::Portable)
+                        publish(Phase::Stopping);
                     fail(result.message);
                 }
             }, Qt::QueuedConnection);
@@ -212,6 +287,11 @@ public:
             emit pendingPairingsFinished(operation, {HostAdminClient::Error::StaleSession, 0, stalePairingSession(), {}});
             return;
         }
+        if (backend_ == Backend::WindowsService) {
+            // This service contract provides the certificate grant flow without legacy PIN requests.
+            emit pendingPairingsFinished(operation, {HostAdminClient::Error::None, 0, {}, {}, true});
+            return;
+        }
         if (!admin_->readPendingPairings(pairingCompletion(request, operation, session, &LifecycleWorker::pendingPairingsFinished)))
             emit pendingPairingsFinished(operation, {HostAdminClient::Error::Unavailable, 0, unavailablePairingOperation(), {}});
     }
@@ -223,6 +303,10 @@ public:
             emit pairingApprovalFinished(operation, {HostAdminClient::Error::StaleSession, 0, stalePairingSession()});
             return;
         }
+        if (backend_ == Backend::WindowsService && !approval.isClientGrantOperation()) {
+            emit pairingApprovalFinished(operation, {HostAdminClient::Error::Unavailable, 0, unavailablePairingOperation()});
+            return;
+        }
         if (!admin_->approvePairing(std::move(approval),
                 pairingCompletion(request, operation, session, &LifecycleWorker::pairingApprovalFinished),
                 [this, request, session, stillCurrent = std::move(stillCurrent)] {
@@ -232,8 +316,8 @@ public:
     }
 
 signals:
-    void progressed(quint64 request, int phase, const QString &error, bool cleanupPending, const QString &settingsSession,
-                    quint16 adminPort, const QByteArray &adminPin);
+    void progressed(const Aurora::Host::LifecycleController::State &state);
+    void serviceRefreshed();
     void settingsReadFinished(quint64 operation, const Aurora::Host::SettingsReadResult &result);
     void settingsSaveFinished(quint64 operation, const Aurora::Host::SettingsSaveResult &result);
     void pendingPairingsFinished(quint64 operation, const Aurora::Host::HostAdminClient::PendingResult &result);
@@ -245,7 +329,15 @@ private:
     bool settingsCurrent(quint64 request, const QString &session)
     {
         return current() && request == request_ && phase_ == Phase::Ready && settings_ &&
-            settings_->id() == session && host_->running();
+            settings_->id() == session && backendReady();
+    }
+
+    bool backendReady()
+    {
+        if (backend_ == Backend::Portable)
+            return host_ && host_->running();
+        const auto observed = service_->status();
+        return observed.phase == ServicePhase::Running && observed.ready && observed.processId == serviceProcessId_;
     }
 
     void publish(Phase phase, const QString &error = {}, bool cleanupPending = false)
@@ -254,8 +346,8 @@ private:
         if (current()) {
             const bool ready = phase == Phase::Ready && settings_ && admin_;
             const auto identity = ready ? admin_->identity() : AdminIdentity{};
-            emit progressed(request_, int(phase), error, cleanupPending,
-                            ready ? settings_->id() : QString{}, identity.port, identity.certificateSha256);
+            emit progressed({request_, phase, error, cleanupPending, ready ? settings_->id() : QString{}, identity,
+                             backend_, serviceActive_, serviceStatusKnown_});
         }
     }
 
@@ -268,8 +360,13 @@ private:
 
     bool cleanUp(QString &error)
     {
-        timer_.stop();
+        if (!service_)
+            timer_.stop();
         cancelRead();
+        if (agent_) {
+            agent_->stop();
+            agent_.reset();
+        }
         if (host_ && !host_->stop(error)) {
             if (error.isEmpty())
                 error = QStringLiteral("内置 Sunshine 进程仍在退出。");
@@ -281,6 +378,13 @@ private:
 
     void fail(QString error)
     {
+        if (backend_ == Backend::WindowsService) {
+            cancelRead();
+            nextServiceAdminAttempt_ = serviceClock_.elapsed() + 1000;
+            serviceAdminError_ = QStringLiteral("当前无法验证锁屏服务的本机授权接口。");
+            observeService(service_->status());
+            return;
+        }
         QString cleanupError;
         const bool stopped = cleanUp(cleanupError);
         if (!cleanupError.isEmpty())
@@ -298,8 +402,12 @@ private:
         if (!current())
             return;
 
+        if (!layout_) {
+            publish(Phase::Failed, QStringLiteral("当前 Aurora 包中没有可用的被控组件。"));
+            return;
+        }
         publish(phase);
-        const auto ports = dependencies_.checkPortOwnership(layout_.platform(), bundledPorts());
+        const auto ports = dependencies_.checkPortOwnership(layout_->platform(), bundledPorts());
         if (!current())
             return;
         if (ports.status != PortCheck::Status::Available) {
@@ -307,10 +415,12 @@ private:
             return;
         }
 
+        if (service_ && observeService(service_->status()))
+            return;
         if (dependencies_.makeProcess)
-            host_ = std::make_unique<BundledHost>(layout_, dependencies_.makeProcess());
+            host_ = std::make_unique<BundledHost>(*layout_, dependencies_.makeProcess());
         else
-            host_ = std::make_unique<BundledHost>(layout_);
+            host_ = std::make_unique<BundledHost>(*layout_);
         if (!current())
             return;
 
@@ -320,6 +430,13 @@ private:
         if (!started) {
             fail(error.isEmpty() ? QStringLiteral("无法启动内置 Sunshine。") : error);
             return;
+        }
+
+        if (layout_->hasAgentPayload()) {
+            agent_ = std::make_unique<BundledAgent>(*layout_);
+            QString agentError;
+            if (!agent_->start(agentError))
+                agent_.reset();
         }
 
         lastReadError_.clear();
@@ -341,7 +458,7 @@ private:
             beginStart(Phase::Restarting);
             return;
         }
-        fail(QStringLiteral("内置 Sunshine 已退出。日志位于 %1").arg(layout_.logFile()));
+        fail(QStringLiteral("内置 Sunshine 已退出。日志位于 %1").arg(layout_->logFile()));
     }
 
     void readinessTimedOut()
@@ -354,7 +471,7 @@ private:
 
     void poll()
     {
-        if (!current() || !host_)
+        if (!current() || (service_ && observeService(service_->status())) || !host_)
             return;
         if (!host_->running()) {
             handleExit();
@@ -379,7 +496,7 @@ private:
             handleExit();
             return;
         }
-        admin_ = dependencies_.openAdmin(layout_.profileDirectory(), password, lastReadError_);
+        admin_ = dependencies_.openAdmin(layout_->profileDirectory(), password, lastReadError_);
         password.fill('\0');
         if (!current())
             return;
@@ -392,10 +509,16 @@ private:
             return;
         }
 
+        if (!requestAdminRead())
+            fail(QStringLiteral("无法开始验证内置 Sunshine 的管理接口。"));
+    }
+
+    bool requestAdminRead()
+    {
         const auto id = ++readId_;
         const auto request = request_;
         const QPointer<LifecycleWorker> worker(this);
-        const bool started = admin_->readConfig([worker, request, id](HostAdminClient::Result result) {
+        return admin_->readConfig([worker, request, id](HostAdminClient::Result result) {
             if (worker) {
                 QMetaObject::invokeMethod(worker.data(), [worker, request, id, result = std::move(result)] {
                     if (worker)
@@ -403,8 +526,12 @@ private:
                 }, Qt::QueuedConnection);
             }
         });
-        if (!started)
-            fail(QStringLiteral("无法开始验证内置 Sunshine 的管理接口。"));
+    }
+
+    void createSettingsSession()
+    {
+        settings_ = std::make_unique<SettingsSession>(QUuid::createUuid().toString(QUuid::WithoutBraces),
+            *admin_, [this] { return current() && phase_ == Phase::Ready && backendReady(); });
     }
 
     void readFinished(quint64 request, quint64 id, const HostAdminClient::Result &result)
@@ -412,6 +539,21 @@ private:
         if (!current() || request != request_ || id != readId_)
             return;
         ++readId_;
+        if (backend_ == Backend::WindowsService) {
+            if (!backendReady()) {
+                cancelRead();
+                observeService(service_->status());
+                return;
+            }
+            if (!result) {
+                fail(QStringLiteral("当前无法验证锁屏服务的本机授权接口。"));
+                return;
+            }
+            serviceAdminError_.clear();
+            createSettingsSession();
+            publish(Phase::Ready, serviceError_);
+            return;
+        }
         if (!host_->running()) {
             handleExit();
             return;
@@ -421,8 +563,7 @@ private:
             return;
         }
         if (result) {
-            settings_ = std::make_unique<SettingsSession>(QUuid::createUuid().toString(QUuid::WithoutBraces),
-                *admin_, [this] { return current() && phase_ == Phase::Ready && host_->running(); });
+            createSettingsSession();
             publish(Phase::Ready);
             return;
         }
@@ -437,7 +578,150 @@ private:
         nextReadMs_ = startup_.elapsed() + timing_.pollMs;
     }
 
-    HostLayout layout_;
+    enum class ServiceOperation { None, Start, Stop, RestartStop, RestartStart };
+
+    void beginServiceOperation(ServiceOperation operation)
+    {
+        serviceOperation_ = operation;
+        serviceCommandSent_ = false;
+        serviceDeadline_.start();
+    }
+
+    void finishServiceOperation(QString error = {})
+    {
+        serviceOperation_ = ServiceOperation::None;
+        serviceError_ = std::move(error);
+    }
+
+    void advanceService(const ServiceStatus &observed, bool ready)
+    {
+        if (serviceOperation_ == ServiceOperation::None)
+            return;
+        if (observed.phase == ServicePhase::Unavailable) {
+            finishServiceOperation(observed.error);
+            return;
+        }
+
+        const bool starting = serviceOperation_ == ServiceOperation::Start ||
+            serviceOperation_ == ServiceOperation::RestartStart;
+        if (starting && ready) {
+            finishServiceOperation();
+            return;
+        }
+        if (!starting && observed.phase == ServicePhase::Stopped) {
+            if (serviceOperation_ == ServiceOperation::RestartStop)
+                beginServiceOperation(ServiceOperation::RestartStart);
+            else
+                finishServiceOperation();
+            return;
+        }
+        if (serviceDeadline_.hasExpired(timing_.startupTimeoutMs)) {
+            finishServiceOperation(starting ? QStringLiteral("Aurora 锁屏服务未能在启动期限内就绪。")
+                                           : QStringLiteral("等待 Aurora 锁屏服务停止超时。"));
+            return;
+        }
+        if (starting && serviceCommandSent_ && observed.phase == ServicePhase::Stopped) {
+            finishServiceOperation(observed.error.isEmpty() ? QStringLiteral("Aurora 锁屏服务启动后已停止。")
+                                                            : observed.error);
+            return;
+        }
+        if (serviceCommandSent_ || !current())
+            return;
+
+        const bool canStart = starting && observed.phase == ServicePhase::Stopped;
+        const bool canStop = !starting && (observed.phase == ServicePhase::Running || observed.phase == ServicePhase::Paused);
+        if (canStart || canStop) {
+            QString error;
+            serviceCommandSent_ = canStart ? service_->start(error) : service_->stop(error);
+            if (!serviceCommandSent_)
+                finishServiceOperation(error);
+        }
+    }
+
+    bool observeService(const ServiceStatus &observed)
+    {
+        if (!current())
+            return true;
+        if (observed.phase == ServicePhase::Absent) {
+            if (backend_ == Backend::WindowsService) {
+                finishServiceOperation();
+                cancelRead();
+                serviceActive_ = serviceStatusKnown_ = false;
+                serviceProcessId_ = 0;
+                serviceAdminError_.clear();
+                backend_ = Backend::Portable;
+                if (!host_)
+                    publish(Phase::Stopped);
+            }
+            return false;
+        }
+
+        backend_ = Backend::WindowsService;
+        serviceStatusKnown_ = observed.phase != ServicePhase::Unavailable;
+        serviceActive_ = serviceStatusKnown_ && observed.phase != ServicePhase::Stopped;
+        if (host_) {
+            QString error;
+            if (!cleanUp(error)) {
+                publish(Phase::Failed, error, true);
+                return true;
+            }
+        }
+        const bool ready = observed.phase == ServicePhase::Running && observed.ready && observed.processId;
+        if (!ready || serviceProcessId_ != observed.processId) {
+            cancelRead();
+            serviceProcessId_ = ready ? observed.processId : 0;
+            serviceAdminError_.clear();
+            nextServiceAdminAttempt_ = 0;
+        }
+
+        advanceService(observed, ready);
+        switch (serviceOperation_) {
+        case ServiceOperation::Start: publish(Phase::Starting); return true;
+        case ServiceOperation::Stop: publish(Phase::Stopping); return true;
+        case ServiceOperation::RestartStop:
+        case ServiceOperation::RestartStart: publish(Phase::Restarting); return true;
+        case ServiceOperation::None: break;
+        }
+
+        if (ready) {
+            if (!admin_ && serviceClock_.elapsed() >= nextServiceAdminAttempt_)
+                beginServiceAdminRead();
+            publish(Phase::Ready, serviceError_.isEmpty() ? serviceAdminError_ : serviceError_);
+        } else if (observed.phase == ServicePhase::Starting && serviceError_.isEmpty()) {
+            publish(Phase::Starting, observed.error);
+        } else if (observed.phase == ServicePhase::Stopping && serviceError_.isEmpty()) {
+            publish(Phase::Stopping, observed.error);
+        } else {
+            auto error = serviceError_.isEmpty() ? observed.error : serviceError_;
+            if (error.isEmpty() && serviceActive_)
+                error = QStringLiteral("Aurora 锁屏服务已启动，远控宿主尚未就绪。");
+            publish(observed.phase == ServicePhase::Stopped && error.isEmpty() ? Phase::Stopped : Phase::Failed, error);
+        }
+        return true;
+    }
+
+    void beginServiceAdminRead()
+    {
+        const auto directory = service_->controlDirectory();
+        QString error;
+        if (!directory.isEmpty()) {
+            const QFileInfo token(QDir(directory).filePath(QStringLiteral("admin-token")));
+            QFile file(token.filePath());
+            if (token.isFile() && !token.isSymLink() && file.open(QIODevice::ReadOnly)) {
+                auto password = file.read(65);
+                if (password.size() == 64 && file.error() == QFileDevice::NoError)
+                    admin_ = dependencies_.openAdmin(directory, password, error);
+                password.fill('\0');
+            }
+        }
+        if (admin_ && requestAdminRead())
+            return;
+        cancelRead();
+        nextServiceAdminAttempt_ = serviceClock_.elapsed() + 1000;
+        serviceAdminError_ = QStringLiteral("当前无法验证锁屏服务的本机授权接口。");
+    }
+
+    std::optional<HostLayout> layout_;
     LifecycleDependencies dependencies_;
     LifecycleTiming timing_;
     std::shared_ptr<std::atomic<quint64>> latest_;
@@ -450,33 +734,47 @@ private:
     qint64 nextReadMs_ = 0;
     QString lastReadError_;
     std::unique_ptr<BundledHost> host_;
+    std::unique_ptr<BundledAgent> agent_;
     std::unique_ptr<ReadinessAdmin> admin_;
     std::unique_ptr<SettingsSession> settings_;
+    std::unique_ptr<InstalledHostService> service_;
+    Backend backend_ = Backend::Portable;
+    bool serviceActive_ = false;
+    bool serviceStatusKnown_ = false;
+    quint32 serviceProcessId_ = 0;
+    ServiceOperation serviceOperation_ = ServiceOperation::None;
+    bool serviceCommandSent_ = false;
+    QString serviceError_;
+    QString serviceAdminError_;
+    QElapsedTimer serviceDeadline_;
+    QElapsedTimer serviceClock_;
+    qint64 nextServiceAdminAttempt_ = 0;
 };
 
-LifecycleController::LifecycleController(HostLayout layout, QObject *parent)
-    : LifecycleController(std::move(layout), {}, {}, parent)
+LifecycleController::LifecycleController(std::optional<HostLayout> layout, bool restoreHosting, QObject *parent)
+    : LifecycleController(std::move(layout), productionDependencies(), {}, parent, restoreHosting)
 {
 }
 
-LifecycleController::LifecycleController(HostLayout layout, LifecycleDependencies dependencies, LifecycleTiming timing,
-                                         QObject *parent)
-    : QObject(parent), latest_(std::make_shared<std::atomic<quint64>>(0)),
-      worker_(new LifecycleWorker(std::move(layout), std::move(dependencies), timing, latest_))
+LifecycleController::LifecycleController(std::optional<HostLayout> layout, LifecycleDependencies dependencies,
+                                         LifecycleTiming timing, QObject *parent, bool restoreHosting)
+    : QObject(parent), latest_(std::make_shared<std::atomic<quint64>>(0))
 {
+    if (dependencies.makeService)
+        state_.backend = Backend::Detecting;
+    worker_ = new LifecycleWorker(std::move(layout), std::move(dependencies), timing, latest_);
     auto *workerThread = new QThread;
-    workerThread->setObjectName(QStringLiteral("Bundled Sunshine lifecycle"));
+    workerThread->setObjectName(QStringLiteral("Aurora host lifecycle"));
     worker_->moveToThread(workerThread);
     qRegisterMetaType<SettingsReadResult>();
     qRegisterMetaType<SettingsSaveResult>();
     qRegisterMetaType<HostAdminClient::PendingResult>();
     qRegisterMetaType<HostAdminClient::ApprovalResult>();
-    connect(worker_, &LifecycleWorker::progressed, this,
-        [this](quint64 request, int phase, const QString &error, bool cleanupPending, const QString &settingsSession,
-              quint16 adminPort, const QByteArray &adminPin) {
-            if (request == state_.request)
-                setState({request, Phase(phase), error, cleanupPending, settingsSession, {adminPort, adminPin}});
-        }, Qt::QueuedConnection);
+    qRegisterMetaType<State>();
+    connect(worker_, &LifecycleWorker::progressed, this, [this](const State &state) {
+        if (state.request == state_.request)
+            setState(state);
+    }, Qt::QueuedConnection);
     connect(worker_, &LifecycleWorker::settingsReadFinished, this,
         [this](quint64 operation, const SettingsReadResult &result) {
             if (pendingAdmin_ && pendingAdmin_->operation == operation) {
@@ -505,9 +803,14 @@ LifecycleController::LifecycleController(HostLayout layout, LifecycleDependencie
                 pending->approve(result);
             }
         }, Qt::QueuedConnection);
+    connect(worker_, &LifecycleWorker::serviceRefreshed, this, &LifecycleController::serviceRefreshed,
+            Qt::QueuedConnection);
     connect(workerThread, &QThread::finished, worker_, &QObject::deleteLater);
     connect(workerThread, &QThread::finished, workerThread, &QObject::deleteLater);
     connect(workerThread, &QThread::finished, this, &LifecycleController::shutdownFinished, Qt::QueuedConnection);
+    connect(workerThread, &QThread::started, worker_, [thisWorker = worker_, restoreHosting] {
+        thisWorker->initialize(restoreHosting);
+    });
     workerThread->start();
 }
 
@@ -525,7 +828,9 @@ bool LifecycleController::acceptsRequests() const
 
 bool LifecycleController::start()
 {
-    if (!acceptsRequests() || (state_.phase != Phase::Stopped && state_.phase != Phase::Failed && state_.phase != Phase::Stopping))
+    if (!acceptsRequests() || state_.backend == Backend::Detecting ||
+        (state_.backend == Backend::WindowsService && (!state_.serviceStatusKnown || state_.serviceActive)) ||
+        (state_.phase != Phase::Stopped && state_.phase != Phase::Failed && state_.phase != Phase::Stopping))
         return false;
     submit(Action::Start, Phase::Starting);
     return true;
@@ -533,7 +838,9 @@ bool LifecycleController::start()
 
 bool LifecycleController::restart()
 {
-    if (!acceptsRequests() || state_.phase != Phase::Ready)
+    const bool recoverService = state_.backend == Backend::WindowsService && state_.serviceActive &&
+        state_.phase == Phase::Failed;
+    if (!acceptsRequests() || (state_.phase != Phase::Ready && !recoverService))
         return false;
     submit(Action::Restart, Phase::Restarting);
     return true;
@@ -541,7 +848,9 @@ bool LifecycleController::restart()
 
 bool LifecycleController::stop()
 {
-    if (!acceptsRequests() || state_.phase == Phase::Stopped || state_.phase == Phase::Stopping)
+    if (!acceptsRequests() || state_.backend == Backend::Detecting ||
+        (state_.backend == Backend::WindowsService && !state_.serviceActive) ||
+        state_.phase == Phase::Stopped || state_.phase == Phase::Stopping)
         return false;
     submit(Action::Stop, Phase::Stopping);
     return true;
@@ -556,9 +865,18 @@ bool LifecycleController::shutdown()
     return true;
 }
 
+bool LifecycleController::refreshService()
+{
+    if (!acceptsRequests() || state_.backend != Backend::WindowsService)
+        return false;
+    auto *worker = worker_;
+    return QMetaObject::invokeMethod(worker, [worker] { worker->refreshService(); }, Qt::QueuedConnection);
+}
+
 bool LifecycleController::readSettings(SettingsReadCompletion completion)
 {
-    if (!acceptsRequests() || state_.phase != Phase::Ready || pendingAdmin_ || !completion)
+    if (!acceptsRequests() || state_.backend != Backend::Portable || state_.phase != Phase::Ready ||
+        pendingAdmin_ || !completion)
         return false;
 
     const auto operation = ++nextAdminOperation_;
@@ -574,7 +892,8 @@ bool LifecycleController::readSettings(SettingsReadCompletion completion)
 
 bool LifecycleController::saveSettings(SettingsEdit edit, SettingsSaveCompletion completion)
 {
-    if (!acceptsRequests() || state_.phase != Phase::Ready || pendingAdmin_ || !completion)
+    if (!acceptsRequests() || state_.backend != Backend::Portable || state_.phase != Phase::Ready ||
+        pendingAdmin_ || !completion)
         return false;
 
     const auto operation = ++nextAdminOperation_;
@@ -607,7 +926,11 @@ bool LifecycleController::approvePairing(const QString &session, SupervisorPairi
                                          HostAdminClient::ApprovalCompletion completion,
                                          HostAdminClient::ApprovalStillCurrent stillCurrent)
 {
-    if (!acceptsRequests() || state_.phase != Phase::Ready || pendingAdmin_ || !completion)
+    if (!acceptsRequests() || state_.phase != Phase::Ready || pendingAdmin_ || !completion ||
+        (state_.backend == Backend::WindowsService && !approval.isClientGrantOperation()))
+        return false;
+
+    if (state_.backend == Backend::WindowsService && state_.settingsSession.isEmpty())
         return false;
 
     const auto operation = ++nextAdminOperation_;
@@ -626,14 +949,22 @@ void LifecycleController::submit(Action action, Phase phase)
 {
     const auto request = state_.request + 1;
     enqueue(action, request);
-    setState({request, phase, {}, state_.cleanupPending, {}});
+    auto pending = state_;
+    pending.request = request;
+    pending.phase = phase;
+    pending.error.clear();
+    pending.settingsSession.clear();
+    pending.adminIdentity = {};
+    setState(std::move(pending));
 }
 
 void LifecycleController::enqueue(Action action, quint64 request)
 {
     latest_->store(request);
     auto *worker = worker_;
-    QMetaObject::invokeMethod(worker, [worker, action, request] { worker->handle(action, request); }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(worker, [worker, action, request, expectedBackend = state_.backend] {
+        worker->handle(action, request, expectedBackend);
+    }, Qt::QueuedConnection);
 }
 
 void LifecycleController::setState(State state)
@@ -641,7 +972,9 @@ void LifecycleController::setState(State state)
     if (state_.request == state.request && state_.phase == state.phase &&
         state_.error == state.error && state_.cleanupPending == state.cleanupPending &&
         state_.settingsSession == state.settingsSession && state_.adminIdentity.port == state.adminIdentity.port &&
-        state_.adminIdentity.certificateSha256 == state.adminIdentity.certificateSha256)
+        state_.adminIdentity.certificateSha256 == state.adminIdentity.certificateSha256 &&
+        state_.backend == state.backend && state_.serviceActive == state.serviceActive &&
+        state_.serviceStatusKnown == state.serviceStatusKnown)
         return;
 
     if (pendingAdmin_ && state.settingsSession != state_.settingsSession) {

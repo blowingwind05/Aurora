@@ -6,7 +6,9 @@
 #include <cstdio>
 
 #ifdef _WIN32
-#include <windows.h>
+#include "AuroraHostServiceSecurity.h"
+#include <openssl/rand.h>
+#include <filesystem>
 #else
 #include <cerrno>
 #include <cstdlib>
@@ -16,6 +18,12 @@
 #include <unistd.h>
 #endif
 
+namespace {
+#ifdef _WIN32
+std::filesystem::path serviceTokenFile;
+#endif
+}
+
 AuroraHostBootstrap::~AuroraHostBootstrap()
 {
     clearPassword();
@@ -23,11 +31,29 @@ AuroraHostBootstrap::~AuroraHostBootstrap()
     if (stopEvent_) {
         CloseHandle(stopEvent_);
     }
+    if (readyEvent_) {
+        CloseHandle(readyEvent_);
+    }
+    if (!serviceTokenFile.empty()) {
+        DeleteFileW(serviceTokenFile.c_str());
+        serviceTokenFile.clear();
+    }
 #endif
 }
 
-bool AuroraHostBootstrap::initialize()
+bool AuroraHostBootstrap::initialize(bool serviceWorker)
 {
+#ifdef _WIN32
+    if (serviceWorker)
+        return initializeService();
+    // The desktop launcher supplies user-owned configuration.
+    const auto system = Aurora::HostService::ownTokenSystemStatus();
+    if (!system || *system)
+        return false;
+#else
+    if (serviceWorker)
+        return false;
+#endif
     // Populate the engine's profile cache before consuming the launch environment.
     if (!auroraHostProfileReady()) {
         return false;
@@ -111,3 +137,247 @@ void AuroraHostBootstrap::clearPassword()
         password_.clear();
     }
 }
+
+namespace {
+#ifdef _WIN32
+bool serviceHost = false;
+DWORD serviceSession = MAXDWORD;
+HANDLE serviceReady = nullptr;
+HANDLE serviceStop = nullptr;
+
+bool fixedProfileFile(const std::filesystem::path& path, std::string_view content)
+{
+    using namespace Aurora::HostService;
+    const auto file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                  FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        Handle created(file);
+        DWORD written = 0;
+        if (!WriteFile(created.get(), content.data(), static_cast<DWORD>(content.size()), &written, nullptr) ||
+            written != content.size())
+            return false;
+        created.reset();
+        return protectedPath(path, false);
+    }
+    if (GetLastError() != ERROR_FILE_EXISTS || !protectedPath(path, false))
+        return false;
+    std::ifstream existing(path, std::ios::binary);
+    std::string bytes(content.size() + 1, '\0');
+    existing.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    return existing.eof() && static_cast<std::size_t>(existing.gcount()) == content.size() &&
+        std::string_view(bytes.data(), content.size()) == content;
+}
+
+bool publishControlFile(const std::filesystem::path& published, std::wstring_view owner,
+                        std::string_view content)
+{
+    using namespace Aurora::HostService;
+    auto temporary = published;
+    temporary += L".new";
+    for (const auto& path : {published, temporary}) {
+        if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            !protectedPath(path, false, &owner))
+            return false;
+    }
+    if (GetFileAttributesW(temporary.c_str()) != INVALID_FILE_ATTRIBUTES && !DeleteFileW(temporary.c_str()))
+        return false;
+    const auto raw = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                 FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (raw == INVALID_HANDLE_VALUE)
+        return false;
+    Handle file(raw);
+    DWORD written = 0;
+    const auto saved = WriteFile(file.get(), content.data(), static_cast<DWORD>(content.size()), &written, nullptr) &&
+        written == content.size() && FlushFileBuffers(file.get());
+    file.reset();
+    if (!saved || !protectedPath(temporary, false, &owner) ||
+        !MoveFileExW(temporary.c_str(), published.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(temporary.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool optionalIdentityFile(const std::filesystem::path& path, std::wstring_view reader, bool& present)
+{
+    present = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    return present ? Aurora::HostService::protectedPath(path, false, &reader)
+                   : GetLastError() == ERROR_FILE_NOT_FOUND;
+}
+
+bool publishServiceCertificate()
+{
+    using namespace Aurora::HostService;
+    const auto name = L"cacert.pem";
+    const auto source = profileDirectory() / L"credentials" / name;
+    const std::wstring_view noAdditionalReader;
+    const auto owner = readOwnerSid();
+    if (owner.empty() || !protectedPath(source, false, &noAdditionalReader))
+        return false;
+
+    const std::wstring_view approvedReader(owner);
+    const auto destination = controlDirectory() / L"credentials";
+    if (!protectedPath(destination, true, &approvedReader))
+        return false;
+    std::ifstream certificate(source, std::ios::binary);
+    std::array<char, 32 * 1024> bytes{};
+    certificate.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    if (!certificate.eof() || certificate.gcount() <= 0)
+        return false;
+    return publishControlFile(destination / name, approvedReader,
+                              {bytes.data(), static_cast<std::size_t>(certificate.gcount())});
+}
+
+// The elevated engine only sees this fixed application list.
+constexpr std::string_view ServiceApps = R"({"env":{},"apps":[{"name":"Desktop","image-path":"desktop.png"}]})";
+constexpr std::string_view ServiceConfig =
+    "port = 48989\n"
+    "origin_web_ui_allowed = pc\n"
+    "lan_encryption_mode = 2\n"
+    "wan_encryption_mode = 2\n"
+    "upnp = disabled\n"
+    "system_tray = disabled\n"
+    "capture = ddx\n"
+    "min_log_level = info\n"
+    "cert = credentials/cacert.pem\n"
+    "pkey = credentials/cakey.pem\n"
+    "file_state = sunshine_state.json\n"
+    "credentials_file = account.json\n"
+    "file_apps = apps.json\n"
+    "log_path = sunshine.log\n";
+#endif
+}
+
+bool auroraHostServiceMode()
+{
+#ifdef _WIN32
+    return serviceHost;
+#else
+    return false;
+#endif
+}
+
+bool auroraHostServiceDesktopAllowed()
+{
+#ifdef _WIN32
+    using namespace Aurora::HostService;
+    if (!serviceHost)
+        return true;
+    if (serviceSession != WTSGetActiveConsoleSessionId() ||
+        WaitForSingleObject(serviceStop, 0) != WAIT_TIMEOUT)
+        return false;
+    const auto input = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+    if (!input)
+        return false;
+    wchar_t name[128]{};
+    const bool read = GetUserObjectInformationW(input, UOI_NAME, name, sizeof(name), nullptr) != FALSE;
+    CloseDesktop(input);
+    if (!read)
+        return false;
+    if (equal(name, L"Default"))
+        return true;
+    if (!equal(name, L"Winlogon"))
+        return false;
+
+    // Winlogon also protects certain system prompts. Permit only an actual locked console.
+    LPWSTR buffer = nullptr;
+    DWORD bytes = 0;
+    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, serviceSession,
+                                     WTSSessionInfoEx, &buffer, &bytes))
+        return false;
+    const auto* information = reinterpret_cast<const WTSINFOEXW*>(buffer);
+    const bool locked = information && bytes >= sizeof(WTSINFOEXW) && information->Level == 1 &&
+        information->Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK;
+    WTSFreeMemory(buffer);
+    return locked;
+#else
+    return true;
+#endif
+}
+
+void auroraHostServiceReady()
+{
+#ifdef _WIN32
+    if (!serviceHost || !serviceReady || WaitForSingleObject(serviceStop, 0) != WAIT_TIMEOUT)
+        return;
+    if (!publishServiceCertificate()) {
+        std::fputs("Aurora could not publish the service host certificate.\n", stderr);
+        SetEvent(serviceStop);
+        return;
+    }
+    SetEvent(serviceReady);
+#endif
+}
+
+#ifdef _WIN32
+bool AuroraHostBootstrap::initializeService()
+{
+    using namespace Aurora::HostService;
+    DWORD session = MAXDWORD;
+    const auto profile = profileDirectory();
+    const auto control = controlDirectory();
+    const auto owner = readOwnerSid();
+    const std::wstring_view approvedReader(owner);
+    const std::wstring_view noAdditionalReader;
+    bool certPresent = false;
+    bool keyPresent = false;
+    bool statePresent = false;
+    bool publicCertPresent = false;
+    if (profile.empty() || control.empty() || !ownTokenIsSystem() || !installedImage(L"AuroraHost.exe") ||
+        !ProcessIdToSessionId(GetCurrentProcessId(), &session) || !sessionOwnedBy(session, owner) ||
+        !protectedPath(profile, true, &noAdditionalReader) ||
+        !protectedPath(profile / L"credentials", true, &noAdditionalReader) ||
+        !optionalIdentityFile(profile / L"credentials" / L"cacert.pem", noAdditionalReader, certPresent) ||
+        !optionalIdentityFile(profile / L"credentials" / L"cakey.pem", noAdditionalReader, keyPresent) ||
+        certPresent != keyPresent ||
+        !optionalIdentityFile(profile / L"sunshine_state.json", noAdditionalReader, statePresent) ||
+        (statePresent && !certPresent) ||
+        !protectedPath(control, true, &approvedReader) ||
+        !protectedPath(control / L"credentials", true, &approvedReader) ||
+        !optionalIdentityFile(control / L"credentials" / L"cacert.pem", approvedReader, publicCertPresent) ||
+        !fixedProfileFile(profile / L"sunshine.conf", ServiceConfig) ||
+        !fixedProfileFile(profile / L"apps.json", ServiceApps))
+        return false;
+
+    Handle stop(OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE | READ_CONTROL, FALSE, StopEvent));
+    Handle ready(OpenEventW(EVENT_MODIFY_STATE | READ_CONTROL, FALSE, ReadyEvent));
+    constexpr DWORD eventWriteRights = GENERIC_ALL | GENERIC_WRITE | WRITE_DAC |
+        WRITE_OWNER | DELETE | EVENT_MODIFY_STATE;
+    if (!stop || !ready || !administratorOwned(stop.get(), SE_KERNEL_OBJECT, eventWriteRights) ||
+        !administratorOwned(ready.get(), SE_KERNEL_OBJECT, eventWriteRights))
+        return false;
+    // Sunshine initializes its profile cache before main. Accept only the fixed profile
+    // passed in by the service at process creation.
+    wchar_t inheritedProfile[MAX_PATH]{};
+    const auto inheritedLength = GetEnvironmentVariableW(L"AURORA_SUNSHINE_PROFILE", inheritedProfile,
+                                                         _countof(inheritedProfile));
+    if (!inheritedLength || inheritedLength >= _countof(inheritedProfile) ||
+        !equal(std::wstring_view(inheritedProfile, inheritedLength), profile.native()) ||
+        !SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_APPLICATION_DIR) ||
+        !auroraHostProfileReady())
+        return false;
+    SetEnvironmentVariableW(L"AURORA_SUNSHINE_PROFILE", nullptr);
+
+    std::array<unsigned char, 32> random{};
+    if (RAND_priv_bytes(random.data(), static_cast<int>(random.size())) != 1)
+        return false;
+    constexpr char digits[] = "0123456789ABCDEF";
+    password_.resize(random.size() * 2);
+    for (std::size_t index = 0; index < random.size(); ++index) {
+        password_[index * 2] = digits[random[index] >> 4];
+        password_[index * 2 + 1] = digits[random[index] & 15];
+    }
+    OPENSSL_cleanse(random.data(), random.size());
+    const auto token = control / L"admin-token";
+    if (!publishControlFile(token, approvedReader, password_))
+        return false;
+    serviceTokenFile = token;
+    stopEvent_ = stop.release();
+    serviceStop = stopEvent_;
+    readyEvent_ = ready.release();
+    serviceReady = readyEvent_;
+    serviceSession = session;
+    serviceHost = true;
+    return true;
+}
+#endif

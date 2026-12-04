@@ -30,6 +30,7 @@ public:
 
     int connections = 0;
     int receivedRequests = 0;
+    QList<QByteArray> requestLines;
     qint64 receivedBytes = 0;
     QByteArray authorization;
     QJsonObject config;
@@ -110,12 +111,17 @@ private:
                 return;
 
             ++receivedRequests;
+            requestLines.append(request.left(request.indexOf("\r\n")));
             handled = true;
             if (request.startsWith("GET /api/pin ")) {
                 send(socket, "200 OK", QJsonDocument(QJsonObject{{QStringLiteral("pairings"), pairings}})
                     .toJson(QJsonDocument::Compact));
             } else if (request.startsWith("POST /api/pin ")) {
                 approvals.append(QJsonDocument::fromJson(request.mid(bodyOffset, length)).object());
+                send(socket, "200 OK", R"({"status":true})");
+            } else if (request.startsWith("POST /api/aurora/client-grant ")) {
+                send(socket, "200 OK", R"({"status":true,"result":"accepted"})");
+            } else if (request.startsWith("POST /api/aurora/client-grant/expire ")) {
                 send(socket, "200 OK", R"({"status":true})");
             } else if (request.startsWith("POST /api/config ")) {
                 const auto payload = QJsonDocument::fromJson(request.mid(bodyOffset, length)).object();

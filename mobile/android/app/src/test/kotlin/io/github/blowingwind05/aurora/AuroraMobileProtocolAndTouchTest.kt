@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package io.github.blowingwind05.aurora
+
+import io.github.blowingwind05.aurora.core.AuroraNative
+import io.github.blowingwind05.aurora.model.AuroraDevice
+import io.github.blowingwind05.aurora.model.AuroraVkPlanRepository
+import io.github.blowingwind05.aurora.model.BottomTab
+import io.github.blowingwind05.aurora.model.HostResolutionMode
+import io.github.blowingwind05.aurora.model.MobileView
+import io.github.blowingwind05.aurora.model.WallpaperChoice
+import io.github.blowingwind05.aurora.protocol.AuroraIdentityStore
+import io.github.blowingwind05.aurora.protocol.AuroraProtocolClient
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import java.security.Signature
+import java.util.UUID
+
+class AuroraMobileProtocolAndTouchTest {
+
+    @Test
+    fun presencePacket_roundTripAndDotNetGuidEndianness() {
+        val nonce = ByteArray(16) { (it + 1).toByte() }
+        val req = AuroraNative.encodePresenceRequest(nonce)
+        assertEquals(192, req.size)
+        assertEquals("AURORA/PRESENCE/1", String(req, 0, 17, Charsets.US_ASCII))
+        assertEquals(1, req[17].toInt())
+
+        val reply = req.copyOf()
+        reply[17] = 2
+        val remoteUuid = UUID.fromString("00112233-4455-6677-8899-aabbccddeeff")
+        val rfcBytes = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN)
+            .putLong(remoteUuid.mostSignificantBits)
+            .putLong(remoteUuid.leastSignificantBits)
+            .array()
+        rfcBytes.reverse(0, 4)
+        val t4 = rfcBytes[4]; rfcBytes[4] = rfcBytes[5]; rfcBytes[5] = t4
+        val t6 = rfcBytes[6]; rfcBytes[6] = rfcBytes[7]; rfcBytes[7] = t6
+        System.arraycopy(rfcBytes, 0, reply, 34, 16)
+        reply[50] = 1 // Windows
+        reply[51] = 1 // Hosting = true
+        val nameUtf8 = "书房主机".toByteArray(Charsets.UTF_8)
+        System.arraycopy(nameUtf8, 0, reply, 52, nameUtf8.size)
+
+        val decoded = AuroraNative.decodePresenceReply(
+            replyPacket = reply,
+            requestPacket = req,
+            localUuid = "ffffffff-ffff-ffff-ffff-ffffffffffff",
+            fallbackAddress = "192.168.1.36",
+        )
+        assertNotNull(decoded)
+        assertEquals("00112233-4455-6677-8899-aabbccddeeff", decoded!!.uuid)
+        assertEquals("windows", decoded.platform)
+        assertTrue(decoded.hosting)
+        assertEquals("书房主机", decoded.name)
+    }
+
+    @Test
+    fun identityStore_generatesValidX509AndSignsClientProofTranscript() {
+        val tmpDir = Files.createTempDirectory("aurora-id-test").toFile()
+        try {
+            val store = AuroraIdentityStore(tmpDir)
+            val id = store.loadOrCreate()
+            assertEquals(32, id.certificateSha256.size)
+            assertTrue(String(id.certificatePem).contains("BEGIN CERTIFICATE"))
+
+            val challenge = ByteArray(96) { 0x5A }
+            val transcript = AuroraNative.buildClientProofTranscript(challenge, id.certificateSha256)
+            assertEquals(150, transcript.size)
+
+            val sigBytes = store.signSha256Rsa(transcript)
+            val verifier = Signature.getInstance("SHA256withRSA")
+            verifier.initVerify(id.certificate.publicKey)
+            verifier.update(transcript)
+            assertTrue(verifier.verify(sigBytes))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun viewportAndTouchpadPhysics_accurateMappingAndSubpixelAccumulation() {
+        val vp = AuroraNative.computeViewport(2400f, 1080f, 1920, 1080, 1f, 0f, 0f)
+        assertEquals(240f, vp.x, 0.5f)
+        assertEquals(1920f, vp.width, 0.5f)
+
+        val centerTouch = AuroraNative.mapDirectTouch(vp, 1200f, 540f)
+        assertTrue(centerTouch.insideVideo)
+        assertTrue(centerTouch.normX in 32766..32769)
+
+        val pillarboxTouch = AuroraNative.mapDirectTouch(vp, 50f, 540f)
+        assertFalse(pillarboxTouch.insideVideo)
+
+        AuroraNative.touchpadReset(1.35f)
+        var sumDx = 0
+        repeat(10) {
+            sumDx += AuroraNative.touchpadStep(0.25f, 0f, 16f, 1920, 800f).dx
+        }
+        assertTrue("Sub-pixel movements must accumulate into positive cursor movement", sumDx >= 4)
+    }
+
+    @Test
+    fun wolMagicPacket_andVkWheelSprintLock_workDeterministically() {
+        val pkt = AuroraNative.buildWolMagicPacket("D8:BB:C1:4A:82:19")
+        assertNotNull(pkt)
+        assertEquals(102, pkt!!.size)
+        for (i in 0 until 6) assertEquals(0xFF.toByte(), pkt[i])
+        assertEquals(0xD8.toByte(), pkt[6])
+        assertEquals(0x19.toByte(), pkt[11])
+        assertEquals(0xD8.toByte(), pkt[96])
+
+        assertNull(AuroraNative.buildWolMagicPacket("00:00:00:00:00:00"))
+        assertNull(AuroraNative.buildWolMagicPacket("invalid-mac"))
+
+        // Deadzone -> 0
+        assertEquals(0, AuroraNative.resolveVkWheel(0.05f, -0.05f))
+        // Forward walk -> W only
+        val walkMask = AuroraNative.resolveVkWheel(0f, -0.55f)
+        assertEquals(AuroraNative.VK_WHEEL_W, walkMask)
+        // Outer push beyond ring forward-right -> W + D + Sprint Shift!
+        val sprintMask = AuroraNative.resolveVkWheel(0.95f, -0.95f)
+        assertTrue((sprintMask and AuroraNative.VK_WHEEL_W) != 0)
+        assertTrue((sprintMask and AuroraNative.VK_WHEEL_D) != 0)
+        assertTrue((sprintMask and AuroraNative.VK_WHEEL_SPRINT) != 0)
+    }
+
+    @Test
+    fun moonlightCodecMasks_opusHead_andVkPlanJsonRoundTrip() {
+        val mask = AuroraNative.buildVideoFormatMask(
+            codecPref = 0,
+            hdr10 = true,
+            yuv444 = true,
+            hwAv1 = true,
+            hwHevc = true,
+        )
+        // Must include H264 (0x0001), H264_444 (0x0004), HEVC_MAIN10 (0x0200), HEVC_444_10 (0x0800), AV1_10 (0x2000), AV1_444_10 (0x8000)
+        assertTrue((mask and 0x0001) != 0)
+        assertTrue((mask and 0x0004) != 0)
+        assertTrue((mask and 0x0800) != 0)
+        assertTrue((mask and 0x8000) != 0)
+
+        val opusStereo = AuroraNative.buildOpusHead(channels = 2, sampleRate = 48000)
+        assertEquals(19, opusStereo.size)
+        assertEquals("OpusHead", String(opusStereo, 0, 8, Charsets.US_ASCII))
+        assertEquals(2, opusStereo[9].toInt())
+
+        val preset = AuroraVkPlanRepository.fallbackPresets().first()
+        val exported = AuroraVkPlanRepository.exportPresetJson(preset)
+        val reimported = AuroraVkPlanRepository.importPresetJson(exported)
+        assertNotNull(reimported)
+        assertEquals(preset.id, reimported!!.id)
+        assertEquals(preset.controls.size, reimported.controls.size)
+    }
+
+    @Test
+    fun navigationAndWallpapers_matchVisualSpec() {
+        assertEquals(8, WallpaperChoice.BuiltInPresets.size)
+        assertEquals("晴空山谷", WallpaperChoice.BuiltInPresets.first().title)
+        assertEquals(BottomTab.Devices, BottomTab.activeFor(MobileView.Terminal))
+        assertEquals(BottomTab.More, BottomTab.activeFor(MobileView.PortForward))
+        assertEquals(BottomTab.Devices, BottomTab.activeFor(MobileView.FileHub))
+        assertEquals(BottomTab.More, BottomTab.activeFor(MobileView.More))
+        assertEquals(BottomTab.More, BottomTab.activeFor(MobileView.About))
+        assertEquals(BottomTab.Account, BottomTab.activeFor(MobileView.Accounts))
+        assertEquals("abc", AuroraProtocolClient.extractXmlTag("<root><uniqueid>abc</uniqueid></root>", "uniqueid"))
+    }
+
+    @Test
+    fun perHostResolutionAndServerCodecModeBitmasks_matchSunshineWireContract() {
+        // Real RTX 4060 Laptop GPU `ServerCodecModeSupport = 2032385` (0x1F0301) from Bundled Sunshine
+        val rtxHost = AuroraDevice(
+            id = "host-rtx4060",
+            name = "LAPTOP-AVALON",
+            online = true,
+            serverCodecModeSupport = 2032385,
+        )
+        assertTrue(rtxHost.hostSupportsHevc)
+        assertTrue(rtxHost.hostSupportsAv1)
+        assertTrue(rtxHost.hostSupportsHdr10)
+        assertTrue(rtxHost.hostSupportsYuv444)
+
+        val h264OnlyHost = AuroraDevice(
+            id = "host-basic",
+            name = "LegacyPC",
+            online = true,
+            serverCodecModeSupport = 1,
+        )
+        assertFalse(h264OnlyHost.hostSupportsHevc)
+        assertFalse(h264OnlyHost.hostSupportsAv1)
+        assertFalse(h264OnlyHost.hostSupportsHdr10)
+        assertFalse(h264OnlyHost.hostSupportsYuv444)
+
+        assertEquals(3840 to 2160, HostResolutionMode.FollowHost.resolveDimensions(3840, 2160))
+        assertEquals(1920 to 1080, HostResolutionMode.P1080.resolveDimensions(3840, 2160))
+        val (fitW, fitH) = HostResolutionMode.FitScreen.resolveDimensions(3840, 2160, 2760, 1256)
+        assertEquals(0, fitW % 2)
+        assertEquals(0, fitH % 2)
+        assertTrue(fitW > fitH)
+    }
+}

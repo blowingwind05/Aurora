@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Builds AuroraTailnet for iOS (device + simulator), runs SwiftPM C+Swift tests,
+# and optionally generates & builds the iOS app via XcodeGen + xcodebuild.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+
+echo "=== [1/3] Running AuroraMobileKit & AuroraCoreC SwiftPM Tests ==="
+cd "${SCRIPT_DIR}"
+swift test
+
+if command -v pwsh >/dev/null 2>&1 && command -v go >/dev/null 2>&1; then
+  echo "=== [2/3] Building AuroraTailnet iOS Static Archives ==="
+  pwsh -NoProfile -File "${REPO_ROOT}/mobile/tailnet/Build-MobileTailnet.ps1" \
+    -Runtime ios-arm64 -OutputDirectory "${REPO_ROOT}/mobile/obj/tailnet-ios"
+  pwsh -NoProfile -File "${REPO_ROOT}/mobile/tailnet/Build-MobileTailnet.ps1" \
+    -Runtime ios-sim-arm64 -OutputDirectory "${REPO_ROOT}/mobile/obj/tailnet-ios"
+
+  xcodebuild -create-xcframework \
+    -library "${REPO_ROOT}/mobile/obj/tailnet-ios/ios-arm64/libauroratailnet.a" \
+    -headers "${REPO_ROOT}/mobile/obj/tailnet-ios/ios-arm64" \
+    -library "${REPO_ROOT}/mobile/obj/tailnet-ios/ios-sim-arm64/libauroratailnet.a" \
+    -headers "${REPO_ROOT}/mobile/obj/tailnet-ios/ios-sim-arm64" \
+    -output "${REPO_ROOT}/mobile/obj/AuroraTailnet.xcframework"
+fi
+
+if command -v xcodegen >/dev/null 2>&1; then
+  echo "=== [3/3] Generating AuroraMobile.xcodeproj and Building for iOS Simulator ==="
+  xcodegen generate --spec "${SCRIPT_DIR}/project.yml"
+  xcodebuild -project "${SCRIPT_DIR}/AuroraMobile.xcodeproj" \
+    -scheme AuroraApp \
+    -sdk iphonesimulator \
+    -configuration Debug \
+    CODE_SIGNING_ALLOWED=NO \
+    build
+fi

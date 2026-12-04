@@ -17,6 +17,7 @@
 #include "wallpaper/host/HostWallpaper.h"
 #include "wallpaper/client/WallpaperClient.h"
 #ifdef Q_OS_WIN
+#include "adaptors/host/lifecycle/HostServiceProvisioner.h"
 #include "pairing/systemhost/SystemPairingCoordinator.h"
 #include "adaptors/tailscale/system/SystemTailscaleClient.h"
 #endif
@@ -52,6 +53,15 @@ private:
     void initializeStartup();
     void initializeTray();
     void initializeHost();
+#ifdef Q_OS_WIN
+    void initializeHostProvisioning();
+    void offerPortableHostProvisioning();
+    void beginHostProvisioning(Aurora::Host::HostServiceProvisioner::Mode mode, bool enableHosting);
+    bool handleHostProvisioning(const QString &action);
+    void advanceHostProvisioning();
+    void hostProvisionerFinished(bool success, const QString &message);
+    void finishHostProvisioning(const QString &message, bool failed, bool resumePortable = false);
+#endif
     void refreshHostWallpaper();
     void initializeDeviceWallpapers(const QString &runtime);
     QString cachedDeviceWallpaper(const Aurora::Discovery::Device &device) const;
@@ -63,7 +73,7 @@ private:
     bool wallpaperRouteCurrent() const;
     void initializePairingHost();
     void refreshPairingHost(bool confirmed = false);
-    void retirePairingHost();
+    void retirePairingHost(bool expireGrants = true);
     void scheduleHostGrantExpiration(const QString &session);
     void expireHostClientGrants();
     QString pairingHostConfirmation() const;
@@ -74,7 +84,7 @@ private:
     bool handleSunshineAction(const QString &action, const QJsonObject &request);
     bool readHostSettings(bool reportRefresh = false);
     void publishHostState();
-    enum class HostRefresh { Idle, Starting, Reading, ApplyingPermissions };
+    enum class HostRefresh { Idle, Starting, Reading, CheckingService, ApplyingPermissions };
     void finishHostRefresh(const QString &text, bool failed);
     enum class RefreshTarget { Devices, Account };
     struct TailnetRefresh {
@@ -226,6 +236,24 @@ private:
     DesktopTray tray;
     std::unique_ptr<Aurora::Platform::StartupRegistration> startup;
     std::unique_ptr<Aurora::Host::LifecycleController> host;
+    bool portableHostAvailable = false;
+#ifdef Q_OS_WIN
+    enum class HostProvisionStage { StoppingPortable, RunningSetup, CheckingService };
+    struct HostProvisionRequest {
+        Aurora::Host::HostServiceProvisioner::Mode mode;
+        HostProvisionStage stage;
+        bool resumePortableOnFailure;
+        bool enableHosting;
+    };
+    std::unique_ptr<Aurora::Host::HostServiceProvisioner> hostProvisioner;
+    std::optional<HostProvisionRequest> hostProvision;
+    QTimer hostProvisionDeadline;
+    bool hostMigrationAvailable = false;
+    bool portableHostPackage = false;
+    bool portableHostOfferPending = false;
+    QString hostProvisionFeedback;
+    bool hostProvisionFailed = false;
+#endif
     std::unique_ptr<Aurora::Wallpaper::HostWallpaperUpdater> hostWallpaper;
     bool devicesForeground = false;
     std::unique_ptr<NativeDevicePresence> localPresence;

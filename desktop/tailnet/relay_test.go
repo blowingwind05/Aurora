@@ -263,3 +263,64 @@ func TestGameStreamRelayRestoresPartialBind(t *testing.T) {
 		t.Fatal("a non-tailnet destination must be rejected")
 	}
 }
+
+func TestAgentHostRelayForwardsApprovedPeersOnly(t *testing.T) {
+	agentLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agentLn.Close()
+	port := agentLn.Addr().(*net.TCPAddr).Port
+
+	node := &relayTestNode{exposed: make(map[string]string)}
+	var allow atomic.Bool
+	allow.Store(true)
+	relay, err := startAgentHostRelay(t.Context(), node, port, func(ip netip.Addr) tailcfg.StableNodeID {
+		if ip == gameStreamLoopback && allow.Load() {
+			return "approved-mobile"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer relay.Close()
+
+	go func() {
+		conn, err := agentLn.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = io.Copy(conn, conn)
+	}()
+
+	conn, err := node.Dial(t.Context(), "tcp4", gameStreamAddress(relayTestPeer, port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	payload := []byte("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")
+	if _, err := conn.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.(*net.TCPConn).CloseWrite()
+	echoed, err := io.ReadAll(conn)
+	if err != nil || !bytes.Equal(echoed, payload) {
+		t.Fatalf("unexpected echoed payload %q, err=%v", echoed, err)
+	}
+
+	allow.Store(false)
+	agentLn.(*net.TCPListener).SetDeadline(time.Now().Add(200 * time.Millisecond))
+	denied, err := node.Dial(t.Context(), "tcp4", gameStreamAddress(relayTestPeer, port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer denied.Close()
+	_, _ = denied.Write([]byte("unauthorized\n"))
+	if accepted, err := agentLn.Accept(); err == nil {
+		accepted.Close()
+		t.Fatal("unapproved peer reached AuroraAgent listener")
+	}
+}

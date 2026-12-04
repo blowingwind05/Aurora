@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/build-macos.yml'
       - '.gitmodules'
+      - 'agent/**'
       - 'desktop/**'
       - 'tests/Check-NativeDesktopPackage.py'
       - 'tests/qt-macos-stream-toolbar/**'
@@ -145,12 +146,20 @@ jobs:
           path: ${{ env.AURORA_MACOS_COMPONENTS }}/tailnet
           key: aurora-macos-tailnet-v1-${{ matrix.architecture }}-${{ env.AURORA_GO_VERSION }}-${{ hashFiles('desktop/tailnet/Build-Tailnet.ps1', 'desktop/tailnet/*.go') }}
 
+      - name: Restore AuroraAgent
+        id: agent-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.AURORA_MACOS_COMPONENTS }}/agent
+          key: aurora-macos-agent-v1-${{ matrix.architecture }}-${{ env.AURORA_GO_VERSION }}-${{ hashFiles('agent/**') }}
+
       - name: Verify restored macOS components
         id: components
         env:
           STREAMER_HIT: ${{ steps.streamer-cache.outputs.cache-hit }}
           HOST_HIT: ${{ steps.host-cache.outputs.cache-hit }}
           TAILNET_HIT: ${{ steps.tailnet-cache.outputs.cache-hit }}
+          AGENT_HIT: ${{ steps.agent-cache.outputs.cache-hit }}
         run: |
           native_arch="$(uname -m)"
           root="${AURORA_MACOS_COMPONENTS:?Expected the component cache directory}"
@@ -158,6 +167,7 @@ jobs:
           streamer="$AURORA_MACOS_STREAMER_CONTENTS"
           host="$root/host/Helpers/AuroraHost.app"
           tailnet="$root/tailnet"
+          agent="$root/agent"
           check_arch() { [[ "$(lipo -archs "$1")" == "$native_arch" ]]; }
 
           if [[ "$STREAMER_HIT" == true && -f "$streamer/PlugIns/imageformats/libqwebp.dylib" ]] &&
@@ -180,9 +190,15 @@ jobs:
           else
             rm -rf -- "$tailnet"
           fi
+          if [[ "$AGENT_HIT" == true && -f "$agent/licenses/SOURCE.txt" ]] && check_arch "$agent/AuroraAgent" &&
+             grep -Fxi "SHA-256: $(shasum -a 256 "$agent/AuroraAgent" | cut -d ' ' -f 1)" "$agent/licenses/SOURCE.txt"; then
+            echo 'agent=true' >> "$GITHUB_OUTPUT"
+          else
+            rm -rf -- "$agent"
+          fi
 
       - uses: actions/setup-go@v5
-        if: steps.components.outputs.tailnet != 'true'
+        if: steps.components.outputs.tailnet != 'true' || steps.components.outputs.agent != 'true'
         with:
           go-version: ${{ env.AURORA_GO_VERSION }}
           cache: false
@@ -263,6 +279,18 @@ jobs:
           path: ${{ env.AURORA_MACOS_COMPONENTS }}/tailnet
           key: ${{ steps.tailnet-cache.outputs.cache-primary-key }}
 
+      - name: Build and test AuroraAgent
+        if: steps.components.outputs.agent != 'true'
+        run: |
+          pwsh -NoProfile -File ./agent/Build-Agent.ps1 -Runtime "osx-$AURORA_ARCHITECTURE" -OutputDirectory "$AURORA_MACOS_COMPONENTS/agent" -RunTests
+
+      - name: Save tested AuroraAgent
+        if: steps.components.outputs.agent != 'true' && steps.agent-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.AURORA_MACOS_COMPONENTS }}/agent
+          key: ${{ steps.agent-cache.outputs.cache-primary-key }}
+
       - name: Build and test AuroraStream and launcher
         if: steps.components.outputs.streamer != 'true'
         env:
@@ -320,7 +348,8 @@ jobs:
           pwsh -NoProfile -File ./desktop/packaging/Build-Mac.ps1 -Architecture "$AURORA_ARCHITECTURE" \
             -StreamerContents "$AURORA_MACOS_STREAMER_CONTENTS" \
             -HostApp "$AURORA_MACOS_COMPONENTS/host/Helpers/AuroraHost.app" \
-            -TailscaleDirectory "$AURORA_MACOS_COMPONENTS/tailnet"
+            -TailscaleDirectory "$AURORA_MACOS_COMPONENTS/tailnet" \
+            -AgentDirectory "$AURORA_MACOS_COMPONENTS/agent"
 
       - name: Verify the packaged launcher and runtimes
         run: |
@@ -347,6 +376,9 @@ jobs:
           test -x "$tailnet"
           test "$("${clean_env[@]}" "$tailnet" --aurora-runtime-info)" = aurora-tailnet/1
           test -f "$app/Contents/Resources/Tailscale/licenses/SOURCE.txt"
+          agent_bin="$app/Contents/MacOS/AuroraAgent"
+          test -x "$agent_bin"
+          test -f "$app/Contents/Resources/Agent/licenses/SOURCE.txt"
           host="$app/Contents/Helpers/AuroraHost.app"
           test -x "$host/Contents/MacOS/AuroraHost"
           test "$("${clean_env[@]}" "$host/Contents/MacOS/AuroraHost" --aurora-runtime-info)" = aurora-host/1
@@ -364,7 +396,7 @@ jobs:
             native_arch=x86_64
           fi
           test "$(uname -m)" = "$native_arch"
-          for binary in "$launcher" "$runtime" "$tailnet" "$host/Contents/MacOS/AuroraHost"; do
+          for binary in "$launcher" "$runtime" "$tailnet" "$agent_bin" "$host/Contents/MacOS/AuroraHost"; do
             test "$(lipo -archs "$binary")" = "$native_arch"
           done
 

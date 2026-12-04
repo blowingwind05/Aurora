@@ -37,6 +37,7 @@ public:
     static SupervisorPairingApproval clientGrant(QString name, QByteArray challenge,
         QByteArray certificate, QByteArray signature);
     static SupervisorPairingApproval expireClientGrants();
+    bool isClientGrantOperation() const { return grant_.has_value() || expireGrants_; }
 
 private:
     friend class HostAdminClient;

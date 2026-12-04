@@ -1,6 +1,27 @@
 #define ViGEmBusInstaller "ViGEmBus_1.22.0_x64_x86_arm64.exe"
 #define ViGEmBusSha256 "89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A"
 
+#ifdef AuroraPortableHostProvisioner
+[Setup]
+AppName=Aurora Host Service
+AppVersion={#AuroraVersion}
+VersionInfoVersion={#AuroraVersion}
+SetupIconFile={#AuroraIcon}
+CreateAppDir=no
+Uninstallable=no
+DisableProgramGroupPage=yes
+DisableReadyPage=yes
+DisableFinishedPage=yes
+UsePreviousAppDir=no
+UsePreviousTasks=no
+ArchitecturesAllowed=x64os
+ArchitecturesInstallIn64BitMode=x64os
+MinVersion=10.0
+PrivilegesRequired=admin
+SetupLogging=yes
+OutputBaseFilename=AuroraHostServiceProvisioner
+Compression=lzma2/fast
+#else
 [Setup]
 AppId={{2EBC707A-8C2F-45C4-9F9C-BAD150CB483B}
 AppName=Aurora
@@ -34,18 +55,167 @@ Source: "{#AuroraSourceDir}\Components\VirtualDisplay\MttVDD.cat"; Flags: dontco
 Source: "{#AuroraSourceDir}\Components\VirtualDisplay\MttVDD.dll"; Flags: dontcopy
 #endif
 Source: "{#AuroraSourceDir}\Components\ViGEmBus\{#ViGEmBusInstaller}"; DestDir: "{app}\Components\ViGEmBus"; Flags: ignoreversion
-Source: "{#AuroraSourceDir}\*"; DestDir: "{app}"; Excludes: "\Components\ViGEmBus\{#ViGEmBusInstaller}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#AuroraSourceDir}\*"; DestDir: "{app}"; Excludes: "\Components\ViGEmBus\{#ViGEmBusInstaller},\Components\Host\portable-host-setup"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+Type: files; Name: "{app}\Components\Host\portable-host-setup"
 
 [Dirs]
 Name: "{commonpf64}\Aurora Installer"; Check: HasProtectedUninstaller; Flags: uninsalwaysuninstall
 
 [Tasks]
 Name: privacyoverlay; Description: "Enable enhanced privacy (UIAccess, installs a local signing certificate)"; Flags: unchecked
+#ifdef AuroraHostServicePayload
+Name: hostservice; Description: "Enable hosting while Windows is locked"
+Name: hostservice\migratepairs; Description: "Authorize copying this Windows user's paired controllers and host certificate and key into the protected service"; Flags: unchecked
+#endif
 
 [Icons]
 Name: "{autoprograms}\Aurora"; Filename: "{app}\Aurora.exe"; WorkingDir: "{app}"
+#endif
+
+#ifdef AuroraHostServicePayload
+[Files]
+Source: "{#AuroraHostServicePayload}"; Flags: dontcopy
+#endif
 
 [Code]
+const
+  HostServiceTask = 'hostservice';
+  HostMigrationTask = 'hostservice\migratepairs';
+  HostServiceKey = 'SYSTEM\CurrentControlSet\Services\AuroraHostService';
+  HostServiceDirectory = '{commonpf64}\Aurora Host Service';
+  HostProfileDirectory = '{commonappdata}\Aurora Host Service';
+  HostControlDirectory = '{commonappdata}\Aurora Host Control';
+  HostPayloadName = 'AuroraHostServicePayload.zip';
+
+var
+  HostServiceError: Boolean;
+
+function SetHostSetupEnvironment(Name, Value: String): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+function HostSetupCommand: String;
+begin
+#include AuroraHostServiceCommandInclude
+end;
+
+function PowershellPath: String;
+begin
+  Result := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+end;
+
+function RunHostSetup(const Mode, PipeName: String; Migrate: Boolean): Boolean;
+var
+  Code: Integer;
+  Payload, Consent: String;
+begin
+  Result := False;
+  try
+    Payload := '';
+    Consent := '';
+    if Migrate then Consent := '1';
+    if Mode = 'Install' then
+    begin
+      ExtractTemporaryFile(HostPayloadName);
+      Payload := ExpandConstant('{tmp}\' + HostPayloadName);
+    end;
+    if not SetHostSetupEnvironment('AURORA_HOST_SETUP_MODE', Mode) or
+       not SetHostSetupEnvironment('AURORA_HOST_SETUP_PIPE', PipeName) or
+       not SetHostSetupEnvironment('AURORA_HOST_SETUP_PAYLOAD', Payload) or
+       not SetHostSetupEnvironment('AURORA_HOST_SETUP_MIGRATE', Consent) then
+      RaiseException('Could not prepare the Aurora host service installer environment.');
+    if ExecAndLogOutput(PowershellPath, '-NoLogo -NoProfile -NonInteractive -Command "' + HostSetupCommand + '"',
+      ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code, nil) then
+    begin
+      Result := Code = 0;
+      Log(Format('Aurora host service %s returned %d.', [Mode, Code]));
+    end
+    else
+      Log('Could not start the Aurora host service installer: ' + SysErrorMessage(Code));
+  except
+    Log('Aurora host service installer: ' + GetExceptionMessage);
+  end;
+  SetHostSetupEnvironment('AURORA_HOST_SETUP_MODE', '');
+  SetHostSetupEnvironment('AURORA_HOST_SETUP_PIPE', '');
+  SetHostSetupEnvironment('AURORA_HOST_SETUP_PAYLOAD', '');
+  SetHostSetupEnvironment('AURORA_HOST_SETUP_MIGRATE', '');
+end;
+
+function VerifyHostSetupUser: Boolean;
+var
+  Client, PipeName: String;
+  Code: Integer;
+begin
+  Result := False;
+  PipeName := 'AuroraHostSetup-' + Uppercase(GetSHA256OfString(ExpandConstant('{tmp}')));
+  { This child sends one byte. The elevated server obtains its SID from the Windows pipe token. }
+  Client := '$p=[IO.Pipes.NamedPipeClientStream]::new(''.'',''' + PipeName +
+    ''',([IO.Pipes.PipeAccessRights]''WriteData, Synchronize''),[IO.Pipes.PipeOptions]::None,' +
+    '[Security.Principal.TokenImpersonationLevel]::Impersonation,[IO.HandleInheritability]::None);' +
+    'try{$p.Connect(10000);$p.WriteByte(1)}finally{$p.Dispose()}';
+  try
+    if ExecAsOriginalUser(PowershellPath, '-NoLogo -NoProfile -NonInteractive -Command "' + Client + '"',
+      ExpandConstant('{sys}'), SW_HIDE, ewNoWait, Code) then
+      Result := RunHostSetup('Verify', PipeName, False);
+  except
+    Log('Could not verify the original Windows user: ' + GetExceptionMessage);
+  end;
+end;
+
+procedure ApplyHostSetup(const Mode: String; Migrate: Boolean);
+begin
+  if RunHostSetup(Mode, '', Migrate) then Exit;
+  HostServiceError := True;
+  SuppressibleMsgBox('Could not configure the Aurora host service. See the Setup log for details.',
+    mbError, MB_OK, IDOK);
+end;
+
+#ifdef AuroraPortableHostProvisioner
+var
+  EnableHost, RemoveHost, MigrateHost, OfferMigration: Boolean;
+
+function InitializeSetup: Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to ParamCount do
+  begin
+    if CompareText(ParamStr(I), '/AuroraHostEnable') = 0 then EnableHost := True;
+    if CompareText(ParamStr(I), '/AuroraHostRemove') = 0 then RemoveHost := True;
+    if CompareText(ParamStr(I), '/AuroraMigratePairs') = 0 then MigrateHost := True;
+    if CompareText(ParamStr(I), '/AuroraOfferPairMigration') = 0 then OfferMigration := True;
+  end;
+  Result := (EnableHost <> RemoveHost) and (not (MigrateHost or OfferMigration) or EnableHost) and
+    not (MigrateHost and OfferMigration) and WizardSilent;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if EnableHost and not VerifyHostSetupUser then
+    Result := 'Start this action from Aurora without elevation and approve elevation for the same Windows user.';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep <> ssPostInstall then Exit;
+  if EnableHost then
+  begin
+    if OfferMigration then
+      MigrateHost := MsgBox('Keep the existing Aurora remote-control pairings for the Windows lock-screen service?',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+    ApplyHostSetup('Install', MigrateHost);
+  end
+  else ApplyHostSetup('Remove', False);
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  Result := 0;
+  if HostServiceError then Result := 1;
+end;
+#else
 const
   ServiceNotFound = 1060;
   RestartRequired = 3010;
@@ -61,6 +231,7 @@ var
   PrivacyWarning: String;
   ProtectedUninstaller: Boolean;
   FoundInstalledPrivacyOverlay: Boolean;
+  HostServiceDeferred: Boolean;
 #ifdef AuroraVirtualDisplay
   DisplayDriverRestartPending: Boolean;
   DisplayDriverError: String;
@@ -109,6 +280,13 @@ begin
     RunPrivacyProvisioning('Probe', '');
   if FoundInstalledPrivacyOverlay and not HasExplicitTaskOptions and not WizardIsTaskSelected(PrivacyTask) then
     WizardSelectTasks(PrivacyTask);
+#ifdef AuroraHostServicePayload
+  if not HasExplicitTaskOptions then
+  begin
+    if RegKeyExists(HKLM, HostServiceKey) then WizardSelectTasks(HostServiceTask);
+    WizardSelectTasks('!' + HostMigrationTask);
+  end;
+#endif
 end;
 
 function UpdateReadyMemo(const Space, NewLine, MemoUserInfoInfo, MemoDirInfo,
@@ -122,6 +300,28 @@ begin
   if WizardIsTaskSelected(PrivacyTask) then
     Result := Result + NewLine + NewLine + 'Enhanced privacy overlay (UIAccess)' + NewLine +
       Space + 'Setup will install a local, public code-signing certificate for this Windows PC.';
+#ifdef AuroraHostServicePayload
+  if WizardIsTaskSelected(HostServiceTask) then
+  begin
+    Result := Result + NewLine + NewLine + 'Aurora host service' + NewLine +
+      Space + 'Setup will register the service for manual startup and leave it stopped.';
+    if WizardIsTaskSelected(HostMigrationTask) then
+      Result := Result + NewLine + Space +
+        'During first setup, copy this Windows user''s paired controllers and host certificate and key.';
+  end
+  else if RegKeyExists(HKLM, HostServiceKey) then
+    Result := Result + NewLine + NewLine + 'Setup will remove the lock-screen service and its separate profile.';
+#endif
+end;
+
+function AppPathOverlaps(const AppPath, Reserved: String): Boolean;
+var
+  FullReserved, ShortReserved: String;
+begin
+  FullReserved := Lowercase(AddBackslash(ExpandConstant(Reserved)));
+  ShortReserved := Lowercase(AddBackslash(GetShortName(ExpandConstant(Reserved))));
+  Result := (Pos(FullReserved, AppPath) = 1) or (Pos(AppPath, FullReserved) = 1) or
+    ((ShortReserved <> '\') and ((Pos(ShortReserved, AppPath) = 1) or (Pos(AppPath, ShortReserved) = 1)));
 end;
 
 function QueryGamepadDriver(var Code: Integer): Boolean;
@@ -135,12 +335,20 @@ var
   Code: Integer;
   Installer: String;
   ExistingProtectedInstall: Boolean;
+  ServiceNeedsProtectedUninstaller: Boolean;
   AppPath: String;
 begin
   Result := '';
   PrivacyWarning := '';
   ProtectedUninstaller := False;
+  HostServiceDeferred := False;
   AppPath := Lowercase(AddBackslash(WizardDirValue));
+  if AppPathOverlaps(AppPath, HostServiceDirectory) or AppPathOverlaps(AppPath, HostServiceDirectory + '.previous') or
+     AppPathOverlaps(AppPath, HostProfileDirectory) or AppPathOverlaps(AppPath, HostControlDirectory) then
+  begin
+    Result := 'Choose an application folder outside the protected Aurora host service directories.';
+    Exit;
+  end;
   if (Pos(Lowercase(AddBackslash(ExpandConstant(ProtectedInstallerDirectory))), AppPath) = 1) or
      (Pos(Lowercase(AddBackslash(ExpandConstant(PrivacyDirectory))), AppPath) = 1) or
      (Pos(Lowercase(AddBackslash(ExpandConstant(PrivacyAddOnDirectory))), AppPath) = 1) then
@@ -149,12 +357,23 @@ begin
     Exit;
   end;
   ExistingProtectedInstall := FoundInstalledPrivacyOverlay or (GetPreviousData(ProtectedUninstallerSetting, '') = '1');
-  if ExistingProtectedInstall or WizardIsTaskSelected(PrivacyTask) then
+  ServiceNeedsProtectedUninstaller := RegKeyExists(HKLM, HostServiceKey);
+#ifdef AuroraHostServicePayload
+  { The installed app includes the same opt-in entry point for users who defer Setup. }
+  ServiceNeedsProtectedUninstaller := True;
+  if WizardIsTaskSelected(HostServiceTask) then
+  begin
+    HostServiceDeferred := not VerifyHostSetupUser;
+    if HostServiceDeferred then
+      Log('The original and elevated Windows identities could not be matched. Continuing with the standard Aurora installation.');
+  end;
+#endif
+  if ExistingProtectedInstall or ServiceNeedsProtectedUninstaller or WizardIsTaskSelected(PrivacyTask) then
   begin
     ProtectedUninstaller := RunPrivacyProvisioning('Prepare', '');
     if not ProtectedUninstaller then
     begin
-      if ExistingProtectedInstall then
+      if ExistingProtectedInstall or ServiceNeedsProtectedUninstaller then
       begin
         Result := 'Could not verify the protected Aurora uninstaller for this upgrade. See the setup log.';
         Exit;
@@ -253,6 +472,17 @@ begin
   end;
 
   if PrivacyWarning <> '' then Log(PrivacyWarning);
+#ifdef AuroraHostServicePayload
+  if WizardIsTaskSelected(HostServiceTask) then
+  begin
+    if not HostServiceDeferred then
+      HostServiceError := not RunHostSetup('Install', '', WizardIsTaskSelected(HostMigrationTask));
+  end
+  else if RegKeyExists(HKLM, HostServiceKey) or DirExists(ExpandConstant(HostProfileDirectory)) or
+     DirExists(ExpandConstant(HostServiceDirectory)) or DirExists(ExpandConstant(HostControlDirectory)) or
+     DirExists(ExpandConstant(HostServiceDirectory + '.previous')) then
+    ApplyHostSetup('Remove', False);
+#endif
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -264,6 +494,12 @@ begin
         'Restart Windows when convenient to use the virtual gamepad.';
     if PrivacyWarning <> '' then
       WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + PrivacyWarning;
+    if HostServiceError then
+      WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
+        'The Aurora host service could not be configured. See the Setup log.';
+    if HostServiceDeferred then
+      WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
+        'Aurora is installed. To enable lock-screen hosting, open Aurora as the user who will host and retry from the app.';
 #ifdef AuroraVirtualDisplay
     if DisplayDriverRestartPending then
       WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
@@ -278,9 +514,13 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   { Called after confirmation, before Inno removes its uninstall entry. }
-  if (CurUninstallStep = usUninstall) and
-     (CompareText(ExtractFileDir(ExpandConstant('{uninstallexe}')),
-       ExpandConstant(ProtectedInstallerDirectory)) = 0) and DirExists(ExpandConstant(PrivacyDirectory)) then
+  if (CurUninstallStep <> usUninstall) or (CompareText(ExtractFileDir(ExpandConstant('{uninstallexe}')),
+       ExpandConstant(ProtectedInstallerDirectory)) <> 0) then Exit;
+  if (RegKeyExists(HKLM, HostServiceKey) or DirExists(ExpandConstant(HostProfileDirectory)) or
+     DirExists(ExpandConstant(HostServiceDirectory)) or DirExists(ExpandConstant(HostControlDirectory)) or
+     DirExists(ExpandConstant(HostServiceDirectory + '.previous'))) and not RunHostSetup('Remove', '', False) then
+    RaiseException('Could not remove the Aurora host service. See the uninstall log and retry uninstalling.');
+  if DirExists(ExpandConstant(PrivacyDirectory)) then
     if not RunPrivacyProvisioning('Remove', '') then
       RaiseException('Could not remove the enhanced privacy overlay. Close any active Aurora host session and retry uninstalling.');
 end;
@@ -296,4 +536,6 @@ begin
   if (DisplayDriverError <> '') and WizardSilent then
     Result := 1;
 #endif
+  { Service provisioning failures do not prevent use of the desktop app. }
 end;
+#endif

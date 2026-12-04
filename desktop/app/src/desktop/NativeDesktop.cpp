@@ -209,23 +209,47 @@ void NativeDesktop::initializeStartup()
 
 void NativeDesktop::initializeHost()
 {
-    const auto layout = HostLayout::installed();
-    if (layout && layout->hasPayload()) {
-        host = std::make_unique<LifecycleController>(*layout);
+    auto layout = HostLayout::installed();
+    portableHostAvailable = layout && layout->hasPayload();
+    if (portableHostAvailable)
         hostWallpaper = std::make_unique<Aurora::Wallpaper::HostWallpaperUpdater>(layout->profileDirectory());
+    else
+        layout.reset();
+#ifdef Q_OS_WIN
+    // An installed service can be managed from a portable GUI without a local host payload.
+    constexpr bool observeInstalledService = true;
+#else
+    constexpr bool observeInstalledService = false;
+#endif
+    if (portableHostAvailable || observeInstalledService) {
+        host = std::make_unique<LifecycleController>(std::move(layout), preferences.managedHostAllowed());
         connect(host.get(), &LifecycleController::stateChanged, this, &NativeDesktop::publishHostState);
         connect(host.get(), &LifecycleController::shutdownFinished, this, &quitDesktop);
+        connect(host.get(), &LifecycleController::serviceRefreshed, this, [this] {
+            if (hostRefresh != HostRefresh::CheckingService)
+                return;
+            const auto state = host->state();
+            const bool failed = state.phase == LifecycleController::Phase::Failed ||
+                state.backend != LifecycleController::Backend::WindowsService;
+            finishHostRefresh(!state.error.isEmpty() ? state.error
+                : failed ? tr("未能确认 Aurora 锁屏服务状态。") : tr("已刷新 Aurora 锁屏服务状态。"), failed);
+            publishHostState();
+        });
         initializePairingHost();
-        if (preferences.managedHostAllowed())
-            host->start();
+#ifdef Q_OS_WIN
+        initializeHostProvisioning();
+#endif
     }
     publishHostState();
 }
 
 void NativeDesktop::refreshHostWallpaper()
 {
-    if (hostWallpaper && devicesForeground && snapshot.value(QStringLiteral("windowVisible")).toBool())
-        hostWallpaper->refreshIfAllowed(host->state().phase == LifecycleController::Phase::Ready);
+    if (hostWallpaper && devicesForeground && snapshot.value(QStringLiteral("windowVisible")).toBool()) {
+        const auto state = host->state();
+        hostWallpaper->refreshIfAllowed(state.backend == LifecycleController::Backend::Portable &&
+                                         state.phase == LifecycleController::Phase::Ready);
+    }
 }
 
 void NativeDesktop::publishHostState()
@@ -242,8 +266,18 @@ void NativeDesktop::publishHostState()
         hostSettingsFeedback.clear();
         manualPairings.clear();
     }
-    const bool allowed = preferences.managedHostAllowed();
-    const bool busy = current.phase == Phase::Starting || current.phase == Phase::Restarting || current.phase == Phase::Stopping;
+    using Backend = LifecycleController::Backend;
+    const bool serviceMode = current.backend == Backend::WindowsService;
+    const bool detecting = current.backend == Backend::Detecting;
+    const bool available = serviceMode || portableHostAvailable;
+    const bool allowed = serviceMode ? current.serviceActive : portableHostAvailable && preferences.managedHostAllowed();
+#ifdef Q_OS_WIN
+    const bool provisioning = hostProvision.has_value();
+#else
+    constexpr bool provisioning = false;
+#endif
+    const bool busy = detecting || provisioning || current.phase == Phase::Starting ||
+        current.phase == Phase::Restarting || current.phase == Phase::Stopping;
     QString status;
     switch (current.phase) {
     case Phase::Ready: status = QStringLiteral("running"); break;
@@ -253,6 +287,10 @@ void NativeDesktop::publishHostState()
     case Phase::Stopped: status = QStringLiteral("disabled"); break;
     case Phase::Failed: status = QStringLiteral("notReady"); break;
     }
+    if (detecting)
+        status.clear();
+    else if (serviceMode && !current.serviceStatusKnown)
+        status = QStringLiteral("unknown");
     if (hostRefresh == HostRefresh::ApplyingPermissions && !busy)
         finishHostRefresh(ready ? tr("被控服务已启动。")
                                : current.error.isEmpty() ? tr("本机被控未能就绪，请检查 macOS 权限后重试。") : current.error,
@@ -268,18 +306,20 @@ void NativeDesktop::publishHostState()
     const auto tailnetAddress = ready && tailnetReachable ? hostAddress(tailnetStatus.localAddress) : QString();
     const auto lanAddress = ready && localPresence ? hostAddress(localPresence->lan().address) : QString();
     QVariantMap hostState{
-        {QStringLiteral("available"), bool(host)},
-        {QStringLiteral("managed"), bool(host)},
+        {QStringLiteral("available"), available},
+        {QStringLiteral("managed"), available},
+        {QStringLiteral("serviceMode"), serviceMode},
+        {QStringLiteral("serviceRestartAvailable"), serviceMode && current.serviceActive && !busy},
         {QStringLiteral("allowed"), allowed},
         {QStringLiteral("busy"), busy},
         {QStringLiteral("status"), status},
-        {QStringLiteral("toggleAvailable"), bool(host)},
-        {QStringLiteral("refreshAvailable"), bool(host) && !busy},
+        {QStringLiteral("toggleAvailable"), available && (!serviceMode || current.serviceStatusKnown)},
+        {QStringLiteral("refreshAvailable"), available && !busy},
         {QStringLiteral("refreshing"), hostRefresh != HostRefresh::Idle && !hostRefreshForPermissions},
         {QStringLiteral("refreshFeedback"), hostRefreshForPermissions ? QString() : hostRefreshFeedback},
         {QStringLiteral("refreshFailed"), !hostRefreshForPermissions && hostRefreshFailed},
         {QStringLiteral("refreshRevision"), hostRefreshRevision},
-        {QStringLiteral("retryAvailable"), bool(host) && allowed && current.phase == Phase::Failed},
+        {QStringLiteral("retryAvailable"), !serviceMode && available && allowed && current.phase == Phase::Failed},
         {QStringLiteral("lanAddress"), lanAddress},
         {QStringLiteral("tailscaleAddress"), tailnetAddress},
 #ifdef Q_OS_MACOS
@@ -289,10 +329,17 @@ void NativeDesktop::publishHostState()
         {QStringLiteral("permissionsFailed"), hostRefreshForPermissions && hostRefreshFailed},
 #endif
         {QStringLiteral("hint"), hint},
+#ifdef Q_OS_WIN
+        {QStringLiteral("provisionAvailable"), bool(hostProvisioner) && (serviceMode || !portableHostPackage)},
+        {QStringLiteral("provisionMigrationAvailable"), hostMigrationAvailable},
+        {QStringLiteral("feedback"), hostProvisionFeedback},
+        {QStringLiteral("feedbackFailed"), hostProvisionFailed},
+#endif
     };
     if (ready && !hostSettingsSession.isEmpty()) {
         const bool settingsBusy = host->settingsBusy();
-        const auto settingsStatus = hostSettings ? QStringLiteral("ready")
+        const auto settingsStatus = serviceMode ? QString{}
+            : hostSettings ? QStringLiteral("ready")
             : settingsBusy ? QStringLiteral("loading")
             : hostSettingsFeedback.isEmpty() ? QStringLiteral("idle") : QStringLiteral("unavailable");
         QVariantList pairingRows;
@@ -329,12 +376,43 @@ bool NativeDesktop::handleHostAction(const QString &action)
         return false;
     if (!host)
         return true;
+#ifdef Q_OS_WIN
+    if (handleHostProvisioning(action) || hostProvision)
+        return true;
+#endif
 
     using Phase = LifecycleController::Phase;
-    const auto phase = host->state().phase;
-    if (phase == Phase::Starting || phase == Phase::Restarting || phase == Phase::Stopping)
+    const auto current = host->state();
+    const auto phase = current.phase;
+    if (current.backend == LifecycleController::Backend::Detecting ||
+        phase == Phase::Starting || phase == Phase::Restarting || phase == Phase::Stopping)
         return true;
     hostPreferenceFeedback.clear();
+    if (current.backend == LifecycleController::Backend::WindowsService) {
+        if (action == QLatin1String("hostEnable") || action == QLatin1String("hostDisable")) {
+            const bool allow = action == QLatin1String("hostEnable");
+            if (!preferences.setManagedHostAllowed(allow))
+                hostPreferenceFeedback = tr("无法保存本机被控状态。");
+            if (allow)
+                host->start();
+            else
+                host->stop();
+        } else if (action == QLatin1String("hostRestart")) {
+            host->restart();
+        } else if (action == QLatin1String("hostRefresh") && hostRefresh == HostRefresh::Idle) {
+            hostRefresh = HostRefresh::CheckingService;
+            hostRefreshForPermissions = false;
+            hostRefreshFeedback.clear();
+            if (!host->refreshService())
+                finishHostRefresh(tr("当前无法刷新 Aurora 锁屏服务状态。"), true);
+        }
+        if (action != QLatin1String("hostCopyLan") && action != QLatin1String("hostCopyTailnet")) {
+            publishHostState();
+            return true;
+        }
+    } else if (!portableHostAvailable) {
+        return true;
+    }
     const bool applyPermissions = action == QLatin1String("hostContinuePermissions");
     if (action == QLatin1String("hostRefresh") || applyPermissions) {
         if (hostRefresh != HostRefresh::Idle)
@@ -445,7 +523,9 @@ bool NativeDesktop::handleSunshineAction(const QString &action, const QJsonObjec
     if (!host || host->state().phase != LifecycleController::Phase::Ready || hostSettingsSession.isEmpty())
         return true;
     const auto message = request.value(QStringLiteral("sunshine")).toObject();
-    if (message.value(QStringLiteral("session")).toString() != hostSettingsSession)
+    const bool serviceMode = host->state().backend == LifecycleController::Backend::WindowsService;
+    if ((serviceMode && action != QLatin1String("sunshineReauthorize")) ||
+        message.value(QStringLiteral("session")).toString() != hostSettingsSession)
         return true;
     if (action == QLatin1String("sunshineLoad")) {
         readHostSettings();
@@ -499,7 +579,8 @@ void NativeDesktop::requestExit()
     settleDevicePower();
     devicesForeground = false;
     refreshDeviceWallpapers();
-    retirePairingHost();
+    // The installed service keeps its grants until their normal expiry when only the GUI exits.
+    retirePairingHost(!host || host->state().backend != LifecycleController::Backend::WindowsService);
     if ((sessionSupervisor && sessionSupervisor->phase() != Aurora::Session::SessionSupervisor::Phase::Idle) ||
         (pairingAttempt && pairingAttempt->exchange)) {
         exitAfterSession = true;
@@ -1330,6 +1411,10 @@ void NativeDesktop::activate(const QString &page)
     snapshot.insert(QStringLiteral("windowActivation"),
                     snapshot.value(QStringLiteral("windowActivation")).toInt() + 1);
     emit stateChanged(snapshot);
+#ifdef Q_OS_WIN
+    if (portableHostOfferPending)
+        QTimer::singleShot(0, this, &NativeDesktop::offerPortableHostProvisioning);
+#endif
 }
 
 void NativeDesktop::handleRequest(const QJsonObject &request)

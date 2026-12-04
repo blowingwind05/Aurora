@@ -11,9 +11,13 @@ int main(int argc, char** argv)
         return 0;
     }
 
+    bool serviceWorker = false;
+#ifdef _WIN32
+    serviceWorker = argc == 2 && std::strcmp(argv[1], "--aurora-protected-worker") == 0;
+#endif
     AuroraHostBootstrap bootstrap;
-    if (!bootstrap.initialize()) {
+    if (!bootstrap.initialize(serviceWorker)) {
         return 1;
     }
-    return runAuroraHost(bootstrap, argc, argv);
+    return runAuroraHost(bootstrap, serviceWorker ? 1 : argc, argv);
 }
