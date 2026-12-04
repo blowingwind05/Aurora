@@ -2,6 +2,7 @@
 #pragma once
 
 #include "HostAdminClient.h"
+#include "InstalledHostService.h"
 #include "BundledHost.h"
 #include "PortPreflight.h"
 #include "SunshineSettings.h"
@@ -37,6 +38,7 @@ struct LifecycleDependencies
     std::function<std::unique_ptr<HostProcess>()> makeProcess;
     std::function<PortCheck(HostPlatform, const PortFamily &)> checkPortOwnership;
     std::function<std::unique_ptr<ReadinessAdmin>(const QString &, const QByteArray &, QString &)> openAdmin;
+    std::function<std::unique_ptr<InstalledHostService>()> makeService;
 };
 
 struct LifecycleTiming
@@ -53,6 +55,7 @@ class LifecycleController final : public QObject
 public:
     enum class Phase { Stopped, Starting, Ready, Restarting, Stopping, Failed };
     Q_ENUM(Phase)
+    enum class Backend { Detecting, Portable, WindowsService };
 
     struct State
     {
@@ -62,11 +65,14 @@ public:
         bool cleanupPending = false;
         QString settingsSession;
         AdminIdentity adminIdentity;
+        Backend backend = Backend::Portable;
+        bool serviceActive = false;
+        bool serviceStatusKnown = false;
     };
 
-    explicit LifecycleController(HostLayout layout, QObject *parent = nullptr);
-    LifecycleController(HostLayout layout, LifecycleDependencies dependencies, LifecycleTiming timing,
-                        QObject *parent = nullptr);
+    LifecycleController(std::optional<HostLayout> layout, bool restoreHosting, QObject *parent = nullptr);
+    LifecycleController(std::optional<HostLayout> layout, LifecycleDependencies dependencies, LifecycleTiming timing,
+                        QObject *parent = nullptr, bool restoreHosting = false);
     ~LifecycleController() override;
 
     // All calls belong to the controller's Qt event-loop thread.
@@ -75,6 +81,7 @@ public:
     bool restart();
     bool stop();
     bool shutdown();
+    bool refreshService();
 
     // Accepts one settings operation at a time while Ready. An accepted operation
     // completes asynchronously on this thread while the controller lives.
@@ -92,6 +99,7 @@ public:
 signals:
     void stateChanged();
     void shutdownFinished();
+    void serviceRefreshed();
 
 private:
     struct PendingAdmin;
@@ -113,5 +121,6 @@ private:
 
 } // namespace Aurora::Host
 
+Q_DECLARE_METATYPE(Aurora::Host::LifecycleController::State)
 Q_DECLARE_METATYPE(Aurora::Host::HostAdminClient::PendingResult)
 Q_DECLARE_METATYPE(Aurora::Host::HostAdminClient::ApprovalResult)

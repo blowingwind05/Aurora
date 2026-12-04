@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "NativeDesktop.h"
+
+#include <QCoreApplication>
+
+namespace {
+
+using Aurora::Host::HostLayout;
+using Aurora::Host::HostServiceProvisioner;
+using Mode = HostServiceProvisioner::Mode;
+using Backend = Aurora::Host::LifecycleController::Backend;
+using Phase = Aurora::Host::LifecycleController::Phase;
+
+bool canOfferMigration()
+{
+    const auto layout = HostLayout::installed();
+    return layout && HostServiceProvisioner::canOfferMigration(layout->profileDirectory());
+}
+
+} // namespace
+
+void NativeDesktop::initializeHostProvisioning()
+{
+    auto provisioner = std::make_unique<HostServiceProvisioner>(QCoreApplication::applicationDirPath());
+    if (!provisioner->available())
+        return;
+    hostProvisioner = std::move(provisioner);
+    connect(hostProvisioner.get(), &HostServiceProvisioner::finished, this, &NativeDesktop::hostProvisionerFinished);
+    connect(host.get(), &Aurora::Host::LifecycleController::stateChanged, this, &NativeDesktop::advanceHostProvisioning);
+    hostProvisionDeadline.setSingleShot(true);
+    connect(&hostProvisionDeadline, &QTimer::timeout, this, [this] {
+        finishHostProvisioning(tr("安装程序已退出，但暂未能确认 Windows 服务状态。"), true);
+    });
+}
+
+bool NativeDesktop::handleHostProvisioning(const QString &action)
+{
+    if (!action.startsWith(QLatin1String("hostProvision")))
+        return false;
+    if (!hostProvisioner || hostProvision)
+        return true;
+
+    const auto state = host->state();
+    if (state.backend == Backend::Detecting || state.phase == Phase::Starting ||
+        state.phase == Phase::Stopping || state.phase == Phase::Restarting)
+        return true;
+
+    if (action == QLatin1String("hostProvisionCheckMigration")) {
+        hostMigrationAvailable = state.backend == Backend::Portable && canOfferMigration();
+        publishHostState();
+        return true;
+    }
+
+    const bool remove = action == QLatin1String("hostProvisionRemove");
+    const bool migrate = action == QLatin1String("hostProvisionMigrate");
+    if (!remove && !migrate && action != QLatin1String("hostProvisionInstall"))
+        return true;
+    if (remove ? state.backend != Backend::WindowsService : state.backend != Backend::Portable)
+        return true;
+    if (migrate && (!hostMigrationAvailable || !canOfferMigration())) {
+        hostMigrationAvailable = false;
+        finishHostProvisioning(tr("原有配对已变化，请重新确认是否迁移。"), true);
+        return true;
+    }
+
+    hostProvisionFeedback = remove ? tr("正在卸载锁屏服务…") : tr("正在启用锁屏远控…");
+    hostProvisionFailed = false;
+    hostProvision = HostProvisionRequest{remove ? Mode::Remove : migrate ? Mode::Migrate : Mode::Install,
+        HostProvisionStage::StoppingPortable, !remove && state.phase == Phase::Ready};
+    if (!remove && (state.phase == Phase::Ready || state.cleanupPending)) {
+        if (!host->stop())
+            finishHostProvisioning(tr("请先关闭便携被控，再启用锁屏远控。"), true);
+    } else {
+        advanceHostProvisioning();
+    }
+    publishHostState();
+    return true;
+}
+
+void NativeDesktop::advanceHostProvisioning()
+{
+    if (!hostProvision)
+        return;
+    const auto state = host->state();
+    const auto mode = hostProvision->mode;
+    if (hostProvision->stage == HostProvisionStage::StoppingPortable) {
+        if (state.phase == Phase::Stopping)
+            return;
+        if (mode != Mode::Remove) {
+            if (state.backend != Backend::Portable || state.cleanupPending || state.phase == Phase::Ready) {
+                finishHostProvisioning(tr("未能确认便携被控已退出，未启动锁屏服务安装。"), true);
+                return;
+            }
+            if (mode == Mode::Migrate && !canOfferMigration()) {
+                finishHostProvisioning(tr("原有配对已变化，请重新确认是否迁移。"), true,
+                                       hostProvision->resumePortableOnFailure);
+                return;
+            }
+        }
+
+        hostProvision->stage = HostProvisionStage::RunningSetup;
+        QString error;
+        if (!hostProvisioner->start(mode, error))
+            hostProvisionerFinished(false, error);
+        return;
+    }
+
+    if (hostProvision->stage != HostProvisionStage::CheckingService)
+        return;
+    if (mode == Mode::Remove) {
+        if (state.backend == Backend::Portable) {
+            finishHostProvisioning(tr("锁屏服务已卸载。"), false, preferences.managedHostAllowed());
+        }
+    } else if (state.backend == Backend::WindowsService && state.serviceStatusKnown) {
+        const bool remembered = preferences.setManagedHostAllowed(true);
+        finishHostProvisioning(remembered ? tr("锁屏服务已安装。")
+            : tr("锁屏服务已安装，但无法保存本机被控状态。"), !remembered);
+        if (!state.serviceActive)
+            host->start();
+    }
+}
+
+void NativeDesktop::hostProvisionerFinished(bool success, const QString &message)
+{
+    if (!hostProvision)
+        return;
+    if (!success) {
+        finishHostProvisioning(message, true, hostProvision->resumePortableOnFailure);
+        return;
+    }
+    hostProvision->stage = HostProvisionStage::CheckingService;
+    hostProvisionDeadline.start(10000);
+    advanceHostProvisioning();
+}
+
+void NativeDesktop::finishHostProvisioning(const QString &message, bool failed, bool resumePortable)
+{
+    hostProvisionDeadline.stop();
+    hostProvision.reset();
+    hostMigrationAvailable = false;
+    hostProvisionFeedback = message;
+    hostProvisionFailed = failed;
+    if (resumePortable && portableHostAvailable && host->state().backend == Backend::Portable)
+        host->start();
+    publishHostState();
+}

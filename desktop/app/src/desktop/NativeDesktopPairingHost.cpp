@@ -135,7 +135,7 @@ void NativeDesktop::refreshPairingHost(bool confirmed)
 #endif
 }
 
-void NativeDesktop::retirePairingHost()
+void NativeDesktop::retirePairingHost(bool expireGrants)
 {
     const auto previous = std::exchange(pairingHostContext, std::nullopt);
     if (embeddedPairingHost && embeddedPairingHost->phase() != EmbeddedPairingHost::Phase::Stopped)
@@ -144,7 +144,7 @@ void NativeDesktop::retirePairingHost()
     if (systemPairingHost && systemPairingHost->phase() != Aurora::Pairing::SystemPairingCoordinator::Phase::Stopped)
         systemPairingHost->stop();
 #endif
-    if (previous && previous->enrollment == EnrollmentResult::Approved)
+    if (expireGrants && previous && previous->enrollment == EnrollmentResult::Approved)
         scheduleHostGrantExpiration(previous->sunshineSession);
 }
 
