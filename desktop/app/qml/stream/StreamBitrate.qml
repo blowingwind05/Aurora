@@ -30,13 +30,11 @@ Column {
         }
     }
 
-    Slider {
+    StreamSlider {
         id: slider
         objectName: "bitrateSlider"
         property int pending: -1
         width: parent.width
-        height: 20
-        padding: 0
         visible: field.hasRange
         enabled: visible && field.setting.writable === true
         from: field.hasRange ? field.setting.minimum : 0
@@ -59,34 +57,6 @@ Column {
                 Qt.callLater(commit)
         }
         onPressedChanged: if (!pressed) commit()
-
-        background: Rectangle {
-            x: slider.leftPadding
-            width: slider.availableWidth
-            height: 8
-            y: (slider.height - height) / 2
-            radius: 3
-            color: "#EEEEEE"
-            border.color: "#AEB1B5"
-            Rectangle {
-                x: 1
-                y: 1
-                width: Math.max(0, slider.position * (parent.width - 2))
-                height: parent.height - 2
-                radius: 3
-                color: slider.enabled ? Aurora.AuroraTheme.blue : Aurora.AuroraTheme.disabled
-            }
-        }
-        handle: Rectangle {
-            implicitWidth: 15
-            implicitHeight: 15
-            x: slider.leftPadding + slider.visualPosition * (slider.availableWidth - width)
-            y: (slider.height - height) / 2
-            radius: 8
-            color: slider.enabled ? Aurora.AuroraTheme.blue : Aurora.AuroraTheme.disabled
-            border.width: slider.visualFocus ? 2 : 0
-            border.color: Aurora.AuroraTheme.ink
-        }
     }
 
     StreamText {

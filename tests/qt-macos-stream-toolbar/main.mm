@@ -21,6 +21,7 @@
 #include <QGuiApplication>
 #include <QQuickStyle>
 #include <QPointer>
+#include <QQmlApplicationEngine>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
@@ -518,9 +519,56 @@ bool testFullscreenTransitions()
         });
     };
     for (int trial = 0; trial < 3; ++trial) {
-        if (!check(changeMode(true), "enter native fullscreen") ||
+        if (!check(changeMode(true), "enter immersive fullscreen") ||
             !check(changeMode(false), "exit native fullscreen and restore the toolbar")) return false;
     }
+
+    AuroraMacTitleBarView* title = nullptr;
+    [viewer.window toggleFullScreen:nil];
+    if (!check(viewer.wait([&] {
+        for (auto* window : QGuiApplication::allWindows()) {
+            if (auto* bar = qobject_cast<AuroraMacTitleBarView*>(window)) title = bar;
+        }
+        return (viewer.window.styleMask & NSWindowStyleMaskFullScreen) &&
+            !auroraSessionToolbarTransitioning(viewer.sdl) && !viewer.window.toolbar.visible &&
+            title && title->isVisible() && title->onControls;
+    }), "the native green-button path shows the persistent Aurora title bar")) return false;
+    auto* titleView = reinterpret_cast<NSView*>(title->winId());
+    const auto titleBounds = [titleView convertRect:titleView.bounds toView:nil];
+    const auto videoBounds = [viewer.video convertRect:viewer.video.bounds toView:nil];
+    if (!check(std::abs(NSMaxY(titleBounds) - NSMaxY(videoBounds)) < 1 &&
+               std::abs(NSWidth(titleBounds) - NSWidth(videoBounds)) < 1,
+               "the system fullscreen title bar spans the top of the video")) return false;
+
+    const auto toggleFromControls = [&] {
+        QQuickItem* button = nullptr;
+        return viewer.wait([&] {
+            for (auto* window : QGuiApplication::allWindows()) {
+                if (auto* controls = qobject_cast<AuroraMacControlsView*>(window); controls && controls->isVisible())
+                    button = visibleItemNamed(controls->rootObject(), QStringLiteral("fullScreen"));
+            }
+            return button != nullptr;
+        }) && clickQuickControl(button);
+    };
+    postClick(titleView, title->controlsRect());
+    if (!check(toggleFromControls() && viewer.wait([&] {
+        return !title->isVisible() && (viewer.window.styleMask & NSWindowStyleMaskFullScreen);
+    }), "switch from system fullscreen to immersive without leaving the Space")) return false;
+
+    for (NSWindow* panel in viewer.window.childWindows) {
+        if ([NSStringFromClass(panel.contentView.class) isEqualToString:@"AuroraFloatingControlsButton"]) {
+            [((NSButton*)panel.contentView) performClick:nil];
+            break;
+        }
+    }
+    if (!check(toggleFromControls() && viewer.wait([&] {
+        return title->isVisible() && (viewer.window.styleMask & NSWindowStyleMaskFullScreen);
+    }), "exiting immersive restores the title bar in the same fullscreen Space")) return false;
+
+    [viewer.window toggleFullScreen:nil];
+    if (!check(viewer.wait([&] {
+        return !(viewer.window.styleMask & NSWindowStyleMaskFullScreen) && viewer.window.toolbar.visible;
+    }), "exit system fullscreen and restore the windowed title bar")) return false;
     return check(viewer.window.contentView == viewer.video &&
                  reinterpret_cast<NSView*>(viewer.metal).superview == viewer.video,
                  "preserve the SDL window and its Metal view through fullscreen changes");
@@ -626,14 +674,27 @@ bool testRememberedDeviceSettings()
 
 bool testMainWindowTitleBar()
 {
-    QWindow window;
-    window.resize(800, 500);
-    window.setProperty("macTitleBarHeight", 52);
-    if (!check(installMacTitleBar(window), "install the native main window controls")) return false;
-    window.show();
+    QQmlApplicationEngine engine;
+    engine.load(auroraMacSessionQml(QStringLiteral("../shell/AuroraMainWindow.qml")));
+    auto* window = engine.rootObjects().isEmpty() ? nullptr : qobject_cast<QWindow*>(engine.rootObjects().first());
+    if (!check(window && installMacTitleBar(*window), "load the main window and its native title bar")) return false;
+    window->resize(800, 500);
+    window->show();
+    auto* workspace = window->findChild<QQuickItem*>(QStringLiteral("workspace"));
+    const auto nativeWindow = [&] {
+        return reinterpret_cast<NSView*>(window->winId()).window;
+    };
+    const auto wait = [](auto condition) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!condition() && !timer.hasExpired(5000)) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+        }
+        return condition();
+    };
     const auto buttonsAreCentered = [&] {
-        auto* content = reinterpret_cast<NSView*>(window.winId());
-        auto* native = content.window;
+        auto* native = nativeWindow();
         for (const auto type : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
             auto* button = [native standardWindowButton:type];
             if (!button) return false;
@@ -644,11 +705,46 @@ bool testMainWindowTitleBar()
         return true;
     };
     QCoreApplication::processEvents();
-    if (!check(window.property("macTitleBarHeight").toInt() == 52 && buttonsAreCentered(),
+    if (!check(workspace && workspace->y() == 52 && buttonsAreCentered(),
         "preserve the design height and align native controls after showing the main window")) return false;
-    window.resize(900, 560);
+    window->resize(900, 560);
     QCoreApplication::processEvents();
-    return check(buttonsAreCentered(), "keep the main window controls centered after resizing");
+    if (!check(buttonsAreCentered(), "keep the main window controls centered after resizing")) return false;
+
+    [NSApp activateIgnoringOtherApps:YES];
+    [nativeWindow() makeKeyAndOrderFront:nil];
+    bool entered = false;
+    auto* enteredFlag = &entered;
+    auto* notifications = NSNotificationCenter.defaultCenter;
+    const id observer = [notifications addObserverForName:NSWindowDidEnterFullScreenNotification
+        object:nil queue:nil usingBlock:^(NSNotification*) { *enteredFlag = true; }];
+    [nativeWindow() toggleFullScreen:nil];
+    const bool fullScreen = wait([&] {
+        auto* native = nativeWindow();
+        return entered && (native.styleMask & NSWindowStyleMaskFullScreen) && !native.toolbar.visible &&
+            workspace->y() == 52;
+    });
+    [notifications removeObserver:observer];
+    if (!fullScreen) {
+        auto* native = nativeWindow();
+        NSLog(@"Entering full screen: entered=%d nativeFullscreen=%d toolbarVisible=%d workspaceY=%g",
+            entered, !!(native.styleMask & NSWindowStyleMaskFullScreen), native.toolbar.visible, workspace->y());
+    }
+    if (nativeWindow().styleMask & NSWindowStyleMaskFullScreen)
+        [nativeWindow() toggleFullScreen:nil];
+    const bool windowed = wait([&] {
+        auto* native = nativeWindow();
+        return !(native.styleMask & NSWindowStyleMaskFullScreen) && native.toolbar.visible &&
+            workspace->y() == 52 && buttonsAreCentered();
+    });
+    if (!fullScreen || !windowed) {
+        auto* native = nativeWindow();
+        NSLog(@"Main window state: entered=%d nativeFullscreen=%d toolbarVisible=%d workspaceY=%g centered=%d",
+            entered, !!(native.styleMask & NSWindowStyleMaskFullScreen), native.toolbar.visible,
+            workspace->y(), buttonsAreCentered());
+    }
+    return check(fullScreen, "keep the Aurora title bar and hide the native toolbar in full screen") &&
+        check(windowed, "restore the title bar height and traffic lights after exiting full screen");
 }
 
 bool testConnectionTitleDrag()
