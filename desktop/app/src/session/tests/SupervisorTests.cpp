@@ -74,6 +74,7 @@ struct Fixture
         qputenv("AURORA_TEST_VIDEO_LOCK", QFile::encodeName(temp.filePath("video-lock")));
         qunsetenv("AURORA_TEST_PRIVACY_MODE");
         qunsetenv("AURORA_TEST_BITRATE_PENDING");
+        qunsetenv("AURORA_TEST_BITRATE_STATUS");
         qunsetenv("AURORA_TEST_PINNED_CONTROL");
         qunsetenv("AURORA_TEST_STREAM_PIN");
         qputenv("AURORA_TEST_SAFETY_LOG", QFile::encodeName(safetyLog));
@@ -187,6 +188,8 @@ private slots:
 #endif
 #ifdef Q_OS_WIN
     void weakRouteObservationResets();
+    void bitrateStatusReads_data();
+    void bitrateStatusReads();
     void bitrateChangesWithoutRestarting_data();
     void bitrateChangesWithoutRestarting();
     void videoRestartsInSameWindowAndLease();
@@ -205,6 +208,7 @@ private slots:
     void sessionSafetyFollowsLogicalConnection();
     void privacyTracksWorkerState();
     void privacyRetriesReadUntilConfirmed();
+    void privacyUnsupportedIsCached();
     void privacySupportsScreensaverOnly();
     void privacyRequiresThePreparedRoute();
     void publicIpv6SessionControls_data();
@@ -282,7 +286,11 @@ void SupervisorTests::sharedSafetyReplyAndRetryPolicy()
     for (const auto delay : {350, 700, 1400, 2800, 4000, 4000})
         QCOMPARE(backoff.nextDelayMs(), delay);
     backoff.reset();
-    QCOMPARE(backoff.nextDelayMs(), 350);
+    for (const auto delay : {350, 700, 1400, 2800})
+        QCOMPARE(backoff.nextRetryMs().value_or(-1), delay);
+    QVERIFY(!backoff.nextRetryMs());
+    backoff.reset();
+    QCOMPARE(backoff.nextRetryMs().value_or(-1), 350);
 }
 
 #ifdef Q_OS_WIN
@@ -691,6 +699,44 @@ void SupervisorTests::invalidatedLeaseCannotBeAuthorized()
 }
 
 #ifdef Q_OS_WIN
+void SupervisorTests::bitrateStatusReads_data()
+{
+    QTest::addColumn<QByteArray>("firstReply");
+    QTest::newRow("temporary failure") << QByteArray("unavailable");
+    QTest::newRow("unsupported") << QByteArray("unsupported");
+}
+
+void SupervisorTests::bitrateStatusReads()
+{
+    QFETCH(QByteArray, firstReply);
+    Fixture fixture;
+    QVERIFY(fixture.install("play"));
+    qputenv("AURORA_TEST_BITRATE_STATUS", firstReply);
+    QWindow owner;
+    SessionSupervisor session(fixture.program);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy finished(&session, &SessionSupervisor::finished);
+    const auto attempt = session.prepare(directCandidate());
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
+    QVERIFY(session.start({attempt, generation, privacyRoute(preparedAt(prepared))}, pictureView(owner)));
+    const auto reads = [&] { return Fixture::records(fixture.privacyLog + QStringLiteral(".bitrate-reads")).size(); };
+
+    QTRY_COMPARE_WITH_TIMEOUT(reads(), 1, 3000);
+    qunsetenv("AURORA_TEST_BITRATE_STATUS");
+    if (firstReply == "unavailable") {
+        QTRY_COMPARE_WITH_TIMEOUT(session.videoSettings().value("liveBitrateMaximum").toInt(), 25000, 4000);
+    }
+    const int expected = firstReply == "unavailable" ? 2 : 1;
+    for (int repeat = 0; repeat < 3; ++repeat) {
+        session.refreshVideoBitrate();
+        QTest::qWait(200);
+    }
+    QCOMPARE(reads(), expected);
+    QCOMPARE(session.videoSettings().value("liveBitrateMaximum").toInt(), firstReply == "unavailable" ? 25000 : 0);
+    session.requestStop();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+}
+
 void SupervisorTests::bitrateChangesWithoutRestarting_data()
 {
     QTest::addColumn<bool>("pendingResult");
@@ -1026,11 +1072,11 @@ void SupervisorTests::sessionSafetyReconcilesHostState()
     QCOMPARE(Fixture::records(fixture.safetyLog).count("mute-on " + id.toLatin1()), 1);
 
     const auto beforeRead = Fixture::records(fixture.safetyLog).count("status " + id.toLatin1());
-    qputenv("AURORA_TEST_SAFETY_MODE", "malformed");
     session.refreshSessionSafety();
-    QTRY_VERIFY_WITH_TIMEOUT(!field("busy") && !field("confirmed"), 4000);
-    QCOMPARE(Fixture::records(fixture.safetyLog).count("status " + id.toLatin1()), beforeRead + 1);
-    QVERIFY(field("commandAvailable") && !field("confirmed"));
+    session.refreshSessionSafety();
+    QTest::qWait(400);
+    QCOMPARE(Fixture::records(fixture.safetyLog).count(status), beforeRead);
+    QVERIFY(field("commandAvailable") && field("confirmed"));
     qputenv("AURORA_TEST_SAFETY_MODE", "retry-lock");
     session.requestSessionSafety("lock-on-end", true);
     QVERIFY(session.sessionSafety().value("requested").toMap().value("lockOnEnd").toBool());
@@ -1166,6 +1212,10 @@ void SupervisorTests::privacyRetriesReadUntilConfirmed()
     QVERIFY(session.start({attempt, generation, privacyRoute(preparedAt(prepared))}, makeView(owner)));
 
     QTRY_VERIFY_WITH_TIMEOUT(fixture.privacyRequests().size() >= 2, 3500);
+    QVERIFY(!session.privacyScreen().toMap().value("writable").toBool());
+    QVERIFY(!session.privacyScreen().toMap().contains("mode"));
+    QVERIFY(!session.requestPrivacyAppearance("read"));
+    session.setPrivacyScreen(true);
     qputenv("AURORA_TEST_PRIVACY_MODE", "failed");
     QTRY_VERIFY_WITH_TIMEOUT(fixture.privacyRequests().size() >= 3, 4500);
     qunsetenv("AURORA_TEST_PRIVACY_MODE");
@@ -1176,13 +1226,31 @@ void SupervisorTests::privacyRetriesReadUntilConfirmed()
     QTest::qWait(600);
     QCOMPARE(fixture.privacyRequests(), confirmed);
 
-    qputenv("AURORA_TEST_PRIVACY_MODE", "unsupported");
     session.refreshPrivacyScreen();
-    QTRY_VERIFY_WITH_TIMEOUT(!session.privacyScreen().isValid(), 3000);
-    const auto unsupported = fixture.privacyRequests();
-    QCOMPARE(unsupported.size(), confirmed.size() + 1);
+    session.requestStop();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+    QCOMPARE(fixture.privacyRequests(), confirmed);
+}
+
+void SupervisorTests::privacyUnsupportedIsCached()
+{
+    Fixture fixture;
+    QVERIFY(fixture.install());
+    qputenv("AURORA_TEST_PRIVACY_MODE", "unsupported");
+    QWindow owner;
+    SessionSupervisor session(fixture.program);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy finished(&session, &SessionSupervisor::finished);
+    const auto attempt = session.prepare(directCandidate());
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
+    QVERIFY(session.start({attempt, generation, privacyRoute(preparedAt(prepared))}, makeView(owner)));
+    QTRY_VERIFY_WITH_TIMEOUT(session.privacyScreenMessage().contains(QStringLiteral("\u4e0d\u652f\u6301")), 3000);
+    QVERIFY(!session.privacyScreen().isValid());
+    QVERIFY(!session.requestPrivacyAppearance("read"));
+    session.refreshPrivacyScreen();
+    session.setPrivacyScreen(true);
     QTest::qWait(600);
-    QCOMPARE(fixture.privacyRequests(), unsupported);
+    QCOMPARE(fixture.privacyRequests().size(), 1);
     session.requestStop();
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
 }
@@ -1219,20 +1287,16 @@ void SupervisorTests::privacyTracksWorkerState()
 
     qputenv("AURORA_TEST_PRIVACY_MODE", "failed");
     session.setPrivacyScreen(true);
-    QTRY_VERIFY_WITH_TIMEOUT(session.privacyScreen().toMap().value("writable").toBool() &&
-                             !session.privacyScreen().toMap().contains("mode"), 3000);
-    QVERIFY(!session.privacyScreenMessage().isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(session.privacyScreenMessage().contains(QStringLiteral("\u672a\u80fd\u786e\u8ba4")), 3000);
+    QVERIFY(!session.privacyScreen().toMap().value("writable").toBool());
+    QVERIFY(!session.privacyScreen().toMap().contains("mode"));
+    session.setPrivacyScreen(true);
     QCOMPARE(fixture.privacyRequests().size(), 4);
 
-    qputenv("AURORA_TEST_PRIVACY_MODE", "unavailable");
-    QSignalSpy feedback(&session, &SessionSupervisor::privacyScreenChanged);
-    session.refreshPrivacyScreen();
-    QTRY_COMPARE_WITH_TIMEOUT(feedback.size(), 2, 3000);
-    QVERIFY(session.privacyScreen().toMap().value("writable").toBool());
-    QVERIFY(!session.privacyScreen().toMap().contains("mode"));
-    QCOMPARE(fixture.privacyRequests().size(), 5);
-
     qunsetenv("AURORA_TEST_PRIVACY_MODE");
+    QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, false), 3000);
+    QCOMPARE(fixture.privacyRequests().size(), 5);
+    QVERIFY(fixture.privacyRequests().last().startsWith("status "));
     session.setPrivacyScreen(true);
     QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, true), 3000);
     QCOMPARE(fixture.privacyRequests().size(), 6);
@@ -1300,7 +1364,8 @@ void SupervisorTests::privacyRequiresThePreparedRoute()
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Streaming, 3000);
     session.refreshPrivacyScreen();
     session.setPrivacyScreen(true);
-    QVERIFY(!session.privacyScreen().isValid() && session.privacyScreenMessage().isEmpty());
+    QVERIFY(!session.privacyScreen().isValid());
+    QVERIFY(!session.privacyScreenMessage().isEmpty());
     session.requestStop();
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
     QVERIFY(fixture.privacyRequests().isEmpty());

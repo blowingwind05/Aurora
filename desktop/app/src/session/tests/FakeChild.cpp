@@ -229,6 +229,15 @@ int fakeBitrate(int argc, char **argv)
     const bool pending = qEnvironmentVariableIsSet("AURORA_TEST_BITRATE_PENDING");
     QFile settled(qEnvironmentVariable("AURORA_TEST_PRIVACY_LOG") + QStringLiteral(".bitrate"));
     if (argc == 5 && QByteArray(argv[4]) == "status") {
+        QFile reads(settled.fileName() + QStringLiteral("-reads"));
+        if (!reads.open(QIODevice::WriteOnly | QIODevice::Append) || reads.write("status\n") != 7)
+            return 25;
+        reads.close();
+        const auto mode = qgetenv("AURORA_TEST_BITRATE_STATUS");
+        if (!mode.isEmpty()) {
+            report(mode.constData());
+            return 0;
+        }
         report(("status " + session + (pending && settled.exists() ? " 15000 12000 25000 8" : " 20000 16000 25000 7")).constData());
         return 0;
     }

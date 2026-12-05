@@ -39,7 +39,6 @@ Item {
     SignalSpy { id: fpsSpy; target: chrome; signalName: "frameRateRequested" }
     SignalSpy { id: hdrSpy; target: chrome; signalName: "hdrRequested" }
     SignalSpy { id: bitrateSpy; target: chrome; signalName: "bitrateRequested" }
-    SignalSpy { id: qualityPageSpy; target: chrome; signalName: "qualityPageOpened" }
     SignalSpy { id: privacySpy; target: chrome; signalName: "privacyModeRequested" }
     SignalSpy { id: safetySpy; target: chrome; signalName: "sessionSafetyRequested" }
     SignalSpy { id: mouseSpy; target: chrome; signalName: "mouseModeRequested" }
@@ -123,7 +122,7 @@ Item {
             chrome.canCreateDisplay = true
             chrome.displayActionError = ""
             var spies = [selectSpy, createSpy, removeSpy, cancelSpy, disconnectSpy, fpsSpy, hdrSpy,
-              bitrateSpy, qualityPageSpy, privacySpy, safetySpy, mouseSpy, audioSpy, remoteAudioSpy, fullscreenSpy]
+              bitrateSpy, privacySpy, safetySpy, mouseSpy, audioSpy, remoteAudioSpy, fullscreenSpy]
             spies.forEach(function(spy) { spy.clear() })
             wait(20)
         }
@@ -292,10 +291,8 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(lookup("controlPage:quality"), "activeFocus", true)
             verify(lookup("controlPage:quality").visualFocus)
-            compare(qualityPageSpy.count, 0)
             keyClick(Qt.Key_Return)
             tryCompare(lookup("controlBack"), "activeFocus", true)
-            compare(qualityPageSpy.count, 1)
             click("frameRate:30")
             compare(fpsSpy.signalArguments[0][0], 30)
             verify(lookup("frameRate:60").selected)
@@ -385,13 +382,17 @@ Item {
             const mute = lookup("sessionSafetyMute")
             const lock = lookup("sessionSafetyLockOnEnd")
             const note = lookup("sessionSafetyMessage")
+            const status = lookup("sessionSafetyStatus")
             verify(mute.visible && lock.visible && !mute.enabled)
-            verify(!note.visible)
+            verify(!note.visible && status.visible)
+            const unconfirmed = status.text
+            chrome.sessionSafety = ({commandAvailable: false, unsupported: true})
+            verify(status.visible && status.text !== unconfirmed)
             const originalY = mute.y
 
             chrome.sessionSafety = ({confirmed: true, muted: false, muteAvailable: true,
                                      lockAvailable: true, lockOnEnd: false, keepMutedAvailable: true})
-            verify(mute.enabled && lock.enabled)
+            verify(mute.enabled && lock.enabled && !status.visible)
             click("sessionSafetyMute")
             compare(safetySpy.count, 1)
             compare(safetySpy.signalArguments[0][0], "mute")
@@ -416,7 +417,7 @@ Item {
                                      lockOnEnd: true, restoreAudio: true, lockAvailable: true})
             menu("safety")
             const lock = lookup("sessionSafetyLockOnEnd")
-            verify(lock.visible && lock.setting.value)
+            verify(lock.visible && lock.setting.value && !lock.enabled)
             const mute = lookup("sessionSafetyMute")
             verify(mute.visible && !mute.enabled)
             verify(!lookup("sessionSafetyMuteNote").visible)
@@ -425,7 +426,6 @@ Item {
 
         function test_privacyModesUseConfirmedState() {
             menu("safety")
-            compare(qualityPageSpy.count, 0)
             var choices = lookup("privacyScreen")
             var off = lookup("privacyScreen:off")
             var displayOff = lookup("privacyScreen:display-off")

@@ -220,7 +220,7 @@ Window {
         videoSettingsMessage: session && !window.finished ? session.videoSettingsMessage || "" : ""
         networkQuality: session && session.networkPoor ? StreamSessionChrome.Poor : StreamSessionChrome.Normal
         privacyScreen: session && !window.finished ? (session.privacyScreen || null) : null
-        privacyScreenMessage: session && !window.finished ? session.privacyScreenMessage : ""
+        privacyScreenMessage: connected && session && !window.finished ? session.privacyScreenMessage : ""
         sessionSafety: session && !window.finished ? session.sessionSafety : ({})
         audioGain: session && !window.finished ? session.audioGain : ({})
         onAudioGainRequested: function(gain) {
@@ -231,13 +231,10 @@ Window {
             if (session && !window.finished)
                 session.requestSessionSafety(option, enabled)
         }
-        privacyAppearanceAvailable: connected && !!privacyScreen
+        privacyAppearanceAvailable: connected && !!privacyScreen && typeof privacyScreen.mode === "string"
+            && privacyScreen.writable === true
         onPrivacyAppearanceRequested: window.openPrivacyAppearance()
 
-        onQualityPageOpened: {
-            if (!window.finished && session)
-                session.refreshVideoBitrate()
-        }
         onCancelRequested: session.requestStop()
         onDisconnectRequested: session.requestStop()
         onFullScreenRequested: function(enabled) { session.setFullScreen(enabled) }

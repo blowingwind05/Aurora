@@ -155,8 +155,6 @@ FocusScope {
             offerConnectionDetails: panel.offerConnectionDetails
             onConnectionDetailsRequested: panel.connectionDetailsRequested()
             onPageChangedByUser: function(reason) {
-                if (controls.page === "quality")
-                    panel.session.qualityPageOpened()
                 panel.controlPageOpened(controls.page)
                 panel.focusInitial(reason)
             }

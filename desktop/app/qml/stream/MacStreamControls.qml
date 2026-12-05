@@ -59,7 +59,6 @@ StreamPanel {
         readonly property string releaseMouseShortcut: ""
 
         function closePanel(restoreFocus) { menu.closeRequested() }
-        function qualityPageOpened() {}
         function fullScreenRequested(enabled) { menu.toggleFullscreenRequested() }
         function disconnectRequested() { menu.disconnectRequested() }
         function resolutionRequested(value) { menu.settingRequested("resolution", value) }

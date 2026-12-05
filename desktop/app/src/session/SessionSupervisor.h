@@ -240,6 +240,7 @@ private:
     bool matchesControlRoute(const SessionControlRoute &route) const;
     bool canUseSessionControls() const;
     bool canQueryPrivacy() const;
+    bool privacyModeConfirmed() const;
     bool canTurnOffPrivacyDisplay() const;
     bool canUseSafetyControls() const;
     bool canReadSafetyControls() const;
@@ -349,6 +350,8 @@ private:
     std::unique_ptr<Stream::Control::Adapter> bitrateControl_;
     std::optional<Stream::Control::VideoBitrate> liveBitrate_;
     bool bitrateCapabilityReported_ = false;
+    QTimer bitrateStatusPoll_{this};
+    StreamSession::SafetyReadBackoff bitrateStatusBackoff_;
     QUuid bitrateRequest_;
     std::optional<SessionResult> pendingFinish_;
     SessionView view_;

@@ -62,6 +62,12 @@ bool SessionSupervisor::canQueryPrivacy() const
         controlRoute_->revalidated->current->supportsSessionPrivacy);
 }
 
+bool SessionSupervisor::privacyModeConfirmed() const
+{
+    return privacyState_ == PrivacyState::Off || privacyState_ == PrivacyState::On ||
+        privacyState_ == PrivacyState::DisplayOff;
+}
+
 bool SessionSupervisor::canTurnOffPrivacyDisplay() const
 {
     if (!controlRoute_)
@@ -82,9 +88,11 @@ QVariant SessionSupervisor::privacyScreen() const
     if (phase_ != Phase::Streaming || !canQueryPrivacy() || privacyState_ == PrivacyState::Unsupported) {
         return {};
     }
+    const bool confirmed = privacyModeConfirmed();
     QVariantMap state{{QStringLiteral("displayOffSupported"), canTurnOffPrivacyDisplay()},
-                      {QStringLiteral("writable"), privacyRequest_.isNull() && !videoSettingsPending()}};
-    if (!privacyState_ || privacyState_ == PrivacyState::Unavailable) return state;
+                      {QStringLiteral("writable"), confirmed && privacyRequest_.isNull() && !videoSettingsPending()}};
+    if (!confirmed)
+        return state;
 
     const auto mode = privacyState_ == PrivacyState::DisplayOff ? QStringLiteral("display-off")
         : privacyState_ == PrivacyState::On ? QStringLiteral("screensaver") : QStringLiteral("off");
@@ -95,21 +103,28 @@ QVariant SessionSupervisor::privacyScreen() const
 
 QString SessionSupervisor::privacyScreenMessage() const
 {
-    if (phase_ != Phase::Streaming || !canQueryPrivacy())
+    if (phase_ != Phase::Streaming)
         return {};
+    if (!canUseSessionControls())
+        return tr("当前连接无法确认隐私保护状态。");
+    if (!canQueryPrivacy())
+        return tr("被控端未提供隐私保护。");
     if (!privacyRequest_.isNull())
         return privacyTarget_ ? tr("正在切换隐私保护…") : tr("正在检查隐私保护…");
     if (!privacyFeedback_.isEmpty())
         return privacyFeedback_;
-    if (!privacyState_ || *privacyState_ == PrivacyState::Unavailable)
-        return tr("隐私保护状态暂未确认，可直接选择模式。");
-    if (*privacyState_ == PrivacyState::Unsupported)
-        return tr("当前会话不支持隐私保护");
+    if (privacyState_ == PrivacyState::Unsupported)
+        return tr("当前会话不支持隐私保护。");
+    if (!privacyModeConfirmed())
+        return privacyStatusPoll_.isActive() ? tr("隐私保护状态暂未确认，正在重试。")
+                                             : tr("隐私保护状态暂未确认。");
     return {};
 }
 
 void SessionSupervisor::refreshPrivacyScreen()
 {
+    if (privacyModeConfirmed() || privacyState_ == PrivacyState::Unsupported || privacyStatusPoll_.isActive())
+        return;
     if (!startPrivacy(Operation::PrivacyStatus))
         schedulePrivacyStatusRead();
 }
@@ -118,8 +133,9 @@ void SessionSupervisor::schedulePrivacyStatusRead()
 {
     if (privacyControl_ && phase_ == Phase::Streaming && canQueryPrivacy() &&
         privacyRequest_.isNull() && !privacyStatusPoll_.isActive() &&
-        (!privacyState_ || privacyState_ == PrivacyState::Unavailable)) {
-        privacyStatusPoll_.start(privacyStatusBackoff_.nextDelayMs());
+        !privacyModeConfirmed() && privacyState_ != PrivacyState::Unsupported) {
+        if (const auto delay = privacyStatusBackoff_.nextRetryMs())
+            privacyStatusPoll_.start(*delay);
     }
 }
 
@@ -144,7 +160,7 @@ void SessionSupervisor::setPrivacyMode(const QString &mode)
 
 bool SessionSupervisor::applyPrivacyMode(const QString &mode)
 {
-    if (privacyState_ == PrivacyState::Unsupported)
+    if (!privacyModeConfirmed())
         return false;
     if (mode == QLatin1String("screensaver") && privacyState_ != PrivacyState::On)
         return startPrivacy(Operation::PrivacyOn);
@@ -174,6 +190,8 @@ bool SessionSupervisor::startPrivacy(Operation operation, const QString &appeara
         !worker_ || worker_->state() != QProcess::Running || !surface_.videoReady()) {
         return false;
     }
+    if (operation != Operation::PrivacyStatus && !privacyModeConfirmed())
+        return false;
     if (operation == Operation::PrivacyDisplayOff && !canTurnOffPrivacyDisplay())
         return false;
 
@@ -265,8 +283,7 @@ void SessionSupervisor::privacyFinished(const QUuid &token, const Control::Resul
                 ? tr("被控端未能准备好用于关屏的虚拟显示器。")
                 : tr("被控端未能确认新的隐私保护状态。");
         }
-        const bool validMode = privacyState_ == PrivacyState::Off || privacyState_ == PrivacyState::On ||
-                               privacyState_ == PrivacyState::DisplayOff;
+        const bool validMode = privacyModeConfirmed();
         if (!requestedMode && validMode)
             privacyFeedback_.clear();
         if (requestedMode && validMode && requestedMode == privacyState_) {
@@ -279,10 +296,10 @@ void SessionSupervisor::privacyFinished(const QUuid &token, const Control::Resul
             privacyDisplayRefresh_.begin(displaySnapshot_.value(QStringLiteral("activeDisplayId")).toString(), isDisplayOff);
             refreshPrivacyDisplay();
         }
+        schedulePrivacyStatusRead();
         emit privacyScreenChanged();
         if (validMode && std::exchange(privacyPreferencePending_, false))
             applyPrivacyMode(view_.sessionPreferences.value(QStringLiteral("privacy-mode")).toString());
-        schedulePrivacyStatusRead();
     }
 }
 

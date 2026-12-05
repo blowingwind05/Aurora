@@ -80,6 +80,32 @@ Item {
             fullscreen.clear()
         }
 
+        function test_privacyStateRecoversWhileOpen() {
+            connection.visible = false
+            menu.visible = true
+            menu.controlState = ({
+                privacyScreen: { writable: false },
+                privacyScreenMessage: "隐私保护状态暂未确认。"
+            })
+            click(menu, "controlPage:safety")
+            const screensaver = findChild(menu, "privacyScreen:screensaver")
+            const appearance = findChild(menu, "privacyAppearance")
+            verify(screensaver.visible && !screensaver.enabled && !screensaver.selected)
+            verify(appearance.visible && !appearance.enabled)
+
+            menu.controlState = ({
+                privacyScreen: { mode: "off", writable: true },
+                privacyAppearanceAvailable: true
+            })
+            verify(findChild(menu, "privacyScreen:off").selected)
+            verify(screensaver.enabled && appearance.enabled)
+            click(menu, "controlBack")
+            menu.controlState = ({})
+            menu.visible = false
+            connection.visible = true
+            page.clear()
+        }
+
         function test_windowedMenuActions() {
             connection.visible = false
             menu.visible = true

@@ -102,6 +102,8 @@ SessionSupervisor::SessionSupervisor(QString bundledExecutable, aurora::tailscal
         bitrateControl_ = std::make_unique<Stream::Control::Adapter>();
         connect(bitrateControl_.get(), &Stream::Control::Adapter::finished,
                 this, &SessionSupervisor::videoBitrateFinished, Qt::QueuedConnection);
+        bitrateStatusPoll_.setSingleShot(true);
+        connect(&bitrateStatusPoll_, &QTimer::timeout, this, &SessionSupervisor::refreshVideoBitrate);
     }
     startupDeadline_.setSingleShot(true);
     stopDeadline_.setSingleShot(true);
@@ -496,6 +498,7 @@ void SessionSupervisor::handleLine(QByteArray line)
         if (line == StreamSession::PinnedControlAvailable && controlRoute_ && !controlRoute_->revalidated) {
             if (!std::exchange(pinnedControlAvailable_, true)) {
                 refreshPrivacyScreen();
+                refreshVideoBitrate();
                 refreshSessionSafety();
                 requestDisplay(QStringLiteral("list"));
             }
