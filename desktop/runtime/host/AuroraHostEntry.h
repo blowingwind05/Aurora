@@ -27,6 +27,10 @@ private:
 // The Sunshine adapter keeps the existing profile and service initialization.
 bool auroraHostProfileReady();
 bool auroraHostServiceMode();
+enum class AuroraHostServiceDesktop { Denied, Ordinary, Locked };
+// Read the desktop admitted by the service policy for its current console.
+AuroraHostServiceDesktop auroraHostServiceDesktop();
+// Compatibility for engine versions that still consume boolean admission.
 bool auroraHostServiceDesktopAllowed();
 void auroraHostServiceReady();
 int runAuroraHost(AuroraHostBootstrap& bootstrap, int argc, char** argv);

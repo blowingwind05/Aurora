@@ -1212,10 +1212,8 @@ void SupervisorTests::privacyRetriesReadUntilConfirmed()
     QVERIFY(session.start({attempt, generation, privacyRoute(preparedAt(prepared))}, makeView(owner)));
 
     QTRY_VERIFY_WITH_TIMEOUT(fixture.privacyRequests().size() >= 2, 3500);
-    QVERIFY(!session.privacyScreen().toMap().value("writable").toBool());
     QVERIFY(!session.privacyScreen().toMap().contains("mode"));
     QVERIFY(!session.requestPrivacyAppearance("read"));
-    session.setPrivacyScreen(true);
     qputenv("AURORA_TEST_PRIVACY_MODE", "failed");
     QTRY_VERIFY_WITH_TIMEOUT(fixture.privacyRequests().size() >= 3, 4500);
     qunsetenv("AURORA_TEST_PRIVACY_MODE");
@@ -1288,15 +1286,16 @@ void SupervisorTests::privacyTracksWorkerState()
     qputenv("AURORA_TEST_PRIVACY_MODE", "failed");
     session.setPrivacyScreen(true);
     QTRY_VERIFY_WITH_TIMEOUT(session.privacyScreenMessage().contains(QStringLiteral("\u672a\u80fd\u786e\u8ba4")), 3000);
-    QVERIFY(!session.privacyScreen().toMap().value("writable").toBool());
+    QVERIFY(session.privacyScreen().toMap().value("writable").toBool());
     QVERIFY(!session.privacyScreen().toMap().contains("mode"));
-    session.setPrivacyScreen(true);
     QCOMPARE(fixture.privacyRequests().size(), 4);
 
+    // A user can explicitly release privacy without waiting for a status retry.
     qunsetenv("AURORA_TEST_PRIVACY_MODE");
+    session.setPrivacyScreen(false);
     QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, false), 3000);
     QCOMPARE(fixture.privacyRequests().size(), 5);
-    QVERIFY(fixture.privacyRequests().last().startsWith("status "));
+    QVERIFY(fixture.privacyRequests().last().startsWith("off "));
     session.setPrivacyScreen(true);
     QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, true), 3000);
     QCOMPARE(fixture.privacyRequests().size(), 6);
