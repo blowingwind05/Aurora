@@ -21,7 +21,7 @@ QVariantMap SessionSupervisor::videoSettings() const
 
 void SessionSupervisor::refreshVideoBitrate()
 {
-    if (hasWindowsVideo())
+    if (hasWindowsVideo() && !bitrateCapabilityReported_ && !bitrateStatusPoll_.isActive())
         startVideoBitrate(Control::Operation::BitrateStatus);
 }
 
@@ -63,9 +63,17 @@ void SessionSupervisor::videoBitrateFinished(const QUuid &token, const Control::
     const bool recovering = !updating && liveBitrate_ && !bitrateCapabilityReported_;
     if (confirmed)
         liveBitrate_ = result.bitrate;
-    const bool unsupported = !updating && !liveBitrate_ && result.status == Control::Status::CapabilityUnavailable;
+    const bool unsupported = !updating && result.status == Control::Status::CapabilityUnavailable;
+    if (unsupported)
+        liveBitrate_.reset();
     bitrateCapabilityReported_ = confirmed || unsupported;
+    if (bitrateCapabilityReported_)
+        bitrateStatusBackoff_.reset();
     if (!updating) {
+        if (!bitrateCapabilityReported_) {
+            if (const auto delay = bitrateStatusBackoff_.nextRetryMs())
+                bitrateStatusPoll_.start(*delay);
+        }
         if (recovering && confirmed)
             videoMessage_ = tr("已重新确认当前码率。");
         emit videoSettingsChanged();
@@ -91,13 +99,15 @@ void SessionSupervisor::videoBitrateFinished(const QUuid &token, const Control::
     }
     videoChange_.reset();
     if (!applied)
-        refreshVideoBitrate();
+        startVideoBitrate(Control::Operation::BitrateStatus);
     emit videoSettingsApplied(applied);
     emit videoSettingsChanged();
 }
 
 void SessionSupervisor::resetVideoBitrate()
 {
+    bitrateStatusPoll_.stop();
+    bitrateStatusBackoff_.reset();
     if (!bitrateRequest_.isNull())
         bitrateControl_->cancel(bitrateRequest_);
     liveBitrate_.reset();

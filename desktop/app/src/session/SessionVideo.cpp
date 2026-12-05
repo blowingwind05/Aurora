@@ -130,7 +130,7 @@ bool SessionSupervisor::reconfigureVideo(SessionPlaybackSettings settings)
     videoChange_ = VideoChange{std::move(settings)};
     videoMessage_ = tr("正在重新连接以应用画面设置…");
     setPhase(Phase::Starting);
-    emit privacyScreenChanged();
+    revokePrivacy();
     emit videoSettingsChanged();
     if (attempt_ == token && phase_ == Phase::Starting && videoChange_ && videoChange_->step == VideoStep::Draining)
         stopPlaybackWorker();

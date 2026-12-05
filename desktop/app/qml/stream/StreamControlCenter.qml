@@ -413,7 +413,8 @@ Column {
                 const value = snapshot ? snapshot[valueKey] : undefined
                 return {
                     value: typeof pending === "boolean" ? pending : typeof value === "boolean" ? value : defaultValue,
-                    writable: typeof pending !== "boolean" && !!snapshot && snapshot[capabilityKey] === true
+                    writable: typeof pending !== "boolean" && center.safetyCapabilitiesKnown
+                        && snapshot[capabilityKey] === true
                 }
             }
 
@@ -470,6 +471,12 @@ Column {
                 text: (safety.snapshot && safety.snapshot.message) || ""
                 color: "#A82539"
             }
+            SafetyNote {
+                objectName: "sessionSafetyStatus"
+                text: !safety.snapshot || center.safetyCapabilitiesKnown ? ""
+                    : safety.snapshot.unsupported === true ? qsTr("当前会话不支持即时安全设置。")
+                    : safety.snapshot.commandAvailable === true ? qsTr("安全设置状态暂未确认。") : ""
+            }
             Rectangle {
                 width: parent.width
                 height: 1
@@ -508,7 +515,6 @@ Column {
             StreamText {
                 width: parent.width
                 text: center.session.privacyScreenMessage
-                    || (center.session.privacyScreen ? "" : qsTr("被控端未提供隐私保护"))
                 visible: text.length > 0
                 wrapMode: Text.Wrap
                 color: Aurora.AuroraTheme.muted

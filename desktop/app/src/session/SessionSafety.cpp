@@ -36,7 +36,8 @@ QVariantMap SessionSupervisor::sessionSafety() const
             {QStringLiteral("muteAvailable"), state.muteAvailable},
             {QStringLiteral("keepMutedAvailable"), state.keepMutedAvailable},
             {QStringLiteral("confirmed"), phase_ == Phase::Streaming && safetyConfirmed_},
-            {QStringLiteral("capabilitiesKnown"), safetyState_ && !state.starting},
+            {QStringLiteral("capabilitiesKnown"), phase_ == Phase::Streaming && safetyState_ && !state.starting},
+            {QStringLiteral("unsupported"), phase_ == Phase::Streaming && safetyUnsupported_},
             {QStringLiteral("starting"), phase_ == Phase::Streaming && state.starting},
             {QStringLiteral("requested"), requested},
             {QStringLiteral("commandAvailable"), canUseActiveSafetyControls() && !safetyUnsupported_},
@@ -64,12 +65,8 @@ bool SessionSupervisor::canReadSafetyControls() const
 void SessionSupervisor::refreshSessionSafety()
 {
     refreshAudioGain();
-    if (!safetyUnsupported_ && (sendPendingSafetyChange() || startSessionSafety(Action::Status))) {
-        emit sessionSafetyChanged();
-    } else if (!safetyUnsupported_ && !safetyConfirmed_ && safetyRequest_.isNull() &&
-               !safetyRefresh_.isActive() && canReadSafetyControls()) {
-        safetyRefresh_.start(safetyReadBackoff_.nextDelayMs());
-    }
+    if (!safetyRefresh_.isActive())
+        retryUnconfirmedSessionSafety();
 }
 
 void SessionSupervisor::retryUnconfirmedSessionSafety()
@@ -90,8 +87,8 @@ void SessionSupervisor::requestSessionSafety(const QString &option, bool enabled
     for (const auto &setting : StreamSession::SafetyOptions) {
         if (option != QLatin1String(setting.name))
             continue;
-        if (safetyState_ && !safetyState_->starting &&
-            (!((*safetyState_).*setting.capability) || (*safetyState_).*setting.confirmedValue == enabled))
+        if (!safetyState_ || safetyState_->starting || !((*safetyState_).*setting.capability) ||
+            (*safetyState_).*setting.confirmedValue == enabled)
             return;
         safetyChanges_.insert(option, {enabled, true});
         safetyMessage_.clear();
@@ -243,10 +240,8 @@ QVariantMap SessionSupervisor::audioGain() const
 
 void SessionSupervisor::refreshAudioGain()
 {
-    if (!audioGainProbed_ && startAudioGain()) {
-        audioGainRefresh_.stop();
+    if (!audioGainProbed_ && !audioGainRefresh_.isActive() && startAudioGain())
         audioGainProbed_ = true;
-    }
 }
 
 void SessionSupervisor::restoreAudioGain()

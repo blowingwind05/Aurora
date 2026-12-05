@@ -80,7 +80,6 @@ Item {
         : networkQuality === StreamSessionChrome.Poor ? "#A56814" : Aurora.AuroraTheme.statusBlue
 
     signal nativePanelRequested(string kind, bool keyboard)
-    signal qualityPageOpened()
     signal cancelRequested()
     signal disconnectRequested()
     signal displayRequested(string displayId)

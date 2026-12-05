@@ -92,10 +92,23 @@ public:
         return std::exchange(delayMs_, std::min(delayMs_ * 2, 4000));
     }
 
-    void reset() { delayMs_ = 350; }
+    std::optional<int> nextRetryMs()
+    {
+        if (retries_ == 4)
+            return {};
+        ++retries_;
+        return nextDelayMs();
+    }
+
+    void reset()
+    {
+        delayMs_ = 350;
+        retries_ = 0;
+    }
 
 private:
     int delayMs_ = 350;
+    unsigned retries_ = 0;
 };
 
 } // namespace Aurora::StreamSession
