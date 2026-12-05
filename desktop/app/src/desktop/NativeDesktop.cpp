@@ -16,6 +16,11 @@
 #include <QSaveFile>
 #include <QTimer>
 
+#ifdef Q_OS_MACOS
+#include <ApplicationServices/ApplicationServices.h>
+#include <CoreGraphics/CoreGraphics.h>
+#endif
+
 #include <algorithm>
 #include <utility>
 
@@ -225,6 +230,12 @@ void NativeDesktop::initializeHost()
         host = std::make_unique<LifecycleController>(std::move(layout), preferences.managedHostAllowed());
         connect(host.get(), &LifecycleController::stateChanged, this, &NativeDesktop::publishHostState);
         connect(host.get(), &LifecycleController::shutdownFinished, this, &quitDesktop);
+#ifdef Q_OS_MACOS
+        connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+            if (state == Qt::ApplicationActive)
+                publishHostState();
+        });
+#endif
         connect(host.get(), &LifecycleController::serviceRefreshed, this, [this] {
             if (hostRefresh != HostRefresh::CheckingService)
                 return;
@@ -332,6 +343,7 @@ void NativeDesktop::publishHostState()
         {QStringLiteral("tailscaleAddress"), tailnetAddress},
 #ifdef Q_OS_MACOS
         {QStringLiteral("permissionsAvailable"), bool(host) && allowed},
+        {QStringLiteral("permissionsGranted"), allowed && AXIsProcessTrusted() && CGPreflightScreenCaptureAccess()},
         {QStringLiteral("permissionsRetrying"), hostRefresh == HostRefresh::ApplyingPermissions},
         {QStringLiteral("permissionsFeedback"), hostRefreshForPermissions ? hostRefreshFeedback : QString()},
         {QStringLiteral("permissionsFailed"), hostRefreshForPermissions && hostRefreshFailed},

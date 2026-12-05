@@ -2,6 +2,7 @@
 import QtQuick 2.15
 import QtTest 1.2
 import "../../desktop/app/qml/stream" as Stream
+import "../../desktop/app/qml/common" as Aurora
 
 Item {
     width: 1000
@@ -326,7 +327,12 @@ Item {
             verify(lookup("nextConnectionNote").visible)
             chrome.audioGain = {available: true, writable: true, value: 70}
             verify(!lookup("nextConnectionNote").visible)
-            verify(lookup("captureAudioGainSlider").visible)
+            const gain = lookup("captureAudioGainSlider")
+            verify(gain.visible)
+            compare(gain.handle.color, Aurora.AuroraTheme.blue)
+            compare(gain.background.children[0].color, Aurora.AuroraTheme.blue)
+            chrome.audioGain = {available: true, writable: false, value: 70}
+            compare(gain.handle.color, Aurora.AuroraTheme.disabled)
             chrome.audioGain = ({})
             chrome.audioSettingsApplyDuringSession = true
             verify(!lookup("nextConnectionNote").visible)

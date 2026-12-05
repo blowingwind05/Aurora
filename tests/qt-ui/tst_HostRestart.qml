@@ -64,7 +64,8 @@ Item {
         }
 
         function test_runningMac_onlyCommonRestartAndConfirmation() {
-            page.hostState = hostState(true, "running", "ready")
+            page.hostState = Object.assign(hostState(true, "running", "ready"), {permissionsGranted: true})
+            tryCompare(lookup("hostPermissions"), "visible", false)
             tryCompare(lookup("sunshineRestart"), "visible", true)
             tryCompare(lookup("hostContinuePermissions"), "visible", false)
             click("sunshineRestart")
@@ -102,6 +103,20 @@ Item {
             verify(!lookup("sunshineRestartDialog").visible)
         }
 
+        function test_macPermissionGuideClosesOnGrantAndReappearsOnRevocation() {
+            const running = hostState(true, "running", "ready")
+            page.hostState = running
+            tryCompare(lookup("hostPermissions"), "visible", true)
+            page.hostState = Object.assign({}, running, {
+                permissionsGranted: true,
+                permissionsFeedback: "被控服务已启动。"
+            })
+            tryCompare(lookup("hostPermissions"), "visible", false)
+            page.hostState = Object.assign({}, page.hostState, {permissionsGranted: false})
+            tryCompare(lookup("hostPermissions"), "visible", true)
+            compare(hostAction.count, 0)
+        }
+
         function test_stoppedMac_onlyPermissionRetry() {
             page.hostState = hostState(true, "notReady")
             tryCompare(lookup("hostContinuePermissions"), "visible", true)
@@ -123,6 +138,14 @@ Item {
             compare(hostAction.count, 1)
             compare(hostAction.signalArguments[0][0], "hostProvisionRetry")
             verify(!lookup("hostProvisionDialog").visible)
+        }
+
+        function test_macWithPermissionsCanRetryStartupFromHostCard() {
+            page.hostState = Object.assign(hostState(true, "notReady"), {permissionsGranted: true})
+            tryCompare(lookup("hostPermissions"), "visible", false)
+            click("hostRetry")
+            compare(hostAction.count, 1)
+            compare(hostAction.signalArguments[0][0], "hostRetry")
         }
 
         function test_lockScreenServiceRequiresExplicitMigrationConsent() {

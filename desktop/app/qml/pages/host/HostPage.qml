@@ -37,6 +37,7 @@ Item {
     readonly property bool serviceMode: hostState.serviceMode === true
     readonly property bool canRestartService: hostState.serviceRestartAvailable === true
     readonly property bool restartInCommonSettings: running && sunshineEditor.ready
+    readonly property bool showPermissionGuide: hostState.permissionsAvailable === true && hostState.permissionsGranted !== true
     readonly property bool canToggle: hostState.toggleAvailable === true && !busy
 
     function statusText(status) {
@@ -426,7 +427,7 @@ Item {
                     AuroraButton {
                         anchors.right: parent.right
                         objectName: "hostRetry"
-                        visible: page.hostState.retryAvailable === true && page.hostState.permissionsAvailable !== true
+                        visible: page.hostState.retryAvailable === true && !page.showPermissionGuide
                         enabled: page.hostState.refreshAvailable === true && !page.busy
                         primary: true
                         text: qsTr("重试启动")
@@ -439,7 +440,7 @@ Item {
                 objectName: "hostPermissions"
                 width: parent.width
                 height: permissions.implicitHeight + 28
-                visible: page.hostState.permissionsAvailable === true
+                visible: page.showPermissionGuide
 
                 Column {
                     id: permissions

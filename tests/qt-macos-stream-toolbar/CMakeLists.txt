@@ -62,6 +62,7 @@ add_custom_target(StageStreamToolbarFixture ALL
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${desktop}/Assets/icons" "${ui}/Assets/icons"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${desktop}/Assets/Wallpapers" "${ui}/Assets/Wallpapers"
     COMMAND "${CMAKE_COMMAND}" -E copy "${desktop}/Assets/Aurora.png" "${ui}/Assets/Aurora.png"
+    COMMAND "${CMAKE_COMMAND}" -E copy "${desktop}/Assets/panel-top-tight.svg" "${desktop}/Assets/tailscale-dot.svg" "${ui}/Assets"
     VERBATIM)
 add_dependencies(StageStreamToolbarFixture AuroraMacStreamToolbar)
 

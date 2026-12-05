@@ -72,7 +72,7 @@ Item {
             click(menu, "controlConnectionDetails")
             compare(details.count, 1)
             const exit = click(menu, "fullScreen")
-            compare(exit.text, "退出全屏")
+            compare(exit.text, "退出沉浸全屏")
             compare(fullscreen.count, initial + 1)
             menu.fullScreen = false
             menu.visible = false

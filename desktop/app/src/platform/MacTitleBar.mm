@@ -8,13 +8,22 @@
 
 namespace {
 
-void centerWindowButtons(QWindow &window, int titleBarHeight)
+void syncWindowChrome(QWindow &window, int titleBarHeight)
 {
     if (!window.handle())
         return;
     auto *content = reinterpret_cast<NSView *>(window.winId());
     auto *native = content.window;
-    if (!native || (native.styleMask & NSWindowStyleMaskFullScreen))
+    if (!native)
+        return;
+
+    const bool fullScreen = window.windowState() == Qt::WindowFullScreen ||
+        (native.styleMask & NSWindowStyleMaskFullScreen);
+    NSToolbar *toolbar = native.toolbar;
+    const bool showToolbar = !fullScreen;
+    if (toolbar && toolbar.visible != showToolbar)
+        toolbar.visible = showToolbar;
+    if (fullScreen)
         return;
 
     [content.superview layoutSubtreeIfNeeded];
@@ -59,11 +68,12 @@ bool installMacTitleBar(QWindow &window)
         if (!NSEqualSizes(view.bounds.size, contentSize))
             [native setContentSize:contentSize];
 
-        const auto alignButtons = [&window, titleBarHeight] { centerWindowButtons(window, titleBarHeight); };
-        alignButtons();
-        QObject::connect(&window, &QWindow::visibilityChanged, &window, alignButtons);
-        QObject::connect(&window, &QWindow::heightChanged, &window, alignButtons);
-        QObject::connect(&window, &QWindow::widthChanged, &window, alignButtons);
+        const auto sync = [&window, titleBarHeight] { syncWindowChrome(window, titleBarHeight); };
+        sync();
+        QObject::connect(&window, &QWindow::windowStateChanged, &window, sync);
+        QObject::connect(&window, &QWindow::visibilityChanged, &window, sync);
+        QObject::connect(&window, &QWindow::heightChanged, &window, sync);
+        QObject::connect(&window, &QWindow::widthChanged, &window, sync);
         return (native.styleMask & NSWindowStyleMaskFullSizeContentView) &&
             native.titlebarAppearsTransparent &&
             [native standardWindowButton:NSWindowCloseButton] != nil &&
