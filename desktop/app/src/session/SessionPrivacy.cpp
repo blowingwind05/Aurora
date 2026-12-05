@@ -90,7 +90,7 @@ QVariant SessionSupervisor::privacyScreen() const
     }
     const bool confirmed = privacyModeConfirmed();
     QVariantMap state{{QStringLiteral("displayOffSupported"), canTurnOffPrivacyDisplay()},
-                      {QStringLiteral("writable"), confirmed && privacyRequest_.isNull() && !videoSettingsPending()}};
+                      {QStringLiteral("writable"), privacyRequest_.isNull() && !videoSettingsPending()}};
     if (!confirmed)
         return state;
 
@@ -160,7 +160,7 @@ void SessionSupervisor::setPrivacyMode(const QString &mode)
 
 bool SessionSupervisor::applyPrivacyMode(const QString &mode)
 {
-    if (!privacyModeConfirmed())
+    if (privacyState_ == PrivacyState::Unsupported)
         return false;
     if (mode == QLatin1String("screensaver") && privacyState_ != PrivacyState::On)
         return startPrivacy(Operation::PrivacyOn);
@@ -173,6 +173,8 @@ bool SessionSupervisor::applyPrivacyMode(const QString &mode)
 
 bool SessionSupervisor::requestPrivacyAppearance(const QString &action, const QUrl &image)
 {
+    if (!privacyModeConfirmed())
+        return false;
     if (action == QLatin1String("read"))
         return startPrivacy(Operation::AppearanceRead);
     if (action == QLatin1String("reset"))
@@ -190,7 +192,7 @@ bool SessionSupervisor::startPrivacy(Operation operation, const QString &appeara
         !worker_ || worker_->state() != QProcess::Running || !surface_.videoReady()) {
         return false;
     }
-    if (operation != Operation::PrivacyStatus && !privacyModeConfirmed())
+    if (privacyState_ == PrivacyState::Unsupported)
         return false;
     if (operation == Operation::PrivacyDisplayOff && !canTurnOffPrivacyDisplay())
         return false;

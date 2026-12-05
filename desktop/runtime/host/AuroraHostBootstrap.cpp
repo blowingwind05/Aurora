@@ -257,42 +257,46 @@ bool auroraHostServiceMode()
 #endif
 }
 
-bool auroraHostServiceDesktopAllowed()
+AuroraHostServiceDesktop auroraHostServiceDesktop()
 {
+    using Desktop = AuroraHostServiceDesktop;
 #ifdef _WIN32
     using namespace Aurora::HostService;
-    if (!serviceHost)
-        return true;
-    if (serviceSession != WTSGetActiveConsoleSessionId() ||
+    if (!serviceHost || serviceSession != WTSGetActiveConsoleSessionId() ||
         WaitForSingleObject(serviceStop, 0) != WAIT_TIMEOUT)
-        return false;
+        return Desktop::Denied;
     const auto input = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
     if (!input)
-        return false;
+        return Desktop::Denied;
     wchar_t name[128]{};
     const bool read = GetUserObjectInformationW(input, UOI_NAME, name, sizeof(name), nullptr) != FALSE;
     CloseDesktop(input);
     if (!read)
-        return false;
+        return Desktop::Denied;
     if (equal(name, L"Default"))
-        return true;
+        return Desktop::Ordinary;
     if (!equal(name, L"Winlogon"))
-        return false;
+        return Desktop::Denied;
 
     // Winlogon also protects certain system prompts. Permit only an actual locked console.
     LPWSTR buffer = nullptr;
     DWORD bytes = 0;
     if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, serviceSession,
                                      WTSSessionInfoEx, &buffer, &bytes))
-        return false;
+        return Desktop::Denied;
     const auto* information = reinterpret_cast<const WTSINFOEXW*>(buffer);
     const bool locked = information && bytes >= sizeof(WTSINFOEXW) && information->Level == 1 &&
         information->Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK;
     WTSFreeMemory(buffer);
-    return locked;
+    return locked ? Desktop::Locked : Desktop::Denied;
 #else
-    return true;
+    return Desktop::Denied;
 #endif
+}
+
+bool auroraHostServiceDesktopAllowed()
+{
+    return !auroraHostServiceMode() || auroraHostServiceDesktop() != AuroraHostServiceDesktop::Denied;
 }
 
 void auroraHostServiceReady()
