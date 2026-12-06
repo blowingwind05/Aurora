@@ -19,6 +19,10 @@
 #ifdef Q_OS_MACOS
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <QDrag>
+#include <QFileIconProvider>
+#include <QMimeData>
+#include <QWindow>
 #endif
 
 #include <algorithm>
@@ -62,6 +66,33 @@ QString hostAddress(const QHostAddress &address)
         ? QLatin1Char('[') + literal + QLatin1Char(']') : literal;
     return host + QLatin1Char(':') + QString::number(Aurora::Discovery::BundledSunshinePort);
 }
+
+#ifdef Q_OS_MACOS
+QUrl permissionAppBundle()
+{
+    QDir bundle(QCoreApplication::applicationDirPath());
+    if (bundle.dirName() != QLatin1String("MacOS") || !bundle.cdUp() ||
+        bundle.dirName() != QLatin1String("Contents") || !bundle.cdUp() ||
+        !bundle.dirName().endsWith(QLatin1String(".app")) ||
+        !bundle.exists(QStringLiteral("Contents/Info.plist")))
+        return {};
+    return QUrl::fromLocalFile(bundle.absolutePath());
+}
+
+void dragPermissionApp()
+{
+    const auto bundle = permissionAppBundle();
+    auto *source = QGuiApplication::focusWindow();
+    if (bundle.isEmpty() || !source)
+        return;
+    auto *mime = new QMimeData;
+    mime->setUrls({bundle});
+    auto *drag = new QDrag(source);
+    drag->setMimeData(mime);
+    drag->setPixmap(QFileIconProvider().icon(QFileInfo(bundle.toLocalFile())).pixmap(32, 32));
+    drag->exec(Qt::CopyAction);
+}
+#endif
 }
 
 NativeDesktop::NativeDesktop(const QString &version, const QString &dataDirectory, StreamSessionWindow &streamWindow)
@@ -324,6 +355,11 @@ void NativeDesktop::publishHostState()
         (advertisedHost.hosting && advertisedHost.account == tailnetStatus.account));
     const auto tailnetAddress = ready && tailnetReachable ? hostAddress(tailnetStatus.localAddress) : QString();
     const auto lanAddress = ready && localPresence ? hostAddress(localPresence->lan().address) : QString();
+#ifdef Q_OS_MACOS
+    const bool permissionsAvailable = bool(host) && allowed;
+    const bool accessibilityGranted = permissionsAvailable && AXIsProcessTrusted();
+    const bool screenRecordingGranted = permissionsAvailable && CGPreflightScreenCaptureAccess();
+#endif
     QVariantMap hostState{
         {QStringLiteral("available"), available},
         {QStringLiteral("managed"), available},
@@ -342,8 +378,11 @@ void NativeDesktop::publishHostState()
         {QStringLiteral("lanAddress"), lanAddress},
         {QStringLiteral("tailscaleAddress"), tailnetAddress},
 #ifdef Q_OS_MACOS
-        {QStringLiteral("permissionsAvailable"), bool(host) && allowed},
-        {QStringLiteral("permissionsGranted"), allowed && AXIsProcessTrusted() && CGPreflightScreenCaptureAccess()},
+        {QStringLiteral("permissionsAvailable"), permissionsAvailable},
+        {QStringLiteral("permissionsGranted"), accessibilityGranted && screenRecordingGranted},
+        {QStringLiteral("accessibilityGranted"), accessibilityGranted},
+        {QStringLiteral("screenRecordingGranted"), screenRecordingGranted},
+        {QStringLiteral("permissionAppDraggable"), permissionsAvailable && !permissionAppBundle().isEmpty()},
         {QStringLiteral("permissionsRetrying"), hostRefresh == HostRefresh::ApplyingPermissions},
         {QStringLiteral("permissionsFeedback"), hostRefreshForPermissions ? hostRefreshFeedback : QString()},
         {QStringLiteral("permissionsFailed"), hostRefreshForPermissions && hostRefreshFailed},
@@ -398,6 +437,38 @@ bool NativeDesktop::handleHostAction(const QString &action)
         return false;
     if (!host)
         return true;
+#ifdef Q_OS_MACOS
+    if (preferences.managedHostAllowed()) {
+        if (action == QLatin1String("hostDragPermissionApp")) {
+            dragPermissionApp();
+            return true;
+        }
+        const bool screen = action == QLatin1String("hostOpenScreenRecording");
+        if (screen || action == QLatin1String("hostOpenAccessibility")) {
+            // Request each permission from the running Aurora app when the user chooses it.
+            if (screen) {
+                if (!CGPreflightScreenCaptureAccess())
+                    CGRequestScreenCaptureAccess();
+            } else if (!AXIsProcessTrusted()) {
+                const void *keys[] = {kAXTrustedCheckOptionPrompt};
+                const void *values[] = {kCFBooleanTrue};
+                if (const auto options = CFDictionaryCreate(nullptr, keys, values, 1,
+                        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks)) {
+                    AXIsProcessTrustedWithOptions(options);
+                    CFRelease(options);
+                }
+            }
+            const auto pane = screen ? QStringLiteral("Privacy_ScreenCapture") : QStringLiteral("Privacy_Accessibility");
+            const QUrl settingsUrl(QStringLiteral("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?") + pane);
+            if (!QDesktopServices::openUrl(settingsUrl) && hostRefresh == HostRefresh::Idle) {
+                hostRefreshForPermissions = true;
+                finishHostRefresh(tr("无法打开 macOS 隐私设置。"), true);
+            }
+            publishHostState();
+            return true;
+        }
+    }
+#endif
 #ifdef Q_OS_WIN
     if (handleHostProvisioning(action) || hostProvision)
         return true;
@@ -488,18 +559,6 @@ bool NativeDesktop::handleHostAction(const QString &action)
                (phase == Phase::Stopped || phase == Phase::Failed)) {
         host->start();
     }
-#ifdef Q_OS_MACOS
-    else if ((action == QLatin1String("hostOpenAccessibility") || action == QLatin1String("hostOpenScreenRecording"))
-             && preferences.managedHostAllowed()) {
-        const auto pane = action == QLatin1String("hostOpenScreenRecording")
-            ? QStringLiteral("Privacy_ScreenCapture") : QStringLiteral("Privacy_Accessibility");
-        const QUrl settingsUrl(QStringLiteral("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?") + pane);
-        if (!QDesktopServices::openUrl(settingsUrl) && hostRefresh == HostRefresh::Idle) {
-            hostRefreshForPermissions = true;
-            finishHostRefresh(tr("无法打开 macOS 隐私设置。"), true);
-        }
-    }
-#endif
     publishHostState();
     return true;
 }
