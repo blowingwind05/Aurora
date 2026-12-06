@@ -413,7 +413,6 @@ class AuroraProtocolClient(
         val displays = extractXmlTag(xml, "AuroraSessionDisplays") == "1"
         val width = extractXmlTag(xml, "AuroraDisplayWidth")?.toIntOrNull() ?: 1920
         val height = extractXmlTag(xml, "AuroraDisplayHeight")?.toIntOrNull() ?: 1080
-        val resolvedHttpsPort = extractXmlTag(xml, "HttpsPort")?.toIntOrNull() ?: httpsPort
         val stateText = extractXmlTag(xml, "state").orEmpty()
         val activeGame = if (stateText.endsWith("_SERVER_BUSY")) {
             extractXmlTag(xml, "currentgame")?.toIntOrNull() ?: 0
@@ -434,7 +433,7 @@ class AuroraProtocolClient(
             displayHeight = height,
             rttMs = rttMs,
             httpPort = httpPort,
-            httpsPort = resolvedHttpsPort,
+            httpsPort = httpsPort,
             gfeVersion = extractXmlTag(xml, "GfeVersion")?.takeIf { it.isNotEmpty() } ?: "3.23.0.74",
             serverCodecModeSupport = extractXmlTag(xml, "ServerCodecModeSupport")?.toIntOrNull() ?: 0x0001,
             currentGame = activeGame,
@@ -488,27 +487,28 @@ class AuroraProtocolClient(
                 // Parse public IPv6 candidates from trailing 98-byte HostRoutes frame
                 val routesFrame = rest.copyOfRange(96, 194)
                 val ipv6List = mutableListOf<String>()
-                if (routesFrame[0].toInt() == 3) {
-                    val count = routesFrame[33].toInt() and 0xFF
-                    for (idx in 0 until count.coerceAtMost(4)) {
-                        val rawIp = routesFrame.copyOfRange(34 + idx * 16, 34 + (idx + 1) * 16)
-                        runCatching {
-                            InetAddress.getByAddress(rawIp).hostAddress?.let { ipv6List.add(it) }
-                        }
-                    }
+                val count = routesFrame[33].toInt() and 0xFF
+                if (routesFrame[0].toInt() != 3 || count > 4 ||
+                    !routesFrame.copyOfRange(1, 33).contentEquals(hostCertBytes)) return@withContext null
+                for (idx in 0 until count) {
+                    val rawIp = routesFrame.copyOfRange(34 + idx * 16, 34 + (idx + 1) * 16)
+                    if ((rawIp[0].toInt() and 0xe0) != 0x20) return@withContext null
+                    val address = InetAddress.getByAddress(rawIp).hostAddress ?: return@withContext null
+                    if (address in ipv6List) return@withContext null
+                    ipv6List.add(address)
                 }
 
                 // 3. Sign 150-byte aurora-client-proof/1 transcript
                 val transcript = AuroraNative.buildClientProofTranscript(challenge96, identity.certificateSha256)
                 val sig = identityStore.signSha256Rsa(transcript)
-                val certPem = identity.certificatePem
+                val certDer = identity.certificateDer
 
                 val proofHeader = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN)
-                    .putShort(certPem.size.toShort())
+                    .putShort(certDer.size.toShort())
                     .putShort(sig.size.toShort())
                     .array()
                 out.write(proofHeader)
-                out.write(certPem)
+                out.write(certDer)
                 out.write(sig)
                 out.flush()
 
@@ -879,7 +879,7 @@ class AuroraProtocolClient(
                 "&surroundAudioInfo=${if (surround51) 0x003F0006 else 0x00030002}" +
                 "&remoteControllersBitmap=1&gcmap=1&gcpersist=0" +
                 "&chromaSamplingType=${if (yuv444Enabled) 1 else 0}" +
-                "&auroraClientCursor=1&auroraDisplaySwitch=1" +
+                "&auroraClientCursor=1&auroraDisplaySwitch=1&auroraVideoBitrateLimitKbps=150000" +
                 AuroraNative.getLaunchQueryParams()
             val root = sunshineRequest(
                 host = host,

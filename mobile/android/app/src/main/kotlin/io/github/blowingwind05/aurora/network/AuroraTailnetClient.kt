@@ -1,17 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.network
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.os.Build
+import android.util.Log
 import io.github.blowingwind05.aurora.core.AuroraNative
 import io.github.blowingwind05.aurora.model.AccountProfile
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -19,6 +35,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
+import java.net.Inet4Address
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicLong
 
@@ -26,34 +43,43 @@ import java.util.concurrent.atomic.AtomicLong
  * Client for the embedded in-process Go `libauroratailnet.so` (`tsnet` userspace node).
  * Requires zero Android `VpnService` permissions and coexists with system Tailscale.
  */
-class AuroraTailnetClient(
-    private val tailnetRootDir: File,
-) {
+class AuroraTailnetClient private constructor(private val appContext: Context) {
+    companion object {
+        private var instance: AuroraTailnetClient? = null
+
+        @Synchronized
+        fun get(context: Context): AuroraTailnetClient =
+            instance ?: AuroraTailnetClient(context.applicationContext).also { instance = it }
+    }
+
+    private val tailnetRootDir = File(appContext.filesDir, "tailnet")
     private val nextId = AtomicLong(1L)
     private val json = Json { ignoreUnknownKeys = true }
+    private val initMutex = Mutex()
+    private val netScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var initialized = false
+    private var lastNetworkSnapshot: JsonObject? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
+    @Serializable
     data class PeerNode(
-        val stableId: String,
-        val hostName: String,
-        val ipv4: String?,
-        val ipv6: String?,
+        val id: String,
+        val hostname: String,
+        val ipv4: String,
         val online: Boolean,
         val os: String,
     )
 
+    @Serializable
     data class TailnetStatusSnapshot(
         val backendState: String,
-        val running: Boolean,
-        val authUrl: String?,
-        val selfNodeId: String?,
-        val ownerUserId: Long,
-        val displayName: String?,
-        val loginName: String?,
-        val tailnetName: String?,
-        val selfIpv4: String?,
+        val authUrl: String,
+        val activeId: String,
+        val profiles: List<AccountProfile>,
         val peers: List<PeerNode>,
-    )
+    ) {
+        val running get() = backendState == "Running"
+    }
 
     data class StreamRelayLease(
         val leaseId: String,
@@ -122,122 +148,167 @@ class AuroraTailnetClient(
 
     suspend fun ensureInitialized(): Boolean = withContext(Dispatchers.IO) {
         if (initialized) return@withContext true
-        if (!AuroraNative.isTailnetAvailable()) return@withContext false
-        tailnetRootDir.mkdirs()
-        val raw = AuroraNative.tailnetInit(tailnetRootDir.absolutePath, Build.MODEL ?: "Android")
-        val ok = runCatching {
-            json.parseToJsonElement(raw).jsonObject["ok"]?.jsonPrimitive?.booleanOrNull == true
-        }.getOrDefault(false)
-        initialized = ok
-        ok
+        initMutex.withLock {
+            if (initialized) return@withLock true
+            if (!AuroraNative.isTailnetAvailable()) {
+                logWarn("ensureInitialized failed: libauroratailnet.so unavailable")
+                return@withLock false
+            }
+            tailnetRootDir.mkdirs()
+            val raw = AuroraNative.tailnetInit(tailnetRootDir.absolutePath, Build.MODEL ?: "Android")
+            val parsed = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
+            val ok = parsed?.get("ok")?.jsonPrimitive?.booleanOrNull == true
+            if (!ok) {
+                val err = parsed?.get("error")?.jsonPrimitive?.contentOrNull ?: raw.ifBlank { "未知初始化错误" }
+                logWarn("tailnetInit failed: $err")
+                return@withLock false
+            }
+            initialized = true
+            pushAndroidNetworkSnapshot()
+            registerAndroidNetworkCallback()
+            true
+        }
     }
 
-    suspend fun readStatus(): TailnetStatusSnapshot? = withContext(Dispatchers.IO) {
-        if (!ensureInitialized()) return@withContext null
-        val res = rpc("status", buildJsonObject {})?.jsonObject ?: return@withContext null
-        val backendState = res["BackendState"]?.jsonPrimitive?.content.orEmpty()
-        val authUrl = res["AuthURL"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+    fun releaseViewModelLeases(agentForward: String?, streamLease: String?) {
+        netScope.launch {
+            agentForward?.let { stopPortForward(it) }
+            streamLease?.let { closeStreamLease(it) }
+        }
+    }
 
-        val selfObj = res["Self"]?.takeIf { it is JsonObject }?.jsonObject
-        val selfId = selfObj?.get("ID")?.jsonPrimitive?.content
-        val ownerId = selfObj?.get("UserID")?.jsonPrimitive?.longOrNull ?: 0L
+    private fun registerAndroidNetworkCallback() {
+        val ctx = appContext
+        if (networkCallback != null) return
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        fun callback() = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                netScope.launch { pushAndroidNetworkSnapshot() }
+            }
 
-        val tailscaleIps = res["TailscaleIPs"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }
-            ?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
-        val selfIpv4 = tailscaleIps.firstOrNull { !it.contains(':') } ?: tailscaleIps.firstOrNull()
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                netScope.launch { pushAndroidNetworkSnapshot() }
+            }
 
-        val tailnetName = res["CurrentTailnet"]?.takeIf { it is JsonObject }
-            ?.jsonObject?.get("Name")?.jsonPrimitive?.content
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                netScope.launch { pushAndroidNetworkSnapshot() }
+            }
 
-        var displayName: String? = null
-        var loginName: String? = null
-        val userMap = res["User"]?.takeIf { it is JsonObject }?.jsonObject
-        if (userMap != null && ownerId > 0) {
-            val u = userMap[ownerId.toString()]?.takeIf { it is JsonObject }?.jsonObject
-            displayName = u?.get("DisplayName")?.jsonPrimitive?.content
-            loginName = u?.get("LoginName")?.jsonPrimitive?.content
+            override fun onLost(network: Network) {
+                netScope.launch { pushAndroidNetworkSnapshot() }
+            }
+        }
+        runCatching {
+            val cb = callback()
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+            // The default can remain a VPN while its physical links change.
+            cm.registerNetworkCallback(NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build(), callback())
+        }.onFailure {
+            logWarn("registerDefaultNetworkCallback failed: ${it.message}")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Synchronized
+    private fun pushAndroidNetworkSnapshot() {
+        val ctx = appContext
+        if (!initialized) return
+        val cm = runCatching {
+            ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        }.getOrNull() ?: return
+
+        val activeNetwork = runCatching { cm.activeNetwork }.getOrNull()
+        val activeLp = activeNetwork?.let { runCatching { cm.getLinkProperties(it) }.getOrNull() }
+        val defaultIf = activeLp?.interfaceName.orEmpty()
+        val defaultGateway = activeLp?.routes
+            ?.firstOrNull { route ->
+                route.isDefaultRoute && route.gateway is Inet4Address && route.gateway?.isAnyLocalAddress == false
+            }
+            ?.gateway
+            ?.hostAddress
+            .orEmpty()
+
+        val networks = LinkedHashSet<Network>().apply {
+            if (activeNetwork != null) add(activeNetwork)
+            runCatching { cm.allNetworks }.getOrNull()?.forEach { add(it) }
         }
 
-        val peers = mutableListOf<PeerNode>()
-        val peerMap = res["Peer"]?.takeIf { it is JsonObject }?.jsonObject
-        if (peerMap != null && ownerId > 0) {
-            for ((_, pEl) in peerMap) {
-                val p = pEl.takeIf { it is JsonObject }?.jsonObject ?: continue
-                val peerOwner = p["UserID"]?.jsonPrimitive?.longOrNull ?: continue
-                if (peerOwner != ownerId) continue // Strict same-account personal device rule
-                val tags = p["Tags"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.jsonArray
-                if (!tags.isNullOrEmpty()) continue // Exclude tagged server nodes
+        val byName = LinkedHashMap<String, Pair<Int, MutableList<String>>>()
+        for (net in networks) {
+            val lp = runCatching { cm.getLinkProperties(net) }.getOrNull() ?: continue
+            val name = lp.interfaceName?.trim().orEmpty()
+            if (name.isEmpty()) continue
+            val mtu = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && lp.mtu > 0) lp.mtu else 1500
+            val addrs = byName.getOrPut(name) { mtu to mutableListOf() }.second
+            for (la in lp.linkAddresses) {
+                val host = la.address.hostAddress?.substringBefore('%') ?: continue
+                val cidr = "$host/${la.prefixLength}"
+                if (cidr !in addrs) addrs.add(cidr)
+            }
+        }
 
-                val ips = p["TailscaleIPs"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }
-                    ?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
-                val v4 = ips.firstOrNull { !it.contains(':') && !isServiceIp(it) }
-                val v6 = ips.firstOrNull { it.contains(':') }
-                if (v4 == null && v6 == null) continue
-
-                peers.add(
-                    PeerNode(
-                        stableId = p["ID"]?.jsonPrimitive?.content.orEmpty(),
-                        hostName = p["HostName"]?.jsonPrimitive?.content.orEmpty(),
-                        ipv4 = v4,
-                        ipv6 = v6,
-                        online = p["Online"]?.jsonPrimitive?.booleanOrNull == true,
-                        os = p["OS"]?.jsonPrimitive?.content.orEmpty(),
-                    )
+        val interfacesJson = buildJsonArray {
+            var idx = 1
+            add(
+                buildJsonObject {
+                    put("index", idx++)
+                    put("name", "lo")
+                    put("mtu", 65536)
+                    put("up", true)
+                    put("loopback", true)
+                    put("addresses", buildJsonArray {
+                        add(kotlinx.serialization.json.JsonPrimitive("127.0.0.1/8"))
+                        add(kotlinx.serialization.json.JsonPrimitive("::1/128"))
+                    })
+                }
+            )
+            for ((name, info) in byName) {
+                val (mtu, addrs) = info
+                if (addrs.isEmpty()) continue
+                add(
+                    buildJsonObject {
+                        put("index", idx++)
+                        put("name", name)
+                        put("mtu", mtu)
+                        put("up", true)
+                        put("loopback", false)
+                        put("addresses", buildJsonArray {
+                            addrs.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+                        })
+                    }
                 )
             }
         }
 
-        TailnetStatusSnapshot(
-            backendState = backendState,
-            running = backendState == "Running",
-            authUrl = authUrl,
-            selfNodeId = selfId,
-            ownerUserId = ownerId,
-            displayName = displayName,
-            loginName = loginName,
-            tailnetName = tailnetName,
-            selfIpv4 = selfIpv4,
-            peers = peers,
-        )
+        val snapshot = buildJsonObject {
+            put("defaultInterface", defaultIf)
+            put("defaultGateway", defaultGateway)
+            put("interfaces", interfacesJson)
+        }
+        if (snapshot != lastNetworkSnapshot && rpc("update-network", snapshot) != null) {
+            lastNetworkSnapshot = snapshot
+        }
     }
 
-    suspend fun startLogin(): Boolean = withContext(Dispatchers.IO) {
-        if (!ensureInitialized()) return@withContext false
-        rpc("login", buildJsonObject {}) != null
-    }
-
-    suspend fun logout(): Boolean = withContext(Dispatchers.IO) {
-        if (!ensureInitialized()) return@withContext false
-        rpc("logout", buildJsonObject {}) != null
-    }
-
-    suspend fun listProfiles(): Pair<String, List<AccountProfile>>? = withContext(Dispatchers.IO) {
+    suspend fun readStatus(): TailnetStatusSnapshot? = withContext(Dispatchers.IO) {
         if (!ensureInitialized()) return@withContext null
-        val obj = rpc("profiles", buildJsonObject {})?.jsonObject ?: return@withContext null
-        val activeId = obj["activeId"]?.jsonPrimitive?.content.orEmpty()
-        val list = obj["profiles"]?.jsonArray?.map { el ->
-            val p = el.jsonObject
-            AccountProfile(
-                id = p["id"]?.jsonPrimitive?.content.orEmpty(),
-                name = p["name"]?.jsonPrimitive?.content.orEmpty().ifEmpty { "Tailscale 账户" },
-                login = p["login"]?.jsonPrimitive?.content.orEmpty(),
-                network = p["network"]?.jsonPrimitive?.content.orEmpty(),
-                address = p["address"]?.jsonPrimitive?.content.orEmpty(),
-            )
-        }.orEmpty()
-        activeId to list
+        rpc("account-status", buildJsonObject {})?.let { json.decodeFromJsonElement<TailnetStatusSnapshot>(it) }
     }
 
-    suspend fun switchProfile(profileId: String): Boolean = withContext(Dispatchers.IO) {
-        if (!ensureInitialized()) return@withContext false
-        rpc("switch-profile", buildJsonObject { put("profileId", profileId) }) != null
-    }
+    private suspend fun accountCall(method: String, params: JsonObject = buildJsonObject {}) =
+        withContext(Dispatchers.IO) {
+            check(ensureInitialized()) { "无法启动组网引擎" }
+            call(method, params)
+        }
 
-    suspend fun addProfile(name: String): String? = withContext(Dispatchers.IO) {
-        if (!ensureInitialized()) return@withContext null
-        val obj = rpc("add-profile", buildJsonObject { put("name", name) })?.jsonObject
-        obj?.get("profileId")?.jsonPrimitive?.content
-    }
+    suspend fun startLogin() = accountCall("login")
+    suspend fun logout() = accountCall("logout")
+    suspend fun switchProfile(profileId: String) = accountCall("switch-profile", buildJsonObject { put("profileId", profileId) })
+    suspend fun addProfile(name: String) = accountCall("add-profile", buildJsonObject { put("name", name) })
 
     suspend fun probePeerPresence(peerId: String, peerIp: String, requestPacket192: ByteArray): ByteArray? =
         withContext(Dispatchers.IO) {
@@ -248,7 +319,7 @@ class AuroraTailnetClient(
                 put("address", peerIp)
                 put("packet", b64)
             }) ?: return@withContext null
-            val encoded = res.jsonPrimitive.content
+            val encoded = res.jsonPrimitive.contentOrNull ?: return@withContext null
             runCatching { Base64.getDecoder().decode(encoded) }.getOrNull()
         }
 
@@ -290,7 +361,10 @@ class AuroraTailnetClient(
         }
     }
 
-    private fun rpc(method: String, params: JsonObject): JsonElement? {
+    private fun rpc(method: String, params: JsonObject): JsonElement? =
+        runCatching { call(method, params) }.onFailure { logWarn("tailnet RPC '$method' failed: ${it.message}") }.getOrNull()
+
+    private fun call(method: String, params: JsonObject): JsonElement {
         val id = nextId.getAndIncrement()
         val req = buildJsonObject {
             put("id", id)
@@ -298,17 +372,15 @@ class AuroraTailnetClient(
             put("params", params)
         }.toString()
         val raw = AuroraNative.tailnetCall(req)
-        return runCatching {
-            val envelope = json.parseToJsonElement(raw).jsonObject
-            if (envelope["ok"]?.jsonPrimitive?.booleanOrNull == true) {
-                envelope["result"]
-            } else {
-                null
-            }
-        }.getOrNull()
+        val envelope = json.parseToJsonElement(raw).jsonObject
+        check(envelope["ok"]?.jsonPrimitive?.booleanOrNull == true) {
+            envelope["error"]?.jsonPrimitive?.contentOrNull ?: "RPC $method 失败"
+        }
+        return envelope.getValue("result")
     }
 
-    private fun isServiceIp(ip: String): Boolean =
-        ip == "100.100.100.100" || ip == "100.101.102.103" ||
-            ip.startsWith("100.115.92.") || ip.startsWith("100.115.93.")
+    private fun logWarn(msg: String) {
+        runCatching { Log.w("AuroraTailnet", msg) }
+    }
+
 }

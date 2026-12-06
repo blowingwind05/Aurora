@@ -135,6 +135,7 @@ enum class PowerActionKind(val label: String, val wireAction: String) {
     Shutdown("关机", "shutdown");
 }
 
+@kotlinx.serialization.Serializable
 data class AccountProfile(
     val id: String,
     val name: String,
@@ -299,6 +300,8 @@ data class TransferQueueItem(
 data class ActiveStreamSession(
     val device: AuroraDevice,
     val hostProfile: HostStreamProfile,
+    val controlHost: String,
+    val controlPort: Int,
     val activeApp: SunshineAppEntry = device.apps.first(),
     val watchOnly: Boolean = false,
     val activeDisplay: RemoteDisplay = device.displays.first(),
@@ -322,6 +325,8 @@ data class ActiveStreamSession(
 data class AuroraUiState(
     val currentView: MobileView = MobileView.Devices,
     val signedIn: Boolean = false,
+    val signingInTailscale: Boolean = false,
+    val browserLoginUrl: String? = null,
     val authUrlPending: String? = null,
     val activeAccount: AccountProfile? = null,
     val accounts: List<AccountProfile> = emptyList(),
