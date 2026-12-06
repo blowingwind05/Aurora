@@ -24,6 +24,16 @@ add_library(aurora_enet STATIC
 )
 target_include_directories(aurora_enet PUBLIC "${ENET_DIR}/include")
 if(WIN32)
+    # ENet supplies fallback typedefs only for SDKs whose qos2.h omits them.
+    include(CheckTypeSize)
+    set(CMAKE_EXTRA_INCLUDE_FILES winsock2.h qos2.h)
+    foreach(type QOS_FLOWID PQOS_FLOWID)
+        check_type_size(${type} HAS_${type} BUILTIN_TYPES_ONLY LANGUAGE C)
+        if(HAS_${type})
+            target_compile_definitions(aurora_enet PRIVATE HAS_${type}=1)
+        endif()
+    endforeach()
+    unset(CMAKE_EXTRA_INCLUDE_FILES)
     target_link_libraries(aurora_enet PUBLIC ws2_32 winmm)
 else()
     target_compile_definitions(aurora_enet PRIVATE
