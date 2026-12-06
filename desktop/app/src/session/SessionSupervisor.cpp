@@ -22,7 +22,7 @@ constexpr int stopGraceMs = 6000;
 constexpr int maxProbeBytes = 256;
 constexpr int maxLineBytes = 160;
 
-bool parseSample(const QByteArray &line, QVariantMap &metrics, bool &poor)
+bool parseSample(const QByteArray &line, QVariantMap &metrics, bool &poor, QSize &videoSize)
 {
     const QByteArray prefix("aurora-connection/1,");
     if (!line.startsWith(prefix))
@@ -45,8 +45,10 @@ bool parseSample(const QByteArray &line, QVariantMap &metrics, bool &poor)
             return false;
     }
 
-    if (values[0] > 0 && values[1] > 0)
+    if (values[0] > 0 && values[1] > 0) {
+        videoSize = QSize(values[0], values[1]);
         metrics.insert("resolution", QStringLiteral("%1 \u00d7 %2").arg(values[0]).arg(values[1]));
+    }
     const QStringList codecs{QStringLiteral("H.264"), QStringLiteral("HEVC"), QStringLiteral("AV1")};
     if (values[2] >= 1 && values[2] <= codecs.size())
         metrics.insert("codec", codecs.at(values[2] - 1));
@@ -309,6 +311,7 @@ void SessionSupervisor::launchPlayback()
     if (resolved_.viaEmbeddedTailnet && (!lease_ || !lease_->isValid()))
         return finish({SessionEnd::RelayLost});
 
+    reportedVideoSize_ = {};
     const bool embed = platform_ == Stream::RuntimePlatform::Windows;
     const auto token = attempt_;
     if (!videoChange_ && (embed || (platform_ == Stream::RuntimePlatform::MacOS && resolved_.certificateSha256.size() == 32))) {
@@ -495,6 +498,10 @@ void SessionSupervisor::handleLine(QByteArray line)
             beginPausedDisplaySwitch(line == StreamSession::DisplayPaused);
             return;
         }
+        if (line == StreamSession::VideoFormatPrepared || line == StreamSession::VideoFormatPrepareDenied) {
+            beginPreparedVideoFormat(line == StreamSession::VideoFormatPrepared);
+            return;
+        }
         if (line == StreamSession::PinnedControlAvailable && controlRoute_ && !controlRoute_->revalidated) {
             if (!std::exchange(pinnedControlAvailable_, true)) {
                 refreshPrivacyScreen();
@@ -519,7 +526,7 @@ void SessionSupervisor::handleLine(QByteArray line)
 
     QVariantMap metrics;
     bool poor = false;
-    if (parseSample(line, metrics, poor)) {
+    if (parseSample(line, metrics, poor, reportedVideoSize_)) {
         if (metrics != metrics_ || poor != networkPoor_) {
             metrics_ = std::move(metrics);
             if (poor != networkPoor_) {

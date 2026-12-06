@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "StreamCommand.h"
+#include "../../../../runtime/stream/qt-session/AuroraDisplayControls.h"
 #include "../../../../protocol/identity/ClientProof.h"
 
 #include <QDir>
@@ -185,6 +186,16 @@ QStringList operationArguments(const Request &request, const QString &endpoint)
     case Operation::DisplayControl: {
         const auto &display = request.display;
         QStringList args{QStringLiteral("display-control"), endpoint, id, display.operation};
+        const AuroraDisplayControls::VideoFormat format{display.width, display.height, display.fps};
+        if (display.operation == QLatin1String("configure")) {
+            if (!display.id || display.createRequest || !format.valid())
+                return {};
+            args.append(QString::number(display.id));
+            args.append(format.arguments());
+            return args;
+        }
+        if (display.width || display.height || display.fps)
+            return {};
         if (display.id == 0 && display.operation == QLatin1String("create")) {
             if (display.createRequest)
                 args.append(QString::number(display.createRequest));

@@ -175,6 +175,7 @@ class SupervisorTests final : public QObject
 
 private slots:
     void displayCutoverRequiresThePendingGeneration();
+    void videoFormatRequiresMatchingPresentationAndCommit();
     void sharedSafetyReplyAndRetryPolicy();
     void authorizationAndView();
     void relayStaysThroughWorkerExit();
@@ -193,6 +194,8 @@ private slots:
     void bitrateChangesWithoutRestarting_data();
     void bitrateChangesWithoutRestarting();
     void videoRestartsInSameWindowAndLease();
+    void videoFormatWaitsForCommit_data();
+    void videoFormatWaitsForCommit();
     void videoRestoresPreviousSettings();
     void videoRespectsSafetyGuards_data();
     void videoRespectsSafetyGuards();
@@ -270,6 +273,48 @@ void SupervisorTests::displayCutoverRequiresThePendingGeneration()
     const auto invalid = QByteArrayLiteral(R"({"status":"pending","activeDisplayId":10,
         "pendingDisplayId":20,"switchGeneration":7,"firstFrame":4294967296,)") + list + '}';
     QVERIFY(snapshot(invalid).isEmpty());
+}
+
+void SupervisorTests::videoFormatRequiresMatchingPresentationAndCommit()
+{
+    using namespace AuroraDisplayControls;
+    const QByteArray display = R"("activeDisplayId":10,"canCreate":false,"displays":[
+        {"id":10,"kind":"physical","name":"Main","ready":true,"removable":false}])";
+    const auto parse = [&](const QByteArray &fields) {
+        return snapshot('{' + fields + ',' + display + '}');
+    };
+    const auto legacy = parse(R"("status":"ok")");
+    QVERIFY(!legacy.isEmpty() && !legacy.value(QStringLiteral("canConfigure")).toBool());
+    QVERIFY(parse(R"("status":"pending","pendingDisplayId":10,"switchGeneration":7)").isEmpty());
+    QVERIFY(parse(R"("status":"pending","canConfigure":true,"pendingDisplayId":10,"switchGeneration":0)").isEmpty());
+    QVERIFY(parse(R"("status":"pending","canConfigure":true,"pendingDisplayId":20,"switchGeneration":7)").isEmpty());
+
+    const VideoFormat requested{2560, 1440, 144};
+    const auto pending = parse(R"("status":"pending","canConfigure":true,"pendingDisplayId":10,"switchGeneration":7)");
+    const auto frame = parse(R"("status":"pending","canConfigure":false,"pendingDisplayId":10,"switchGeneration":7,"firstFrame":0)");
+    const auto committedGeneration = parse(R"("status":"ok","canConfigure":true,"switchGeneration":7)");
+    const auto committedFormat = parse(R"("status":"ok","canConfigure":true,"videoWidth":2560,"videoHeight":1440,"videoFps":144)");
+    const auto wrongFormat = parse(R"("status":"ok","canConfigure":true,"switchGeneration":7,"videoWidth":1920,"videoHeight":1080,"videoFps":144)");
+    auto wrongGeneration = committedGeneration;
+    wrongGeneration.insert(QStringLiteral("switchGeneration"), 8);
+    QVERIFY(!pending.isEmpty() && !frame.isEmpty() && !committedFormat.isEmpty());
+    QVERIFY(requestedVideoFormat(QStringLiteral("host"), 60, requested) == (VideoFormat{2560, 1440, 60}));
+
+    DisplaySwitch switching;
+    switching.begin(QStringLiteral("10"), requested);
+    QCOMPARE(switching.observe(parse(R"("status":"mode-unavailable","canConfigure":true)")), SwitchProgress::Unsupported);
+    QCOMPARE(switching.observe(parse(R"("status":"busy","canConfigure":true)")), SwitchProgress::Rejected);
+    QCOMPARE(switching.observe(pending), SwitchProgress::Poll);
+    QCOMPARE(switching.observe(committedFormat), SwitchProgress::Poll);
+    QCOMPARE(switching.observe(frame), SwitchProgress::Present);
+    switching.presentationRequested();
+    QCOMPARE(switching.generation(), quint32(7));
+    QCOMPARE(switching.firstFrame(), quint32(0));
+    QCOMPARE(switching.observe(legacy), SwitchProgress::Poll);
+    QCOMPARE(switching.observe(wrongGeneration), SwitchProgress::Uncertain);
+    QCOMPARE(switching.observe(wrongFormat), SwitchProgress::Uncertain);
+    QCOMPARE(switching.observe(committedGeneration), SwitchProgress::Poll);
+    QCOMPARE(switching.observe(committedFormat), SwitchProgress::Applied);
 }
 
 void SupervisorTests::sharedSafetyReplyAndRetryPolicy()
@@ -783,6 +828,63 @@ void SupervisorTests::bitrateChangesWithoutRestarting()
     QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30"}));
     QCOMPARE(owner.winId(), window);
     QVERIFY(session.videoReady());
+    session.requestStop();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+}
+
+void SupervisorTests::videoFormatWaitsForCommit_data()
+{
+    QTest::addColumn<bool>("matchingFormat");
+    QTest::newRow("keep-worker-after-exact-commit") << true;
+    QTest::newRow("restore-original-after-wrong-fps") << false;
+}
+
+void SupervisorTests::videoFormatWaitsForCommit()
+{
+    QFETCH(bool, matchingFormat);
+    Fixture fixture;
+    QVERIFY(fixture.install("video-format"));
+    QWindow owner;
+    SessionSupervisor session(fixture.program);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy applied(&session, &SessionSupervisor::videoSettingsApplied);
+    QSignalSpy finished(&session, &SessionSupervisor::finished);
+    const auto attempt = session.prepare(directCandidate());
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 5000);
+    auto view = pictureView(owner);
+    view.sessionPreferences.insert("resolution", "1920x1080");
+    view.sessionPreferences.insert("bitrate", "20000");
+    QVERIFY(session.start({attempt, generation, privacyRoute(preparedAt(prepared)), QByteArray(32, 'f')},
+                          std::move(view)));
+    QTRY_VERIFY_WITH_TIMEOUT(session.displayState().value("canConfigure").toBool(), 4000);
+    QTRY_COMPARE_WITH_TIMEOUT(session.videoSettings().value("liveBitrateMaximum").toInt(), 25000, 4000);
+    QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, false), 4000);
+    const auto window = owner.winId();
+    auto replacement = picture("144");
+    replacement.sessionPreferences.insert("resolution", "2560x1440");
+    replacement.sessionPreferences.insert("bitrate", "45000");
+    QVERIFY2(session.reconfigureVideo(replacement), qPrintable(session.videoSettingsMessage()));
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("present 30"), 4000);
+    QVERIFY(applied.isEmpty());
+    QVERIFY(!fixture.videoEvents().contains("release 30"));
+    QCOMPARE(session.videoSettings().value("fps").toString(), QString("30"));
+    QFile gate(fixture.videoReadyGate);
+    QVERIFY(gate.open(QIODevice::WriteOnly));
+    if (!matchingFormat)
+        QCOMPARE(gate.write("wrong-fps"), qint64(9));
+    gate.close();
+    QTRY_COMPARE_WITH_TIMEOUT(applied.size(), 1, 4000);
+    QCOMPARE(applied.first().first().toBool(), matchingFormat);
+    QList<QByteArray> events{"start 30", "ready 30", "pause 30", "prepare 30", "present 30"};
+    if (matchingFormat)
+        events.append("release 30");
+    else
+        events.append(QList<QByteArray>{"exit 30", "start 30", "ready 30"});
+    QTRY_COMPARE_WITH_TIMEOUT(fixture.videoEvents(), events, 2000);
+    QCOMPARE(session.videoSettings().value("fps").toString(), QString(matchingFormat ? "144" : "30"));
+    QCOMPARE(session.videoSettings().value("resolution").toString(), QString(matchingFormat ? "2560x1440" : "1920x1080"));
+    QCOMPARE(session.videoSettings().value("bitrate").toString(), QString("20000"));
+    QCOMPARE(owner.winId(), window);
     session.requestStop();
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
 }

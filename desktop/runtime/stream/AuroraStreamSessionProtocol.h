@@ -21,6 +21,9 @@ constexpr char DisplayPaused[] = "aurora-display/1,paused";
 constexpr char DisplayPauseDenied[] = "aurora-display/1,pause-denied";
 constexpr char DisplayPresent[] = "aurora-display/1,present,";
 constexpr char DisplayRelease[] = "aurora-display/1,release\n";
+constexpr char VideoFormatPrepare[] = "aurora-video-format-prepare,";
+constexpr char VideoFormatPrepared[] = "aurora-video-format-prepared";
+constexpr char VideoFormatPrepareDenied[] = "aurora-video-format-prepare-denied";
 
 } // namespace StreamSession
 } // namespace Aurora

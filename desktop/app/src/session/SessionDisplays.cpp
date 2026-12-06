@@ -52,27 +52,36 @@ bool SessionSupervisor::requestDisplay(const QString &operation, const QString &
     if (selecting) {
         if (id == displaySnapshot_.value(QStringLiteral("activeDisplayId")).toString())
             return false;
-        if (!sendDisplayCommand(StreamSession::DisplayPause)) {
+        if (!beginDisplaySwitch(id)) {
             displayMessage_ = tr("当前串流无法切换显示器。");
             emit displaysChanged();
             return false;
         }
-        displaySwitch_.begin(id);
-        displayPausePending_ = true;
-        displayMessage_.clear();
-        const auto attempt = attempt_;
-        QTimer::singleShot(2200, this, [this, attempt] {
-            if (attempt_ == attempt && displayPausePending_)
-                finishDisplaySwitch(tr("主控播放进程未能暂停鼠标，串流已结束。"), true);
-        });
-        QTimer::singleShot(18050, Qt::PreciseTimer, this, [this, attempt] {
-            if (attempt_ == attempt && displaySwitch_.active() && displaySwitch_.expired())
-                finishDisplaySwitch(tr("切换显示器超时，串流已结束。"), true);
-        });
         emit displaysChanged();
         return true;
     }
     return startDisplayOperation(operation, id);
+}
+
+bool SessionSupervisor::beginDisplaySwitch(const QString &id, AuroraDisplayControls::VideoFormat format)
+{
+    if (!displayRequest_.isNull() || displaySwitch_.active() ||
+        !sendDisplayCommand(StreamSession::DisplayPause))
+        return false;
+    displaySwitch_.begin(id, format);
+    displayPausePending_ = true;
+    displayMessage_.clear();
+    const auto sequence = ++displaySwitchSequence_;
+    QTimer::singleShot(2200, this, [this, sequence] {
+        if (displaySwitchSequence_ == sequence && displayPausePending_)
+            finishDisplaySwitch(tr("主控播放进程未能暂停鼠标，串流已结束。"), true);
+    });
+    QTimer::singleShot(18050, Qt::PreciseTimer, this, [this, sequence, format] {
+        if (displaySwitchSequence_ == sequence && displaySwitch_.active() && displaySwitch_.expired())
+            finishDisplaySwitch(format.valid() ? tr("未能确认画面设置，串流已结束。") :
+                tr("切换显示器超时，串流已结束。"), true);
+    });
+    return true;
 }
 
 void SessionSupervisor::beginPausedDisplaySwitch(bool paused)
@@ -80,8 +89,32 @@ void SessionSupervisor::beginPausedDisplaySwitch(bool paused)
     if (!displayPausePending_ || !displaySwitch_.active())
         return;
     displayPausePending_ = false;
+    const auto format = displaySwitch_.format();
+    if (format.valid()) {
+        const auto parameters = format.arguments().join(QLatin1Char(',')).toLatin1();
+        if (!paused || !sendDisplayCommand(QByteArray(StreamSession::VideoFormatPrepare) + parameters + '\n'))
+            return finishDisplaySwitch(tr("当前播放组件无法热切换画面。"), false, false, true);
+        formatPreparationPending_ = true;
+        const auto sequence = displaySwitchSequence_;
+        QTimer::singleShot(2200, this, [this, sequence] {
+            if (displaySwitchSequence_ == sequence && formatPreparationPending_)
+                beginPreparedVideoFormat(false);
+        });
+        return;
+    }
     if (!paused || !startDisplayOperation(QStringLiteral("select"), displaySwitch_.target()))
         finishDisplaySwitch(tr("当前串流无法切换显示器。"));
+}
+
+void SessionSupervisor::beginPreparedVideoFormat(bool prepared)
+{
+    if (!formatPreparationPending_ || !displaySwitch_.active())
+        return;
+    formatPreparationPending_ = false;
+    if (!prepared)
+        return finishDisplaySwitch(tr("当前播放组件无法热切换画面。"), false, false, true);
+    if (!startDisplayOperation(QStringLiteral("configure"), displaySwitch_.target()))
+        finishDisplaySwitch(tr("无法发送画面设置，请重试。"));
 }
 
 bool SessionSupervisor::sendDisplayCommand(const QByteArray &command)
@@ -98,11 +131,14 @@ bool SessionSupervisor::startDisplayOperation(const QString &operation, const QS
     const auto token = QUuid::createUuid();
     const auto attempt = attempt_;
     const auto &route = *controlRoute_;
+    const auto format = operation == QLatin1String("configure") ? displaySwitch_.format() :
+        AuroraDisplayControls::VideoFormat{};
     Control::Authorization grant{token, Control::Operation::DisplayControl, executable_, route.selected, route.revalidated,
         route.checkedRelay, lease_, [this, attempt](const QUuid &request) {
             return attempt_ == attempt && displayRequest_ == request && canUseSessionControls() && hasWindowsVideo();
         }, {}, resolved_.certificateSha256, {}, {operation, id.toUInt(),
-            operation == QLatin1String("create") ? (token.data1 ? token.data1 : 1u) : 0u}};
+            operation == QLatin1String("create") ? (token.data1 ? token.data1 : 1u) : 0u,
+            format.width, format.height, format.fps}};
     if (!displayControl_->start(std::move(grant)))
         return false;
 
@@ -138,12 +174,18 @@ void SessionSupervisor::displayFinished(const QUuid &token, const Control::Resul
         privacyDisplayPoll_.start(250);
     if (displaySwitch_.active()) {
         recheckingDisplays_ = false;
+        const bool configuring = displaySwitch_.format().valid();
+        if (configuring && operation == QLatin1String("configure") &&
+            result.status == Control::Status::CapabilityUnavailable)
+            return finishDisplaySwitch(tr("被控端不支持热切换画面。"), false, false, true);
         using Progress = AuroraDisplayControls::SwitchProgress;
         const auto progress = displaySwitch_.observe(snapshot);
         if (progress == Progress::Applied)
-            return finishDisplaySwitch({});
+            return finishDisplaySwitch({}, false, true);
+        if (progress == Progress::Unsupported)
+            return finishDisplaySwitch(tr("被控端不支持这组实时画面设置。"), false, false, true);
         if (progress == Progress::Rejected)
-            return finishDisplaySwitch(tr("被控端未能切换显示器。"));
+            return finishDisplaySwitch(configuring ? tr("被控端未接受画面设置。") : tr("被控端未能切换显示器。"));
         if (progress == Progress::Uncertain)
             return finishDisplaySwitch(tr("无法确认鼠标目标，串流已结束。"), true);
         if (progress == Progress::Present) {
@@ -153,9 +195,9 @@ void SessionSupervisor::displayFinished(const QUuid &token, const Control::Resul
                 return finishDisplaySwitch(tr("无法确认新画面，串流已结束。"), true);
             displaySwitch_.presentationRequested();
         }
-        const auto attempt = attempt_;
-        QTimer::singleShot(250, this, [this, attempt] {
-            if (attempt_ == attempt && displaySwitch_.active())
+        const auto sequence = displaySwitchSequence_;
+        QTimer::singleShot(250, this, [this, sequence] {
+            if (displaySwitchSequence_ == sequence && displaySwitch_.active())
                 startDisplayOperation(QStringLiteral("list"));
         });
         emit displaysChanged();
@@ -181,17 +223,27 @@ void SessionSupervisor::displayFinished(const QUuid &token, const Control::Resul
     emit displaysChanged();
 }
 
-void SessionSupervisor::finishDisplaySwitch(const QString &message, bool uncertain)
+void SessionSupervisor::finishDisplaySwitch(const QString &message, bool uncertain, bool applied, bool fallback)
 {
+    const bool configuring = displaySwitch_.format().valid();
     displayPausePending_ = false;
+    formatPreparationPending_ = false;
     recheckingDisplays_ = false;
     displaySwitch_.clear();
     displayMessage_ = message;
     if (uncertain || !sendDisplayCommand(StreamSession::DisplayRelease)) {
+        if (configuring && restoreVideoFormat()) {
+            emit displaysChanged();
+            return;
+        }
+        if (configuring)
+            finishVideoFormatChange(false, false, message);
         emit displaysChanged();
         requestStop();
         return;
     }
+    if (configuring)
+        finishVideoFormatChange(applied, fallback, message);
     emit displaysChanged();
 }
 
@@ -202,6 +254,7 @@ void SessionSupervisor::resetDisplays()
     if (!displayRequest_.isNull())
         displayControl_->cancel(displayRequest_);
     displayPausePending_ = false;
+    formatPreparationPending_ = false;
     recheckingDisplays_ = false;
     displaySwitch_.clear();
     displaySnapshot_.clear();

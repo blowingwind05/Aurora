@@ -204,7 +204,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    enum class VideoStep { Draining, Applying, Discarding, Restoring, UpdatingBitrate };
+    enum class VideoStep { Draining, Applying, Discarding, Restoring, UpdatingBitrate, UpdatingFormat };
     struct VideoChange
     {
         SessionPlaybackSettings requested;
@@ -218,6 +218,9 @@ private:
     void launchPlayback();
     void playbackReady();
     void playbackFailed(SessionResult result);
+    bool applyVideoSettings(SessionPlaybackSettings settings, bool allowHotFormat);
+    void finishVideoFormatChange(bool applied, bool fallback, const QString &message);
+    bool restoreVideoFormat();
     void stopPlaybackWorker();
     bool hasWindowsVideo() const;
     bool canKeepApplication() const;
@@ -271,9 +274,11 @@ private:
     void displayFinished(const QUuid &token, const Stream::Control::Result &result);
     void resetDisplays();
     void beginPausedDisplaySwitch(bool paused);
+    bool beginDisplaySwitch(const QString &id, AuroraDisplayControls::VideoFormat format = {});
+    void beginPreparedVideoFormat(bool prepared);
     bool startDisplayOperation(const QString &operation, const QString &id = {});
     bool sendDisplayCommand(const QByteArray &command);
-    void finishDisplaySwitch(const QString &message, bool uncertain = false);
+    void finishDisplaySwitch(const QString &message, bool uncertain = false, bool applied = false, bool fallback = false);
     void refreshPrivacyDisplay();
 
     const QString executable_;
@@ -318,6 +323,8 @@ private:
     std::unique_ptr<Stream::Control::Adapter> displayControl_;
     QUuid displayRequest_;
     bool displayPausePending_ = false;
+    bool formatPreparationPending_ = false;
+    quint64 displaySwitchSequence_ = 0;
     bool recheckingDisplays_ = false;
     AuroraDisplayControls::DisplaySwitch displaySwitch_;
     AuroraDisplayControls::PrivacyDisplayRefresh privacyDisplayRefresh_;
@@ -362,6 +369,7 @@ private:
     QMetaObject::Connection ownerDestroyed_;
     Qt::WindowState previousWindowState_ = Qt::WindowNoState;
     QVariantMap metrics_;
+    QSize reportedVideoSize_;
     bool networkPoor_ = false;
     QElapsedTimer networkPoorSince_;
 };
