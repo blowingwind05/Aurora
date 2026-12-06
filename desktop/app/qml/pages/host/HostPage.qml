@@ -87,6 +87,31 @@ Item {
         border.color: AuroraTheme.panelLine
     }
 
+    component PermissionRow: RowLayout {
+        id: permission
+        required property string action
+        required property string label
+        required property bool granted
+        readonly property string status: granted ? qsTr("已授权") : qsTr("未授权")
+
+        width: parent.width
+        spacing: 8
+
+        SunshineLink {
+            objectName: permission.action
+            Layout.fillWidth: true
+            text: permission.label
+            Accessible.name: qsTr("%1，%2").arg(text).arg(permission.status)
+            onClicked: page.actionRequested(permission.action)
+        }
+        HostText {
+            objectName: permission.action + "Status"
+            text: permission.status
+            color: permission.granted ? AuroraTheme.statusBlue : AuroraTheme.muted
+            Accessible.ignored: true
+        }
+    }
+
     component Address: Item {
         id: address
         property string label
@@ -461,21 +486,58 @@ Item {
                     }
                     HostText {
                         width: parent.width
-                        text: qsTr("在下面两个页面给 Aurora 授权。如果列表里没有 Aurora，点「＋」添加当前运行的 Aurora.app。")
+                        text: page.hostState.permissionAppDraggable === true
+                            ? qsTr("如果系统设置的权限列表里没有 Aurora，把下方的 Aurora.app 拖到列表，也可以点「＋」添加。")
+                            : qsTr("在下面两页给 Aurora 授权。如果列表里没有 Aurora，点「＋」添加当前运行的 Aurora.app。")
                         color: AuroraTheme.muted
                         wrapMode: Text.Wrap
                     }
-                    SunshineLink {
-                        objectName: "hostOpenScreenRecording"
-                        enabled: !page.busy && !page.hostState.refreshing
-                        text: qsTr("录屏与系统录音")
-                        onClicked: page.actionRequested("hostOpenScreenRecording")
+                    PermissionRow {
+                        action: "hostOpenScreenRecording"
+                        label: qsTr("录屏与系统录音")
+                        granted: page.hostState.screenRecordingGranted === true
                     }
-                    SunshineLink {
-                        objectName: "hostOpenAccessibility"
-                        enabled: !page.busy && !page.hostState.refreshing
-                        text: qsTr("设备控制和数据访问（辅助功能）")
-                        onClicked: page.actionRequested("hostOpenAccessibility")
+                    PermissionRow {
+                        action: "hostOpenAccessibility"
+                        label: qsTr("设备控制和数据访问（辅助功能）")
+                        granted: page.hostState.accessibilityGranted === true
+                    }
+                    Rectangle {
+                        objectName: "hostPermissionAppDrag"
+                        visible: page.hostState.permissionAppDraggable === true
+                        width: Math.min(parent.width, bundleLabel.implicitWidth + 56)
+                        height: 36
+                        radius: 6
+                        color: dragHover.hovered ? AuroraTheme.hover : AuroraTheme.frame
+                        Accessible.name: qsTr("把 Aurora.app 拖到系统设置的权限列表")
+                        Accessible.role: Accessible.StaticText
+
+                        Image {
+                            width: 22
+                            height: 22
+                            anchors.left: parent.left
+                            anchors.leftMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            source: AuroraTheme.desktopAsset("Aurora.png")
+                            fillMode: Image.PreserveAspectFit
+                        }
+                        HostText {
+                            id: bundleLabel
+                            x: 38
+                            width: parent.width - x - 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("拖动 Aurora.app")
+                            elide: Text.ElideRight
+                        }
+                        HoverHandler {
+                            id: dragHover
+                            cursorShape: Qt.OpenHandCursor
+                        }
+                        DragHandler {
+                            target: null
+                            acceptedButtons: Qt.LeftButton
+                            onActiveChanged: if (active) page.actionRequested("hostDragPermissionApp")
+                        }
                     }
                     HostText {
                         width: parent.width

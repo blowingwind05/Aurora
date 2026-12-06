@@ -93,7 +93,9 @@ Item {
         }
 
         function test_macPermissionsOpenSeparateSettingsWithoutRestart() {
-            page.hostState = hostState(true, "running", "ready")
+            page.hostState = Object.assign(hostState(true, "starting"), {busy: true, accessibilityGranted: true})
+            compare(lookup("hostOpenScreenRecordingStatus").text, "未授权")
+            compare(lookup("hostOpenAccessibilityStatus").text, "已授权")
             click("hostOpenScreenRecording")
             click("hostOpenAccessibility")
             compare(hostAction.count, 2)
@@ -103,17 +105,39 @@ Item {
             verify(!lookup("sunshineRestartDialog").visible)
         }
 
+        function test_macPermissionAppCanBeDraggedWithoutRestart() {
+            page.hostState = Object.assign(hostState(true, "notReady"), {permissionAppDraggable: true})
+            const source = lookup("hostPermissionAppDrag")
+            tryCompare(source, "visible", true)
+            mouseDrag(source, 26, source.height / 2, 75, 0)
+            compare(hostAction.count, 1)
+            compare(hostAction.signalArguments[0][0], "hostDragPermissionApp")
+            verify(!lookup("sunshineRestartDialog").visible)
+        }
+
         function test_macPermissionGuideClosesOnGrantAndReappearsOnRevocation() {
             const running = hostState(true, "running", "ready")
             page.hostState = running
             tryCompare(lookup("hostPermissions"), "visible", true)
+            const recording = lookup("hostOpenScreenRecordingStatus")
+            const accessibility = lookup("hostOpenAccessibilityStatus")
+            compare(recording.text, "未授权")
+            compare(accessibility.text, "未授权")
             page.hostState = Object.assign({}, running, {
                 permissionsGranted: true,
+                screenRecordingGranted: true,
+                accessibilityGranted: true,
                 permissionsFeedback: "被控服务已启动。"
             })
             tryCompare(lookup("hostPermissions"), "visible", false)
-            page.hostState = Object.assign({}, page.hostState, {permissionsGranted: false})
+            verify(!recording.visible && !accessibility.visible)
+            page.hostState = Object.assign({}, page.hostState, {
+                permissionsGranted: false,
+                accessibilityGranted: false
+            })
             tryCompare(lookup("hostPermissions"), "visible", true)
+            compare(recording.text, "已授权")
+            compare(accessibility.text, "未授权")
             compare(hostAction.count, 0)
         }
 
