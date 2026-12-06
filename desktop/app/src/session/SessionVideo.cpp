@@ -49,7 +49,7 @@ void SessionSupervisor::rememberInputPreference(const QString &option, bool enab
     }
 }
 
-void SessionSupervisor::synchronizePlaybackPreferences(SessionPlaybackSettings settings)
+void SessionSupervisor::synchronizePlaybackPreferences(SessionPlaybackSettings settings, const QString &changedOption)
 {
     if (phase_ != Phase::Streaming || videoChange_)
         return;
@@ -59,7 +59,7 @@ void SessionSupervisor::synchronizePlaybackPreferences(SessionPlaybackSettings s
     view_.preferenceArguments = std::move(settings.preferenceArguments);
     view_.sessionPreferences = std::move(settings.sessionPreferences);
     confirmedVideoSettings_ = view_.sessionPreferences;
-    if (!actualBitrate.isUndefined())
+    if (changedOption != QLatin1String("bitrate") && !actualBitrate.isUndefined())
         confirmedVideoSettings_.insert(QStringLiteral("bitrate"), actualBitrate);
     emit videoSettingsChanged();
 }

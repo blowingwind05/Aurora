@@ -483,7 +483,7 @@ void SupervisorTests::macPlaybackReconfiguration()
         if (!change.isValid())
             return;
         current.overrides.insert(key, value);
-        session.synchronizePlaybackPreferences(playback(current));
+        session.synchronizePlaybackPreferences(playback(current), change.option);
         ++savedInChild;
     });
     int accepted = 0;
@@ -797,6 +797,9 @@ void SupervisorTests::bitrateChangesWithoutRestarting()
     QVERIFY(fixture.install("video"));
     if (pendingResult)
         qputenv("AURORA_TEST_BITRATE_PENDING", "1");
+    // Playback readiness now starts a background status read. Keep it unconfirmed
+    // until the fixture has exercised a change with an unknown encoder ceiling.
+    qputenv("AURORA_TEST_BITRATE_STATUS", "unavailable");
     qputenv("AURORA_TEST_AUDIO_GAIN_MODE", "enabled");
     QWindow owner;
     SessionSupervisor session(fixture.program);
@@ -815,6 +818,7 @@ void SupervisorTests::bitrateChangesWithoutRestarting()
     auto replacement = picture("30", true);
     replacement.sessionPreferences.insert("bitrate", "15000");
     QVERIFY(!session.reconfigureVideo(replacement));
+    qunsetenv("AURORA_TEST_BITRATE_STATUS");
     QVERIFY(session.videoReady());
     QTRY_COMPARE_WITH_TIMEOUT(session.videoSettings().value("liveBitrateMaximum").toInt(), 25000, 4000);
     QTRY_VERIFY_WITH_TIMEOUT(session.audioGain().value("available").toBool(), 3000);
