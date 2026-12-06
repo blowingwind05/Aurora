@@ -127,15 +127,20 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
             active.width = reportedVideoSize_.width();
             active.height = reportedVideoSize_.height();
         }
-        const auto format = AuroraDisplayControls::requestedVideoFormat(resolution,
-            fps != previousFps || active.fps == 0 ? fps : active.fps, active);
-        if (previous == replacement && (changesSize || fps != previousFps) && format.valid() &&
-            (!changesSize || (resolution != QLatin1String("host") && !resolution.isEmpty()))) {
+        const int targetFps = fps != previousFps || active.fps == 0 ? fps : active.fps;
+        const auto format = changesSize && resolution == QLatin1String("host")
+            ? AuroraDisplayControls::activeDisplayVideoFormat(displaySnapshot_, targetFps)
+            : AuroraDisplayControls::requestedVideoFormat(resolution, targetFps, active);
+        if (previous == replacement && (changesSize || fps != previousFps) && format.valid()) {
             if (!canUseSessionControls() || sessionControlBusy() || !privacyAllowsPlaybackReplacement() ||
                 writingAudioGain_ || queuedAudioGain_)
                 return reject(tr("请等待当前会话操作完成并确认隐私保护已关闭。"));
             const auto id = displaySnapshot_.value(QStringLiteral("activeDisplayId")).toString();
             videoChange_ = VideoChange{std::move(settings), VideoStep::UpdatingFormat};
+            if (active.valid() && format == active) {
+                finishVideoFormatChange(true, false, tr("当前画面已使用所选设置。"));
+                return true;
+            }
             if (id.isEmpty() || !beginDisplaySwitch(id, format)) {
                 settings = std::move(videoChange_->requested);
                 videoChange_.reset();

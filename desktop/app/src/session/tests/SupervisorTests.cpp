@@ -279,7 +279,7 @@ void SupervisorTests::videoFormatRequiresMatchingPresentationAndCommit()
 {
     using namespace AuroraDisplayControls;
     const QByteArray display = R"("activeDisplayId":10,"canCreate":false,"displays":[
-        {"id":10,"kind":"physical","name":"Main","ready":true,"removable":false}])";
+        {"id":10,"kind":"physical","name":"Main","ready":true,"removable":false,"width":3840,"height":2160}])";
     const auto parse = [&](const QByteArray &fields) {
         return snapshot('{' + fields + ',' + display + '}');
     };
@@ -299,6 +299,7 @@ void SupervisorTests::videoFormatRequiresMatchingPresentationAndCommit()
     wrongGeneration.insert(QStringLiteral("switchGeneration"), 8);
     QVERIFY(!pending.isEmpty() && !frame.isEmpty() && !committedFormat.isEmpty());
     QVERIFY(requestedVideoFormat(QStringLiteral("host"), 60, requested) == (VideoFormat{2560, 1440, 60}));
+    QVERIFY(activeDisplayVideoFormat(legacy, 60) == (VideoFormat{3840, 2160, 60}));
 
     DisplaySwitch switching;
     switching.begin(QStringLiteral("10"), requested);
