@@ -22,6 +22,16 @@ namespace aurora::video_bitrate {
   constexpr int max_requested_kbps = 150000;  ///< Maximum Aurora client bitrate setting.
   constexpr auto request_timeout = std::chrono::milliseconds(750);  ///< Queue and response deadline.
 
+  /** @brief Read the optional ceiling from an authenticated launch or resume request. */
+  inline int parse_live_ceiling(std::string_view value) {
+    if (value.empty() || value.size() > 6 || value.front() < '1' || value.front() > '9') return 0;
+    int kbps = 0;
+    const auto end = value.data() + value.size();
+    const auto parsed = std::from_chars(value.data(), end, kbps);
+    return parsed.ec == std::errc {} && parsed.ptr == end &&
+           kbps >= min_requested_kbps && kbps <= max_requested_kbps ? kbps : 0;
+  }
+
   /** @brief Validated request. An empty token denotes a status query. */
   struct request_t {
     std::string_view token;  ///< The session token supplied by the caller.
@@ -106,10 +116,16 @@ namespace aurora::video_bitrate {
 
   /** @brief Session budget captured from RTSP before Sunshine deducts overhead. */
   struct budget_t {
-    int negotiated_kbps;  ///< Largest client budget announced for this stream.
+    int initial_kbps;  ///< Client budget used for the initial encoder setup.
     int fec_percentage;  ///< FEC percentage selected at negotiation.
     int audio_kbps;  ///< Audio reserve before applying the proportional cap.
     int host_max_kbps;  ///< Positive host encoder cap, or zero for no cap.
+    int live_ceiling_kbps = 0;  ///< Optional ceiling requested independently of the initial rate.
+
+    /** @brief Preserve the initial budget when the peer has no larger live ceiling. */
+    int maximum_requested_kbps() const {
+      return std::max(initial_kbps, live_ceiling_kbps);
+    }
 
     /** @brief Compute the live encoder target with the optional host ceiling. */
     int encoder_kbps(int requested) const {
@@ -128,7 +144,7 @@ namespace aurora::video_bitrate {
   public:
     /** @brief Initialize one session with its private token and immutable budget. */
     control_t(std::string token, budget_t budget):
-        token_ {std::move(token)}, budget_ {budget}, requested_kbps_ {budget.negotiated_kbps} {}
+        token_ {std::move(token)}, budget_ {budget}, requested_kbps_ {budget.initial_kbps} {}
 
     /** @brief Report the capabilities of the current encoder. Zero means no live support. */
     void attach(int encoder_kbps) {
@@ -190,7 +206,7 @@ namespace aurora::video_bitrate {
       if (request.revision != revision_) {
         return "stale";
       }
-      if (request.kbps < min_requested_kbps || request.kbps > budget_.negotiated_kbps) {
+      if (request.kbps < min_requested_kbps || request.kbps > budget_.maximum_requested_kbps()) {
         return "rejected";
       }
       ++revision_;
@@ -292,7 +308,7 @@ namespace aurora::video_bitrate {
 
     std::string describe(std::string_view type) const {
       return std::string {type} + ' ' + token_ + ' ' + std::to_string(requested_kbps_) +
-             ' ' + std::to_string(encoder_kbps_) + ' ' + std::to_string(budget_.negotiated_kbps) +
+             ' ' + std::to_string(encoder_kbps_) + ' ' + std::to_string(budget_.maximum_requested_kbps()) +
              ' ' + std::to_string(revision_);
     }
 
