@@ -179,7 +179,7 @@ void SessionSupervisor::displayFinished(const QUuid &token, const Control::Resul
             result.status == Control::Status::CapabilityUnavailable)
             return finishDisplaySwitch(tr("被控端不支持热切换画面。"), false, false, true);
         using Progress = AuroraDisplayControls::SwitchProgress;
-        const auto progress = displaySwitch_.observe(snapshot);
+        const auto progress = displaySwitch_.observe(snapshot, operation == QLatin1String("configure"));
         if (progress == Progress::Applied)
             return finishDisplaySwitch({}, false, true);
         if (progress == Progress::Unsupported)
