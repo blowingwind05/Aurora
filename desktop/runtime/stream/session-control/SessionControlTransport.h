@@ -47,6 +47,9 @@ public:
     virtual bool startRequest(Channel channel, const Request &request) = 0;
     virtual void cancelRequest(Channel channel, const QUuid &token) = 0;
     virtual bool sendDisplayCommand(const QByteArray &command) = 0;
+    // In-process transports return the actual release result. Pipe transports
+    // only confirm that the command was queued and must acknowledge separately.
+    virtual bool displayReleaseNeedsReply() const { return false; }
 };
 
 } // namespace Aurora::SessionControl

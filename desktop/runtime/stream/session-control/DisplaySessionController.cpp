@@ -149,7 +149,7 @@ bool DisplaySessionController::beginDisplaySwitch(const QString &id, AuroraDispl
             finishDisplaySwitch(SessionControlText::tr("主控播放进程未能暂停鼠标，串流已结束。"), true);
     });
     QTimer::singleShot(switchTimeoutMs, Qt::PreciseTimer, this, [this, sequence, format] {
-        if (displaySwitchSequence_ == sequence && displaySwitch_.active() && displaySwitch_.expired())
+        if (displaySwitchSequence_ == sequence && displaySwitch_.active() && !releasePending_ && displaySwitch_.expired())
             finishDisplaySwitch(format.valid() ? SessionControlText::tr("未能确认画面设置，串流已结束。") :
                 SessionControlText::tr("切换显示器超时，串流已结束。"), true);
     });
@@ -259,7 +259,7 @@ void DisplaySessionController::complete(const Control::Result &result)
         }
         const auto sequence = displaySwitchSequence_;
         QTimer::singleShot(displayPollMs, this, [this, sequence] {
-            if (displaySwitchSequence_ == sequence && displaySwitch_.active())
+            if (displaySwitchSequence_ == sequence && displaySwitch_.active() && !releasePending_)
                 startDisplayOperation(QStringLiteral("list"));
         });
         emit changed();
@@ -287,17 +287,51 @@ void DisplaySessionController::complete(const Control::Result &result)
 
 void DisplaySessionController::finishDisplaySwitch(const QString &message, bool uncertain, bool applied, bool fallback)
 {
-    const bool configuring = displaySwitch_.format().valid();
     displayPausePending_ = false;
     formatPreparationPending_ = false;
     recheckingDisplays_ = false;
+    if (uncertain)
+        return settleDisplaySwitch(message, true, false, false);
+
+    if (!transport_.sendDisplayCommand(StreamSession::DisplayRelease)) {
+        emit releaseUnconfirmed();
+        return settleDisplaySwitch(SessionControlText::tr("无法确认鼠标已恢复。"), true, false, false);
+    }
+    if (!transport_.displayReleaseNeedsReply())
+        return settleDisplaySwitch(message, false, applied, fallback);
+
+    releasePending_ = ReleaseOutcome{message, applied, fallback};
+    const auto sequence = displaySwitchSequence_;
+    QTimer::singleShot(barrierTimeoutMs, Qt::PreciseTimer, this, [this, sequence] {
+        if (displaySwitchSequence_ == sequence)
+            confirmDisplayRelease(false);
+    });
+    emit changed();
+}
+
+void DisplaySessionController::confirmDisplayRelease(bool released)
+{
+    const auto outcome = std::exchange(releasePending_, std::nullopt);
+    if (!outcome)
+        return;
+    if (released) {
+        settleDisplaySwitch(outcome->message, false, outcome->applied, outcome->fallback);
+    } else {
+        emit releaseUnconfirmed();
+        settleDisplaySwitch(SessionControlText::tr("无法确认鼠标已恢复。"), true, false, false);
+    }
+}
+
+void DisplaySessionController::settleDisplaySwitch(const QString &message, bool uncertain, bool applied, bool fallback)
+{
+    const bool configuring = displaySwitch_.format().valid();
     displaySwitch_.clear();
     displayMessage_ = message;
     if (uncertain && !displayRequest_.isNull()) {
         transport_.cancelRequest(Channel::Display, displayRequest_);
         clearRequest();
     }
-    if (uncertain || !transport_.sendDisplayCommand(StreamSession::DisplayRelease)) {
+    if (uncertain) {
         if (configuring && restoreVideoFormat_ && restoreVideoFormat_()) {
             emit changed();
             return;
@@ -323,6 +357,7 @@ void DisplaySessionController::reset()
         transport_.cancelRequest(Channel::Display, displayRequest_);
     displayPausePending_ = false;
     formatPreparationPending_ = false;
+    releasePending_.reset();
     recheckingDisplays_ = false;
     displaySwitch_.clear();
     displaySnapshot_.clear();

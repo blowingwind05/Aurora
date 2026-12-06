@@ -77,6 +77,7 @@ struct Fixture
         qunsetenv("AURORA_TEST_BITRATE_STATUS");
         qunsetenv("AURORA_TEST_PINNED_CONTROL");
         qunsetenv("AURORA_TEST_PAIRED_PLAYBACK_CONTROL");
+        qunsetenv("AURORA_TEST_DISPLAY_RELEASE");
         qunsetenv("AURORA_TEST_STREAM_PIN");
         qputenv("AURORA_TEST_SAFETY_LOG", QFile::encodeName(safetyLog));
         qunsetenv("AURORA_TEST_SAFETY_MODE");
@@ -844,20 +845,25 @@ void SupervisorTests::videoFormatWaitsForCommit_data()
 {
     QTest::addColumn<QByteArray>("replyMode");
     QTest::addColumn<bool>("usePairedPlaybackControl");
-    QTest::newRow("keep-worker-after-exact-commit") << QByteArray() << false;
-    QTest::newRow("restore-original-after-wrong-fps") << QByteArray("wrong-fps") << false;
-    QTest::newRow("resume-if-host-already-uses-target") << QByteArray("already-current") << false;
-    QTest::newRow("reuse-playback-worker-for-display-control") << QByteArray() << true;
+    QTest::addColumn<QByteArray>("releaseMode");
+    QTest::newRow("keep-worker-after-exact-commit") << QByteArray() << false << QByteArray();
+    QTest::newRow("restore-original-after-wrong-fps") << QByteArray("wrong-fps") << false << QByteArray();
+    QTest::newRow("resume-if-host-already-uses-target") << QByteArray("already-current") << false << QByteArray();
+    QTest::newRow("reuse-playback-worker-for-display-control") << QByteArray() << true << QByteArray();
+    QTest::newRow("restore-original-after-release-denied") << QByteArray() << false << QByteArray("deny");
+    QTest::newRow("restore-original-after-release-timeout") << QByteArray() << false << QByteArray("timeout");
 }
 
 void SupervisorTests::videoFormatWaitsForCommit()
 {
     QFETCH(QByteArray, replyMode);
     QFETCH(bool, usePairedPlaybackControl);
+    QFETCH(QByteArray, releaseMode);
     const bool alreadyCurrent = replyMode == "already-current";
-    const bool matchingFormat = replyMode != "wrong-fps";
+    const bool appliedFormat = replyMode != "wrong-fps" && releaseMode.isEmpty();
     Fixture fixture;
     QVERIFY(fixture.install("video-format"));
+    qputenv("AURORA_TEST_DISPLAY_RELEASE", releaseMode);
     if (usePairedPlaybackControl)
         qputenv("AURORA_TEST_PAIRED_PLAYBACK_CONTROL", "1");
     QWindow owner;
@@ -897,8 +903,8 @@ void SupervisorTests::videoFormatWaitsForCommit()
         QCOMPARE(session.videoSettings().value("fps").toString(), QString("30"));
         QVERIFY(deliverHostReply());
     }
-    QTRY_COMPARE_WITH_TIMEOUT(applied.size(), 1, 4000);
-    QCOMPARE(applied.first().first().toBool(), matchingFormat);
+    QTRY_COMPARE_WITH_TIMEOUT(applied.size(), 1, 6000);
+    QCOMPARE(applied.first().first().toBool(), appliedFormat);
     if (alreadyCurrent) {
         QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("ready 144"), 2000);
         const auto events = fixture.videoEvents();
@@ -907,14 +913,14 @@ void SupervisorTests::videoFormatWaitsForCommit()
         QVERIFY(!events.contains("overlap 144"));
     } else {
         QList<QByteArray> events{"start 30", "ready 30", "pause 30", "prepare 30", "present 30"};
-        if (matchingFormat)
+        if (replyMode != "wrong-fps")
             events.append("release 30");
-        else
+        if (!appliedFormat)
             events.append(QList<QByteArray>{"exit 30", "start 30", "ready 30"});
         QTRY_COMPARE_WITH_TIMEOUT(fixture.videoEvents(), events, 2000);
     }
-    QCOMPARE(session.videoSettings().value("fps").toString(), QString(matchingFormat ? "144" : "30"));
-    QCOMPARE(session.videoSettings().value("resolution").toString(), QString(matchingFormat ? "2560x1440" : "1920x1080"));
+    QCOMPARE(session.videoSettings().value("fps").toString(), QString(appliedFormat ? "144" : "30"));
+    QCOMPARE(session.videoSettings().value("resolution").toString(), QString(appliedFormat ? "2560x1440" : "1920x1080"));
     QCOMPARE(session.videoSettings().value("bitrate").toString(), QString("20000"));
     QCOMPARE(owner.winId(), window);
     session.requestStop();
