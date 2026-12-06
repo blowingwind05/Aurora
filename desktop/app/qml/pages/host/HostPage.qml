@@ -38,6 +38,8 @@ Item {
     readonly property bool canRestartService: hostState.serviceRestartAvailable === true
     readonly property bool restartInCommonSettings: running && sunshineEditor.ready
     readonly property bool showPermissionGuide: hostState.permissionsAvailable === true && hostState.permissionsGranted !== true
+    readonly property int grantedPermissionCount: (hostState.screenRecordingGranted === true ? 1 : 0)
+        + (hostState.accessibilityGranted === true ? 1 : 0)
     readonly property bool canToggle: hostState.toggleAvailable === true && !busy
 
     function statusText(status) {
@@ -87,28 +89,165 @@ Item {
         border.color: AuroraTheme.panelLine
     }
 
-    component PermissionRow: RowLayout {
+    component PermissionRow: AuroraButton {
         id: permission
         required property string action
         required property string label
+        required property string detail
         required property bool granted
         readonly property string status: granted ? qsTr("已授权") : qsTr("未授权")
+        readonly property int rowBleed: page.compact ? 4 : 10
 
-        width: parent.width
-        spacing: 8
+        objectName: permission.action
+        x: -rowBleed
+        width: parent ? parent.width + 2 * rowBleed : 0
+        leftPadding: rowBleed
+        rightPadding: rowBleed
+        topPadding: 10
+        bottomPadding: 10
+        implicitHeight: Math.max(52, rowBody.implicitHeight + topPadding + bottomPadding)
+        focusPolicy: Qt.StrongFocus
+        hint: permission.granted ? qsTr("点击可在 macOS 系统设置中查看") : ""
+        Accessible.name: qsTr("%1，%2").arg(permission.label).arg(permission.status)
+        Accessible.description: permission.detail
+        onClicked: page.actionRequested(permission.action)
 
-        SunshineLink {
-            objectName: permission.action
-            Layout.fillWidth: true
-            text: permission.label
-            Accessible.name: qsTr("%1，%2").arg(text).arg(permission.status)
-            onClicked: page.actionRequested(permission.action)
+        background: Rectangle {
+            radius: 8
+            color: permission.hovered || permission.down ? AuroraTheme.hover : "transparent"
+            border.width: permission.visualFocus ? 2 : 0
+            border.color: AuroraTheme.blue
         }
-        HostText {
-            objectName: permission.action + "Status"
-            text: permission.status
-            color: permission.granted ? AuroraTheme.statusBlue : AuroraTheme.muted
-            Accessible.ignored: true
+
+        contentItem: RowLayout {
+            id: rowBody
+            spacing: 11
+
+            Item {
+                Layout.preferredWidth: 20
+                Layout.preferredHeight: 20
+                Layout.alignment: Qt.AlignVCenter
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 18
+                    height: 18
+                    radius: 9
+                    visible: permission.granted
+                    color: AuroraTheme.statusBlue
+
+                    AuroraGlyph {
+                        anchors.centerIn: parent
+                        width: 11
+                        height: 11
+                        icon.source: AuroraTheme.iconAsset("phosphor/check-bold.svg")
+                        icon.color: "white"
+                    }
+                }
+
+                Canvas {
+                    anchors.centerIn: parent
+                    width: 18
+                    height: 18
+                    visible: !permission.granted
+                    antialiasing: true
+                    onVisibleChanged: if (visible) requestPaint()
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.reset()
+                        ctx.clearRect(0, 0, width, height)
+                        var cx = width / 2
+                        var cy = height / 2
+                        var r = 7.3
+                        var count = 10
+                        var step = (Math.PI * 2) / count
+                        var dash = step * 0.56
+                        ctx.strokeStyle = "#906016"
+                        ctx.lineWidth = 1.4
+                        ctx.lineCap = "butt"
+                        for (var i = 0; i < count; ++i) {
+                            var start = i * step - Math.PI / 2
+                            ctx.beginPath()
+                            ctx.arc(cx, cy, r, start, start + dash, false)
+                            ctx.stroke()
+                        }
+                        ctx.fillStyle = "#906016"
+                        ctx.beginPath()
+                        ctx.arc(cx, cy, 2.2, 0, Math.PI * 2)
+                        ctx.fill()
+                    }
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
+                spacing: 1
+
+                HostText {
+                    Layout.fillWidth: true
+                    text: permission.label
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                    wrapMode: Text.Wrap
+                    Accessible.ignored: true
+                }
+                HostText {
+                    Layout.fillWidth: true
+                    text: permission.detail
+                    font.pixelSize: 12
+                    color: AuroraTheme.muted
+                    wrapMode: Text.Wrap
+                    Accessible.ignored: true
+                }
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignVCenter
+                spacing: 10
+
+                HostText {
+                    objectName: permission.action + "Status"
+                    text: permission.status
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                    color: permission.granted ? AuroraTheme.statusBlue : "#906016"
+                    Accessible.ignored: true
+                }
+
+                Rectangle {
+                    objectName: permission.action + "Action"
+                    visible: !permission.granted
+                    implicitWidth: ctaRow.implicitWidth + 22
+                    implicitHeight: 30
+                    radius: 7
+                    color: permission.hovered || permission.down ? "#EDF2FC" : "white"
+                    border.color: permission.hovered || permission.down ? "#BBD3F8" : AuroraTheme.panelLine
+
+                    Row {
+                        id: ctaRow
+                        anchors.centerIn: parent
+                        spacing: 4
+
+                        HostText {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("前往授权")
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            color: permission.hovered || permission.down ? "#2350B4" : AuroraTheme.ink
+                            Accessible.ignored: true
+                        }
+                        AuroraGlyph {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 13
+                            height: 13
+                            rotation: -45
+                            icon.source: AuroraTheme.icon("arrow-right")
+                            icon.color: permission.hovered || permission.down ? "#2350B4" : AuroraTheme.ink
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -464,7 +603,7 @@ Item {
             Panel {
                 objectName: "hostPermissions"
                 width: parent.width
-                height: permissions.implicitHeight + 28
+                height: permissions.implicitHeight + 30
                 visible: page.showPermissionGuide
 
                 Column {
@@ -474,99 +613,257 @@ Item {
                     anchors.top: parent.top
                     anchors.leftMargin: page.panelInset
                     anchors.rightMargin: page.panelInset
-                    anchors.topMargin: 14
-                    spacing: 7
+                    anchors.topMargin: 16
+                    spacing: 12
 
-                    HostText {
+                    RowLayout {
                         width: parent.width
-                        text: qsTr("允许极光控制这台 Mac")
-                        font.pixelSize: 15
-                        font.weight: AuroraTheme.headingWeight
-                        Accessible.role: Accessible.Heading
+                        spacing: 12
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+
+                            HostText {
+                                Layout.fillWidth: true
+                                text: qsTr("允许Aurora控制这台Mac")
+                                font.pixelSize: 15
+                                font.weight: AuroraTheme.headingWeight
+                                wrapMode: Text.Wrap
+                                Accessible.role: Accessible.Heading
+                            }
+                            HostText {
+                                Layout.fillWidth: true
+                                text: qsTr("开启以下两项 macOS 隐私权限后，其他设备才能查看画面并控制这台电脑。")
+                                font.pixelSize: 12
+                                color: AuroraTheme.muted
+                                wrapMode: Text.Wrap
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.alignment: Qt.AlignTop
+                            implicitWidth: permissionProgress.implicitWidth + 18
+                            implicitHeight: 24
+                            radius: 6
+                            color: page.grantedPermissionCount === 2 ? "#EAF1FD" : AuroraTheme.frame
+
+                            HostText {
+                                id: permissionProgress
+                                objectName: "hostPermissionProgress"
+                                anchors.centerIn: parent
+                                text: page.grantedPermissionCount === 2
+                                    ? qsTr("已全部授权")
+                                    : qsTr("已授权 %1 / 2").arg(page.grantedPermissionCount)
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                                color: page.grantedPermissionCount === 2 ? AuroraTheme.statusBlue : AuroraTheme.muted
+                            }
+                        }
                     }
-                    HostText {
+
+                    Column {
                         width: parent.width
-                        text: page.hostState.permissionAppDraggable === true
-                            ? qsTr("如果系统设置的权限列表里没有 Aurora，把下方的 Aurora.app 拖到列表，也可以点「＋」添加。")
-                            : qsTr("在下面两页给 Aurora 授权。如果列表里没有 Aurora，点「＋」添加当前运行的 Aurora.app。")
-                        color: AuroraTheme.muted
-                        wrapMode: Text.Wrap
+                        spacing: 2
+
+                        PermissionRow {
+                            action: "hostOpenScreenRecording"
+                            label: qsTr("录屏与系统录音")
+                            detail: qsTr("用于采集桌面画面与系统音频")
+                            granted: page.hostState.screenRecordingGranted === true
+                        }
+                        PermissionRow {
+                            action: "hostOpenAccessibility"
+                            label: qsTr("辅助功能")
+                            detail: qsTr("用于接收远程键鼠控制（系统设置中可能显示为“设备控制和数据访问”）")
+                            granted: page.hostState.accessibilityGranted === true
+                        }
                     }
-                    PermissionRow {
-                        action: "hostOpenScreenRecording"
-                        label: qsTr("录屏与系统录音")
-                        granted: page.hostState.screenRecordingGranted === true
-                    }
-                    PermissionRow {
-                        action: "hostOpenAccessibility"
-                        label: qsTr("设备控制和数据访问（辅助功能）")
-                        granted: page.hostState.accessibilityGranted === true
-                    }
+
                     Rectangle {
-                        objectName: "hostPermissionAppDrag"
-                        visible: page.hostState.permissionAppDraggable === true
-                        width: Math.min(parent.width, bundleLabel.implicitWidth + 56)
-                        height: 36
-                        radius: 6
-                        color: dragHover.hovered ? AuroraTheme.hover : AuroraTheme.frame
-                        Accessible.name: qsTr("把 Aurora.app 拖到系统设置的权限列表")
-                        Accessible.role: Accessible.StaticText
-
-                        Image {
-                            width: 22
-                            height: 22
-                            anchors.left: parent.left
-                            anchors.leftMargin: 8
-                            anchors.verticalCenter: parent.verticalCenter
-                            source: AuroraTheme.desktopAsset("Aurora.png")
-                            fillMode: Image.PreserveAspectFit
-                        }
-                        HostText {
-                            id: bundleLabel
-                            x: 38
-                            width: parent.width - x - 8
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: qsTr("拖动 Aurora.app")
-                            elide: Text.ElideRight
-                        }
-                        HoverHandler {
-                            id: dragHover
-                            cursorShape: Qt.OpenHandCursor
-                        }
-                        DragHandler {
-                            target: null
-                            acceptedButtons: Qt.LeftButton
-                            onActiveChanged: if (active) page.actionRequested("hostDragPermissionApp")
-                        }
-                    }
-                    HostText {
                         width: parent.width
-                        text: page.restartInCommonSettings
-                            ? qsTr("两项都开启后，再到「常用设置」重启被控服务一次。")
-                            : qsTr("两项都开启后，再重启被控服务一次。")
-                        color: AuroraTheme.muted
-                        wrapMode: Text.Wrap
-                    }
-                    AuroraButton {
-                        objectName: "hostContinuePermissions"
-                        visible: !page.restartInCommonSettings
-                        primary: true
-                        enabled: page.hostState.refreshAvailable === true && !page.busy
-                            && !page.hostState.refreshing && !page.hostState.permissionsRetrying && !sunshineEditor.continuation
-                        text: page.hostState.permissionsRetrying ? qsTr("正在重新启动…")
-                            : page.hostState.status === "running" ? qsTr("重启被控服务") : qsTr("授权后重试启动")
-                        onClicked: {
-                            if (page.running)
-                                page.confirmServiceRestart()
-                            else
-                                sunshineEditor.finish(function() { page.actionRequested("hostContinuePermissions") }, false)
+                        implicitHeight: dragHelperLayout.implicitHeight + 20
+                        radius: 8
+                        color: "#F6F8FC"
+                        border.color: AuroraTheme.divider
+
+                        GridLayout {
+                            id: dragHelperLayout
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            columns: page.narrow || page.hostState.permissionAppDraggable !== true ? 1 : 2
+                            columnSpacing: 14
+                            rowSpacing: 10
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                HostText {
+                                    Layout.fillWidth: true
+                                    text: qsTr("系统设置列表里没有 Aurora？")
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    wrapMode: Text.Wrap
+                                }
+                                HostText {
+                                    Layout.fillWidth: true
+                                    text: page.hostState.permissionAppDraggable === true
+                                        ? qsTr("直接将右侧应用拖入权限列表，或点列表下方的「＋」手动添加。")
+                                        : qsTr("点权限列表下方的「＋」，手动添加当前运行的 Aurora.app。")
+                                    font.pixelSize: 12
+                                    color: AuroraTheme.muted
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+
+                            Rectangle {
+                                id: dragChip
+                                objectName: "hostPermissionAppDrag"
+                                visible: page.hostState.permissionAppDraggable === true
+                                Layout.alignment: page.narrow ? Qt.AlignLeft : (Qt.AlignRight | Qt.AlignVCenter)
+                                Layout.maximumWidth: dragHelperLayout.width
+                                implicitWidth: dragChipContent.implicitWidth + 21
+                                implicitHeight: 38
+                                radius: 7
+                                clip: true
+                                color: dragHover.hovered ? "#EDF2FC" : "white"
+                                border.width: dragHover.hovered ? 1 : 0
+                                border.color: AuroraTheme.blue
+                                Accessible.name: qsTr("把 Aurora 拖到系统设置的权限列表")
+                                Accessible.role: Accessible.StaticText
+
+                                Canvas {
+                                    anchors.fill: parent
+                                    visible: !dragHover.hovered
+                                    antialiasing: true
+                                    onWidthChanged: requestPaint()
+                                    onHeightChanged: requestPaint()
+                                    onVisibleChanged: if (visible) requestPaint()
+                                    onPaint: {
+                                        if (width <= 2 || height <= 2)
+                                            return
+                                        var ctx = getContext("2d")
+                                        ctx.reset()
+                                        ctx.clearRect(0, 0, width, height)
+                                        var x = 0.5
+                                        var y = 0.5
+                                        var w = width - 1
+                                        var h = height - 1
+                                        var r = 6.5
+                                        ctx.strokeStyle = "#B9C7DC"
+                                        ctx.lineWidth = 1
+                                        ctx.setLineDash([4, 3])
+                                        ctx.beginPath()
+                                        ctx.moveTo(x + r, y)
+                                        ctx.lineTo(x + w - r, y)
+                                        ctx.arcTo(x + w, y, x + w, y + r, r)
+                                        ctx.lineTo(x + w, y + h - r)
+                                        ctx.arcTo(x + w, y + h, x + w - r, y + h, r)
+                                        ctx.lineTo(x + r, y + h)
+                                        ctx.arcTo(x, y + h, x, y + h - r, r)
+                                        ctx.lineTo(x, y + r)
+                                        ctx.arcTo(x, y, x + r, y, r)
+                                        ctx.closePath()
+                                        ctx.stroke()
+                                    }
+                                }
+
+                                Row {
+                                    id: dragChipContent
+                                    x: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 4
+
+                                    Image {
+                                        width: 30
+                                        height: 30
+                                        sourceSize.width: 60
+                                        sourceSize.height: 60
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        source: AuroraTheme.desktopAsset("Aurora.png")
+                                        fillMode: Image.PreserveAspectFit
+                                        smooth: true
+                                        mipmap: true
+                                    }
+                                    HostText {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "Aurora"
+                                        font.pixelSize: 13
+                                        font.weight: Font.DemiBold
+                                        color: dragHover.hovered ? "#2350B4" : AuroraTheme.ink
+                                    }
+                                }
+                                HoverHandler {
+                                    id: dragHover
+                                    cursorShape: Qt.OpenHandCursor
+                                }
+                                DragHandler {
+                                    target: null
+                                    acceptedButtons: Qt.LeftButton
+                                    onActiveChanged: if (active) page.actionRequested("hostDragPermissionApp")
+                                }
+                            }
                         }
                     }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: AuroraTheme.divider
+                    }
+
+                    GridLayout {
+                        width: parent.width
+                        columns: page.narrow || page.restartInCommonSettings ? 1 : 2
+                        columnSpacing: 14
+                        rowSpacing: 10
+
+                        HostText {
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignVCenter
+                            text: page.restartInCommonSettings
+                                ? qsTr("两项权限都开启后，再到「常用设置」重启被控服务一次。")
+                                : page.running
+                                    ? (page.grantedPermissionCount === 2
+                                        ? qsTr("两项权限均已开启，重启被控服务后立即生效。")
+                                        : qsTr("开启剩余权限后，重启被控服务一次即可生效。"))
+                                    : (page.grantedPermissionCount === 2
+                                        ? qsTr("两项权限均已就绪，点击右侧按钮启动被控服务。")
+                                        : qsTr("两项权限都开启后，再重启被控服务一次。"))
+                            font.pixelSize: 12
+                            color: AuroraTheme.muted
+                            wrapMode: Text.Wrap
+                        }
+
+                        AuroraButton {
+                            objectName: "hostContinuePermissions"
+                            Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                            visible: !page.restartInCommonSettings
+                            primary: true
+                            enabled: page.hostState.refreshAvailable === true && !page.busy
+                                && !page.hostState.refreshing && !page.hostState.permissionsRetrying && !sunshineEditor.continuation
+                            text: page.hostState.permissionsRetrying ? qsTr("正在重新启动…")
+                                : page.hostState.status === "running" ? qsTr("重启被控服务")
+                                : page.grantedPermissionCount === 2 ? qsTr("启动被控服务") : qsTr("授权后重试启动")
+                            onClicked: {
+                                if (page.running)
+                                    page.confirmServiceRestart()
+                                else
+                                    sunshineEditor.finish(function() { page.actionRequested("hostContinuePermissions") }, false)
+                            }
+                        }
+                    }
+
                     HostText {
                         objectName: "hostPermissionsFeedback"
                         width: parent.width
                         visible: text.length > 0
                         text: page.hostState.permissionsFeedback || ""
+                        font.pixelSize: 12
                         color: page.hostState.permissionsFailed ? "#9C2B2B" : AuroraTheme.muted
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.StaticText

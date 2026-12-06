@@ -94,8 +94,11 @@ Item {
 
         function test_macPermissionsOpenSeparateSettingsWithoutRestart() {
             page.hostState = Object.assign(hostState(true, "starting"), {busy: true, accessibilityGranted: true})
+            compare(lookup("hostPermissionProgress").text, "已授权 1 / 2")
             compare(lookup("hostOpenScreenRecordingStatus").text, "未授权")
             compare(lookup("hostOpenAccessibilityStatus").text, "已授权")
+            verify(lookup("hostOpenScreenRecordingAction").visible)
+            verify(!lookup("hostOpenAccessibilityAction").visible)
             click("hostOpenScreenRecording")
             click("hostOpenAccessibility")
             compare(hostAction.count, 2)
