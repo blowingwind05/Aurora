@@ -32,7 +32,7 @@ StreamButton {
             height: 18
             radius: 9
             visible: toggle.setting !== null && typeof toggle.setting.value === "boolean"
-            color: toggle.setting && toggle.setting.value === true ? Aurora.AuroraTheme.blue : "#C6CFDC"
+            color: toggle.setting && toggle.setting.value === true ? Aurora.AuroraTheme.blue : Aurora.AuroraTheme.streamSwitchOffTrack
             opacity: toggle.enabled ? 1 : 0.6
 
             Rectangle {
@@ -41,7 +41,7 @@ StreamButton {
                 width: 12
                 height: 12
                 radius: 6
-                color: "white"
+                color: Aurora.AuroraTheme.surface
             }
         }
         StreamText {

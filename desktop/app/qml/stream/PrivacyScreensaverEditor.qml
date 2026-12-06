@@ -283,7 +283,7 @@ FocusScope {
 
     Rectangle {
         anchors.fill: parent
-        color: "white"
+        color: Aurora.AuroraTheme.surface
         radius: 13
         border.color: Aurora.AuroraTheme.panelLine
     }
@@ -371,7 +371,7 @@ FocusScope {
                         StreamText {
                             text: qsTr("本地预览")
                             font.pixelSize: 14
-                            font.weight: Font.DemiBold
+                            font.weight: Aurora.AuroraTheme.headingWeight
                             Accessible.role: Accessible.Heading
                         }
                         StreamText {
@@ -424,7 +424,7 @@ FocusScope {
                             Layout.fillWidth: true
                             text: qsTr("内置壁纸")
                             font.pixelSize: 14
-                            font.weight: Font.DemiBold
+                            font.weight: Aurora.AuroraTheme.headingWeight
                             Accessible.role: Accessible.Heading
                         }
 
@@ -474,8 +474,8 @@ FocusScope {
 
                                 background: Rectangle {
                                     radius: 11
-                                    color: card.selected ? "#EDF4FD"
-                                        : card.enabled && card.hovered ? Aurora.AuroraTheme.hover : "#F5F7FA"
+                                    color: card.selected ? Aurora.AuroraTheme.wallpaperSelection
+                                        : card.enabled && card.hovered ? Aurora.AuroraTheme.hover : Aurora.AuroraTheme.subtleSurface
                                     border.width: card.visualFocus ? 2 : card.selected ? 1 : 0
                                     border.color: Aurora.AuroraTheme.blue
                                 }
@@ -508,7 +508,7 @@ FocusScope {
                                             width: 11
                                             height: 11
                                             icon.source: Aurora.AuroraTheme.iconAsset("phosphor/check-bold.svg")
-                                            icon.color: "white"
+                                            icon.color: Aurora.AuroraTheme.onAccent
                                         }
                                     }
 
@@ -533,7 +533,7 @@ FocusScope {
                         width: parent.width
                         visible: text.length > 0
                         text: session.importError || (session.candidate ? qsTr("正在读取图片…") : editor.importHint)
-                        color: session.importError ? "#A82539" : Aurora.AuroraTheme.muted
+                        color: session.importError ? Aurora.AuroraTheme.danger : Aurora.AuroraTheme.muted
                         wrapMode: Text.Wrap
                     }
                 }
@@ -553,7 +553,7 @@ FocusScope {
                 const reason = editor.available ? "" : editor.disabledReason || qsTr("被控端暂不支持自定义屏保")
                 return session.saveMessage && reason ? session.saveMessage + "\n" + reason : session.saveMessage || reason
             }
-            color: editor.saveState === PrivacyScreensaverEditor.Failed ? "#A82539" : Aurora.AuroraTheme.muted
+            color: editor.saveState === PrivacyScreensaverEditor.Failed ? Aurora.AuroraTheme.danger : Aurora.AuroraTheme.muted
             wrapMode: Text.Wrap
         }
 
@@ -593,7 +593,7 @@ FocusScope {
                 onClicked: editor.togglePreview()
                 background: Rectangle {
                     radius: 7
-                    color: previewButton.enabled && previewButton.hovered ? Aurora.AuroraTheme.hover : "white"
+                    color: previewButton.enabled && previewButton.hovered ? Aurora.AuroraTheme.hover : Aurora.AuroraTheme.surface
                     border.width: previewButton.visualFocus ? 2 : 1
                     border.color: previewButton.visualFocus ? Aurora.AuroraTheme.blue : Aurora.AuroraTheme.frameLine
                 }
@@ -626,13 +626,13 @@ FocusScope {
                             anchors.verticalCenter: parent.verticalCenter
                             visible: editor.saveState === PrivacyScreensaverEditor.Saving && !editor.reduceMotion
                             running: visible
-                            palette.dark: "white"
+                            palette.dark: Aurora.AuroraTheme.onAccent
                             Accessible.ignored: true
                         }
                         StreamText {
                             id: saveLabel
                             text: saveButton.text
-                            color: "white"
+                            color: Aurora.AuroraTheme.onAccent
                             font: saveButton.font
                             Accessible.ignored: true
                         }

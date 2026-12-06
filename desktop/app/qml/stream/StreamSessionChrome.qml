@@ -75,9 +75,9 @@ Item {
         : phase === StreamSessionChrome.Failed ? qsTr("连接失败")
         : networkQuality === StreamSessionChrome.Poor ? qsTr("网络较差")
         : networkQuality === StreamSessionChrome.Bad ? qsTr("网络很差") : qsTr("已连接")
-    readonly property color statusColor: phase === StreamSessionChrome.Failed ? "#A82539"
-        : networkQuality === StreamSessionChrome.Bad ? "#BF3444"
-        : networkQuality === StreamSessionChrome.Poor ? "#A56814" : Aurora.AuroraTheme.statusBlue
+    readonly property color statusColor: phase === StreamSessionChrome.Failed ? Aurora.AuroraTheme.danger
+        : networkQuality === StreamSessionChrome.Bad ? Aurora.AuroraTheme.danger
+        : networkQuality === StreamSessionChrome.Poor ? Aurora.AuroraTheme.warning : Aurora.AuroraTheme.statusBlue
 
     signal nativePanelRequested(string kind, bool keyboard)
     signal cancelRequested()
@@ -217,7 +217,7 @@ Item {
         width: Math.min(258, chrome.width - 16)
         height: errorText.implicitHeight + 16
         radius: 9
-        color: "white"
+        color: Aurora.AuroraTheme.surface
         border.color: Aurora.AuroraTheme.panelLine
 
         StreamText {
@@ -227,7 +227,7 @@ Item {
             width: parent.width - 20
             wrapMode: Text.Wrap
             text: chrome.displayActionError
-            color: "#A82539"
+            color: Aurora.AuroraTheme.danger
         }
     }
 }

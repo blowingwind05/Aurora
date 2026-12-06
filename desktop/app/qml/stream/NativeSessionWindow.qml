@@ -20,7 +20,7 @@ Window {
     minimumHeight: 280
     title: deviceName
     flags: windowsChrome && !nativeWindowsFrame ? Qt.Window | Qt.FramelessWindowHint : Qt.Window
-    color: chrome.connected ? "#151D2A" : "white"
+    color: chrome.connected ? Aurora.AuroraTheme.streamSurface : Aurora.AuroraTheme.surface
 
     function toggleMaximized() {
         if (visibility === Window.Maximized)

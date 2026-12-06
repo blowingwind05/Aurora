@@ -58,6 +58,12 @@ pwsh -File ./desktop/packaging/Build-Mac.ps1 -Architecture arm64 -TailscaleDirec
 | [desktop/CMakeLists.txt](desktop/CMakeLists.txt) | 桌面程序的统一 CMake 构建入口 |
 | [tests/qt-ui](tests/qt-ui) | Qt 界面回归和模拟预览 |
 
+## QML 色板约定
+
+桌面端新增或修改界面用色时，先按用途查找 [AuroraTheme.qml](desktop/app/qml/common/AuroraTheme.qml) 中已有的颜色 token。确需新增产品色时，先同步[视觉原型与色彩规范](docs/visual-design/visual-guidelines.md#色彩)，再在主题中新增按用途命名的 `readonly property color`，页面和组件统一引用该 token。新增背景、描边、文字、渐变停靠点和交互状态都按此约定处理，避免在组件里直接写入新的固定色值。
+
+[ConnectionStage.qml](desktop/app/qml/stream/ConnectionStage.qml) 通过 [独立资源入口](desktop/runtime/stream/qt-session/connection-stage.qrc) 随串流组件打包。这里使用的新增产品色也先进入主题，再以相同色值在文件顶部集中声明 `readonly property color`，保持独立加载。
+
 ## 验证改动
 
 ```powershell

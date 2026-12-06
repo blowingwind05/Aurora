@@ -18,8 +18,8 @@ TextField {
     selectByMouse: true
     background: Rectangle {
         radius: 6
-        color: field.enabled ? "white" : "#F3F5F8"
-        border.color: field.activeFocus ? AuroraTheme.blue : "#CDD7E6"
+        color: field.enabled ? AuroraTheme.surface : AuroraTheme.subtleSurface
+        border.color: field.activeFocus ? AuroraTheme.blue : AuroraTheme.fieldLine
         border.width: field.activeFocus ? 2 : 1
     }
 }

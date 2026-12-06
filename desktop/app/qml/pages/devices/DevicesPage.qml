@@ -109,7 +109,7 @@ Item {
             bottomPadding: 2
             policy: gallery.contentHeight > gallery.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
             background: null
-            contentItem: Rectangle { color: "#A1AEC2"; radius: 3 }
+            contentItem: Rectangle { color: AuroraTheme.scrollThumb; radius: 3 }
         }
 
         Grid {
@@ -169,7 +169,7 @@ Item {
             height: placeholderContent.implicitHeight + 52
             visible: !cards.visible
             radius: 11
-            color: "white"
+            color: AuroraTheme.surface
             border.color: AuroraTheme.panelLine
             readonly property bool signedOut: page.accessState === "signedOut"
 
@@ -201,13 +201,13 @@ Item {
                         color: AuroraTheme.ink
                         font.family: AuroraTheme.font
                         font.pixelSize: 15
-                        font.weight: Font.DemiBold
+                        font.weight: AuroraTheme.headingWeight
                     }
                     Text {
                         width: parent.width
                         visible: page.ready || placeholder.signedOut
                         text: placeholder.signedOut ? qsTr("登录 Tailscale 验证身份，即可连接局域网和异地设备。")
-                            : qsTr("在另一台设备上打开极光，然后刷新设备列表。")
+                            : qsTr("在另一台设备上打开 Aurora，然后刷新设备列表。")
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                         color: AuroraTheme.muted

@@ -59,7 +59,7 @@ FocusScope {
 
     Rectangle {
         anchors.fill: parent
-        color: "white"
+        color: AuroraTheme.surface
         radius: card.cardRadius
     }
 
@@ -74,7 +74,7 @@ FocusScope {
 
         Rectangle {
             anchors.fill: parent
-            color: "#446D66"
+            color: AuroraTheme.wallpaperPlaceholder
         }
         Item {
             id: wallpapers
@@ -105,14 +105,14 @@ FocusScope {
         Rectangle {
             anchors.fill: parent
             visible: !card.online
-            color: Qt.rgba(251 / 255, 251 / 255, 251 / 255, 0.3)
+            color: AuroraTheme.wallpaperOfflineVeil
         }
         Rectangle {
             anchors.fill: parent
             gradient: Gradient {
-                GradientStop { position: 0.26; color: "#000B1122" }
-                GradientStop { position: 0.68; color: "#700B1122" }
-                GradientStop { position: 1.0; color: "#DB0B1122" }
+                GradientStop { position: 0.26; color: AuroraTheme.wallpaperGradientStart }
+                GradientStop { position: 0.68; color: AuroraTheme.wallpaperGradientMiddle }
+                GradientStop { position: 1.0; color: AuroraTheme.wallpaperGradientEnd }
             }
         }
 
@@ -130,10 +130,10 @@ FocusScope {
                 width: parent.width
                 text: card.displayName
                 textFormat: Text.PlainText
-                color: "white"
-                font.family: AuroraTheme.windows ? "Segoe UI, Microsoft YaHei UI" : AuroraTheme.font
+                color: AuroraTheme.wallpaperTitle
+                font.family: AuroraTheme.font
                 font.pixelSize: 17
-                font.weight: Font.DemiBold
+                font.weight: AuroraTheme.emphasisWeight
                 wrapMode: Text.WrapAnywhere
                 maximumLineCount: 2
                 elide: Text.ElideRight
@@ -145,7 +145,7 @@ FocusScope {
 
                 component Address: Text {
                     width: Math.min(implicitWidth, parent.width)
-                    color: "#F3F6FF"
+                    color: AuroraTheme.wallpaperAddress
                     font.family: AuroraTheme.font
                     font.pixelSize: card.compactAddress ? 11 : 12
                     textFormat: Text.PlainText
@@ -168,7 +168,7 @@ FocusScope {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 1
                         height: 10
-                        color: "#70F3F6FF"
+                        color: AuroraTheme.wallpaperDivider
                     }
                 }
                 Address {
@@ -206,7 +206,7 @@ FocusScope {
             width: statusText.implicitWidth + 30
             height: 24
             radius: 6
-            color: "#F5F7FA"
+            color: AuroraTheme.subtleSurface
             Accessible.name: card.ready ? qsTr("在线，可以连接") : card.online
                 ? qsTr("在线，未检测到串流") : qsTr("离线")
             Accessible.role: Accessible.StaticText
@@ -221,15 +221,15 @@ FocusScope {
                     radius: 4
                     color: card.ready ? AuroraTheme.statusBlue : "transparent"
                     border.width: card.ready ? 0 : 1.5
-                    border.color: card.online ? "#956522" : "#68788D"
+                    border.color: card.online ? AuroraTheme.warning : AuroraTheme.offlineIndicator
                 }
                 Text {
                     id: statusText
                     text: card.online ? qsTr("在线") : qsTr("离线")
-                    color: card.ready ? AuroraTheme.statusBlue : "#5C6878"
+                    color: card.ready ? AuroraTheme.statusBlue : AuroraTheme.muted
                     font.family: AuroraTheme.font
                     font.pixelSize: 12
-                    font.weight: Font.DemiBold
+                    font.weight: AuroraTheme.emphasisWeight
                 }
             }
             MouseArea {
