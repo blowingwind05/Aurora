@@ -152,7 +152,7 @@
                 </div>
               </div>
               <div data-control-view="quality" hidden>
-                <div class="control-heading"><button type="button" data-control-back aria-label="返回控制中心"><svg class="icon" aria-hidden="true"><use href="#glyph-back"/></svg></button><strong>画质</strong><small>下次连接生效</small></div>
+                <div class="control-heading"><button type="button" data-control-back aria-label="返回控制中心"><svg class="icon" aria-hidden="true"><use href="#glyph-back"/></svg></button><strong>画质</strong></div>
                 <div class="control-fields">
                   <fieldset><legend>分辨率</legend><div class="control-choices">
                     <label><input type="radio" name="resolution" value="720p"><span>720p</span></label>
@@ -163,6 +163,8 @@
                   <fieldset><legend>帧率</legend><div class="control-choices">
                     <label><input type="radio" name="fps" value="30"><span>30 FPS</span></label>
                     <label><input type="radio" name="fps" value="60" checked><span>60 FPS</span></label>
+                    <label><input type="radio" name="fps" value="120"><span>120 FPS</span></label>
+                    <label><input type="radio" name="fps" value="144"><span>144 FPS</span></label>
                   </div></fieldset>
                   <div class="control-range"><label for="control-bitrate">视频码率</label><output for="control-bitrate">20 Mbps</output><input type="range" id="control-bitrate" min="0.5" max="150" step="0.5" value="20"></div>
                   <fieldset><legend>视频编码</legend><div class="control-choices">

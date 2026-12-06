@@ -15,7 +15,8 @@ QtObject {
             {value: "3840x2160", label: "2160p"}
         ]},
         frameRate: {value: Number(values.fps), writable: writable, options: [
-            {value: 30, label: "30 FPS"}, {value: 60, label: "60 FPS"}
+            {value: 30, label: "30 FPS"}, {value: 60, label: "60 FPS"},
+            {value: 120, label: "120 FPS"}, {value: 144, label: "144 FPS"}
         ]},
         bitrate: {value: Number(values.bitrate), writable: bitrateWritable,
             minimum: 500, maximum: bitrateMaximum, step: 500},
