@@ -248,7 +248,7 @@ fun AuroraAppRoot(
                             onOpenAccounts = { vm.navigate(MobileView.Accounts) },
                             onCopyAddress = copyAddress,
                             onOpenLogout = { vm.openSheet(SheetKind.Logout) },
-                            onLoginTailscale = { vm.signInTailscale(openExternalUrl) },
+                            onLoginTailscale = vm::signInTailscale,
                         )
 
                         MobileView.Accounts -> SwitchAccountPage(
@@ -384,7 +384,7 @@ fun AuroraAppRoot(
             onRestoreWallpaper = vm::restoreDefaultWallpaper,
             onSaveWallpaper = vm::savePrivacyWallpaper,
             onConfirmDisconnect = vm::disconnectStream,
-            onConfirmAddAccount = { vm.confirmAddAccount(openExternalUrl) },
+            onConfirmAddAccount = vm::confirmAddAccount,
             onConfirmLogout = vm::confirmLogout,
             onOpenExternalUrl = openExternalUrl,
         )

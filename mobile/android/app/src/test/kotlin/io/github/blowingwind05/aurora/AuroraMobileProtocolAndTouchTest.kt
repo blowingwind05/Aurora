@@ -16,6 +16,12 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import java.io.DataInputStream
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -23,6 +29,52 @@ import java.security.Signature
 import java.util.UUID
 
 class AuroraMobileProtocolAndTouchTest {
+
+    @Test
+    fun clientGrantSignsChallengeAndSendsDerCertificate() = runBlocking {
+        val dir = Files.createTempDirectory("aurora-grant").toFile()
+        try {
+            val store = AuroraIdentityStore(dir)
+            val client = AuroraProtocolClient(store)
+            val identity = store.loadOrCreate()
+            val challenge = ByteArray(96) { (it + 1).toByte() }
+            val hostDigest = challenge.copyOfRange(32, 64)
+            val key = ByteArray(32) { 42 }
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+                server.soTimeout = 5000
+                val reply = async(Dispatchers.IO) { client.performLoopbackClientGrant(server.localPort, key) }
+                server.accept().use { socket ->
+                    socket.soTimeout = 5000
+                    val input = DataInputStream(socket.getInputStream())
+                    val out = socket.getOutputStream()
+                    val nonce = ByteArray(32) { 17 }
+                    out.write(nonce)
+                    val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+                    mac.init(javax.crypto.spec.SecretKeySpec(key, "HmacSHA256"))
+                    mac.update("AURORA/PAIR/DIAL/1".toByteArray())
+                    val proof = ByteArray(32).also(input::readFully)
+                    assertTrue(mac.doFinal(nonce).contentEquals(proof))
+                    val request = "AURORA/AUTH/1\n".toByteArray()
+                    assertTrue(request.contentEquals(ByteArray(request.size).also(input::readFully)))
+                    val routes = ByteArray(98)
+                    routes[0] = 3
+                    hostDigest.copyInto(routes, 1)
+                    out.write(byteArrayOf(4) + challenge + routes)
+                    val certSize = input.readUnsignedShort()
+                    val signatureSize = input.readUnsignedShort()
+                    assertTrue(identity.certificateDer.contentEquals(ByteArray(certSize).also(input::readFully)))
+                    val verifier = Signature.getInstance("SHA256withRSA")
+                    verifier.initVerify(identity.certificate)
+                    verifier.update(AuroraNative.buildClientProofTranscript(challenge, identity.certificateSha256))
+                    assertTrue(verifier.verify(ByteArray(signatureSize).also(input::readFully)))
+                    out.write(5)
+                }
+                assertTrue(reply.await()?.accepted == true)
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 
     @Test
     fun presencePacket_roundTripAndDotNetGuidEndianness() {

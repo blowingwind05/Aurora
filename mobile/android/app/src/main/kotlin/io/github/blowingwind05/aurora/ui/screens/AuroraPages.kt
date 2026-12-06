@@ -399,6 +399,7 @@ private fun AuroraEmptyStateCard(
     title: String,
     subtitle: String,
     actionText: String? = null,
+    actionEnabled: Boolean = true,
     onAction: (() -> Unit)? = null,
 ) {
     AuroraCard(
@@ -427,7 +428,7 @@ private fun AuroraEmptyStateCard(
             )
             if (actionText != null && onAction != null) {
                 Spacer(modifier = Modifier.height(2.dp))
-                AuroraPrimaryButton(text = actionText, onClick = onAction)
+                AuroraPrimaryButton(text = actionText, enabled = actionEnabled, onClick = onAction)
             }
         }
     }
@@ -462,13 +463,27 @@ fun TailscaleAccountPage(
 
         val acct = state.activeAccount
         if (!state.signedIn || acct == null) {
+            val actionLabel = when {
+                state.signingInTailscale -> "正在获取登录链接…"
+                !state.authUrlPending.isNullOrBlank() -> "重新打开 Tailscale 登录页"
+                else -> "登录 Tailscale"
+            }
+            val subText = if (!state.authUrlPending.isNullOrBlank() && !state.signingInTailscale) {
+                "请在浏览器中完成 Tailscale 账号授权，授权完成后返回本页将自动同步在线状态。"
+            } else {
+                "同一 Wi-Fi 下无需登录即可在「设备」页直连电脑；如需在外网远控家中或办公室电脑，可登录同一 Tailscale 账户自动组网（免系统 VPN 权限）。"
+            }
             AuroraEmptyStateCard(
                 icon = { TailscaleDotMark(size = 34.dp) },
                 title = "登录 Tailscale 跨网远控",
-                subtitle = "同一 Wi-Fi 下无需登录即可在「设备」页直连电脑；如需在外网远控家中或办公室电脑，可登录同一 Tailscale 账户自动组网（免系统 VPN 权限）。",
-                actionText = "登录 Tailscale",
+                subtitle = subText,
+                actionText = actionLabel,
+                actionEnabled = !state.signingInTailscale,
                 onAction = onLoginTailscale,
             )
+            if (state.accounts.size > 1) {
+                AuroraPrimaryButton(text = "切换账户", onClick = onOpenAccounts, modifier = Modifier.fillMaxWidth())
+            }
             return
         }
 
