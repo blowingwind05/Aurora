@@ -82,7 +82,7 @@ Item {
     }
 
     component Panel: Rectangle {
-        color: "white"
+        color: AuroraTheme.surface
         radius: 11
         border.color: AuroraTheme.panelLine
     }
@@ -300,8 +300,8 @@ Item {
                                 radius: 9
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
-                                color: page.allowed ? AuroraTheme.blue : "#F0F3F7"
-                                border.color: page.allowed ? AuroraTheme.blue : "#8E9BB0"
+                                color: page.allowed ? AuroraTheme.blue : AuroraTheme.subtleSurface
+                                border.color: page.allowed ? AuroraTheme.blue : AuroraTheme.switchOffLine
                                 opacity: allowSwitch.enabled ? 1 : 0.55
 
                                 Rectangle {
@@ -310,7 +310,7 @@ Item {
                                     radius: 6
                                     x: page.allowed ? 17 : 3
                                     anchors.verticalCenter: parent.verticalCenter
-                                    color: page.allowed ? "white" : "#6D7C92"
+                                    color: page.allowed ? AuroraTheme.onAccent : AuroraTheme.switchOffThumb
                                 }
                                 Rectangle {
                                     anchors.fill: parent
@@ -454,7 +454,7 @@ Item {
 
                     HostText {
                         width: parent.width
-                        text: qsTr("允许极光控制这台 Mac")
+                        text: qsTr("允许 Aurora 控制这台 Mac")
                         font.pixelSize: 15
                         font.weight: AuroraTheme.headingWeight
                         Accessible.role: Accessible.Heading
@@ -505,7 +505,7 @@ Item {
                         width: parent.width
                         visible: text.length > 0
                         text: page.hostState.permissionsFeedback || ""
-                        color: page.hostState.permissionsFailed ? "#9C2B2B" : AuroraTheme.muted
+                        color: page.hostState.permissionsFailed ? AuroraTheme.danger : AuroraTheme.muted
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.StaticText
                     }
@@ -528,7 +528,7 @@ Item {
                 width: parent.width
                 visible: text.length > 0
                 text: page.hostState.feedback || ""
-                color: page.hostState.feedbackFailed ? "#9C2B2B" : AuroraTheme.muted
+                color: page.hostState.feedbackFailed ? AuroraTheme.danger : AuroraTheme.muted
                 wrapMode: Text.Wrap
             }
         }
@@ -600,10 +600,10 @@ Item {
                 allowSwitch.forceActiveFocus(Qt.TabFocusReason)
         }
 
-        Overlay.modal: Rectangle { color: "#5919283F" }
+        Overlay.modal: Rectangle { color: AuroraTheme.scrim }
         background: Rectangle {
             radius: 13
-            color: "white"
+            color: AuroraTheme.surface
             border.color: AuroraTheme.panelLine
         }
         contentItem: ColumnLayout {
@@ -613,7 +613,7 @@ Item {
                 Layout.fillWidth: true
                 text: qsTr("要关闭本机被控吗？")
                 font.pixelSize: 21
-                font.weight: Font.DemiBold
+                font.weight: AuroraTheme.headingWeight
                 wrapMode: Text.Wrap
                 Accessible.role: Accessible.Heading
             }
@@ -635,7 +635,7 @@ Item {
                     text: qsTr("取消")
                     background: Rectangle {
                         radius: 7
-                        color: cancelStop.hovered ? AuroraTheme.hover : "white"
+                        color: cancelStop.hovered ? AuroraTheme.hover : AuroraTheme.surface
                         border.color: cancelStop.visualFocus ? AuroraTheme.blue : AuroraTheme.panelLine
                         border.width: cancelStop.visualFocus ? 2 : 1
                     }
@@ -646,10 +646,10 @@ Item {
                     objectName: "hostApplyStop"
                     Layout.minimumWidth: 76
                     text: qsTr("关闭被控")
-                    foreground: "#9C2B2B"
+                    foreground: AuroraTheme.danger
                     background: Rectangle {
                         radius: 7
-                        color: applyStop.hovered || applyStop.visualFocus ? "#F6D7D7" : "#FBE7E7"
+                        color: applyStop.hovered || applyStop.visualFocus ? AuroraTheme.dangerHover : AuroraTheme.dangerFill
                         border.width: applyStop.visualFocus ? 2 : 0
                         border.color: AuroraTheme.blue
                     }

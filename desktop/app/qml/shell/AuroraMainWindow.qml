@@ -242,7 +242,7 @@ Window {
                     text: qsTr("远程桌面")
                     font.family: AuroraTheme.font
                     font.pixelSize: 14
-                    font.weight: Font.DemiBold
+                    font.weight: AuroraTheme.emphasisWeight
                     color: AuroraTheme.ink
                 }
             }
@@ -287,8 +287,8 @@ Window {
             CaptionButton {
                 text: qsTr("关闭")
                 glyph: "\uE8BB"
-                hoverFill: "#C42B1C"
-                foreground: hovered || down ? "white" : AuroraTheme.ink
+                hoverFill: AuroraTheme.closeButtonHover
+                foreground: hovered || down ? AuroraTheme.onAccent : AuroraTheme.ink
                 onClicked: window.close()
             }
         }
@@ -405,7 +405,7 @@ Window {
         width: Math.min(window.width - 32, message.implicitWidth + 32 + iconReserve)
         height: message.implicitHeight + 22
         radius: 10
-        color: "white"
+        color: AuroraTheme.surface
         border.color: AuroraTheme.panelLine
         opacity: visibleWhileTimed ? 1 : 0
         visible: opacity > 0

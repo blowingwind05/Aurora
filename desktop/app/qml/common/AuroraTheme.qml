@@ -6,7 +6,8 @@ QtObject {
     readonly property bool windows: Qt.platform.os === "windows"
     readonly property bool mac: Qt.platform.os === "osx"
     readonly property string font: windows ? "Microsoft YaHei UI" : mac ? "PingFang SC" : Qt.application.font.family
-    readonly property int headingWeight: windows ? Font.Bold : Font.DemiBold
+    readonly property int emphasisWeight: windows ? Font.Bold : Font.DemiBold
+    readonly property int headingWeight: emphasisWeight
     readonly property color frame: "#EDF1F8"
     readonly property color workspace: "#F9FAFC"
     readonly property color ink: "#19283F"
@@ -20,6 +21,51 @@ QtObject {
     readonly property color hover: "#E8EDF4"
     readonly property color hoverInk: "#252A31"
     readonly property color disabled: "#7A8494"
+
+    // Common surfaces and foregrounds.
+    readonly property color surface: "#FFFFFF"
+    readonly property color onAccent: "#FFFFFF"
+
+    // Interaction and feedback.
+    readonly property color blueHover: "#076DDA"
+    readonly property color bluePressed: "#175CB7"
+    readonly property color actionBlue: "#2350B4"
+    readonly property color danger: "#A82539"
+    readonly property color dangerFill: "#FCEAEA"
+    readonly property color dangerHover: "#F6E4E7"
+    readonly property color warning: "#A56814"
+    readonly property color subtleSurface: "#F3F5F8"
+    readonly property color scrim: "#5919283F"
+
+    // Component-specific colors.
+    readonly property color avatarBackground: "#DEECFA"
+    readonly property color closeButtonHover: "#C42B1C"
+    readonly property color selectedChoiceInk: "#173D83"
+    readonly property color progressTrack: "#D6E4FA"
+    readonly property color connectionProgressTrack: "#D4E0F2"
+    readonly property color fieldLine: "#CDD7E6"
+    readonly property color fieldHoverLine: "#A8B8CE"
+    readonly property color scrollThumb: "#A1AEC2"
+    readonly property color switchOffLine: "#8E9BB0"
+    readonly property color switchOffThumb: "#6D7C92"
+    readonly property color streamSwitchOffTrack: "#C6CFDC"
+    readonly property color offlineIndicator: "#68788D"
+    readonly property color floatingControlSurface: "#F7F9FD"
+    readonly property color streamSurface: "#151D2A"
+    readonly property color tooltipSurface: "#202631"
+    readonly property color tooltipInk: "#F8FAFC"
+    readonly property color tooltipShadow: Qt.rgba(0, 0, 0, 0.027)
+
+    // Wallpaper and privacy previews.
+    readonly property color wallpaperSelection: "#EDF4FD"
+    readonly property color wallpaperPlaceholder: "#446D66"
+    readonly property color wallpaperOfflineVeil: Qt.rgba(251 / 255, 251 / 255, 251 / 255, 0.3)
+    readonly property color wallpaperGradientStart: "#000B1122"
+    readonly property color wallpaperGradientMiddle: "#700B1122"
+    readonly property color wallpaperGradientEnd: "#DB0B1122"
+    readonly property color wallpaperTitle: "#FFFFFF"
+    readonly property color wallpaperAddress: "#F3F6FF"
+    readonly property color wallpaperDivider: "#70F3F6FF"
 
     function icon(name) {
         return iconAsset("lucide/" + name + ".svg")

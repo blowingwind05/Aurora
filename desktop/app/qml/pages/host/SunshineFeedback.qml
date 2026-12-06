@@ -15,7 +15,7 @@ Column {
         visible: text.length > 0
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
-        color: feedback.editor.failed ? "#9C2B2B" : AuroraTheme.muted
+        color: feedback.editor.failed ? AuroraTheme.danger : AuroraTheme.muted
         font.family: AuroraTheme.font
         font.pixelSize: 12
     }

@@ -136,9 +136,9 @@ Column {
             enabled: center.session.canDisconnect
             text: qsTr("断开远控")
             icon.source: Aurora.AuroraTheme.icon("log-out")
-            hoverFill: "#F6E4E7"
+            hoverFill: Aurora.AuroraTheme.dangerHover
             foreground: !enabled ? Aurora.AuroraTheme.disabled
-                : hovered || down ? "#9A3241" : Aurora.AuroraTheme.ink
+                : hovered || down ? Aurora.AuroraTheme.danger : Aurora.AuroraTheme.ink
             onClicked: {
                 center.session.closePanel(false)
                 center.session.disconnectRequested()
@@ -169,7 +169,7 @@ Column {
         StreamText {
             x: 34
             height: back.height
-            font.weight: Font.DemiBold
+            font.weight: Aurora.AuroraTheme.headingWeight
             text: {
                 for (var i = 0; i < center.groups.length; ++i) {
                     if (center.groups[i].id === center.page)
@@ -314,7 +314,7 @@ Column {
                 visible: text.length > 0
                 text: audio.gain.message || ""
                 wrapMode: Text.Wrap
-                color: audio.gain.pending === true ? Aurora.AuroraTheme.muted : "#A82539"
+                color: audio.gain.pending === true ? Aurora.AuroraTheme.muted : Aurora.AuroraTheme.danger
                 font.pixelSize: 11
             }
 
@@ -469,7 +469,7 @@ Column {
             SafetyNote {
                 objectName: "sessionSafetyMessage"
                 text: (safety.snapshot && safety.snapshot.message) || ""
-                color: "#A82539"
+                color: Aurora.AuroraTheme.danger
             }
             SafetyNote {
                 objectName: "sessionSafetyStatus"

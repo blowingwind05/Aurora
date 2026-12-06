@@ -54,7 +54,7 @@ Item {
             if (tab.selected)
                 ctx.arc(width, height - 11, 11, Math.PI, Math.PI / 2, true)
             ctx.closePath()
-            ctx.fillStyle = tab.selected ? "white" : Aurora.AuroraTheme.hover
+            ctx.fillStyle = tab.selected ? Aurora.AuroraTheme.surface : Aurora.AuroraTheme.hover
             ctx.fill()
         }
     }

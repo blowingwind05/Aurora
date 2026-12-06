@@ -57,11 +57,11 @@ Item {
             const reason = findChild(menu, "powerUnavailable-test-device")
             const copyAddress = findChild(menu, "copyLan-test-device")
             // Make the platform's window text resemble the disabled color.
-            menu.palette.windowText = "#8390A1"
+            menu.palette.windowText = Aurora.AuroraTheme.disabled
 
             compare(restart.enabled, false)
             compare(shutdown.enabled, false)
-            compare(restart.contentItem.children[1].color.toString(), "#8390a1")
+            compare(restart.contentItem.children[1].color, Aurora.AuroraTheme.disabled)
             verify(reason.visible)
             compare(reason.text, "被控端未声明支持远程电源操作。")
             mouseClick(restart)

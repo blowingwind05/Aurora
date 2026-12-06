@@ -28,7 +28,7 @@ Aurora 使用这枚**青蓝渐变的折带 A**作为主图标。全系列的 **A
 
 两种桌面原型使用同一套页面、卡片和交互。Windows 的品牌在左，窗口按钮在右。macOS 的红黄绿窗口按钮在左，品牌在右。设备数据和操作结果均为演示。桌面截图来自浏览器渲染，macOS 截图展示拟定的窗口样式与布局。
 
-从本地检出或解压后的目录打开 HTML 即可操作原型。保留 `source/` 和 `assets/` 的相对位置。
+从本地检出或解压后的目录打开 HTML 即可离线操作原型。保留 `source/` 和 `assets/` 的相对位置。四个桌面入口共用 `aurora-preview.html`，由查询参数选择平台和场景。
 
 ## 交付内容
 
@@ -44,7 +44,7 @@ Aurora 使用这枚**青蓝渐变的折带 A**作为主图标。全系列的 **A
 | Windows 和 macOS 页面、组件截图 | [截图索引](screenshots.md) |
 | 主图标文件与壁纸占位图 | [素材说明](assets/README.md) |
 | 界面图标文件、来源和许可 | [界面图标清单](assets/icons/README.md) |
-| 两个平台的可编辑原型 | [Windows 源文件](source/aurora-windows.html) · [Windows 托盘源文件](source/aurora-windows-tray.html) · [macOS 源文件](source/aurora-macos.html) · [macOS 菜单栏源文件](source/aurora-macos-menu.html) |
+| 桌面可编辑原型 | [共用页面](aurora-preview.html) · [布局样式](source/aurora-desktop.css) · [交互脚本](source/aurora-desktop.js) · [共用帧率选项](source/aurora-frame-rates.js) |
 
 ## 开发与验收
 
