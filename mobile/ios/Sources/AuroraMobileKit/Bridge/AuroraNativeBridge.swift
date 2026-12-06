@@ -91,6 +91,22 @@ public final class AuroraNativeBridge: @unchecked Sendable {
         return out
     }
 
+    private struct Reply<Result: Decodable>: Decodable {
+        let id: Int?
+        let ok: Bool
+        let result: Result?
+    }
+
+    func tailnetResult<Result: Decodable>(_ method: String, id: Int, params: [String: Any] = [:],
+                                         as type: Result.Type) -> Result? {
+        let request: [String: Any] = ["id": id, "method": method, "params": params]
+        guard let data = try? JSONSerialization.data(withJSONObject: request),
+              let raw = tailnetCall(requestJSON: String(decoding: data, as: UTF8.self)),
+              let reply = try? JSONDecoder().decode(Reply<Result>.self, from: Data(raw.utf8)),
+              reply.id == id, reply.ok else { return nil }
+        return reply.result
+    }
+
     // MARK: - Presence, Pairing Proof & WOL (`aurora_core`)
 
     public func encodePresenceRequest(nonce16: Data) -> Data? {
