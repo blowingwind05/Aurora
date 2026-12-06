@@ -58,6 +58,7 @@ BRANCH="$tag" BUILD_VERSION="$tag" COMMIT="$revision" \
     -DBUILD_DOCS=OFF -DBUILD_TESTS=OFF \
     -DSUNSHINE_ENABLE_TRAY=OFF -DAURORA_SUNSHINE_HOST=ON \
     -DAURORA_MACOS_PRIVACY_PREVIEW="$privacy_preview" \
+    -DAURORA_MACOS_MEDIA_CONFIGURE=ON \
     -DICU_ROOT="$(brew --prefix icu4c@78)" \
     -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
     -DOpus_ROOT_DIR="$(brew --prefix opus)" \
