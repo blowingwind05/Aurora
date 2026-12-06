@@ -190,6 +190,15 @@ void checkCommands(const QDir &root)
         QStringLiteral("--aurora-runtime|display-control|192.0.2.4:48989|") + uuid + QStringLiteral("|create|73"));
     display.display = {QStringLiteral("select"), 4, 73};
     CHECK(makeCommand(program, display, windows).error == CommandError::InvalidArguments);
+    for (int fps : {30, 60, 120, 144}) {
+        display.display = {QStringLiteral("configure"), 4, 0, 2560, 1440, fps};
+        result = makeCommand(program, display, windows);
+        CHECK(result.command && result.command->arguments.join('|') ==
+            QStringLiteral("--aurora-runtime|display-control|192.0.2.4:48989|") + uuid +
+            QStringLiteral("|configure|4|2560|1440|") + QString::number(fps));
+    }
+    display.display.fps = 90;
+    CHECK(makeCommand(program, display, windows).error == CommandError::InvalidArguments);
 
     Request safety;
     safety.route = {QHostAddress(QStringLiteral("2001:db8::5")), 48989, uuid, false, QByteArray(32, 's')};

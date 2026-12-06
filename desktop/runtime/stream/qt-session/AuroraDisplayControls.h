@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
+#include <QStringList>
 #include <QVariantMap>
 
 #include <limits>
@@ -13,6 +14,45 @@
 #include <utility>
 
 namespace AuroraDisplayControls {
+
+struct VideoFormat {
+    int width = 0;
+    int height = 0;
+    int fps = 0;
+
+    bool valid() const
+    {
+        return width >= 320 && width <= 7680 && width % 2 == 0 &&
+            height >= 200 && height <= 4320 && height % 2 == 0 &&
+            (fps == 30 || fps == 60 || fps == 120 || fps == 144);
+    }
+
+    bool operator==(const VideoFormat& other) const
+    {
+        return width == other.width && height == other.height && fps == other.fps;
+    }
+
+    QStringList arguments() const
+    {
+        return {QString::number(width), QString::number(height), QString::number(fps)};
+    }
+};
+
+inline VideoFormat videoFormat(const QVariantMap& state)
+{
+    return {state.value(QStringLiteral("videoWidth")).toInt(), state.value(QStringLiteral("videoHeight")).toInt(),
+            state.value(QStringLiteral("videoFps")).toInt()};
+}
+
+inline VideoFormat requestedVideoFormat(const QString& resolution, int fps, VideoFormat active)
+{
+    if (resolution == QLatin1String("host") || resolution.isEmpty())
+        return {active.width, active.height, fps};
+    const auto parts = resolution.split(QLatin1Char('x'));
+    if (parts.size() != 2)
+        return {};
+    return {parts[0].toInt(), parts[1].toInt(), fps};
+}
 
 inline std::optional<quint32> frameNumber(const QJsonValue& value)
 {
@@ -86,15 +126,30 @@ inline QVariantMap snapshot(const QByteArray& response)
                        {QStringLiteral("displays"), displays},
                        {QStringLiteral("activeDisplayId"), selected},
                        {QStringLiteral("canSelect"), object.value(QStringLiteral("canSelect")).toBool()},
-                       {QStringLiteral("canCreate"), object.value(QStringLiteral("canCreate")).toBool()}};
+                       {QStringLiteral("canCreate"), object.value(QStringLiteral("canCreate")).toBool()},
+                       {QStringLiteral("canConfigure"), object.value(QStringLiteral("canConfigure")).toBool()}};
+    const QStringList formatKeys{QStringLiteral("videoWidth"), QStringLiteral("videoHeight"), QStringLiteral("videoFps")};
+    if (object.contains(formatKeys[0]) || object.contains(formatKeys[1]) || object.contains(formatKeys[2])) {
+        for (const auto& key : formatKeys) {
+            const auto value = frameNumber(object.value(key));
+            if (!value || !*value || *value > 16384)
+                return {};
+            result.insert(key, static_cast<int>(*value));
+        }
+    }
+    const auto generation = frameNumber(object.value(QStringLiteral("switchGeneration")));
+    if (generation && *generation)
+        result.insert(QStringLiteral("switchGeneration"), *generation);
+    const auto failed = displayId(object.value(QStringLiteral("failedDisplayId")));
+    if (!failed.isEmpty())
+        result.insert(QStringLiteral("failedDisplayId"), failed);
     const auto pending = object.value(QStringLiteral("pendingDisplayId"));
     if (!pending.isUndefined() && !pending.isNull()) {
         const auto pendingId = displayId(pending);
-        const auto generation = frameNumber(object.value(QStringLiteral("switchGeneration")));
-        if (pendingId == selected || !seen.contains(pendingId) || !generation || !*generation)
+        if ((pendingId == selected && !object.value(QStringLiteral("canConfigure")).isBool()) ||
+            !seen.contains(pendingId) || !generation || !*generation)
             return {};
         result.insert(QStringLiteral("pendingDisplayId"), pendingId);
-        result.insert(QStringLiteral("switchGeneration"), *generation);
         const auto firstFrame = object.value(QStringLiteral("firstFrame"));
         if (!firstFrame.isUndefined() && !firstFrame.isNull()) {
             const auto frame = frameNumber(firstFrame);
@@ -106,7 +161,7 @@ inline QVariantMap snapshot(const QByteArray& response)
     return result;
 }
 
-enum class SwitchProgress { Poll, Present, Applied, Rejected, Uncertain };
+enum class SwitchProgress { Poll, Present, Applied, Rejected, Uncertain, Unsupported };
 
 // Display-off reports topology success before the capture worker presents the replacement output.
 class PrivacyDisplayRefresh {
@@ -168,18 +223,20 @@ private:
 
 class DisplaySwitch {
 public:
-    void begin(const QString& target)
+    void begin(const QString& target, VideoFormat format = {})
     {
         target_ = target;
+        format_ = format;
         deadline_ = QDeadlineTimer(18000);
         generation_ = 0;
         presentationRequested_ = false;
     }
 
-    void clear() { target_.clear(); }
+    void clear() { target_.clear(); format_ = {}; }
     bool active() const { return !target_.isEmpty(); }
     bool expired() const { return deadline_.hasExpired(); }
     const QString& target() const { return target_; }
+    VideoFormat format() const { return format_; }
     quint32 generation() const { return generation_; }
     quint32 firstFrame() const { return firstFrame_; }
     void presentationRequested() { presentationRequested_ = true; }
@@ -189,12 +246,36 @@ public:
         if (state.isEmpty())
             return SwitchProgress::Poll;
         const auto pending = state.value(QStringLiteral("pendingDisplayId")).toString();
+        const auto generation = state.value(QStringLiteral("switchGeneration")).toUInt();
+        if (format_.valid()) {
+            const auto status = state.value(QStringLiteral("status")).toString();
+            if (state.value(QStringLiteral("activeDisplayId")).toString() != target_)
+                return SwitchProgress::Uncertain;
+            if (pending.isEmpty()) {
+                if (!generation_ && (status == QLatin1String("unsupported") ||
+                    status == QLatin1String("mode-unavailable") || status == QLatin1String("switch-unavailable") ||
+                    status == QLatin1String("incompatible-aspect")))
+                    return SwitchProgress::Unsupported;
+                if (!generation_ && (status == QLatin1String("busy") || status == QLatin1String("not-ready") ||
+                    status == QLatin1String("invalid-request")))
+                    return SwitchProgress::Rejected;
+                if (generation_ && !presentationRequested_ &&
+                    state.value(QStringLiteral("failedDisplayId")).toString() == target_)
+                    return SwitchProgress::Unsupported;
+                if (!presentationRequested_ || status != QLatin1String("ok"))
+                    return SwitchProgress::Poll;
+                const auto reported = videoFormat(state);
+                if ((generation && generation != generation_) ||
+                    (reported.width && !(reported == format_)))
+                    return SwitchProgress::Uncertain;
+                return reported == format_ ? SwitchProgress::Applied : SwitchProgress::Poll;
+            }
+        }
         if (pending.isEmpty()) {
             if (state.value(QStringLiteral("activeDisplayId")).toString() != target_)
                 return SwitchProgress::Rejected;
             return presentationRequested_ ? SwitchProgress::Applied : SwitchProgress::Uncertain;
         }
-        const auto generation = state.value(QStringLiteral("switchGeneration")).toUInt();
         if (pending != target_ || !generation || (generation_ && generation != generation_))
             return SwitchProgress::Uncertain;
         generation_ = generation;
@@ -206,6 +287,7 @@ public:
 
 private:
     QString target_;
+    VideoFormat format_;
     QDeadlineTimer deadline_;
     quint32 generation_ = 0;
     quint32 firstFrame_ = 0;

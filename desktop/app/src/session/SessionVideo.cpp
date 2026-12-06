@@ -31,7 +31,8 @@ bool SessionSupervisor::quitsRemoteApp(const QStringList &arguments)
 bool SessionSupervisor::hasWindowsVideo() const
 {
     return platform_ == Stream::RuntimePlatform::Windows && phase_ == Phase::Streaming &&
-        view_.owner && !videoChange_ && surface_.videoReady() && worker_ && worker_->state() == QProcess::Running;
+        view_.owner && (!videoChange_ || videoChange_->step == VideoStep::UpdatingFormat) &&
+        surface_.videoReady() && worker_ && worker_->state() == QProcess::Running;
 }
 
 void SessionSupervisor::requestVideoSetting(QString option, QString value)
@@ -54,17 +55,25 @@ void SessionSupervisor::synchronizePlaybackPreferences(SessionPlaybackSettings s
         return;
 
     settings = freezePlayback(std::move(settings));
+    const auto actualBitrate = confirmedVideoSettings_.value(QStringLiteral("bitrate"));
     view_.preferenceArguments = std::move(settings.preferenceArguments);
     view_.sessionPreferences = std::move(settings.sessionPreferences);
     confirmedVideoSettings_ = view_.sessionPreferences;
+    if (!actualBitrate.isUndefined())
+        confirmedVideoSettings_.insert(QStringLiteral("bitrate"), actualBitrate);
     emit videoSettingsChanged();
 }
 
 bool SessionSupervisor::reconfigureVideo(SessionPlaybackSettings settings)
 {
+    return applyVideoSettings(std::move(settings), true);
+}
+
+bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, bool allowHotFormat)
+{
     Q_ASSERT(thread() == QThread::currentThread());
     const auto canApply = [this] { return hasWindowsVideo() || canChangeMacPlayback(); };
-    if (!canApply() || !canRestartVideo() || displaySwitch_.active())
+    if (!canApply() || videoChange_ || !canRestartVideo() || displaySwitch_.active())
         return false;
 
     const auto reject = [this](const QString &message) {
@@ -106,6 +115,38 @@ bool SessionSupervisor::reconfigureVideo(SessionPlaybackSettings settings)
         }
     }
 
+    if (allowHotFormat && platform_ == Stream::RuntimePlatform::Windows &&
+        displaySnapshot_.value(QStringLiteral("canConfigure")).toBool()) {
+        const auto previousResolution = previous.take(QStringLiteral("resolution")).toString();
+        const auto resolution = replacement.take(QStringLiteral("resolution")).toString();
+        const int previousFps = previous.take(QStringLiteral("fps")).toInt();
+        const int fps = replacement.take(QStringLiteral("fps")).toInt();
+        const bool changesSize = resolution != previousResolution;
+        auto active = AuroraDisplayControls::videoFormat(displaySnapshot_);
+        if (!active.width && !reportedVideoSize_.isEmpty()) {
+            active.width = reportedVideoSize_.width();
+            active.height = reportedVideoSize_.height();
+        }
+        const auto format = AuroraDisplayControls::requestedVideoFormat(resolution,
+            fps != previousFps || active.fps == 0 ? fps : active.fps, active);
+        if (previous == replacement && (changesSize || fps != previousFps) && format.valid() &&
+            (!changesSize || (resolution != QLatin1String("host") && !resolution.isEmpty()))) {
+            if (!canUseSessionControls() || sessionControlBusy() || !privacyAllowsPlaybackReplacement() ||
+                writingAudioGain_ || queuedAudioGain_)
+                return reject(tr("请等待当前会话操作完成并确认隐私保护已关闭。"));
+            const auto id = displaySnapshot_.value(QStringLiteral("activeDisplayId")).toString();
+            videoChange_ = VideoChange{std::move(settings), VideoStep::UpdatingFormat};
+            if (id.isEmpty() || !beginDisplaySwitch(id, format)) {
+                settings = std::move(videoChange_->requested);
+                videoChange_.reset();
+            } else {
+                videoMessage_ = tr("正在应用，等待新画面…");
+                emit videoSettingsChanged();
+                return true;
+            }
+        }
+    }
+
     if (platform_ == Stream::RuntimePlatform::Windows && quitsRemoteApp(worker_->arguments()))
         return reject(tr("停止串流会退出远端应用，当前会话无法更改画面设置。"));
     if (platform_ == Stream::RuntimePlatform::Windows && !privacyAllowsPlaybackReplacement())
@@ -133,6 +174,46 @@ bool SessionSupervisor::reconfigureVideo(SessionPlaybackSettings settings)
     revokePrivacy();
     emit videoSettingsChanged();
     if (attempt_ == token && phase_ == Phase::Starting && videoChange_ && videoChange_->step == VideoStep::Draining)
+        stopPlaybackWorker();
+    return true;
+}
+
+void SessionSupervisor::finishVideoFormatChange(bool applied, bool fallback, const QString &message)
+{
+    if (!videoChange_ || videoChange_->step != VideoStep::UpdatingFormat)
+        return;
+    auto settings = std::move(videoChange_->requested);
+    videoChange_.reset();
+    if (fallback && applyVideoSettings(std::move(settings), false))
+        return;
+    if (applied) {
+        const auto actualBitrate = confirmedVideoSettings_.value(QStringLiteral("bitrate"));
+        view_.preferenceArguments = std::move(settings.preferenceArguments);
+        view_.sessionPreferences = std::move(settings.sessionPreferences);
+        confirmedVideoSettings_ = view_.sessionPreferences;
+        if (!actualBitrate.isUndefined())
+            confirmedVideoSettings_.insert(QStringLiteral("bitrate"), actualBitrate);
+    }
+    if (!fallback)
+        videoMessage_ = message;
+    emit videoSettingsApplied(applied);
+    emit videoSettingsChanged();
+}
+
+bool SessionSupervisor::restoreVideoFormat()
+{
+    if (!videoChange_ || videoChange_->step != VideoStep::UpdatingFormat || !hasWindowsVideo() ||
+        resolved_.certificateSha256.size() != 32 || !canRestartVideo() || quitsRemoteApp(worker_->arguments()))
+        return false;
+    videoChange_->step = VideoStep::Discarding;
+    resumeOnly_ = true;
+    const auto token = attempt_;
+    videoMessage_ = tr("未能确认新画面，正在恢复原设置…");
+    resetVideoBitrate();
+    setPhase(Phase::Starting);
+    revokePrivacy();
+    emit videoSettingsChanged();
+    if (attempt_ == token && phase_ == Phase::Starting && videoChange_ && videoChange_->step == VideoStep::Discarding)
         stopPlaybackWorker();
     return true;
 }
