@@ -485,13 +485,38 @@ bool testQtToolbar()
     }), "loss of the Cocoa host selects the native fallback");
 }
 
-bool testNativeFallback()
+bool testNativeToolbarWithQtControls()
 {
-    qputenv("AURORA_QT_SESSION_TOOLBAR", "0");
+    qputenv("AURORA_QT_SESSION", "0");
     Viewer viewer;
-    if (!check(viewer.install(), "install fallback toolbar")) return false;
-    return check([viewer.window.toolbar.items.firstObject.itemIdentifier isEqualToString:@"AuroraSessionContext"] &&
-                 viewer.video == viewer.window.contentView, "native toolbar opt-out preserves SDL content");
+    if (!check(viewer.install(), "install with the native toolbar")) return false;
+    if (!check([viewer.window.toolbar.items.firstObject.itemIdentifier isEqualToString:@"AuroraSessionContext"] &&
+               viewer.video == viewer.window.contentView, "native toolbar preserves SDL content")) return false;
+
+    NSButton* trigger = nil;
+    for (NSToolbarItem* item in viewer.window.toolbar.items) {
+        if (![item.itemIdentifier isEqualToString:@"AuroraSessionActions"]) continue;
+        for (NSView* view in item.view.subviews) {
+            if (![view isKindOfClass:NSButton.class]) continue;
+            auto* button = (NSButton*)view;
+            if (button.action == NSSelectorFromString(@"showControls:")) {
+                trigger = button;
+                break;
+            }
+        }
+    }
+    if (!check(trigger != nil, "the native toolbar contains a control center trigger")) return false;
+    [trigger performClick:nil];
+    return check(viewer.wait([] {
+        for (auto* window : QGuiApplication::allWindows()) {
+            if (auto* controls = qobject_cast<AuroraMacControlsView*>(window); controls && controls->isVisible()) {
+                auto* root = controls->rootObject();
+                return visibleItemNamed(root, QStringLiteral("controlPage:quality")) &&
+                    visibleItemNamed(root, QStringLiteral("fullScreen"));
+            }
+        }
+        return false;
+    }), "the native toolbar opens the shared Qt control center even with Qt chrome disabled");
 }
 
 bool testFullscreenTransitions()
@@ -947,10 +972,10 @@ int main(int argc, char** argv)
             unconfirmedSafetyOnly ? testUnconfirmedSafety() :
             rememberedSettingsOnly ? testRememberedDeviceSettings() :
             connectionDragOnly ? testConnectionTitleDrag() :
-            mainTitleBarOnly ? testMainWindowTitleBar() : testQtToolbar() && testNativeFallback();
+            mainTitleBarOnly ? testMainWindowTitleBar() : testQtToolbar() && testNativeToolbarWithQtControls();
         if (passed) {
             std::puts(fullscreenOnly ? "PASS native fullscreen round trips reuse the SDL and Metal views"
-                                     : "PASS windowed Qt titlebar, Cocoa delivery, local focus, and native fallback");
+                                     : "PASS windowed Qt titlebar, Cocoa delivery, local focus, and shared controls from the native toolbar");
         }
         app.exit(passed ? 0 : 1);
     });
