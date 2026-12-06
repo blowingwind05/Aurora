@@ -3,7 +3,6 @@
 
 #include "StreamCommand.h"
 #include "ServerInfoClient.h"
-#include "../../../../../runtime/stream/AuroraStreamSessionSafety.h"
 
 #include <QDeadlineTimer>
 #include <QProcess>
@@ -17,40 +16,6 @@ namespace aurora::tailscale { class StreamLease; }
 namespace Aurora::Stream { class StreamProcess; }
 
 namespace Aurora::Stream::Control {
-
-enum class Operation { Restart, Shutdown, PrivacyStatus, PrivacyOn, PrivacyOff, PrivacyDisplayOff,
-                       BitrateStatus, BitrateSet, AppearanceRead, AppearanceSave, AppearanceReset, DisplayControl, SessionSafety };
-enum class PrivacyState { Off, On, DisplayOff, Unavailable, Unsupported };
-enum class Status {
-    Accepted, PrivacyReported, BitrateReported, BitrateApplied, BitrateStale, BitrateBusy,
-    BitratePending, BitrateExpired, BitrateRejected, BitrateFailed,
-    AppearanceReported, AppearanceRefreshQueued, DisplayReported, InvalidImage, PairingRequired, Unconfirmed, InvalidAuthorization,
-    RouteChanged, CapabilityUnavailable, RuntimeUnavailable, RelayProbeFailed, StartFailed,
-    WorkerCrashed, TimedOut, Cancelled, OutputLimitExceeded,
-    SafetyReported, SafetyUnavailable, SafetyRejected, SafetyFailed, SafetyPending
-};
-
-struct VideoBitrate
-{
-    QString session;
-    int requestedKbps;
-    int encoderKbps;
-    int maxRequestedKbps;
-    quint32 revision;
-};
-
-using SessionSafetyState = StreamSession::SafetyState;
-
-struct Result
-{
-    Status status = Status::InvalidAuthorization;
-    std::optional<PrivacyState> privacy;
-    std::optional<VideoBitrate> bitrate;
-    QByteArray appearanceImage;
-    QByteArray displaySnapshot;
-    std::optional<SessionSafetyState> safety;
-    std::optional<int> audioGain;
-};
 
 // An active, certificate-pinned public playback supplies its authenticated route.
 // Other callers supply a discovery check, with its loopback endpoint for a relay.
@@ -120,5 +85,3 @@ private:
 };
 
 } // namespace Aurora::Stream::Control
-
-Q_DECLARE_METATYPE(Aurora::Stream::Control::Result)

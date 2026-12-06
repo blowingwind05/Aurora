@@ -80,39 +80,7 @@ SessionSupervisor::SessionSupervisor(QString bundledExecutable, aurora::tailscal
 {
     qRegisterMetaType<PreparedSession>();
     qRegisterMetaType<SessionResult>();
-    if (platform_ == Stream::RuntimePlatform::Windows) {
-        privacyControl_ = std::make_unique<Stream::Control::Adapter>();
-        connect(privacyControl_.get(), &Stream::Control::Adapter::finished,
-                this, &SessionSupervisor::privacyFinished, Qt::QueuedConnection);
-        privacyStatusPoll_.setSingleShot(true);
-        connect(&privacyStatusPoll_, &QTimer::timeout, this, &SessionSupervisor::refreshPrivacyScreen);
-        displayControl_ = std::make_unique<Stream::Control::Adapter>();
-        connect(displayControl_.get(), &Stream::Control::Adapter::finished,
-                this, &SessionSupervisor::displayFinished, Qt::QueuedConnection);
-        privacyDisplayPoll_.setSingleShot(true);
-        connect(&privacyDisplayPoll_, &QTimer::timeout, this, &SessionSupervisor::refreshPrivacyDisplay);
-        safetyControl_ = std::make_unique<Stream::Control::Adapter>();
-        connect(safetyControl_.get(), &Stream::Control::Adapter::finished,
-                this, &SessionSupervisor::sessionSafetyFinished, Qt::QueuedConnection);
-        audioGainControl_ = std::make_unique<Stream::Control::Adapter>();
-        connect(audioGainControl_.get(), &Stream::Control::Adapter::finished,
-                this, &SessionSupervisor::audioGainFinished, Qt::QueuedConnection);
-        safetyRefresh_.setSingleShot(true);
-        connect(&safetyRefresh_, &QTimer::timeout, this, &SessionSupervisor::retryUnconfirmedSessionSafety);
-        audioGainRefresh_.setSingleShot(true);
-        connect(&audioGainRefresh_, &QTimer::timeout, this, &SessionSupervisor::refreshAudioGain);
-        bitrateControl_ = std::make_unique<Stream::Control::Adapter>();
-        connect(bitrateControl_.get(), &Stream::Control::Adapter::finished,
-                this, &SessionSupervisor::videoBitrateFinished, Qt::QueuedConnection);
-        bitrateStatusPoll_.setSingleShot(true);
-        connect(&bitrateStatusPoll_, &QTimer::timeout, this, &SessionSupervisor::refreshVideoBitrate);
-        for (auto *adapter : {displayControl_.get(), privacyControl_.get(), safetyControl_.get(),
-                              audioGainControl_.get(), bitrateControl_.get()}) {
-            adapter->setPlaybackSender([this](const QUuid &token, const QStringList &arguments) {
-                return sendPairedPlaybackControl(token, arguments);
-            });
-        }
-    }
+    initializeControlTransport();
     startupDeadline_.setSingleShot(true);
     stopDeadline_.setSingleShot(true);
     startupDeadline_.setTimerType(Qt::PreciseTimer);
@@ -176,11 +144,8 @@ SessionSupervisor::SessionSupervisor(QString bundledExecutable, aurora::tailscal
 
 SessionSupervisor::~SessionSupervisor()
 {
-    privacyControl_.reset();
-    displayControl_.reset();
-    bitrateControl_.reset();
-    safetyControl_.reset();
-    audioGainControl_.reset();
+    for (auto &adapter : controlAdapters_)
+        adapter.reset();
     disconnect(&surface_, nullptr, this, nullptr);
     if (tailnet_) {
         disconnect(tailnet_, nullptr, this, nullptr);
@@ -290,15 +255,7 @@ bool SessionSupervisor::start(const SessionAuthorization &authorization, Session
     resumeOnly_ = authorization.resumeOnly;
     safetySessionId_ = authorization.safetySessionId;
     view_ = std::move(view);
-    safetyChanges_.clear();
-    for (const auto &setting : StreamSession::SafetyOptions) {
-        const auto key = QString::fromLatin1(setting.name);
-        const auto saved = view_.sessionPreferences.value(key).toString();
-        if (saved == QLatin1String("on") || saved == QLatin1String("off"))
-            safetyChanges_.insert(key, {saved == QLatin1String("on"), false});
-    }
-    privacyPreferencePending_ = view_.sessionPreferences.contains(QStringLiteral("privacy-mode"));
-    audioGainPreferencePending_ = view_.sessionPreferences.contains(QStringLiteral("capture-audio-gain"));
+    controls_.initializePreferences(view_.sessionPreferences);
     if (platform_ == Stream::RuntimePlatform::MacOS)
         view_.owner.clear();
     if (platform_ == Stream::RuntimePlatform::Windows && authorization.controls && matchesControlRoute(*authorization.controls))
@@ -495,8 +452,7 @@ bool SessionSupervisor::handlePairedPlaybackControlLine(const QByteArray &line)
     const auto output = QByteArray::fromBase64(fields[2]);
     if (output.toBase64() != fields[2])
         return true;
-    for (auto *adapter : {displayControl_.get(), privacyControl_.get(), safetyControl_.get(),
-                          audioGainControl_.get(), bitrateControl_.get()})
+    for (const auto &adapter : controlAdapters_)
         adapter->playbackReply(token, exitCode, output);
     return true;
 }
@@ -565,11 +521,11 @@ void SessionSupervisor::handleLine(QByteArray line)
 
     if (platform_ == Stream::RuntimePlatform::Windows) {
         if (line == StreamSession::DisplayPaused || line == StreamSession::DisplayPauseDenied) {
-            beginPausedDisplaySwitch(line == StreamSession::DisplayPaused);
+            controls_.display().beginPausedDisplaySwitch(line == StreamSession::DisplayPaused);
             return;
         }
         if (line == StreamSession::VideoFormatPrepared || line == StreamSession::VideoFormatPrepareDenied) {
-            beginPreparedVideoFormat(line == StreamSession::VideoFormatPrepared);
+            controls_.display().beginPreparedVideoFormat(line == StreamSession::VideoFormatPrepared);
             return;
         }
         if (line == StreamSession::PinnedControlAvailable && controlRoute_ && !controlRoute_->revalidated) {
@@ -720,7 +676,7 @@ bool SessionSupervisor::cancel(const QUuid &attempt)
 
 void SessionSupervisor::requestStop()
 {
-    if (canUseActiveSafetyControls())
+    if (controls_.safety().canUseActiveSafetyControls())
         finishSafetyOnStop_ = true;
     beginStop(SessionEnd::Cancelled);
 }
@@ -736,8 +692,8 @@ void SessionSupervisor::beginStop(SessionEnd reason)
         platform_ == Stream::RuntimePlatform::Windows && canKeepApplication();
     startupDeadline_.stop();
     setPhase(Phase::Stopping);
-    revokePrivacy();
-    resetVideoBitrate();
+    controls_.privacy().revoke();
+    controls_.bitrate().reset();
 
     if (pendingOpen_ && tailnet_) {
         tailnet_->cancelOpen(pendingOpen_);
@@ -770,8 +726,7 @@ void SessionSupervisor::retireWorker()
         child->deleteLater();
     }
     if (platform_ == Stream::RuntimePlatform::Windows) {
-        for (auto *adapter : {displayControl_.get(), privacyControl_.get(), safetyControl_.get(),
-                              audioGainControl_.get(), bitrateControl_.get()})
+        for (const auto &adapter : controlAdapters_)
             adapter->playbackRetired();
     }
 }
@@ -787,9 +742,9 @@ void SessionSupervisor::finish(SessionResult result)
     retireWorker();
     if (sessionControlBusy())
         setPhase(Phase::Stopping);
-    revokePrivacy();
-    resetDisplays();
-    resetVideoBitrate();
+    controls_.privacy().revoke();
+    controls_.display().reset();
+    controls_.bitrate().reset();
     completeFinish();
 }
 
@@ -800,16 +755,15 @@ void SessionSupervisor::completeFinish()
 
     // Playback has drained. Keep its authenticated route and lease until this best-effort command completes.
     if (std::exchange(finishSafetyOnStop_, false) && pendingFinish_->reason == SessionEnd::Cancelled &&
-        startSessionSafety(Stream::SessionSafetyAction::Finish)) {
+        controls_.safety().finishSession()) {
         return;
     }
 
     const auto token = attempt_;
     const auto generation = candidate_.generation;
     const auto result = *pendingFinish_;
-    privacyRequest_ = {};
-    displayRequest_ = {};
-    displayOperation_.clear();
+    controls_.privacy().clearRequest();
+    controls_.display().clearRequest();
     controlRoute_.reset();
     safetySessionId_.clear();
     surface_.requestStop();
@@ -855,10 +809,8 @@ void SessionSupervisor::setPhase(Phase phase)
     const bool wasStreaming = phase_ == Phase::Streaming;
     const bool wasConnecting = phase_ == Phase::Connecting;
     phase_ = phase;
-    if (wasStreaming || (wasConnecting && phase_ != Phase::Streaming)) {
-        revokeSessionSafety();
-        revokeAudioGain();
-    }
+    if (wasStreaming || (wasConnecting && phase_ != Phase::Streaming))
+        controls_.safety().revoke();
     emit phaseChanged();
     if (wasStreaming || phase_ == Phase::Streaming) {
         emit sessionSafetyChanged();

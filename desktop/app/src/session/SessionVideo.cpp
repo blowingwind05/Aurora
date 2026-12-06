@@ -74,7 +74,7 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
 {
     Q_ASSERT(thread() == QThread::currentThread());
     const auto canApply = [this] { return hasWindowsVideo() || canChangeMacPlayback(); };
-    if (!canApply() || videoChange_ || !canRestartVideo() || displaySwitch_.active())
+    if (!canApply() || videoChange_ || !canRestartVideo() || controls_.display().switchActive())
         return false;
 
     const auto reject = [this](const QString &message) {
@@ -95,54 +95,33 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
     auto replacement = settings.sessionPreferences.toVariantMap();
     const int requestedKbps = replacement.take(QStringLiteral("bitrate")).toInt();
     const int savedKbps = previous.take(QStringLiteral("bitrate")).toInt();
-    const int previousKbps = liveBitrate_ ? liveBitrate_->requestedKbps : savedKbps;
     if (platform_ == Stream::RuntimePlatform::Windows && previous == replacement && requestedKbps >= 500) {
-        if (requestedKbps == previousKbps)
-            return false;
-        if (!bitrateRequest_.isNull())
-            return reject(tr("正在检查当前编码器，请稍后重试。"));
-        if (canUseSessionControls() && !bitrateCapabilityReported_) {
-            refreshVideoBitrate();
-            return reject(tr("当前码率状态未确认，请稍后重试。"));
-        }
-        if (liveBitrate_ && requestedKbps <= liveBitrate_->maxRequestedKbps) {
-            if (!startVideoBitrate(Stream::Control::Operation::BitrateSet,
-                                   Stream::BitrateChange{liveBitrate_->session, requestedKbps, liveBitrate_->revision}))
-                return reject(tr("无法开始码率调整，请重试。"));
+        using Change = SessionControl::BitrateSessionController::Change;
+        switch (controls_.bitrate().requestChange(requestedKbps, savedKbps)) {
+        case Change::Unchanged: return false;
+        case Change::Busy: return reject(tr("????????????????"));
+        case Change::Unconfirmed: return reject(tr("????????????????"));
+        case Change::Failed: return reject(tr("?????????????"));
+        case Change::Started:
             videoChange_ = VideoChange{std::move(settings), VideoStep::UpdatingBitrate};
-            videoMessage_ = tr("正在等待编码器确认码率…");
+            videoMessage_ = tr("????????????");
             emit videoSettingsChanged();
             return true;
+        case Change::Unavailable: break;
         }
     }
 
-    if (allowHotFormat && platform_ == Stream::RuntimePlatform::Windows &&
-        displaySnapshot_.value(QStringLiteral("canConfigure")).toBool()) {
-        const auto previousResolution = previous.take(QStringLiteral("resolution")).toString();
-        const auto resolution = replacement.take(QStringLiteral("resolution")).toString();
-        const int previousFps = previous.take(QStringLiteral("fps")).toInt();
-        const int fps = replacement.take(QStringLiteral("fps")).toInt();
-        const bool changesSize = resolution != previousResolution;
-        auto active = AuroraDisplayControls::videoFormat(displaySnapshot_);
-        if (!active.width && !reportedVideoSize_.isEmpty()) {
-            active.width = reportedVideoSize_.width();
-            active.height = reportedVideoSize_.height();
-        }
-        const int targetFps = fps != previousFps || active.fps == 0 ? fps : active.fps;
-        const auto format = changesSize && resolution == QLatin1String("host")
-            ? AuroraDisplayControls::activeDisplayVideoFormat(displaySnapshot_, targetFps)
-            : AuroraDisplayControls::requestedVideoFormat(resolution, targetFps, active);
-        if (previous == replacement && (changesSize || fps != previousFps) && format.valid()) {
-            if (!canUseSessionControls() || sessionControlBusy() || !privacyAllowsPlaybackReplacement() ||
-                writingAudioGain_ || queuedAudioGain_)
+    if (allowHotFormat && platform_ == Stream::RuntimePlatform::Windows) {
+        if (const auto plan = controls_.display().planVideoFormat(previous, replacement, reportedVideoSize_)) {
+            if (!canUseSessionControls() || sessionControlBusy() || !controls_.allowsPlaybackReplacement() ||
+                controls_.safety().hasPendingAudioGainWrite())
                 return reject(tr("请等待当前会话操作完成并确认隐私保护已关闭。"));
-            const auto id = displaySnapshot_.value(QStringLiteral("activeDisplayId")).toString();
             videoChange_ = VideoChange{std::move(settings), VideoStep::UpdatingFormat};
-            if (active.valid() && format == active) {
+            if (plan->alreadyCurrent) {
                 finishVideoFormatChange(true, false, tr("当前画面已使用所选设置。"));
                 return true;
             }
-            if (id.isEmpty() || !beginDisplaySwitch(id, format)) {
+            if (!controls_.display().beginDisplaySwitch(plan->displayId, plan->format)) {
                 settings = std::move(videoChange_->requested);
                 videoChange_.reset();
             } else {
@@ -155,11 +134,11 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
 
     if (platform_ == Stream::RuntimePlatform::Windows && quitsRemoteApp(worker_->arguments()))
         return reject(tr("停止串流会退出远端应用，当前会话无法更改画面设置。"));
-    if (platform_ == Stream::RuntimePlatform::Windows && !privacyAllowsPlaybackReplacement())
+    if (platform_ == Stream::RuntimePlatform::Windows && !controls_.allowsPlaybackReplacement())
         return reject(tr("请先关闭隐私屏保并确认状态，再更改画面设置。"));
     if (platform_ == Stream::RuntimePlatform::Windows && quitsRemoteApp(arguments))
         return reject(tr("无法应用这组画面设置。"));
-    if (writingAudioGain_ || queuedAudioGain_)
+    if (controls_.safety().hasPendingAudioGainWrite())
         return reject(tr("采集音量调整尚未确认，请稍后重试画质设置。"));
 
     if (platform_ == Stream::RuntimePlatform::MacOS) {
@@ -173,11 +152,11 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
         return true;
     }
 
-    resetVideoBitrate();
+    controls_.bitrate().reset();
     videoChange_ = VideoChange{std::move(settings)};
     videoMessage_ = tr("正在重新连接以应用画面设置…");
     setPhase(Phase::Starting);
-    revokePrivacy();
+    controls_.privacy().revoke();
     emit videoSettingsChanged();
     if (attempt_ == token && phase_ == Phase::Starting && videoChange_ && videoChange_->step == VideoStep::Draining)
         stopPlaybackWorker();
@@ -215,9 +194,9 @@ bool SessionSupervisor::restoreVideoFormat()
     resumeOnly_ = true;
     const auto token = attempt_;
     videoMessage_ = tr("未能确认新画面，正在恢复原设置…");
-    resetVideoBitrate();
+    controls_.bitrate().reset();
     setPhase(Phase::Starting);
-    revokePrivacy();
+    controls_.privacy().revoke();
     emit videoSettingsChanged();
     if (attempt_ == token && phase_ == Phase::Starting && videoChange_ && videoChange_->step == VideoStep::Discarding)
         stopPlaybackWorker();
@@ -228,12 +207,12 @@ bool SessionSupervisor::canKeepApplication() const
 {
     const bool mac = platform_ == Stream::RuntimePlatform::MacOS;
     return phase_ == Phase::Streaming && worker_ && !quitsRemoteApp(worker_->arguments()) &&
-        (mac || (!videoChange_ && bitrateRequest_.isNull() && privacyAllowsPlaybackReplacement()));
+        (mac || (!videoChange_ && !controls_.bitrate().busy() && controls_.allowsPlaybackReplacement()));
 }
 
 bool SessionSupervisor::canChangeRoute() const
 {
-    return !writingAudioGain_ && !queuedAudioGain_ && !videoChange_ && bitrateRequest_.isNull() &&
+    return !controls_.safety().hasPendingAudioGainWrite() && !videoChange_ && !controls_.bitrate().busy() &&
         canKeepApplication() && worker_->state() == QProcess::Running &&
         (hasWindowsVideo() || switchState_ == SwitchState::Ready);
 }

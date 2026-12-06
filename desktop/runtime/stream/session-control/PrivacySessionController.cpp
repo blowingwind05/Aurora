@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "PrivacySessionController.h"
+#include "DisplaySessionController.h"
+#include "SessionControlText.h"
+
+#include <utility>
+
+namespace Aurora::SessionControl {
+namespace Control = Stream::Control;
+using Control::Operation;
+using Control::PrivacyState;
+
+PrivacySessionController::PrivacySessionController(SessionControlTransport &transport, DisplaySessionController &display)
+    : transport_(transport), display_(display)
+{
+    privacyStatusPoll_.setSingleShot(true);
+    connect(&privacyStatusPoll_, &QTimer::timeout, this, &PrivacySessionController::refresh);
+}
+
+void PrivacySessionController::initializePreferences(const QJsonObject &preferences)
+{
+    privacyPreferencePending_ = preferences.contains(QStringLiteral("privacy-mode"));
+}
+
+bool PrivacySessionController::privacyModeConfirmed() const
+{
+    return privacyState_ == PrivacyState::Off || privacyState_ == PrivacyState::On ||
+        privacyState_ == PrivacyState::DisplayOff;
+}
+
+bool PrivacySessionController::allowsDisplayChanges() const
+{
+    return privacyRequest_.isNull() && (!transport_.context().privacyAvailable ||
+        privacyState_ == PrivacyState::Off || privacyState_ == PrivacyState::Unsupported);
+}
+
+QVariant PrivacySessionController::state() const
+{
+    const auto context = transport_.context();
+    if (!context.streaming || !context.privacyAvailable || privacyState_ == PrivacyState::Unsupported) {
+        return {};
+    }
+    const bool confirmed = privacyModeConfirmed();
+    QVariantMap state{{QStringLiteral("displayOffSupported"), context.privacyDisplayOffAvailable},
+                      {QStringLiteral("writable"), !busy() && !context.videoSettingsPending && !display_.blocksPlaybackReplacement()}};
+    if (!confirmed)
+        return state;
+
+    const auto mode = privacyState_ == PrivacyState::DisplayOff ? QStringLiteral("display-off")
+        : privacyState_ == PrivacyState::On ? QStringLiteral("screensaver") : QStringLiteral("off");
+    state.insert(QStringLiteral("value"), *privacyState_ != PrivacyState::Off);
+    state.insert(QStringLiteral("mode"), mode);
+    return state;
+}
+
+QString PrivacySessionController::message() const
+{
+    const auto context = transport_.context();
+    if (!context.streaming)
+        return {};
+    if (!context.controlsAvailable)
+        return SessionControlText::tr("当前连接无法确认隐私保护状态。");
+    if (!context.privacyAvailable)
+        return SessionControlText::tr("被控端未提供隐私保护。");
+    if (!privacyRequest_.isNull())
+        return privacyTarget_ ? SessionControlText::tr("正在切换隐私保护…") : SessionControlText::tr("正在检查隐私保护…");
+    if (!privacyFeedback_.isEmpty())
+        return privacyFeedback_;
+    if (privacyState_ == PrivacyState::Unsupported)
+        return SessionControlText::tr("当前会话不支持隐私保护。");
+    if (!privacyModeConfirmed())
+        return privacyStatusPoll_.isActive() ? SessionControlText::tr("隐私保护状态暂未确认，正在重试。")
+                                             : SessionControlText::tr("隐私保护状态暂未确认。");
+    return {};
+}
+
+void PrivacySessionController::refresh()
+{
+    if (privacyModeConfirmed() || privacyState_ == PrivacyState::Unsupported || privacyStatusPoll_.isActive())
+        return;
+    if (!startPrivacy(Operation::PrivacyStatus))
+        schedulePrivacyStatusRead();
+}
+
+void PrivacySessionController::schedulePrivacyStatusRead()
+{
+    const auto context = transport_.context();
+    if (context.streaming && context.privacyAvailable &&
+        privacyRequest_.isNull() && !privacyStatusPoll_.isActive() &&
+        !privacyModeConfirmed() && privacyState_ != PrivacyState::Unsupported) {
+        if (const auto delay = privacyStatusBackoff_.nextRetryMs())
+            privacyStatusPoll_.start(*delay);
+    }
+}
+
+void PrivacySessionController::setMode(const QString &mode)
+{
+    const bool alreadyApplied = (mode == QLatin1String("off") && privacyState_ == PrivacyState::Off) ||
+        (mode == QLatin1String("screensaver") && privacyState_ == PrivacyState::On) ||
+        (mode == QLatin1String("display-off") && privacyState_ == PrivacyState::DisplayOff);
+    const auto context = transport_.context();
+    if (alreadyApplied && context.streaming && privacyRequest_.isNull() && context.privacyAvailable) {
+        privacyPreferencePending_ = false;
+        emit preferenceChangeRequested(QStringLiteral("privacy-mode"), mode);
+        return;
+    }
+    if (applyPrivacyMode(mode))
+        privacyPreferencePending_ = false;
+}
+
+bool PrivacySessionController::applyPrivacyMode(const QString &mode)
+{
+    if (privacyState_ == PrivacyState::Unsupported)
+        return false;
+    if (mode == QLatin1String("screensaver") && privacyState_ != PrivacyState::On)
+        return startPrivacy(Operation::PrivacyOn);
+    if (mode == QLatin1String("display-off") && privacyState_ != PrivacyState::DisplayOff)
+        return startPrivacy(Operation::PrivacyDisplayOff);
+    if (mode == QLatin1String("off") && privacyState_ != PrivacyState::Off)
+        return startPrivacy(Operation::PrivacyOff);
+    return false;
+}
+
+bool PrivacySessionController::requestAppearance(const QString &action, const QUrl &image)
+{
+    if (!canEditAppearance())
+        return false;
+    if (action == QLatin1String("read"))
+        return startPrivacy(Operation::AppearanceRead);
+    if (action == QLatin1String("reset"))
+        return startPrivacy(Operation::AppearanceReset);
+    if (action == QLatin1String("save") && image.isLocalFile())
+        return startPrivacy(Operation::AppearanceSave, image.toLocalFile());
+    return false;
+}
+
+bool PrivacySessionController::canEditAppearance() const
+{
+    const auto context = transport_.context();
+    return context.activePlayback && context.privacyAvailable && !context.videoSettingsPending &&
+        privacyModeConfirmed() && !busy() && !display_.blocksPlaybackReplacement();
+}
+
+void PrivacySessionController::cancelAppearance()
+{
+    if (appearanceRequest_ && busy())
+        transport_.cancelRequest(Channel::Privacy, privacyRequest_);
+}
+
+bool PrivacySessionController::startPrivacy(Operation operation, const QString &appearanceFile)
+{
+    const auto context = transport_.context();
+    if (!context.activePlayback || context.videoSettingsPending || !context.privacyAvailable ||
+        !privacyRequest_.isNull() || display_.blocksPlaybackReplacement() ||
+        privacyState_ == PrivacyState::Unsupported) {
+        return false;
+    }
+    if (operation == Operation::PrivacyDisplayOff && !context.privacyDisplayOffAvailable)
+        return false;
+
+    const auto token = QUuid::createUuid();
+    Request request{token, operation};
+    request.appearanceFile = appearanceFile;
+    if (transport_.startRequest(Channel::Privacy, request)) {
+        privacyStatusPoll_.stop();
+        privacyRequest_ = token;
+        const bool appearance = operation == Operation::AppearanceRead || operation == Operation::AppearanceSave ||
+                                operation == Operation::AppearanceReset;
+        if (appearance) {
+            appearanceRequest_ = operation;
+            privacyAppearance_.insert(QStringLiteral("state"), operation == Operation::AppearanceRead
+                ? QStringLiteral("loading") : QStringLiteral("saving"));
+            privacyAppearance_.remove(QStringLiteral("message"));
+            emit appearanceChanged();
+            emit changed();
+            return true;
+        }
+        if (operation != Operation::PrivacyStatus)
+            privacyFeedback_.clear();
+        switch (operation) {
+        case Operation::PrivacyOn: privacyTarget_ = PrivacyState::On; break;
+        case Operation::PrivacyOff: privacyTarget_ = PrivacyState::Off; break;
+        case Operation::PrivacyDisplayOff: privacyTarget_ = PrivacyState::DisplayOff; break;
+        default: privacyTarget_.reset(); break;
+        }
+        emit changed();
+        return true;
+    }
+    return false;
+}
+
+void PrivacySessionController::complete(const Control::Result &result)
+{
+    privacyRequest_ = {};
+    const auto requestedMode = std::exchange(privacyTarget_, std::nullopt);
+    const auto appearance = std::exchange(appearanceRequest_, std::nullopt);
+    const auto context = transport_.context();
+    if (context.finishing)
+        return;
+    if (appearance) {
+        QString state;
+        QString message;
+        if (result.status == Control::Status::AppearanceReported) {
+            state = QStringLiteral("ready");
+            privacyAppearance_.insert(QStringLiteral("image"), result.appearanceImage.isEmpty() ? QString() :
+                QStringLiteral("data:image/png;base64,") + QString::fromLatin1(result.appearanceImage));
+        } else if (result.status == Control::Status::Accepted || result.status == Control::Status::AppearanceRefreshQueued) {
+            state = QStringLiteral("saved");
+            message = result.status == Control::Status::AppearanceRefreshQueued
+                ? SessionControlText::tr("样式已保存，正在更新当前屏保。")
+                : SessionControlText::tr("样式已保存，下次开启隐私屏保时生效。");
+        } else if (result.status == Control::Status::CapabilityUnavailable) {
+            state = QStringLiteral("unsupported");
+            message = SessionControlText::tr("被控端暂不支持自定义屏保。");
+        } else if (result.status == Control::Status::TimedOut || result.status == Control::Status::RouteChanged ||
+                   result.status == Control::Status::Cancelled) {
+            state = QStringLiteral("unconfirmed");
+            message = SessionControlText::tr("保存结果待确认，重新连接这台设备后可核对。");
+        } else {
+            state = QStringLiteral("failed");
+            message = result.status == Control::Status::InvalidImage ? SessionControlText::tr("无法读取这张图片。")
+                : SessionControlText::tr("未收到被控端确认，请重试。");
+        }
+        privacyAppearance_.insert(QStringLiteral("state"), state);
+        privacyAppearance_.insert(QStringLiteral("message"), message);
+        emit appearanceChanged();
+        schedulePrivacyStatusRead();
+        emit changed();
+        return;
+    }
+    if (context.activePlayback && context.privacyAvailable) {
+        privacyState_ = result.status == Control::Status::PrivacyReported ? result.privacy : std::nullopt;
+        if (result.status == Control::Status::CapabilityUnavailable)
+            privacyState_ = PrivacyState::Unsupported;
+        if (privacyState_ && privacyState_ != PrivacyState::Unavailable)
+            privacyStatusBackoff_.reset();
+        if (requestedMode && requestedMode != privacyState_) {
+            privacyFeedback_ = *requestedMode == PrivacyState::DisplayOff
+                ? SessionControlText::tr("被控端未能准备好用于关屏的虚拟显示器。")
+                : SessionControlText::tr("被控端未能确认新的隐私保护状态。");
+        }
+        const bool validMode = privacyModeConfirmed();
+        if (!requestedMode && validMode)
+            privacyFeedback_.clear();
+        if (requestedMode && validMode && requestedMode == privacyState_) {
+            const auto mode = *requestedMode == PrivacyState::DisplayOff ? QStringLiteral("display-off")
+                : *requestedMode == PrivacyState::On ? QStringLiteral("screensaver") : QStringLiteral("off");
+            emit preferenceChangeRequested(QStringLiteral("privacy-mode"), mode);
+        }
+        const bool isDisplayOff = privacyState_ == PrivacyState::DisplayOff;
+        if (validMode && std::exchange(privacyDisplayOffConfirmed_, isDisplayOff) != isDisplayOff)
+            display_.refreshAfterPrivacyChange(isDisplayOff);
+        schedulePrivacyStatusRead();
+        emit changed();
+        if (validMode && std::exchange(privacyPreferencePending_, false))
+            applyPrivacyMode(transport_.preferences().value(QStringLiteral("privacy-mode")).toString());
+    }
+}
+
+void PrivacySessionController::revoke()
+{
+    privacyStatusPoll_.stop();
+    privacyStatusBackoff_.reset();
+    privacyDisplayOffConfirmed_ = false;
+    if (!transport_.context().privacyAvailable)
+        return;
+    privacyState_.reset();
+    privacyFeedback_.clear();
+    privacyAppearance_.clear();
+    emit appearanceChanged();
+    if (!privacyRequest_.isNull())
+        transport_.cancelRequest(Channel::Privacy, privacyRequest_);
+    emit changed();
+}
+
+} // namespace Aurora::SessionControl
