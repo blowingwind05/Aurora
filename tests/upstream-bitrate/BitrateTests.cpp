@@ -31,7 +31,7 @@ int main()
     const HostBitrate::budget_t budget{12000, 20, 192, 0};
     HostBitrate::control_t control(token, budget);
     require(control.status() == "unavailable", "Control requires an attached encoder");
-    control.attach(budget.encoder_kbps(budget.negotiated_kbps));
+    control.attach(budget.encoder_kbps(budget.initial_kbps));
     require(!ClientBitrate::validatedLine(statusRequest, QByteArray::fromStdString(control.status())).isEmpty(),
             "Client accepts the host's status response");
 
@@ -40,7 +40,7 @@ int main()
     const auto change = HostBitrate::parse(query, true);
     require(change && change->kbps == 6000, "Host parses the client's requested bitrate");
     require(!HostBitrate::parse(query, false), "Host requires an empty request body");
-    require(control.submit({token, budget.negotiated_kbps + 1, 0}) == "rejected",
+    require(control.submit({token, budget.initial_kbps + 1, 0}) == "rejected",
             "An out-of-budget request is rejected before consuming a revision");
     require(control.submit(*change).empty(), "Host queues a change in the negotiated budget");
     require(control.submit(*change) == "busy", "Host only queues one change at a time");
@@ -102,6 +102,30 @@ int main()
     control.close();
     require(control.status() == "unavailable", "Ending the session revokes status");
     require(control.submit(*change) == "unavailable", "Ending the session revokes changes");
+    const auto ceiling = HostBitrate::parse_live_ceiling("150000");
+    require(ceiling == ClientBitrate::MaxKbps, "The launch ceiling matches the client's requested maximum");
+    for (const auto invalid : {"", "499", "150001", "0150000", "+150000", "150000&x"}) {
+        require(HostBitrate::parse_live_ceiling(invalid) == 0, "Invalid ceilings preserve legacy behavior");
+    }
+
+    const HostBitrate::budget_t separateCeiling{40000, 20, 192, 0, ceiling};
+    HostBitrate::control_t expanded(token, separateCeiling);
+    expanded.attach(separateCeiling.encoder_kbps(separateCeiling.initial_kbps));
+    ClientBitrate::Confirmation initial;
+    require(ClientBitrate::parseConfirmation(statusRequest, QByteArray::fromStdString(expanded.status()), initial) &&
+            initial.requestedKbps == 40000 && initial.encoderKbps == separateCeiling.encoder_kbps(40000) &&
+            initial.maximumKbps == 150000 && initial.revision == 0,
+            "A larger ceiling does not change the initial encoder target or reported rate");
+    require(expanded.submit({token, 150001, 0}) == "rejected", "The expanded session still enforces its ceiling");
+    require(expanded.submit({token, 150000, 0}).empty(), "The current encoder accepts a request beyond the starting rate");
+    expanded.apply([&](int target) {
+        require(target == separateCeiling.encoder_kbps(150000), "Increasing the rate uses the same overhead calculation");
+        return target;
+    });
+    const ClientBitrate::Request fullRate{QByteArray::fromStdString(token), "150000", 0};
+    require(!ClientBitrate::validatedLine(fullRate, QByteArray::fromStdString(expanded.await())).isEmpty(),
+            "The client confirms the in-session increase");
+
     HostBitrate::control_t unsupported(token, budget);
     unsupported.attach(0);
     require(unsupported.status() == "unsupported", "Unsupported encoders can be distinguished from rebuilding encoders");
