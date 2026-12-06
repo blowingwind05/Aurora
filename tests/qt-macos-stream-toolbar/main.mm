@@ -77,9 +77,9 @@ AuroraPrivacyAppearanceReply runAuroraPrivacyAppearance(const AuroraPrivacyTarge
 }
 
 QByteArray runAuroraDisplayCommand(const AuroraPrivacyTarget& target, const QString& operation, const QString& id,
-                                   const std::atomic<bool>& live)
+                                   const std::atomic<bool>& live, const QStringList& parameters)
 {
-    if (isToolbarFixture(target) && operation == QStringLiteral("list") && id.isEmpty() && live) {
+    if (isToolbarFixture(target) && operation == QStringLiteral("list") && id.isEmpty() && parameters.isEmpty() && live) {
         if (target.environment.contains("AURORA_FIXTURE_DEVICE_SETTINGS")) {
             const bool switched = restoredPrivacyRequests && ++postSwitchDisplayReads > 1;
             if (switched) {
