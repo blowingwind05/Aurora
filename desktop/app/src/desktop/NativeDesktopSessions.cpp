@@ -63,7 +63,7 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
         if (!change.isValid())
             return;
         connection->playbackPreferences.overrides.insert(change.option, change.value);
-        sessionSupervisor->synchronizePlaybackPreferences(playbackSettings(connection->playbackPreferences));
+        sessionSupervisor->synchronizePlaybackPreferences(playbackSettings(connection->playbackPreferences), change.option);
         const auto saved = deviceStreamPreferences().applySessionControlChange(change);
         if (saved == Aurora::Preferences::SessionControlSaveResult::SaveFailed)
             reportConnection(tr("无法保存串流设置。"), true);
@@ -414,7 +414,7 @@ void NativeDesktop::finishVideoSetting(bool applied)
 
     retainSessionBitrate(connection->playbackPreferences, change.option, sessionSupervisor->videoSettings());
     connection->playbackPreferences.overrides.insert(change.option, change.value);
-    sessionSupervisor->synchronizePlaybackPreferences(playbackSettings(connection->playbackPreferences));
+    sessionSupervisor->synchronizePlaybackPreferences(playbackSettings(connection->playbackPreferences), change.option);
     const bool video = change.isVideoSetting();
     if (deviceStreamPreferences().applySessionControlChange(change) == Aurora::Preferences::SessionControlSaveResult::SaveFailed) {
         reportConnection(video ? tr("串流画质已应用，无法保存到此设备的设置。")

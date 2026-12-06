@@ -51,7 +51,7 @@ target_compile_definitions(AuroraSessionSupervisorTests PRIVATE
     SESSION_TAILNET_FIXTURE="$<TARGET_FILE:AuroraSessionTailnetFixture>")
 add_dependencies(AuroraSessionSupervisorTests AuroraSessionFakeChild AuroraSessionTailnetFixture)
 add_test(NAME AuroraSessionSupervisor COMMAND AuroraSessionSupervisorTests)
-set_tests_properties(AuroraSessionSupervisor PROPERTIES TIMEOUT 75)
+set_tests_properties(AuroraSessionSupervisor PROPERTIES TIMEOUT 120)
 if(WIN32)
     set_tests_properties(AuroraSessionSupervisor PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
 endif()

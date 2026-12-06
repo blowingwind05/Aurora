@@ -162,7 +162,7 @@ public:
     QString videoSettingsMessage() const { return videoMessage_; }
     // True accepts an asynchronous change. Completion follows encoder confirmation or video attachment.
     bool reconfigureVideo(SessionPlaybackSettings settings);
-    void synchronizePlaybackPreferences(SessionPlaybackSettings settings);
+    void synchronizePlaybackPreferences(SessionPlaybackSettings settings, const QString &changedOption);
     void denyPlaybackReconfigure();
 
     Q_INVOKABLE void setViewport(const QRect &viewport, bool suppressed);
