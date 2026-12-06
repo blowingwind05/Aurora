@@ -44,6 +44,21 @@ inline VideoFormat videoFormat(const QVariantMap& state)
             state.value(QStringLiteral("videoFps")).toInt()};
 }
 
+inline VideoFormat activeDisplayVideoFormat(const QVariantMap& state, int fps)
+{
+    const auto active = state.value(QStringLiteral("activeDisplayId")).toString();
+    const auto displays = state.value(QStringLiteral("displays")).toList();
+    for (const auto& entry : displays) {
+        const auto display = entry.toMap();
+        if (display.value(QStringLiteral("id")).toString() == active &&
+            display.value(QStringLiteral("ready")).toBool()) {
+            return {display.value(QStringLiteral("width")).toInt(),
+                    display.value(QStringLiteral("height")).toInt(), fps};
+        }
+    }
+    return {};
+}
+
 inline VideoFormat requestedVideoFormat(const QString& resolution, int fps, VideoFormat active)
 {
     if (resolution == QLatin1String("host") || resolution.isEmpty())
@@ -114,8 +129,11 @@ inline QVariantMap snapshot(const QByteArray& response)
         const auto width = display.value(QStringLiteral("width")).toInt();
         const auto height = display.value(QStringLiteral("height")).toInt();
         const auto rate = display.value(QStringLiteral("refreshRate")).toDouble();
-        if (width > 0 && height > 0)
+        if (width > 0 && height > 0) {
+            item.insert(QStringLiteral("width"), width);
+            item.insert(QStringLiteral("height"), height);
             item.insert(QStringLiteral("resolution"), QStringLiteral("%1 × %2").arg(width).arg(height));
+        }
         if (rate > 0 && rate <= 1000)
             item.insert(QStringLiteral("refreshRate"), QStringLiteral("%1 Hz").arg(rate));
         displays.push_back(item);
