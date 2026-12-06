@@ -20,6 +20,7 @@ private enum FloatingSubMenu: String {
 public struct AuroraMobileRootView: View {
     @StateObject private var store = AuroraMobileStore()
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedPhotoItem: PhotosPickerItem?
 
     public init() {}
@@ -162,6 +163,17 @@ public struct AuroraMobileRootView: View {
             }
         }
         .preferredColorScheme(.light)
+        .onChange(of: store.browserLoginURL) { url in
+            if let url {
+                store.browserLoginURL = nil
+                openURL(url)
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active && !store.accountRefreshing && AuroraNativeBridge.shared.isEmbeddedTailnetLinked {
+                store.refreshAccount()
+            }
+        }
         .onChange(of: selectedPhotoItem) { newItem in
             guard let newItem else { return }
             Task {

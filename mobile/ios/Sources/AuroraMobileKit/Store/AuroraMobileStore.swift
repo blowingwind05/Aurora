@@ -12,6 +12,7 @@ public final class AuroraMobileStore: ObservableObject {
     @Published public var activeAccount: AccountProfile? = nil
     @Published public var accounts: [AccountProfile] = []
     @Published public var switchingAccountId: String? = nil
+    @Published var browserLoginURL: URL?
 
     @Published public var devices: [AuroraDevice] = []
     @Published public var hostProfiles: [String: HostStreamProfile] = [:]
@@ -50,6 +51,7 @@ public final class AuroraMobileStore: ObservableObject {
     public let agentClient = AuroraAgentClient()
     private let bridge = AuroraNativeBridge.shared
     private var toastTask: Task<Void, Never>?
+    private var accountRead: Task<Void, Never>?
     private var lineSeq: Int64 = 1
     private var terminalReadOffset: Int64 = 0
     private var lastWheelMask: UInt8 = 0
@@ -71,7 +73,9 @@ public final class AuroraMobileStore: ObservableObject {
         let supportDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         let tailnetDir = supportDir.appendingPathComponent("AuroraTailnet", isDirectory: true).path
-        _ = bridge.tailnetInit(rootDir: tailnetDir, deviceModel: "iPhone")
+        if bridge.tailnetInit(rootDir: tailnetDir, deviceModel: "iPhone") {
+            refreshAccount()
+        }
 
         Task { await discoverSavedHosts() }
     }
@@ -224,13 +228,48 @@ public final class AuroraMobileStore: ObservableObject {
         }
     }
 
+    private struct AccountStatus: Decodable, Sendable {
+        let backendState: String
+        let authUrl: String
+        let activeId: String
+        let profiles: [AccountProfile]
+    }
+
     public func refreshAccount() {
-        guard !accountRefreshing else { return }
+        readAccount(waitForLoginURL: false)
+    }
+
+    private func readAccount(waitForLoginURL: Bool) {
+        accountRead?.cancel()
+        browserLoginURL = nil
         accountRefreshing = true
-        Task {
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            accountRefreshing = false
-            showToast("组网状态已刷新")
+        accountRead = Task {
+            defer { if !Task.isCancelled { accountRefreshing = false } }
+            let deadline = ContinuousClock.now + .seconds(15)
+            repeat {
+                let status = await Task.detached {
+                    AuroraNativeBridge.shared.tailnetResult("account-status", id: 5, as: AccountStatus.self)
+                }.value
+                guard !Task.isCancelled else { return }
+                guard let status else {
+                    showToast("无法读取组网状态")
+                    return
+                }
+                signedIn = status.backendState == "Running"
+                accounts = status.profiles
+                activeAccount = accounts.first { $0.id == status.activeId }
+                guard waitForLoginURL, !signedIn else { return }
+                if status.backendState == "NeedsMachineAuth" {
+                    showToast("此设备正在等待 Tailscale 管理员批准")
+                    return
+                }
+                if !status.authUrl.isEmpty, let url = URL(string: status.authUrl) {
+                    browserLoginURL = url
+                    return
+                }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            } while ContinuousClock.now < deadline
+            showToast("暂未收到登录链接，请稍后重试")
         }
     }
 
@@ -244,13 +283,22 @@ public final class AuroraMobileStore: ObservableObject {
     }
 
     public func signIn() {
-        _ = bridge.tailnetCall(requestJSON: #"{"id":1,"method":"login","params":{}}"#)
-        showToast("正在打开 Tailscale 授权…")
+        guard let pending = bridge.tailnetResult("login", id: 1, as: [String: Bool].self)?["pending"] else {
+            showToast("无法启动 Tailscale 登录")
+            return
+        }
+        readAccount(waitForLoginURL: pending)
     }
 
     public func confirmLogout() {
-        _ = bridge.tailnetCall(requestJSON: #"{"id":2,"method":"logout","params":{}}"#)
+        guard bridge.tailnetResult("logout", id: 2, as: [String: Bool].self) != nil else {
+            showToast("无法退出 Tailscale 登录")
+            return
+        }
         signedIn = false
+        accountRead?.cancel()
+        accountRefreshing = false
+        browserLoginURL = nil
         activeAccount = nil
         switchingAccountId = nil
         portForwards = []
@@ -262,19 +310,32 @@ public final class AuroraMobileStore: ObservableObject {
         guard switchingAccountId == nil, profile.id != activeAccount?.id else { return }
         switchingAccountId = profile.id
         Task {
-            _ = bridge.tailnetCall(requestJSON: "{\"id\":3,\"method\":\"switch-profile\",\"params\":{\"profileId\":\"\(profile.id)\"}}")
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            activeAccount = profile
-            switchingAccountId = nil
+            defer { switchingAccountId = nil }
+            guard bridge.tailnetResult("switch-profile", id: 3, params: ["profileId": profile.id],
+                                       as: [String: String].self)?["activeId"] == profile.id else {
+                showToast("无法切换组网账户")
+                return
+            }
+            portForwards = []
             currentView = .account
+            refreshAccount()
         }
     }
 
     public func confirmAddAccount() {
+        struct Added: Decodable {
+            let profileId: String
+            let login: [String: Bool]
+        }
         let num = accounts.count + 1
-        _ = bridge.tailnetCall(requestJSON: "{\"id\":4,\"method\":\"add-profile\",\"params\":{\"name\":\"账户 \(num)\"}}")
+        guard let added = bridge.tailnetResult("add-profile", id: 4, params: ["name": "账户 \(num)"], as: Added.self),
+              !added.profileId.isEmpty, let pending = added.login["pending"] else {
+            showToast("无法添加组网账户")
+            return
+        }
+        portForwards = []
         closeSheet()
-        showToast("请在浏览器完成新账户授权")
+        readAccount(waitForLoginURL: pending)
     }
 
     // MARK: - Per-Host Settings & Global Defaults
@@ -692,33 +753,29 @@ public final class AuroraMobileStore: ObservableObject {
     }
 
     public func createPortForward(label: String, remotePort: Int, localPort: Int) {
-        guard let device = selectedDevice, (1...65535).contains(remotePort) else { return }
-        let targetHost = device.tailscaleAddress ?? device.lanAddress ?? "127.0.0.1"
-        let viaTs = device.lanAddress == nil && device.tailscaleAddress != nil
+        guard let device = selectedDevice, let targetHost = device.tailscaleAddress ?? device.lanAddress,
+              (1...65535).contains(remotePort), (0...65535).contains(localPort) else { return }
         let ruleId = "pf-\(device.id)-\(remotePort)"
-        let reqJson = """
-        {"id":99,"method":"port-forward-start","params":{"id":"\(ruleId)","label":"\(label)","deviceName":"\(device.name)","targetHost":"\(targetHost)","remotePort":\(remotePort),"localPort":\(localPort)}}
-        """
-        _ = bridge.tailnetCall(requestJSON: reqJson)
-        let resolvedLocal = localPort > 0 ? localPort : (10000 + (remotePort % 50000))
-        let item = PortForwardRuleItem(
-            id: ruleId,
-            label: label,
-            deviceName: device.name,
-            targetHost: targetHost,
-            remotePort: remotePort,
-            localPort: resolvedLocal,
-            viaTailnet: viaTs
-        )
-        portForwards.removeAll { $0.localPort == resolvedLocal }
+        let params: [String: Any] = ["id": ruleId, "label": label, "deviceName": device.name,
+                                     "targetHost": targetHost, "remotePort": remotePort, "localPort": localPort]
+        guard let item = bridge.tailnetResult("port-forward-start", id: 99, params: params,
+                                              as: PortForwardRuleItem.self) else {
+            showToast("无法建立端口映射")
+            return
+        }
+        portForwards.removeAll { $0.id == item.id || $0.localPort == item.localPort }
         portForwards.insert(item, at: 0)
-        showToast("已映射至本机 127.0.0.1:\(resolvedLocal)")
+        showToast("已映射至本机 127.0.0.1:\(item.localPort)")
     }
 
     public func stopPortForward(id: String) {
-        _ = bridge.tailnetCall(requestJSON: "{\"id\":100,\"method\":\"port-forward-stop\",\"params\":{\"id\":\"\(id)\"}}")
+        guard let result = bridge.tailnetResult("port-forward-stop", id: 100, params: ["id": id],
+                                                as: [String: Bool].self), let stopped = result["stopped"] else {
+            showToast("无法关闭端口映射")
+            return
+        }
         portForwards.removeAll { $0.id == id }
-        showToast("已关闭端口映射")
+        showToast(stopped ? "已关闭端口映射" : "端口映射已结束")
     }
 
     public func refreshRemoteFiles() {

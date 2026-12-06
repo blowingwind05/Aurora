@@ -535,7 +535,7 @@ public struct AuroraDevice: Identifiable, Equatable, Sendable {
     }
 }
 
-public struct PortForwardRuleItem: Identifiable, Equatable, Sendable {
+public struct PortForwardRuleItem: Identifiable, Equatable, Decodable, Sendable {
     public let id: String
     public let label: String
     public let deviceName: String
