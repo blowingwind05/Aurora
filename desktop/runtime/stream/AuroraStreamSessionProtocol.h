@@ -24,6 +24,13 @@ constexpr char DisplayRelease[] = "aurora-display/1,release\n";
 constexpr char VideoFormatPrepare[] = "aurora-video-format-prepare,";
 constexpr char VideoFormatPrepared[] = "aurora-video-format-prepared";
 constexpr char VideoFormatPrepareDenied[] = "aurora-video-format-prepare-denied";
+constexpr char PairedControlAvailable[] = "aurora-control/1,ready";
+constexpr char PairedControlRequest[] = "aurora-control/1,request\t";
+constexpr char PairedControlResponse[] = "aurora-control/1,result\t";
+constexpr int PairedControlRequestLimit = 512;
+constexpr int PairedControlOutputLimit = 8194;
+constexpr int PairedControlResponseLimit = ((PairedControlOutputLimit + 2) / 3) * 4 + 96;
+constexpr int PairedControlMaxInFlight = 5;
 
 } // namespace StreamSession
 } // namespace Aurora

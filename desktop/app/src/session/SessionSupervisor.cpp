@@ -106,6 +106,12 @@ SessionSupervisor::SessionSupervisor(QString bundledExecutable, aurora::tailscal
                 this, &SessionSupervisor::videoBitrateFinished, Qt::QueuedConnection);
         bitrateStatusPoll_.setSingleShot(true);
         connect(&bitrateStatusPoll_, &QTimer::timeout, this, &SessionSupervisor::refreshVideoBitrate);
+        for (auto *adapter : {displayControl_.get(), privacyControl_.get(), safetyControl_.get(),
+                              audioGainControl_.get(), bitrateControl_.get()}) {
+            adapter->setPlaybackSender([this](const QUuid &token, const QStringList &arguments) {
+                return sendPairedPlaybackControl(token, arguments);
+            });
+        }
     }
     startupDeadline_.setSingleShot(true);
     stopDeadline_.setSingleShot(true);
@@ -392,6 +398,7 @@ void SessionSupervisor::launchWorker(const Stream::Command &command, bool probin
 {
     probing_ = probing;
     pinnedControlAvailable_ = false;
+    pairedPlaybackControlAvailable_ = false;
     switchState_ = SwitchState::Unavailable;
     output_.clear();
     discardLine_ = false;
@@ -436,6 +443,64 @@ void SessionSupervisor::launchWorker(const Stream::Command &command, bool probin
     }
 }
 
+Stream::Control::Adapter::PlaybackDispatch SessionSupervisor::sendPairedPlaybackControl(
+    const QUuid &token, const QStringList &arguments)
+{
+    using Dispatch = Stream::Control::Adapter::PlaybackDispatch;
+    if (!pairedPlaybackControlAvailable_ || !worker_ || worker_->state() != QProcess::Running ||
+        worker_->inputChannelMode() != QProcess::ManagedInputChannel || !canUseSessionControls())
+        return Dispatch::Unavailable;
+    if (arguments.value(0) == QLatin1String("session-safety") &&
+        (safetySessionId_.isEmpty() || arguments.value(3) != safetySessionId_))
+        return Dispatch::Failed;
+
+    QByteArray frame = StreamSession::PairedControlRequest;
+    frame += token.toByteArray(QUuid::WithoutBraces);
+    for (const auto &argument : arguments) {
+        const auto field = argument.toLatin1();
+        if (field.isEmpty() || QString::fromLatin1(field) != argument ||
+            std::any_of(field.cbegin(), field.cend(), [](char ch) { return ch < '!' || ch > '~'; }))
+            return Dispatch::Failed;
+        frame += '\t';
+        frame += field;
+    }
+    if (frame.size() > StreamSession::PairedControlRequestLimit)
+        return Dispatch::Failed;
+    frame += '\n';
+    return worker_->write(frame) == frame.size() ? Dispatch::Sent : Dispatch::Failed;
+}
+
+bool SessionSupervisor::handlePairedPlaybackControlLine(const QByteArray &line)
+{
+    if (line == StreamSession::PairedControlAvailable) {
+        pairedPlaybackControlAvailable_ = !probing_ && controlRoute_ && worker_ &&
+            worker_->inputChannelMode() == QProcess::ManagedInputChannel &&
+            worker_->processEnvironment().contains(StreamSession::DisplayChannel);
+        return true;
+    }
+    if (!line.startsWith(StreamSession::PairedControlResponse))
+        return false;
+    if (!pairedPlaybackControlAvailable_ || line.size() > StreamSession::PairedControlResponseLimit)
+        return true;
+
+    const auto fields = line.mid(sizeof(StreamSession::PairedControlResponse) - 1).split('\t');
+    if (fields.size() != 3)
+        return true;
+    const auto token = QUuid::fromString(QString::fromLatin1(fields[0]));
+    bool validExit = false;
+    const int exitCode = fields[1].toInt(&validExit);
+    if (token.isNull() || token.toByteArray(QUuid::WithoutBraces) != fields[0] ||
+        !validExit || exitCode < 0 || exitCode > 255 || QByteArray::number(exitCode) != fields[1])
+        return true;
+    const auto output = QByteArray::fromBase64(fields[2]);
+    if (output.toBase64() != fields[2])
+        return true;
+    for (auto *adapter : {displayControl_.get(), privacyControl_.get(), safetyControl_.get(),
+                          audioGainControl_.get(), bitrateControl_.get()})
+        adapter->playbackReply(token, exitCode, output);
+    return true;
+}
+
 void SessionSupervisor::drainOutput()
 {
     auto *source = worker_;
@@ -452,7 +517,8 @@ void SessionSupervisor::drainOutput()
             continue;
         }
 
-        if (!discardLine_ && output_.size() + chunk.size() <= maxLineBytes + 2)
+        const int limit = pairedPlaybackControlAvailable_ ? StreamSession::PairedControlResponseLimit : maxLineBytes;
+        if (!discardLine_ && output_.size() + chunk.size() <= limit + 2)
             output_ += chunk;
         else
             discardLine_ = true;
@@ -471,7 +537,11 @@ void SessionSupervisor::handleLine(QByteArray line)
         line.chop(1);
     if (line.endsWith('\r'))
         line.chop(1);
-    if (line.size() > maxLineBytes || line.contains('\0') || phase_ == Phase::Stopping)
+    if (line.contains('\0') || phase_ == Phase::Stopping)
+        return;
+    if (platform_ == Stream::RuntimePlatform::Windows && handlePairedPlaybackControlLine(line))
+        return;
+    if (line.size() > maxLineBytes)
         return;
 
     if (platform_ == Stream::RuntimePlatform::MacOS &&
@@ -694,9 +764,15 @@ void SessionSupervisor::retireWorker()
 {
     startupDeadline_.stop();
     stopDeadline_.stop();
+    pairedPlaybackControlAvailable_ = false;
     if (auto *child = std::exchange(worker_, nullptr)) {
         disconnect(child, nullptr, this, nullptr);
         child->deleteLater();
+    }
+    if (platform_ == Stream::RuntimePlatform::Windows) {
+        for (auto *adapter : {displayControl_.get(), privacyControl_.get(), safetyControl_.get(),
+                              audioGainControl_.get(), bitrateControl_.get()})
+            adapter->playbackRetired();
     }
 }
 

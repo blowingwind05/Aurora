@@ -259,6 +259,57 @@ private slots:
         QVERIFY(reply && reply->status == Status::StartFailed);
     }
 
+    void ignoresLatePlaybackControlReplies()
+    {
+        Adapter adapter;
+        QSignalSpy finished(&adapter, &Adapter::finished);
+        QList<QUuid> sent;
+        QStringList command;
+        adapter.setPlaybackSender([&](const QUuid &token, const QStringList &arguments) {
+            sent.append(token);
+            command = arguments;
+            return Adapter::PlaybackDispatch::Sent;
+        });
+        auto first = grant(Operation::DisplayControl);
+        first.display.operation = QStringLiteral("list");
+        QVERIFY(adapter.start(first));
+        QTRY_COMPARE(sent, QList<QUuid>{first.token});
+        QCOMPARE(command.first(), QStringLiteral("display-control"));
+        QCOMPARE(command.last(), QStringLiteral("list"));
+        QVERIFY(adapter.cancel(first.token));
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(finished.first().at(1).value<Result>().status, Status::Cancelled);
+
+        auto second = first;
+        second.token = QUuid::createUuid();
+        QVERIFY(adapter.start(second));
+        QTRY_COMPARE(sent.size(), 2);
+        adapter.playbackReply(first.token, 0, "{}");
+        QCOMPARE(finished.size(), 1);
+        QVERIFY(adapter.busy());
+        adapter.playbackReply(second.token, 0, "{}");
+        QCOMPARE(finished.size(), 2);
+        QCOMPARE(finished.last().at(0).toUuid(), second.token);
+        QCOMPARE(finished.last().at(1).value<Result>().status, Status::DisplayReported);
+        QVERIFY(!adapter.busy());
+        QVERIFY(records(log_).isEmpty());
+    }
+
+    void receivesBinaryAppearanceAndLegacyFallback()
+    {
+        Adapter adapter;
+        const QByteArray image("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQIHWP4DwQACfsD/cfOrC8AAAAASUVORK5CYII=");
+        for (const auto *mode : {"appearance-binary", "appearance-legacy"}) {
+            qputenv("AURORA_CONTROL_FIXTURE_MODE", mode);
+            const auto reply = run(adapter, grant(Operation::AppearanceRead));
+            QVERIFY(reply && reply->status == Status::AppearanceReported);
+            QCOMPARE(reply->appearanceImage, image);
+        }
+        qputenv("AURORA_CONTROL_FIXTURE_MODE", "appearance-binary-invalid");
+        const auto invalid = run(adapter, grant(Operation::AppearanceRead));
+        QVERIFY(invalid && invalid->status == Status::InvalidImage);
+    }
+
     void distinguishesLiveAppearanceUpdate()
     {
         Adapter adapter;
@@ -446,7 +497,7 @@ private slots:
         Adapter adapter;
         QSignalSpy finished(&adapter, &Adapter::finished);
         qputenv("AURORA_CONTROL_FIXTURE_MODE", "hold");
-        for (const auto item : {std::pair{Operation::PrivacyStatus, 8000}, std::pair{Operation::Shutdown, 12000}}) {
+        for (const auto item : {std::pair{Operation::PrivacyStatus, 4000}, std::pair{Operation::Shutdown, 12000}}) {
             QElapsedTimer elapsed;
             elapsed.start();
             QVERIFY(adapter.start(grant(item.first)));
