@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
 	"time"
 
 	"tailscale.com/tailcfg"
@@ -20,6 +21,8 @@ const (
 	presenceKind     = 17
 	presenceNonceEnd = 34
 )
+
+var errNoPresenceReply = errors.New("no presence reply before deadline")
 
 const presenceMagic = "AURORA/PRESENCE/1"
 
@@ -68,6 +71,9 @@ func (n *embeddedNode) handlePresence(parent context.Context, raw json.RawMessag
 	for {
 		count, err := conn.Read(packet)
 		if err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return nil, errNoPresenceReply
+			}
 			return nil, fmt.Errorf("read presence reply: %w", err)
 		}
 		if !validPresence(packet[:count], 2) ||

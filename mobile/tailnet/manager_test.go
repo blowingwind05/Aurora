@@ -5,19 +5,28 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"tailscale.com/client/local"
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/key"
+	"tailscale.com/types/views"
 )
 
 func TestMobileMultiProfileLifecycle(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "tailnet-mobile")
 	mgr := &MobileTailnetManager{
 		rootDir:     root,
-		deviceModel: "Pixel-Aurora",
 		ctx:         context.Background(),
 		cancel:      func() {},
 		nodeStarter: nil, // unit test profile switching without opening tsnet network sockets
@@ -121,5 +130,135 @@ func TestMobileMultiProfileLifecycle(t *testing.T) {
 	stopRaw := mgr.CallJSON(`{"id":6,"method":"port-forward-stop","params":{"id":"pf-vite"}}`)
 	if !strings.Contains(stopRaw, `"stopped":true`) {
 		t.Fatalf("port-forward-stop failed: %s", stopRaw)
+	}
+
+	netRaw := mgr.CallJSON(`{"id":7,"method":"update-network","params":{"defaultInterface":"wlan0","defaultGateway":"192.168.31.1","interfaces":[{"index":1,"name":"wlan0","mtu":1500,"up":true,"loopback":false,"addresses":["192.168.31.165/24"]}]}}`)
+	if !strings.Contains(netRaw, `"ok":true`) || !strings.Contains(netRaw, `"updated":1`) {
+		t.Fatalf("update-network failed: %s", netRaw)
+	}
+}
+
+type testTransport func(*http.Request) (*http.Response, error)
+
+func TestClosedManagerRejectsProfileActivation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	m := MobileTailnetManager{ctx: ctx, cancel: cancel, rootDir: t.TempDir()}
+	m.Close()
+	reply := m.CallJSON(`{"id":1,"method":"add-profile","params":{"name":"late"}}`)
+	if !strings.Contains(reply, `"ok":false`) || m.releaseDir != nil || len(m.index.Profiles) != 0 {
+		t.Fatal("a late RPC activated a closed manager", reply)
+	}
+}
+
+func (f testTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSinglePresenceCallKeepsWhoIsAlive(t *testing.T) {
+	ip := netip.MustParseAddr("100.65.1.2")
+	var checked bool
+	node := &embeddedNode{client: &local.Client{OmitAuth: true, Transport: testTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/localapi/v0/whois" {
+			t.Fatal(r.URL.Path)
+		}
+		select {
+		case <-r.Context().Done():
+			t.Fatal("JNI call cancelled an in-flight WhoIs")
+		case <-time.After(10 * time.Millisecond):
+		}
+		checked = true
+		return nil, errors.New("simulate unavailable identity")
+	})}}
+	node.snapshot.Store(&nodeSnapshot{peers: map[netip.Addr]tailcfg.StableNodeID{ip: "peer"}})
+	m := MobileTailnetManager{ctx: t.Context(), activeNode: node}
+	packet := make([]byte, presenceSize)
+	copy(packet, presenceMagic)
+	packet[presenceKind] = 1
+	req, _ := json.Marshal(map[string]any{"id": 1, "method": "presence", "params": map[string]any{"address": ip.String(), "peerId": "peer", "packet": packet}})
+	result := m.CallJSON(string(req))
+	if !checked || !strings.Contains(result, "not an untagged device") {
+		t.Fatal(result)
+	}
+}
+
+func TestAndroidDiscoveryUsesRelayPolicy(t *testing.T) {
+	const owner = 1234
+	ip := netip.MustParseAddr("100.65.1.2")
+	st := &ipnstate.Status{BackendState: "Running", Self: &ipnstate.PeerStatus{ID: "self", UserID: owner},
+		CurrentTailnet: &ipnstate.TailnetStatus{}, TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.65.1.1")}}
+	tags := views.SliceOf([]string{"tag:server"})
+	for _, tc := range []struct {
+		name string
+		p    ipnstate.PeerStatus
+		want int
+	}{
+		{"peer", ipnstate.PeerStatus{ID: "peer", UserID: owner}, 1},
+		{"self", ipnstate.PeerStatus{ID: "self", UserID: owner}, 0},
+		{"owner", ipnstate.PeerStatus{ID: "peer", UserID: 4321}, 0},
+		{"sharee", ipnstate.PeerStatus{ID: "peer", UserID: owner, ShareeNode: true}, 0},
+		{"sharer", ipnstate.PeerStatus{ID: "peer", UserID: owner, AltSharerUserID: 4321}, 0},
+		{"tags", ipnstate.PeerStatus{ID: "peer", UserID: owner, Tags: &tags}, 0},
+		{"no-id", ipnstate.PeerStatus{UserID: owner}, 0},
+	} {
+		tc.p.TailscaleIPs = []netip.Addr{netip.MustParseAddr("fd7a:115c:a1e0::1"), ip}
+		st.Peer = map[key.NodePublic]*ipnstate.PeerStatus{key.NodePublic{}: &tc.p}
+		got := mobilePeers(st)
+		if len(got) != tc.want || (len(got) > 0 && got[0].IP != ip) {
+			t.Errorf("%s: %+v", tc.name, got)
+		}
+	}
+	if mobileHostname("PLB110") != "aurora-plb110" || mobileHostname("...") != "aurora-mobile" {
+		t.Fatal("mobile hostname")
+	}
+}
+
+func TestAccountStatusThroughBrowserLogin(t *testing.T) {
+	ready := make(chan struct{})
+	close(ready)
+	st := ipnstate.Status{BackendState: "NeedsLogin", AuthURL: "https://login.tailscale.com/a/test"}
+	node := &embeddedNode{ready: ready, wantsLogin: true, client: &local.Client{
+		OmitAuth: true, Transport: testTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path != "/localapi/v0/status" {
+				t.Fatal(r.URL.Path)
+			}
+			wire, err := json.Marshal(st)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(wire)))}, nil
+		}),
+	}}
+	const profile = "acct-local"
+	m := MobileTailnetManager{ctx: t.Context(), activeNode: node, rootDir: t.TempDir(),
+		index: accountStoreIndex{ActiveID: profile, Profiles: []AccountProfile{{ID: profile}}}}
+	for _, state := range []string{"NeedsLogin", "Starting", "Running"} {
+		st.BackendState = state
+		if state == "Running" {
+			st.Self = &ipnstate.PeerStatus{ID: "node-different-from-profile", UserID: 42}
+			st.TailscaleIPs = []netip.Addr{netip.MustParseAddr("fd7a:115c:a1e0::1"), netip.MustParseAddr("100.64.0.1")}
+			st.CurrentTailnet = &ipnstate.TailnetStatus{Name: "mesh"}
+			st.User = map[tailcfg.UserID]tailcfg.UserProfile{42: {DisplayName: "Alice", LoginName: "alice@example.org"}}
+			node.loginErr = errors.New("late error from queued login")
+		}
+		var res struct {
+			OK     bool
+			Result struct {
+				BackendState, AuthURL, ActiveID string
+				Profiles                        []AccountProfile
+			}
+		}
+		raw := m.CallJSON(`{"id":3,"method":"account-status"}`)
+		if err := json.Unmarshal([]byte(raw), &res); err != nil || !res.OK {
+			t.Fatal(raw, err)
+		}
+		out := res.Result
+		if out.BackendState != state || out.ActiveID != profile || len(out.Profiles) != 1 || out.Profiles[0].ID != profile {
+			t.Fatal(raw)
+		}
+		if (out.AuthURL != "") != (state == "NeedsLogin") || (node.snapshot.Load() != nil) != (state == "Running") {
+			t.Fatal(raw)
+		}
+	}
+	data, err := os.ReadFile(m.indexPath())
+	if err != nil || !strings.Contains(string(data), "100.64.0.1") || m.index.Profiles[0].Name != "Alice" || node.wantsLogin {
+		t.Fatal("profile not synchronized", err)
 	}
 }

@@ -29,6 +29,30 @@ type rpcResponse struct {
 	Error  *string         `json:"error"`
 }
 
+func parseRPCRequest(data []byte) (request rpcRequest, err error) {
+	if len(data) > maxRequestBytes {
+		return request, errors.New("RPC request too large")
+	}
+	err = decodeJSON(data, &request)
+	if err == nil && (!validRequestID(request.ID) || request.Method == "") {
+		err = errors.New("id and method are required")
+	}
+	return
+}
+
+func makeRPCResponse(request rpcRequest, result any, err error) rpcResponse {
+	response := rpcResponse{ID: request.ID, OK: err == nil, Result: result}
+	if !validRequestID(response.ID) {
+		response.ID = nil
+	}
+	if err != nil {
+		message := err.Error()
+		response.Error = &message
+		response.Result = nil
+	}
+	return response
+}
+
 func serveRPC(ctx context.Context, input io.Reader, output io.Writer,
 	handle func(context.Context, string, json.RawMessage) (any, error),
 ) error {
@@ -40,15 +64,7 @@ func serveRPC(ctx context.Context, input io.Reader, output io.Writer,
 	var writeMu sync.Mutex
 	var writeErr error
 	writeReply := func(request rpcRequest, result any, err error) {
-		response := rpcResponse{ID: request.ID, OK: err == nil, Result: result}
-		if !validRequestID(response.ID) {
-			response.ID = nil
-		}
-		if err != nil {
-			message := err.Error()
-			response.Error = &message
-			response.Result = nil
-		}
+		response := makeRPCResponse(request, result, err)
 		writeMu.Lock()
 		defer writeMu.Unlock()
 		if writeErr == nil {
@@ -65,11 +81,7 @@ func serveRPC(ctx context.Context, input io.Reader, output io.Writer,
 	var workers sync.WaitGroup
 	slots := make(chan struct{}, maxPresenceRequests)
 	for ctx.Err() == nil && scanner.Scan() {
-		var request rpcRequest
-		err := decodeJSON(scanner.Bytes(), &request)
-		if err == nil && (!validRequestID(request.ID) || request.Method == "") {
-			err = errors.New("id and method are required")
-		}
+		request, err := parseRPCRequest(scanner.Bytes())
 		if err != nil {
 			writeReply(request, nil, err)
 			continue

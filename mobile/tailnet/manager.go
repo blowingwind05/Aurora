@@ -3,22 +3,27 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sync"
 
 	"tailscale.com/envknob"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/logtail"
+	"tailscale.com/net/tsaddr"
+	"tailscale.com/util/dnsname"
 )
 
 type AccountProfile struct {
@@ -29,37 +34,68 @@ type AccountProfile struct {
 	Address string `json:"address"`
 }
 
+type mobileNetInterface struct {
+	Index     int      `json:"index"`
+	Name      string   `json:"name"`
+	MTU       int      `json:"mtu"`
+	Up        bool     `json:"up"`
+	Loopback  bool     `json:"loopback"`
+	Addresses []string `json:"addresses"`
+}
+
 type accountStoreIndex struct {
 	ActiveID string           `json:"activeId"`
 	Profiles []AccountProfile `json:"profiles"`
 }
 
 type MobileTailnetManager struct {
-	mu          sync.Mutex
-	rootDir     string
-	deviceModel string
-	ctx         context.Context
-	cancel      context.CancelFunc
+	mu      sync.RWMutex
+	rootDir string
+	ctx     context.Context
+	cancel  context.CancelFunc
 
-	index        accountStoreIndex
-	activeNode   *embeddedNode
-	releaseDir   func()
-	nodeStarter  func(ctx context.Context, dir string) *embeddedNode
-	forwards     map[string]*activePortForward
-	customDialer func(ctx context.Context, network, addr string) (net.Conn, error)
+	metadataDirty bool
+	index         accountStoreIndex
+	activeNode    *embeddedNode
+	releaseDir    func()
+	nodeStarter   func(ctx context.Context, dir string) *embeddedNode
+	forwards      map[string]*activePortForward
+	customDialer  func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 var (
-	globalManagerMu sync.Mutex
+	globalManagerMu sync.RWMutex
 	globalManager   *MobileTailnetManager
 )
 
-func sanitizeMobileEnv() {
+func sanitizeMobileEnv(cleanRoot string) {
 	for _, name := range []string{
 		"TS_AUTHKEY", "TS_CLIENT_ID", "TS_CLIENT_SECRET", "TS_ID_TOKEN",
 		"TS_AUDIENCE", "TS_CONTROL_URL", "TSNET_FORCE_LOGIN",
 	} {
 		_ = os.Unsetenv(name)
+	}
+	logsDir := filepath.Join(cleanRoot, "logs")
+	_ = os.MkdirAll(logsDir, 0700)
+	_ = os.Setenv("TS_LOGS_DIR", logsDir)
+
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		tmpDir := filepath.Join(cleanRoot, "tmp")
+		cacheDir := filepath.Join(cleanRoot, "cache")
+		configDir := filepath.Join(cleanRoot, "config")
+		_ = os.MkdirAll(tmpDir, 0700)
+		_ = os.MkdirAll(cacheDir, 0700)
+		_ = os.MkdirAll(configDir, 0700)
+		_ = os.Setenv("TMPDIR", tmpDir)
+		if os.Getenv("HOME") == "" || os.Getenv("HOME") == "/" {
+			_ = os.Setenv("HOME", cleanRoot)
+		}
+		if os.Getenv("XDG_CACHE_HOME") == "" {
+			_ = os.Setenv("XDG_CACHE_HOME", cacheDir)
+		}
+		if os.Getenv("XDG_CONFIG_HOME") == "" {
+			_ = os.Setenv("XDG_CONFIG_HOME", configDir)
+		}
 	}
 	envknob.SetNoLogsNoSupport()
 	logtail.Disable()
@@ -76,14 +112,15 @@ func NewMobileTailnetManager(rootDir, deviceModel string) (*MobileTailnetManager
 	_ = os.Chmod(cleanRoot, 0700)
 	_ = os.Chmod(filepath.Join(cleanRoot, "profiles"), 0700)
 
-	sanitizeMobileEnv()
+	sanitizeMobileEnv(cleanRoot)
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &MobileTailnetManager{
-		rootDir:     cleanRoot,
-		deviceModel: deviceModel,
-		ctx:         ctx,
-		cancel:      cancel,
-		nodeStarter: startNode,
+		rootDir: cleanRoot,
+		ctx:     ctx,
+		cancel:  cancel,
+		nodeStarter: func(ctx context.Context, dir string) *embeddedNode {
+			return startNamedNode(ctx, dir, mobileHostname(deviceModel))
+		},
 	}
 	if err := m.loadIndexLocked(); err != nil {
 		cancel()
@@ -96,13 +133,24 @@ func NewMobileTailnetManager(rootDir, deviceModel string) (*MobileTailnetManager
 			ID:   id,
 			Name: "默认账户",
 		})
-		_ = m.saveIndexLocked()
+		if err := m.saveIndexLocked(); err != nil {
+			cancel()
+			return nil, err
+		}
 	}
 	if err := m.mountActiveNodeLocked(); err != nil {
 		cancel()
 		return nil, err
 	}
 	return m, nil
+}
+
+func mobileHostname(model string) string {
+	label := dnsname.SanitizeLabel(model)
+	if label == "" {
+		label = "mobile"
+	}
+	return dnsname.SanitizeLabel("aurora-" + label)
 }
 
 func newProfileID() string {
@@ -200,8 +248,11 @@ func (m *MobileTailnetManager) syncAccountMetadataLocked(status *ipnstate.Status
 	if status.CurrentTailnet != nil {
 		networkName = status.CurrentTailnet.Name
 	}
-	if len(status.TailscaleIPs) > 0 {
-		selfAddr = status.TailscaleIPs[0].String()
+	for _, ip := range status.TailscaleIPs {
+		if gameStreamTailnet.Contains(ip) {
+			selfAddr = ip.String()
+			break
+		}
 	}
 	if displayName == "" {
 		displayName = loginName
@@ -229,8 +280,12 @@ func (m *MobileTailnetManager) syncAccountMetadataLocked(status *ipnstate.Status
 			break
 		}
 	}
-	if changed {
-		_ = m.saveIndexLocked()
+	if changed || m.metadataDirty {
+		err := m.saveIndexLocked()
+		m.metadataDirty = err != nil
+		if err != nil {
+			log.Printf("persist tailnet profile metadata: %v", err)
+		}
 	}
 }
 
@@ -247,6 +302,27 @@ func (m *MobileTailnetManager) handleRPC(ctx context.Context, method string, par
 		return map[string]any{
 			"activeId": m.index.ActiveID,
 			"profiles": copied,
+		}, nil
+
+	case "account-status", "status":
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.activeNode == nil {
+			return nil, errors.New("no active mobile node")
+		}
+		result, err := m.activeNode.handle(ctx, "status", params)
+		if err != nil {
+			return nil, err
+		}
+		st := result.(*ipnstate.Status)
+		m.syncAccountMetadataLocked(st)
+		if method == "status" {
+			return st, nil
+		}
+		return map[string]any{
+			"backendState": st.BackendState, "authUrl": st.AuthURL,
+			"activeId": m.index.ActiveID, "profiles": slices.Clone(m.index.Profiles),
+			"peers": mobilePeers(st),
 		}, nil
 
 	case "switch-profile":
@@ -271,12 +347,10 @@ func (m *MobileTailnetManager) handleRPC(ctx context.Context, method string, par
 		if !found {
 			return nil, errors.New("requested profile does not exist")
 		}
-		if m.index.ActiveID != args.ProfileID {
-			m.index.ActiveID = args.ProfileID
-			if err := m.saveIndexLocked(); err != nil {
-				return nil, err
-			}
-			if err := m.mountActiveNodeLocked(); err != nil {
+		if m.index.ActiveID != args.ProfileID || m.activeNode == nil {
+			next := m.index
+			next.ActiveID = args.ProfileID
+			if err := m.activateProfileLocked(next); err != nil {
 				return nil, err
 			}
 		}
@@ -290,35 +364,25 @@ func (m *MobileTailnetManager) handleRPC(ctx context.Context, method string, par
 			return nil, err
 		}
 		m.mu.Lock()
+		defer m.mu.Unlock()
 		id := newProfileID()
 		label := args.Name
 		if label == "" {
 			label = fmt.Sprintf("账户 %d", len(m.index.Profiles)+1)
 		}
-		m.index.Profiles = append(m.index.Profiles, AccountProfile{
-			ID:   id,
-			Name: label,
-		})
-		m.index.ActiveID = id
-		if err := m.saveIndexLocked(); err != nil {
-			m.mu.Unlock()
+		next := accountStoreIndex{ActiveID: id, Profiles: append(slices.Clone(m.index.Profiles), AccountProfile{ID: id, Name: label})}
+		if err := m.activateProfileLocked(next); err != nil {
 			return nil, err
 		}
-		if err := m.mountActiveNodeLocked(); err != nil {
-			m.mu.Unlock()
-			return nil, err
-		}
-		node := m.activeNode
-		m.mu.Unlock()
-
 		var loginRes any
-		if node != nil {
-			loginRes, _ = node.handle(ctx, "login", json.RawMessage(`{}`))
+		if m.activeNode != nil {
+			var err error
+			loginRes, err = m.activeNode.handle(ctx, "login", json.RawMessage("{}"))
+			if err != nil {
+				return nil, err
+			}
 		}
-		return map[string]any{
-			"profileId": id,
-			"login":     loginRes,
-		}, nil
+		return map[string]any{"profileId": id, "login": loginRes}, nil
 
 	case "port-forward-start":
 		var args struct {
@@ -352,32 +416,132 @@ func (m *MobileTailnetManager) handleRPC(ctx context.Context, method string, par
 		}
 		return map[string]any{"forwards": m.listPortForwards()}, nil
 
-	default:
+	case "update-network":
+		var args struct {
+			DefaultInterface string               `json:"defaultInterface"`
+			DefaultGateway   string               `json:"defaultGateway"`
+			Interfaces       []mobileNetInterface `json:"interfaces"`
+		}
+		if err := decodeParams(params, &args); err != nil {
+			return nil, err
+		}
 		m.mu.Lock()
-		node := m.activeNode
-		m.mu.Unlock()
-		if node == nil {
+		defer m.mu.Unlock()
+		updateAndroidNetworkState(args.Interfaces, args.DefaultInterface, args.DefaultGateway)
+		if n := m.activeNode; n != nil {
+			select {
+			case <-n.ready:
+				notifyNetworkChange(n)
+			default:
+				// The initial ConnectivityManager callback can race LocalClient startup.
+				go func() {
+					<-n.ready
+					m.mu.RLock()
+					defer m.mu.RUnlock()
+					if m.activeNode == n {
+						notifyNetworkChange(n)
+					}
+				}()
+			}
+		}
+		return map[string]any{"updated": len(args.Interfaces)}, nil
+
+	case "logout":
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.activeNode == nil {
+			return nil, errors.New("no active mobile node")
+		}
+		res, err := m.activeNode.handle(ctx, method, params)
+		if err == nil {
+			m.closeAllPortForwardsLocked()
+		}
+		return res, err
+
+	default:
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		if m.activeNode == nil {
 			return nil, errors.New("mobile tailnet node is not initialized")
 		}
-		res, err := node.handle(ctx, method, params)
-		if err == nil && method == "status" {
-			if st, ok := res.(*ipnstate.Status); ok {
-				m.mu.Lock()
-				m.syncAccountMetadataLocked(st)
-				m.mu.Unlock()
-			}
+		res, err := m.activeNode.handle(ctx, method, params)
+		if method == "presence" && errors.Is(err, errNoPresenceReply) {
+			// An online Tailscale device may have no Aurora publisher.
+			return nil, nil
 		}
 		return res, err
 	}
 }
 
-func (m *MobileTailnetManager) CallJSON(rawRequest string) string {
-	var in bytes.Buffer
-	in.WriteString(rawRequest)
-	if len(rawRequest) == 0 || rawRequest[len(rawRequest)-1] != '\n' {
-		in.WriteByte('\n')
+// Caller holds m.mu and has observed n.ready, so Sys is initialized and
+// cannot be torn down by a concurrent profile switch.
+func notifyNetworkChange(n *embeddedNode) {
+	if n.startErr == nil {
+		if mon, ok := n.server.Sys().NetMon.GetOK(); ok {
+			mon.InjectEvent()
+		}
 	}
-	var out bytes.Buffer
-	_ = serveRPC(m.ctx, &in, &out, m.handleRPC)
-	return out.String()
+}
+
+func (m *MobileTailnetManager) activateProfileLocked(next accountStoreIndex) error {
+	if err := m.ctx.Err(); err != nil {
+		return err
+	}
+	previous := m.index
+	m.index = next
+	err := m.mountActiveNodeLocked()
+	if err == nil {
+		err = m.saveIndexLocked()
+	}
+	if err != nil {
+		m.index = previous
+		return errors.Join(err, m.mountActiveNodeLocked())
+	}
+	return nil
+}
+
+type mobilePeer struct {
+	ID       string     `json:"id"`
+	Hostname string     `json:"hostname"`
+	IP       netip.Addr `json:"ipv4"`
+	Online   bool       `json:"online"`
+	OS       string     `json:"os"`
+}
+
+// The Android relays require IPv4. Advertise only endpoints from the same
+// authorization policy used by presence, open, pair-open and inbound traffic.
+func mobilePeers(st *ipnstate.Status) []mobilePeer {
+	peers := []mobilePeer{}
+	snapshot := snapshotFromStatus(st)
+	if snapshot == nil {
+		return peers
+	}
+	for _, key := range st.Peers() {
+		p := st.Peer[key]
+		if p == nil || p.ID == "" {
+			continue
+		}
+		for _, ip := range p.TailscaleIPs {
+			if snapshot.peers[ip] == p.ID && tsaddr.IsTailscaleIPv4(ip) && ip != tsaddr.TailscaleServiceIP() {
+				peers = append(peers, mobilePeer{string(p.ID), p.HostName, ip, p.Online, p.OS})
+				break
+			}
+		}
+	}
+	return peers
+}
+
+func (m *MobileTailnetManager) CallJSON(rawRequest string) string {
+	// JNI passes exactly one request. EOF in the desktop pipe protocol means
+	// the caller disconnected and cancels any outstanding presence workers.
+	request, err := parseRPCRequest([]byte(rawRequest))
+	var result any
+	if err == nil {
+		result, err = m.handleRPC(m.ctx, request.Method, request.Params)
+	}
+	data, err := json.Marshal(makeRPCResponse(request, result, err))
+	if err != nil {
+		data, _ = json.Marshal(makeRPCResponse(request, nil, err))
+	}
+	return string(data)
 }
