@@ -91,14 +91,14 @@ Item {
 
     component PermissionRow: AuroraButton {
         id: permission
-        required property string action
+        required property string actionName
         required property string label
         required property string detail
         required property bool granted
         readonly property string status: granted ? qsTr("已授权") : qsTr("未授权")
         readonly property int rowBleed: page.compact ? 4 : 10
 
-        objectName: permission.action
+        objectName: permission.actionName
         x: -rowBleed
         width: parent ? parent.width + 2 * rowBleed : 0
         leftPadding: rowBleed
@@ -110,7 +110,7 @@ Item {
         hint: permission.granted ? qsTr("点击可在 macOS 系统设置中查看") : ""
         Accessible.name: qsTr("%1，%2").arg(permission.label).arg(permission.status)
         Accessible.description: permission.detail
-        onClicked: page.actionRequested(permission.action)
+        onClicked: page.actionRequested(permission.actionName)
 
         background: Rectangle {
             radius: 8
@@ -207,7 +207,7 @@ Item {
                 spacing: 10
 
                 HostText {
-                    objectName: permission.action + "Status"
+                    objectName: permission.actionName + "Status"
                     text: permission.status
                     font.pixelSize: 12
                     font.weight: Font.Medium
@@ -216,7 +216,7 @@ Item {
                 }
 
                 Rectangle {
-                    objectName: permission.action + "Action"
+                    objectName: permission.actionName + "Action"
                     visible: !permission.granted
                     implicitWidth: ctaRow.implicitWidth + 22
                     implicitHeight: 30
@@ -667,13 +667,13 @@ Item {
                         spacing: 2
 
                         PermissionRow {
-                            action: "hostOpenScreenRecording"
+                            actionName: "hostOpenScreenRecording"
                             label: qsTr("录屏与系统录音")
                             detail: qsTr("用于采集桌面画面与系统音频")
                             granted: page.hostState.screenRecordingGranted === true
                         }
                         PermissionRow {
-                            action: "hostOpenAccessibility"
+                            actionName: "hostOpenAccessibility"
                             label: qsTr("辅助功能")
                             detail: qsTr("用于接收远程键鼠控制（系统设置中可能显示为“设备控制和数据访问”）")
                             granted: page.hostState.accessibilityGranted === true
