@@ -232,6 +232,8 @@ private:
     static SessionPlaybackSettings freezePlayback(SessionPlaybackSettings settings);
     static bool quitsRemoteApp(const QStringList &arguments);
     void launchWorker(const Stream::Command &command, bool probing, bool bindSurface);
+    Stream::Control::Adapter::PlaybackDispatch sendPairedPlaybackControl(const QUuid &token, const QStringList &arguments);
+    bool handlePairedPlaybackControlLine(const QByteArray &line);
     void drainOutput();
     void handleLine(QByteArray line);
     void workerFinished(int code, QProcess::ExitStatus status);
@@ -310,6 +312,7 @@ private:
     std::unique_ptr<Stream::Control::Adapter> privacyControl_;
     std::optional<SessionControlRoute> controlRoute_;
     bool pinnedControlAvailable_ = false;
+    bool pairedPlaybackControlAvailable_ = false;
     std::optional<Stream::Control::PrivacyState> privacyState_;
     QTimer privacyStatusPoll_{this};
     StreamSession::SafetyReadBackoff privacyStatusBackoff_;

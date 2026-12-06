@@ -88,6 +88,12 @@ public:
     bool cancel(const QUuid &token);
     bool busy() const { return authorization_.has_value(); }
 
+    enum class PlaybackDispatch { Unavailable, Sent, Failed };
+    using PlaybackSender = std::function<PlaybackDispatch(const QUuid &, const QStringList &)>;
+    void setPlaybackSender(PlaybackSender sender);
+    void playbackReply(const QUuid &token, int exitCode, const QByteArray &output);
+    void playbackRetired();
+
 signals:
     void finished(const QUuid &token, const Aurora::Stream::Control::Result &result);
 
@@ -109,6 +115,8 @@ private:
     StreamProcess *worker_ = nullptr;
     QByteArray output_;
     bool probing_ = false;
+    PlaybackSender playbackSender_;
+    bool waitingForPlayback_ = false;
 };
 
 } // namespace Aurora::Stream::Control

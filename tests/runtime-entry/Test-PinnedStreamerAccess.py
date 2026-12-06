@@ -21,6 +21,9 @@ HOST_ID = "a2519288-e7d1-44b0-b172-79128ba6229a"
 OTHER_ID = "6919e7e7-2428-44b8-a06d-a244c4877850"
 AUTHORIZED = b"aurora-route-access/1,authorized"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+APPEARANCE_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQIHWP4DwQACfsD/cfOrC8AAAAASUVORK5CYII="
+)
 
 
 def make_certificate(openssl, directory, name):
@@ -54,7 +57,14 @@ class GameStreamFixture(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def do_GET(self):
-        self.server.received.append((self.path.partition("?")[0], self.peer_certificate()))
+        path = self.path.partition("?")[0]
+        self.server.received.append((path, self.peer_certificate()))
+        if path == "/aurora-privacy-appearance":
+            if self.server.client_allowed:
+                self.respond(200, "image/png", APPEARANCE_PNG)
+            else:
+                self.respond(401, "text/plain", b"unauthorized")
+            return
         if self.server.client_allowed:
             xml = (f'<root status_code="200"><uniqueid>{self.server.host_id}</uniqueid>'
                    "<PairStatus>1</PairStatus></root>")
@@ -140,7 +150,7 @@ def run_server(stack, server):
 
 
 def run_access(streamer, directory, endpoint, fingerprint, expected_id=HOST_ID, action="access", command="route-probe",
-               extra_arguments=()):
+               extra_arguments=(), binary_appearance=False):
     environment = dict(os.environ)
     for name in (
         "AURORA_GAMESTREAM_HOST_UUID",
@@ -148,6 +158,9 @@ def run_access(streamer, directory, endpoint, fingerprint, expected_id=HOST_ID, 
         "AURORA_GAMESTREAM_PAIRED_HOST_UUID",
     ):
         environment.pop(name, None)
+    environment.pop("AURORA_PRIVACY_APPEARANCE_BINARY", None)
+    if binary_appearance:
+        environment["AURORA_PRIVACY_APPEARANCE_BINARY"] = "1"
     environment["AURORA_GAMESTREAM_HOST_CERTIFICATE_SHA256"] = fingerprint
     arguments = [str(streamer), "--aurora-runtime", command, endpoint, expected_id]
     if command == "session-safety":
@@ -268,6 +281,22 @@ def check_session_controls(run, secure, host_fingerprint, client_der):
                             for query in ("action=status", "action=status", "action=on")], secure.posts
 
 
+def check_privacy_appearance(run, secure, pin, client_der):
+    secure.received.clear()
+    for binary in (False, True):
+        reply = run(pin, command="privacy-appearance", action="read", binary_appearance=binary)
+        assert reply.returncode == 0, reply
+        if binary:
+            assert reply.stdout == b"png\n" + APPEARANCE_PNG, reply
+        else:
+            assert reply.stdout.strip() == b"image=" + base64.b64encode(APPEARANCE_PNG), reply
+    assert secure.received == [
+        (path, client_der) for _ in range(2) for path in ("/serverinfo", "/aurora-privacy-appearance")
+    ], secure.received
+    refused = run("0" * 64, command="privacy-appearance", action="read", binary_appearance=True)
+    assert refused.returncode != 0 and not refused.stdout and len(secure.received) == 4, refused
+
+
 def check_capture_gain(run, secure, pin, client_der):
     secure.received.clear()
     secure.posts.clear()
@@ -356,7 +385,8 @@ def check_access_and_route_probe(streamer, directory, host_fingerprint, client_d
 
         if check_controls:
             check_session_controls(invoke, secure, host_fingerprint, client_der)
-            print(f"{address}: pinned privacy, bitrate, and session safety controls passed without a cached host certificate.")
+            check_privacy_appearance(invoke, secure, host_fingerprint, client_der)
+            print(f"{address}: pinned privacy, bitrate, safety and binary/legacy PNG controls passed without a cached host certificate.")
         if check_gain:
             check_capture_gain(invoke, secure, host_fingerprint, client_der)
             print(f"{address}: paired capture gain read, set, validation and legacy compatibility passed.")

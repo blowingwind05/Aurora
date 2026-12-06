@@ -5,6 +5,7 @@
 
 #include "EmbeddedStatusClient.h"
 #include "StreamProcess.h"
+#include "../../../../../runtime/stream/AuroraStreamSessionProtocol.h"
 
 #include <QThread>
 #include <QtEndian>
@@ -40,6 +41,24 @@ bool isAppearance(Operation operation)
 {
     return operation == Operation::AppearanceRead || operation == Operation::AppearanceSave ||
            operation == Operation::AppearanceReset;
+}
+
+bool canUsePlayback(const Authorization &grant)
+{
+    switch (grant.operation) {
+    case Operation::PrivacyStatus:
+    case Operation::PrivacyOn:
+    case Operation::PrivacyOff:
+    case Operation::PrivacyDisplayOff:
+    case Operation::BitrateStatus:
+    case Operation::BitrateSet:
+    case Operation::DisplayControl:
+        return true;
+    case Operation::SessionSafety:
+        return grant.safetyAction != SessionSafetyAction::Finish;
+    default:
+        return false;
+    }
 }
 
 std::optional<Stream::Operation> moonlightOperation(Operation operation)
@@ -104,28 +123,37 @@ Result parseBitrateResult(const Authorization &grant, const QByteArray &response
 
 Result parseAppearanceResult(Operation operation, const QByteArray &response)
 {
-    if (response == "unsupported")
-        return {Status::CapabilityUnavailable};
-    if (operation != Operation::AppearanceRead) {
-        if (response == "saved-live") return {Status::AppearanceRefreshQueued};
-        return {response == "saved" ? Status::Accepted : Status::Unconfirmed};
-    }
-    if (response == "default")
-        return {Status::AppearanceReported};
-    if (!response.startsWith("image="))
-        return {Status::Unconfirmed};
+    constexpr char binaryImage[] = "png\n";
+    QByteArray encoded;
+    QByteArray png;
+    if (operation == Operation::AppearanceRead && response.startsWith(binaryImage)) {
+        png = response.mid(sizeof(binaryImage) - 1);
+    } else {
+        const auto text = response.trimmed();
+        if (text == "unsupported")
+            return {Status::CapabilityUnavailable};
+        if (operation != Operation::AppearanceRead) {
+            if (text == "saved-live") return {Status::AppearanceRefreshQueued};
+            return {text == "saved" ? Status::Accepted : Status::Unconfirmed};
+        }
+        if (text == "default")
+            return {Status::AppearanceReported};
+        if (!text.startsWith("image="))
+            return {Status::Unconfirmed};
 
-    const auto encoded = response.mid(6);
-    const auto png = QByteArray::fromBase64(encoded);
-    if (png.isEmpty() || png.size() > maxAppearanceBytes || encoded != png.toBase64())
-        return {Status::InvalidImage};
-    if (png.size() < 33 || !png.startsWith(QByteArray::fromHex("89504e470d0a1a0a0000000d49484452")))
+        encoded = text.mid(6);
+        png = QByteArray::fromBase64(encoded);
+        if (encoded != png.toBase64())
+            return {Status::InvalidImage};
+    }
+    if (png.size() < 33 || png.size() > maxAppearanceBytes ||
+        !png.startsWith(QByteArray::fromHex("89504e470d0a1a0a0000000d49484452")))
         return {Status::InvalidImage};
     const auto width = qFromBigEndian<quint32>(png.constData() + 16);
     const auto height = qFromBigEndian<quint32>(png.constData() + 20);
     if (!width || !height || width > 2880 || height > 2880)
         return {Status::InvalidImage};
-    return {Status::AppearanceReported, {}, {}, encoded};
+    return {Status::AppearanceReported, {}, {}, encoded.isEmpty() ? png.toBase64() : encoded};
 }
 
 Result parseSafetyResult(const QByteArray &response, bool gainRequest)
@@ -188,7 +216,7 @@ Result parseResult(const Authorization &grant, int exitCode, const QByteArray &o
     if (isBitrate(operation))
         return parseBitrateResult(grant, output.trimmed());
     if (isAppearance(operation))
-        return parseAppearanceResult(operation, output.trimmed());
+        return parseAppearanceResult(operation, output);
     const auto response = QString::fromUtf8(output.constData(), output.size()).trimmed();
     if (isPower(operation))
         return {response == QLatin1String("accepted") ? Status::Accepted : Status::Unconfirmed};
@@ -248,11 +276,31 @@ bool Adapter::cancel(const QUuid &token)
     if (QThread::currentThread() != thread() || !authorization_ || authorization_->token != token || stopped_)
         return false;
 
-    if (worker_)
+    if (worker_ || waitingForPlayback_)
         stop(Status::Cancelled);
     else
         stopped_ = Status::Cancelled; // begin() will complete asynchronously.
     return true;
+}
+
+void Adapter::setPlaybackSender(PlaybackSender sender)
+{
+    playbackSender_ = std::move(sender);
+}
+
+void Adapter::playbackReply(const QUuid &token, int exitCode, const QByteArray &output)
+{
+    if (!waitingForPlayback_ || !authorization_ || authorization_->token != token || !checkCurrent())
+        return;
+    const int limit = authorization_->operation == Operation::DisplayControl ? maxDisplayOutput : maxOutputBytes;
+    finish(output.size() > limit
+        ? Result{Status::OutputLimitExceeded} : parseResult(*authorization_, exitCode, output));
+}
+
+void Adapter::playbackRetired()
+{
+    if (waitingForPlayback_)
+        stop(Status::WorkerCrashed);
 }
 
 void Adapter::begin()
@@ -328,6 +376,22 @@ void Adapter::begin()
             command.error == CommandError::InvalidProgram || command.error == CommandError::BundledRuntimeRequired;
         finish({runtimeError ? Status::RuntimeUnavailable : Status::RouteChanged});
         return;
+    }
+
+    if (playbackSender_ && canUsePlayback(grant)) {
+        if (!checkCurrent())
+            return;
+        switch (playbackSender_(grant.token, command.command->arguments.mid(1))) {
+        case PlaybackDispatch::Sent:
+            waitingForPlayback_ = true;
+            watchdog_.start();
+            return;
+        case PlaybackDispatch::Failed:
+            finish({Status::Unconfirmed});
+            return;
+        case PlaybackDispatch::Unavailable:
+            break;
+        }
     }
 
     if (selected.viaEmbeddedTailnet && power) {
@@ -459,6 +523,7 @@ void Adapter::finish(Result result)
     pairedCommand_.reset();
     output_.clear();
     probing_ = false;
+    waitingForPlayback_ = false;
     emit finished(token, result);
 }
 

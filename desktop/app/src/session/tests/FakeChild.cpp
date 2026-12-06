@@ -285,13 +285,19 @@ int fakePrivacy(int argc, char **argv)
     return app.exec();
 }
 
-int fakeVideoFormat(int argc, char **argv)
+struct FakePlaybackReply
 {
-    if (qgetenv("AURORA_TEST_STREAM_MODE") != "video-format" || !matchesControlRoute(argv))
-        return 24;
+    int exitCode;
+    QByteArray body;
+};
+
+FakePlaybackReply videoFormatReply(const QList<QByteArray> &args)
+{
+    if (args.size() < 4 || args[0] != "display-control")
+        return {24, {}};
     const auto gate = qEnvironmentVariable("AURORA_TEST_VIDEO_READY");
     QFile configured(gate + QStringLiteral(".configured"));
-    const auto operation = QByteArray(argv[4]);
+    const auto operation = args[3];
     const QByteArray inventory = R"("activeDisplayId":10,"canCreate":false,"canConfigure":true,"displays":[
         {"id":10,"kind":"physical","name":"Fixture","ready":true,"removable":false}])";
     const QByteArray current = R"("status":"ok","videoWidth":2560,"videoHeight":1440,"videoFps":144)";
@@ -300,21 +306,19 @@ int fakeVideoFormat(int argc, char **argv)
     const auto reportState = [&](const QByteArray &state) {
         auto response = '{' + state + ',' + inventory + '}';
         response.replace('\n', ' ');
-        report(response.constData());
-        return 0;
+        return FakePlaybackReply{0, response};
     };
     if (operation == "configure") {
-        if (argc != 9 || QByteArray(argv[5]) != "10" || QByteArray(argv[6]) != "2560" ||
-            QByteArray(argv[7]) != "1440" || QByteArray(argv[8]) != "144" ||
+        if (args.size() != 8 || args[4] != "10" || args[5] != "2560" || args[6] != "1440" || args[7] != "144" ||
             !configured.open(QIODevice::WriteOnly | QIODevice::NewOnly))
-            return 25;
+            return {25, {}};
         if (replyMode == "already-current")
             return reportState(current + R"(,"displayId":10)");
         // An actual format change is pending, but the configure reply was lost.
-        return 4;
+        return {4, {}};
     }
-    if (argc != 5 || operation != "list")
-        return 24;
+    if (args.size() != 4 || operation != "list")
+        return {24, {}};
     if (!configured.exists())
         return reportState(R"("status":"ok","videoWidth":1920,"videoHeight":1080,"videoFps":30)");
     if (replyMode == "already-current")
@@ -323,6 +327,35 @@ int fakeVideoFormat(int argc, char **argv)
         return reportState(R"("status":"pending","pendingDisplayId":10,"switchGeneration":7,"firstFrame":49)");
     return reportState(replyMode == "wrong-fps" ?
         QByteArray(R"("status":"ok","videoWidth":2560,"videoHeight":1440,"videoFps":120)") : current);
+}
+
+FakePlaybackReply inPlaybackReply(const QList<QByteArray> &args)
+{
+    if (args.size() == 4 && args[0] == "privacy" && args[3] == "status")
+        return {0, "off"};
+    if (args.size() == 4 && args[0] == "bitrate" && args[3] == "status")
+        return {0, "status " + QByteArray(32, 'a') + " 20000 16000 25000 7"};
+    if (args.size() == 5 && args[0] == "session-safety") {
+        if (args[4] == "gain-status")
+            return {0, "gain 100"};
+        if (args[4] == "status" || args[4] == "finish")
+            return {0, "ok 0 1 0 1 1 1"};
+    }
+    return videoFormatReply(args);
+}
+
+int fakeVideoFormat(int argc, char **argv)
+{
+    if (qgetenv("AURORA_TEST_STREAM_MODE") != "video-format" || !matchesControlRoute(argv) ||
+        qEnvironmentVariableIsSet("AURORA_TEST_PAIRED_PLAYBACK_CONTROL"))
+        return 24;
+    QList<QByteArray> args;
+    for (int index = 1; index < argc; ++index)
+        args.append(argv[index]);
+    const auto reply = videoFormatReply(args);
+    if (!reply.body.isEmpty())
+        report(reply.body.constData());
+    return reply.exitCode;
 }
 
 LPCWSTR wide(const QString &text)
@@ -420,6 +453,7 @@ int main(int argc, char **argv)
 #endif
 #ifdef Q_OS_WIN
     const bool formatPlayback = mode == "video-format";
+    const bool usePairedPlaybackControl = formatPlayback && qEnvironmentVariableIsSet("AURORA_TEST_PAIRED_PLAYBACK_CONTROL");
     const bool recordPlayback = mode == "video" || mode == "video-ignore-stop" || formatPlayback;
     QByteArray fps;
     if (recordPlayback) {
@@ -471,6 +505,8 @@ int main(int argc, char **argv)
     report("aurora-connection-stage/1,qt");
     if (qEnvironmentVariableIsSet("AURORA_TEST_PINNED_CONTROL"))
         report(Aurora::StreamSession::PinnedControlAvailable);
+    if (usePairedPlaybackControl)
+        report(Aurora::StreamSession::PairedControlAvailable);
 
     HWND video = nullptr;
     QSize lastSize;
@@ -560,7 +596,14 @@ int main(int argc, char **argv)
                 return;
             } else if (formatPlayback) {
                 using namespace Aurora::StreamSession;
-                if (command == QByteArray(DisplayPause).trimmed()) {
+                if (usePairedPlaybackControl && command.startsWith(PairedControlRequest)) {
+                    auto args = command.mid(sizeof(PairedControlRequest) - 1).split('\t');
+                    const auto id = args.takeFirst();
+                    const auto reply = inPlaybackReply(args);
+                    const auto line = QByteArray(PairedControlResponse) + id + '\t' +
+                        QByteArray::number(reply.exitCode) + '\t' + reply.body.toBase64();
+                    report(line.constData());
+                } else if (command == QByteArray(DisplayPause).trimmed()) {
                     recordVideo("pause", fps);
                     report(DisplayPaused);
                 } else if (command == QByteArray(VideoFormatPrepare) + "2560,1440,144") {

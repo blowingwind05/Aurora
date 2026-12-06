@@ -76,6 +76,7 @@ struct Fixture
         qunsetenv("AURORA_TEST_BITRATE_PENDING");
         qunsetenv("AURORA_TEST_BITRATE_STATUS");
         qunsetenv("AURORA_TEST_PINNED_CONTROL");
+        qunsetenv("AURORA_TEST_PAIRED_PLAYBACK_CONTROL");
         qunsetenv("AURORA_TEST_STREAM_PIN");
         qputenv("AURORA_TEST_SAFETY_LOG", QFile::encodeName(safetyLog));
         qunsetenv("AURORA_TEST_SAFETY_MODE");
@@ -841,18 +842,23 @@ void SupervisorTests::bitrateChangesWithoutRestarting()
 void SupervisorTests::videoFormatWaitsForCommit_data()
 {
     QTest::addColumn<QByteArray>("replyMode");
-    QTest::newRow("keep-worker-after-exact-commit") << QByteArray();
-    QTest::newRow("restore-original-after-wrong-fps") << QByteArray("wrong-fps");
-    QTest::newRow("resume-if-host-already-uses-target") << QByteArray("already-current");
+    QTest::addColumn<bool>("usePairedPlaybackControl");
+    QTest::newRow("keep-worker-after-exact-commit") << QByteArray() << false;
+    QTest::newRow("restore-original-after-wrong-fps") << QByteArray("wrong-fps") << false;
+    QTest::newRow("resume-if-host-already-uses-target") << QByteArray("already-current") << false;
+    QTest::newRow("reuse-playback-worker-for-display-control") << QByteArray() << true;
 }
 
 void SupervisorTests::videoFormatWaitsForCommit()
 {
     QFETCH(QByteArray, replyMode);
+    QFETCH(bool, usePairedPlaybackControl);
     const bool alreadyCurrent = replyMode == "already-current";
     const bool matchingFormat = replyMode != "wrong-fps";
     Fixture fixture;
     QVERIFY(fixture.install("video-format"));
+    if (usePairedPlaybackControl)
+        qputenv("AURORA_TEST_PAIRED_PLAYBACK_CONTROL", "1");
     QWindow owner;
     SessionSupervisor session(fixture.program);
     QSignalSpy prepared(&session, &SessionSupervisor::prepared);
