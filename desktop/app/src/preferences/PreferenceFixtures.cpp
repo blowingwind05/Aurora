@@ -339,6 +339,18 @@ void sessionControl(const QString &directory)
     CHECK(saved.value("unrelated").toObject().value("value").toInt() == 4);
     CHECK(saved.value("fps").toString() == "30" && saved.value("resolution").toString() == "1920x1080");
 
+    int lastDefaultBitrate = 20000;
+    const QStringList highFrameRates{QStringLiteral("120"), QStringLiteral("144")};
+    for (const auto &fps : highFrameRates) {
+        CHECK(stream.applySessionControlChange({"fps", fps}) == SessionControlSaveResult::Saved);
+        const auto snapshot = stream.read();
+        CHECK(snapshot.sessionControlSnapshot().value("fps").toString() == fps);
+        CHECK(snapshot.arguments().join('|').contains(QStringLiteral("--fps|") + fps));
+        const int defaultBitrate = snapshot.value("bitrate").toInt();
+        CHECK(defaultBitrate > lastDefaultBitrate && defaultBitrate <= 150000 && defaultBitrate % 500 == 0);
+        lastDefaultBitrate = defaultBitrate;
+    }
+
     QLockFile otherWriter(path + ".lock");
     CHECK(otherWriter.tryLock(0));
     const auto before = readFile(path);

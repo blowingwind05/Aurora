@@ -18,6 +18,12 @@ Item {
         color: "#151D2A"
     }
 
+    Stream.StreamControlPreferences {
+        id: streamChoices
+        values: ({fps: "60"})
+        writable: true
+    }
+
     Stream.StreamSessionChrome {
         id: chrome
         width: parent.width
@@ -102,7 +108,7 @@ Item {
                 resolution: { value: "1920x1080", writable: true, options: [
                     {value: "1280x720", label: "720p"}, {value: "1920x1080", label: "1080p"},
                     {value: "2560x1440", label: "1440p"}, {value: "3840x2160", label: "4K"} ] },
-                frameRate: { value: 60, writable: true, options: [ {value: 30, label: "30 FPS"}, {value: 60, label: "60 FPS"} ] },
+                frameRate: streamChoices.settings.frameRate,
                 bitrate: {value: 20000, writable: true, minimum: 500, maximum: 150000, step: 500},
                 codec: {value: "auto", writable: true, options: [
                     {value: "auto", label: "自动"}, {value: "h264", label: "H.264"},
@@ -295,6 +301,10 @@ Item {
             tryCompare(lookup("controlBack"), "activeFocus", true)
             click("frameRate:30")
             compare(fpsSpy.signalArguments[0][0], 30)
+            click("frameRate:120")
+            compare(fpsSpy.signalArguments[1][0], 120)
+            click("frameRate:144")
+            compare(fpsSpy.signalArguments[2][0], 144)
             verify(lookup("frameRate:60").selected)
             verify(!lookup("frameRate:30").selected)
             click("hdr")

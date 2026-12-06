@@ -15,6 +15,7 @@
 #include <QStringList>
 #include <QTextStream>
 
+#include <cmath>
 #include <optional>
 
 namespace Aurora::Preferences {
@@ -85,7 +86,8 @@ const QMap<QString, QStringList> &streamOptions()
     static const QMap<QString, QStringList> options{
         {QStringLiteral("resolution"), {QStringLiteral("host"), QStringLiteral("1280x720"),
             QStringLiteral("1920x1080"), QStringLiteral("2560x1440"), QStringLiteral("3840x2160")}},
-        {QStringLiteral("fps"), {QStringLiteral("60"), QStringLiteral("30")}},
+        {QStringLiteral("fps"), {QStringLiteral("60"), QStringLiteral("30"),
+            QStringLiteral("120"), QStringLiteral("144")}},
         {QStringLiteral("display-mode"), {QStringLiteral("windowed"), QStringLiteral("fullscreen"),
             QStringLiteral("borderless")}},
         {QStringLiteral("vsync"), defaultOn},
@@ -291,7 +293,10 @@ QString StreamPreferenceSnapshot::value(const QString &option) const
             factor = 20;
         else if (resolution == QLatin1String("1920x1080"))
             factor = 10;
-        return QString::number(factor * (value(QStringLiteral("fps")) == QLatin1String("60") ? 2000 : 1000));
+        const int fps = value(QStringLiteral("fps")).toInt();
+        // Keep the existing 30/60 rates and use Moonlight's slower scaling above 60 FPS.
+        const double rateFactor = fps <= 60 ? fps / 30.0 : 2.0 * std::sqrt(fps / 60.0);
+        return QString::number(std::lround(factor * 2 * rateFactor) * 500);
     }
 
     const auto &options = streamOptions();
