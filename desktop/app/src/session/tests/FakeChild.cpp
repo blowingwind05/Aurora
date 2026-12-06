@@ -621,6 +621,9 @@ int main(int argc, char **argv)
                     presented.open(QIODevice::WriteOnly | QIODevice::NewOnly);
                 } else if (command == QByteArray(DisplayRelease).trimmed()) {
                     recordVideo("release", fps);
+                    const auto releaseMode = qgetenv("AURORA_TEST_DISPLAY_RELEASE");
+                    if (releaseMode != "timeout")
+                        report(releaseMode == "deny" ? DisplayReleaseDenied : DisplayReleased);
                 }
             }
         }

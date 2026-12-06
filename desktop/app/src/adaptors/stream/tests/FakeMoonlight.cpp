@@ -46,10 +46,17 @@ int main(int argc, char **argv)
         {QStringLiteral("cwd"), QDir::currentPath()},
         {QStringLiteral("env"), environment},
     }).toJson(QJsonDocument::Compact);
-    const QByteArray noise(1024, 'e');
+    std::fputs("old stderr record\n", stderr);
+    const QByteArray noise = QByteArray(1023, 'x') + '\n';
     for (int index = 0; index < 128; ++index) {
         std::fwrite(noise.constData(), 1, noise.size(), stderr);
     }
+    std::fputs("session 0123456789abcdef0123456789ABCDEF\n"
+               "password: \"hunter two\"\n"
+               "https://host/launch?api_key=query-secret&mode=play\n"
+               "-----BEGIN EC PRIVATE KEY-----\nprivate-body\n-----END EC PRIVATE KEY-----\n"
+               "final stderr record\n", stderr);
+    std::fflush(stderr);
     std::puts(report.constData());
     std::fflush(stdout);
     return qEnvironmentVariableIsSet("AURORA_STREAM_TEST_HOLD") ? app.exec()

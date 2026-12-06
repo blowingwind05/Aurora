@@ -524,6 +524,10 @@ void SessionSupervisor::handleLine(QByteArray line)
             controls_.display().beginPausedDisplaySwitch(line == StreamSession::DisplayPaused);
             return;
         }
+        if (line == StreamSession::DisplayReleased || line == StreamSession::DisplayReleaseDenied) {
+            controls_.display().confirmDisplayRelease(line == StreamSession::DisplayReleased);
+            return;
+        }
         if (line == StreamSession::VideoFormatPrepared || line == StreamSession::VideoFormatPrepareDenied) {
             controls_.display().beginPreparedVideoFormat(line == StreamSession::VideoFormatPrepared);
             return;
@@ -585,6 +589,9 @@ void SessionSupervisor::handleLine(QByteArray line)
 void SessionSupervisor::workerFinished(int code, QProcess::ExitStatus status)
 {
     auto *old = worker_;
+    if (phase_ != Phase::Stopping && !probing_ &&
+        (status != QProcess::NormalExit || (code != 0 && code != StreamSession::RouteSwitched)))
+        old->logDiagnosticTail("playback worker exited abnormally");
     drainOutput();
     if (old != worker_)
         return;

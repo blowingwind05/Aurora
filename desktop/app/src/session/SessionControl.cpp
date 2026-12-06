@@ -23,6 +23,10 @@ void SessionSupervisor::initializeControlTransport()
     connect(&display, &SessionControl::DisplaySessionController::changed, this, &SessionSupervisor::displaysChanged);
     connect(&display, &SessionControl::DisplaySessionController::formatChangeFinished, this, &SessionSupervisor::finishVideoFormatChange);
     connect(&display, &SessionControl::DisplaySessionController::stopRequested, this, &SessionSupervisor::requestStop);
+    connect(&display, &SessionControl::DisplaySessionController::releaseUnconfirmed, this, [this] {
+        if (worker_)
+            worker_->logDiagnosticTail("display input release unconfirmed");
+    });
     connect(&safety, &SessionControl::SafetySessionController::changed, this, &SessionSupervisor::sessionSafetyChanged);
     connect(&safety, &SessionControl::SafetySessionController::audioGainChanged, this, &SessionSupervisor::audioGainChanged);
     connect(&safety, &SessionControl::SafetySessionController::preferenceChangeRequested,
@@ -48,6 +52,9 @@ void SessionSupervisor::initializeControlTransport()
         }, Qt::QueuedConnection);
         adapter->setPlaybackSender([this](const QUuid &token, const QStringList &arguments) {
             return sendPairedPlaybackControl(token, arguments);
+        }, [this] {
+            if (worker_)
+                worker_->logDiagnosticTail("playback control failed");
         });
     }
 }

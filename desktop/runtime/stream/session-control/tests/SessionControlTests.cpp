@@ -25,6 +25,8 @@ public:
     QList<QByteArray> commands;
     QList<QUuid> cancelled;
     bool acceptCommands = true;
+    bool releaseNeedsReply = false;
+    bool acceptRelease = true;
     bool acceptRequests = true;
     bool canRestore = false;
     int restoreAttempts = 0;
@@ -66,8 +68,10 @@ public:
     bool sendDisplayCommand(const QByteArray &command) override
     {
         commands.append(command);
-        return acceptCommands;
+        return acceptCommands && (command != StreamSession::DisplayRelease || acceptRelease);
     }
+
+    bool displayReleaseNeedsReply() const override { return releaseNeedsReply; }
 
     bool busy(Channel channel) const { return pending_[index(channel)].has_value(); }
     int sent(Channel channel) const { return sent_[index(channel)]; }
@@ -151,6 +155,8 @@ private slots:
     void displayDiscoveryRetries();
     void displaySelectAndPresentation();
     void displayHotFormat();
+    void displayReleaseResult_data();
+    void displayReleaseResult();
     void displayRestoresFormatWhenPresentationFails();
     void displayBarriersTimeoutAndReset();
     void displaySwitchDeadline();
@@ -407,6 +413,49 @@ void SessionControlTests::displayHotFormat()
     QCOMPARE(finished.size(), 2);
     QCOMPARE(finished.last().at(0).toBool(), false);
     QCOMPARE(finished.last().at(1).toBool(), true);
+}
+
+void SessionControlTests::displayReleaseResult_data()
+{
+    QTest::addColumn<QByteArray>("outcome");
+    QTest::newRow("local-release-false") << QByteArray("local-false");
+    QTest::newRow("pipe-acknowledged") << QByteArray("ack");
+    QTest::newRow("pipe-denied") << QByteArray("deny");
+    QTest::newRow("pipe-unconfirmed") << QByteArray("timeout");
+}
+
+void SessionControlTests::displayReleaseResult()
+{
+    QFETCH(QByteArray, outcome);
+    FakeTransport transport;
+    transport.releaseNeedsReply = outcome != "local-false";
+    transport.acceptRelease = transport.releaseNeedsReply;
+    prepareDisplay(transport);
+    auto &display = transport.core.display();
+    QSignalSpy stopped(&display, &DisplaySessionController::stopRequested);
+    QVERIFY(display.requestDisplay("select", "2"));
+    display.beginPausedDisplaySwitch(true);
+    auto pending = displaySnapshot();
+    pending.insert("pendingDisplayId", 2);
+    pending.insert("switchGeneration", 42);
+    pending.insert("firstFrame", 7);
+    replyDisplay(transport, pending);
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+    replyDisplay(transport, displaySnapshot(2));
+    QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayRelease));
+    if (transport.releaseNeedsReply) {
+        QVERIFY(display.state().value("busy").toBool());
+        QVERIFY(!transport.core.allowsPlaybackReplacement());
+        if (outcome != "timeout")
+            display.confirmDisplayRelease(outcome == "ack");
+    }
+    if (outcome == "ack")
+        QVERIFY(stopped.isEmpty());
+    else
+        QTRY_COMPARE_WITH_TIMEOUT(stopped.size(), 1, 3500);
+    QVERIFY(!display.switchActive());
+    display.confirmDisplayRelease(true);
+    QVERIFY(!display.switchActive());
 }
 
 void SessionControlTests::displayRestoresFormatWhenPresentationFails()

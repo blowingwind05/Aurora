@@ -255,6 +255,7 @@ private:
     bool startRequest(SessionControl::Channel channel, const SessionControl::Request &request) override;
     void cancelRequest(SessionControl::Channel channel, const QUuid &token) override;
     bool sendDisplayCommand(const QByteArray &command) override;
+    bool displayReleaseNeedsReply() const override { return true; }
     void finishVideoBitrateChange(bool applied, const QString &message);
 
     const QString executable_;

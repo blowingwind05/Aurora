@@ -337,6 +337,18 @@ void checkFake(const QString &program)
     CHECK(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 7);
     CHECK(!child.launch(command));
     CHECK(child.readAllStandardError().isEmpty());
+    const auto diagnostics = child.diagnosticTail();
+    CHECK(diagnostics.size() == StreamProcess::DiagnosticTailLimit);
+    CHECK(!diagnostics.contains("old stderr record"));
+    CHECK(diagnostics.endsWith("final stderr record\n") || diagnostics.endsWith("final stderr record\r\n"));
+    CHECK(diagnostics.contains("session [redacted]"));
+    CHECK(diagnostics.contains("password: [redacted]"));
+    CHECK(diagnostics.contains("https://host/launch?[redacted]"));
+    CHECK(diagnostics.contains("[private key redacted]"));
+    CHECK(!diagnostics.contains("0123456789abcdef0123456789ABCDEF"));
+    CHECK(!diagnostics.contains("hunter two"));
+    CHECK(!diagnostics.contains("query-secret"));
+    CHECK(!diagnostics.contains("private-body"));
     const auto report = QJsonDocument::fromJson(child.readAllStandardOutput()).object();
     CHECK(report.value(QStringLiteral("argv")).toArray() == QJsonArray::fromStringList(command.arguments));
     CHECK(report.value(QStringLiteral("verb")).toString() == "stream");

@@ -7,6 +7,8 @@
 #include "StreamProcess.h"
 #include "../../../../../runtime/stream/AuroraStreamSessionProtocol.h"
 
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QThread>
 #include <QtEndian>
 
@@ -30,6 +32,30 @@ constexpr int appearanceTimeoutMs = 20000;
 bool isPower(Operation operation)
 {
     return operation == Operation::Restart || operation == Operation::Shutdown;
+}
+
+bool warrantsDiagnostics(const Result &result)
+{
+    switch (result.status) {
+    case Status::Accepted:
+    case Status::AppearanceReported:
+    case Status::AppearanceRefreshQueued:
+    case Status::BitrateApplied:
+    case Status::BitrateReported:
+    case Status::BitratePending:
+    case Status::Cancelled:
+    case Status::SafetyPending:
+    case Status::SafetyReported:
+        return false;
+    case Status::PrivacyReported:
+        return result.privacy == PrivacyState::Unavailable || result.privacy == PrivacyState::Unsupported;
+    case Status::DisplayReported:
+        // The host's display snapshot can carry a rejected operation.
+        return QJsonDocument::fromJson(result.displaySnapshot).object().value(QStringLiteral("status")).toString() !=
+            QLatin1String("ok");
+    default:
+        return true;
+    }
 }
 
 bool isBitrate(Operation operation)
@@ -283,9 +309,10 @@ bool Adapter::cancel(const QUuid &token)
     return true;
 }
 
-void Adapter::setPlaybackSender(PlaybackSender sender)
+void Adapter::setPlaybackSender(PlaybackSender sender, std::function<void()> logFailure)
 {
     playbackSender_ = std::move(sender);
+    logPlaybackFailure_ = std::move(logFailure);
 }
 
 void Adapter::playbackReply(const QUuid &token, int exitCode, const QByteArray &output)
@@ -387,6 +414,8 @@ void Adapter::begin()
             watchdog_.start();
             return;
         case PlaybackDispatch::Failed:
+            if (logPlaybackFailure_)
+                logPlaybackFailure_();
             finish({Status::Unconfirmed});
             return;
         case PlaybackDispatch::Unavailable:
@@ -512,6 +541,12 @@ void Adapter::stop(Status status)
 void Adapter::finish(Result result)
 {
     watchdog_.stop();
+    if (warrantsDiagnostics(result)) {
+        if (worker_)
+            worker_->logDiagnosticTail("stream control failed");
+        else if (waitingForPlayback_ && logPlaybackFailure_)
+            logPlaybackFailure_();
+    }
     if (worker_) {
         worker_->disconnect(this);
         worker_->deleteLater();

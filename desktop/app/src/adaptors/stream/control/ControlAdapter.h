@@ -55,7 +55,7 @@ public:
 
     enum class PlaybackDispatch { Unavailable, Sent, Failed };
     using PlaybackSender = std::function<PlaybackDispatch(const QUuid &, const QStringList &)>;
-    void setPlaybackSender(PlaybackSender sender);
+    void setPlaybackSender(PlaybackSender sender, std::function<void()> logFailure = {});
     void playbackReply(const QUuid &token, int exitCode, const QByteArray &output);
     void playbackRetired();
 
@@ -81,6 +81,7 @@ private:
     QByteArray output_;
     bool probing_ = false;
     PlaybackSender playbackSender_;
+    std::function<void()> logPlaybackFailure_;
     bool waitingForPlayback_ = false;
 };
 

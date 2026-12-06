@@ -37,6 +37,7 @@ public:
     bool beginDisplaySwitch(const QString &id, AuroraDisplayControls::VideoFormat format = {});
     void beginPausedDisplaySwitch(bool paused);
     void beginPreparedVideoFormat(bool prepared);
+    void confirmDisplayRelease(bool released);
     void complete(const Stream::Control::Result &result);
     void reset();
     void clearRequest();
@@ -45,11 +46,13 @@ public:
 signals:
     void changed();
     void formatChangeFinished(bool applied, bool fallback, const QString &message);
+    void releaseUnconfirmed();
     void stopRequested();
 
 private:
     bool startDisplayOperation(const QString &operation, const QString &id = {});
     void finishDisplaySwitch(const QString &message, bool uncertain = false, bool applied = false, bool fallback = false);
+    void settleDisplaySwitch(const QString &message, bool uncertain, bool applied, bool fallback);
     void refreshPrivacyDisplay();
 
     SessionControlTransport &transport_;
@@ -58,6 +61,13 @@ private:
     QUuid displayRequest_;
     bool displayPausePending_ = false;
     bool formatPreparationPending_ = false;
+    struct ReleaseOutcome
+    {
+        QString message;
+        bool applied;
+        bool fallback;
+    };
+    std::optional<ReleaseOutcome> releasePending_;
     quint64 displaySwitchSequence_ = 0;
     bool recheckingDisplays_ = false;
     AuroraDisplayControls::DisplaySwitch displaySwitch_;
