@@ -528,13 +528,19 @@ int main(int argc, char **argv)
     if (supervisor) {
         if (!deferReady)
             QTimer::singleShot(40, &app, showVideo);
-        QTimer::singleShot(75, &app, [] {
+        QTimer::singleShot(75, &app, [usePairedPlaybackControl] {
             const QByteArray noise(800, 'x');
             report(noise.constData());
-            std::fputs("aurora-connection/1,1920,1080,2,", stdout);
-            std::fflush(stdout);
+            // Replies from the paired worker share stdout with complete telemetry records.
+            if (!usePairedPlaybackControl) {
+                std::fputs("aurora-connection/1,1920,1080,2,", stdout);
+                std::fflush(stdout);
+            }
         });
-        QTimer::singleShot(105, &app, [] { report("5994,18000,100,4200,30,1"); });
+        QTimer::singleShot(105, &app, [usePairedPlaybackControl] {
+            report(usePairedPlaybackControl ? "aurora-connection/1,1920,1080,2,5994,18000,100,4200,30,1"
+                                            : "5994,18000,100,4200,30,1");
+        });
         if (mode == "fullscreen")
             QTimer::singleShot(220, &app, [fullscreen] { SetEvent(fullscreen); });
     }

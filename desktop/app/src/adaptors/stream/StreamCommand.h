@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "../../../../runtime/stream/session-control/SessionControlTypes.h"
+
 #include <QHostAddress>
 #include <QJsonObject>
 #include <QProcessEnvironment>
@@ -38,13 +40,6 @@ enum class Operation { Stream, Pair, BackgroundPair, List, Wallpaper, Restart, S
                        BitrateStatus, BitrateSet, DisplayControl, RouteProbe, SessionSafety };
 enum class Probe { Runtime, EmbeddedWindow, GameStreamRelay, BackgroundPair, HostIdentity };
 
-struct BitrateChange
-{
-    QString session;
-    int kbps;
-    quint32 revision;
-};
-
 bool validBitrateSession(const QString &session);
 
 // Three HTTPS checks use the same endpoint and pinned host identity.
@@ -62,18 +57,6 @@ struct PreferenceDefaults
     bool useViewerDefault;
     bool useBundledDefaults;
 };
-
-struct DisplayChange
-{
-    QString operation;
-    quint32 id = 0;
-    quint32 createRequest = 0;
-    int width = 0;
-    int height = 0;
-    int fps = 0;
-};
-
-enum class SessionSafetyAction { Status, MuteOn, MuteOff, RestoreOn, RestoreOff, LockOn, LockOff, Finish, GainStatus, GainSet };
 
 struct Request
 {

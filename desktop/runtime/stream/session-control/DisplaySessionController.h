@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+#include "SessionControlTransport.h"
+#include "../qt-session/AuroraDisplayControls.h"
+
+#include <QSize>
+#include <QTimer>
+
+#include <functional>
+
+namespace Aurora::SessionControl {
+
+class DisplaySessionController final : public QObject
+{
+    Q_OBJECT
+
+public:
+    struct VideoFormatChange
+    {
+        QString displayId;
+        AuroraDisplayControls::VideoFormat format;
+        bool alreadyCurrent;
+    };
+
+    DisplaySessionController(SessionControlTransport &transport, std::function<bool()> privacyAllowsChanges,
+                             std::function<bool()> restoreVideoFormat);
+    QVariantMap state() const;
+    std::optional<VideoFormatChange> planVideoFormat(QVariantMap current, QVariantMap requested,
+                                                   const QSize &reportedVideoSize) const;
+    bool switchActive() const { return displaySwitch_.active(); }
+    bool needsService() const;
+    bool blocksPlaybackReplacement() const;
+    bool matches(const QUuid &token) const { return !displayRequest_.isNull() && displayRequest_ == token; }
+    bool requestDisplay(const QString &operation, const QString &id = {});
+    void discover();
+    bool beginDisplaySwitch(const QString &id, AuroraDisplayControls::VideoFormat format = {});
+    void beginPausedDisplaySwitch(bool paused);
+    void beginPreparedVideoFormat(bool prepared);
+    void complete(const Stream::Control::Result &result);
+    void reset();
+    void clearRequest();
+    void refreshAfterPrivacyChange(bool displayOff);
+
+signals:
+    void changed();
+    void formatChangeFinished(bool applied, bool fallback, const QString &message);
+    void stopRequested();
+
+private:
+    bool startDisplayOperation(const QString &operation, const QString &id = {});
+    void finishDisplaySwitch(const QString &message, bool uncertain = false, bool applied = false, bool fallback = false);
+    void refreshPrivacyDisplay();
+
+    SessionControlTransport &transport_;
+    std::function<bool()> privacyAllowsChanges_;
+    std::function<bool()> restoreVideoFormat_;
+    QUuid displayRequest_;
+    bool displayPausePending_ = false;
+    bool formatPreparationPending_ = false;
+    quint64 displaySwitchSequence_ = 0;
+    bool recheckingDisplays_ = false;
+    AuroraDisplayControls::DisplaySwitch displaySwitch_;
+    AuroraDisplayControls::PrivacyDisplayRefresh privacyDisplayRefresh_;
+    QTimer privacyDisplayPoll_{this};
+    QTimer discoveryPoll_{this};
+    int discoveryAttempts_ = 0;
+    QVariantMap displaySnapshot_;
+    QString displayOperation_;
+    QString displayMessage_;
+};
+
+} // namespace Aurora::SessionControl

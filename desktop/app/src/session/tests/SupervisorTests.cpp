@@ -287,12 +287,13 @@ void SupervisorTests::videoFormatRequiresMatchingPresentationAndCommit()
     const auto legacy = parse(R"("status":"ok")");
     QVERIFY(!legacy.isEmpty() && !legacy.value(QStringLiteral("canConfigure")).toBool());
     QVERIFY(parse(R"("status":"pending","pendingDisplayId":10,"switchGeneration":7)").isEmpty());
+    QVERIFY(parse(R"("status":"pending","canConfigure":false,"pendingDisplayId":10,"switchGeneration":7,"firstFrame":0)").isEmpty());
     QVERIFY(parse(R"("status":"pending","canConfigure":true,"pendingDisplayId":10,"switchGeneration":0)").isEmpty());
     QVERIFY(parse(R"("status":"pending","canConfigure":true,"pendingDisplayId":20,"switchGeneration":7)").isEmpty());
 
     const VideoFormat requested{2560, 1440, 144};
     const auto pending = parse(R"("status":"pending","canConfigure":true,"pendingDisplayId":10,"switchGeneration":7)");
-    const auto frame = parse(R"("status":"pending","canConfigure":false,"pendingDisplayId":10,"switchGeneration":7,"firstFrame":0)");
+    const auto frame = parse(R"("status":"pending","canConfigure":true,"pendingDisplayId":10,"switchGeneration":7,"firstFrame":0)");
     const auto committedGeneration = parse(R"("status":"ok","canConfigure":true,"switchGeneration":7)");
     const auto committedFormat = parse(R"("status":"ok","canConfigure":true,"videoWidth":2560,"videoHeight":1440,"videoFps":144)");
     const auto alreadyCurrent = parse(R"("status":"ok","canConfigure":true,"displayId":10,"videoWidth":2560,"videoHeight":1440,"videoFps":144)");

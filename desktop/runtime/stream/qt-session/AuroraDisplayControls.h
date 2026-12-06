@@ -167,7 +167,7 @@ inline QVariantMap snapshot(const QByteArray& response)
     const auto pending = object.value(QStringLiteral("pendingDisplayId"));
     if (!pending.isUndefined() && !pending.isNull()) {
         const auto pendingId = displayId(pending);
-        if ((pendingId == selected && !object.value(QStringLiteral("canConfigure")).isBool()) ||
+        if ((pendingId == selected && !object.value(QStringLiteral("canConfigure")).toBool()) ||
             !seen.contains(pendingId) || !generation || !*generation)
             return {};
         result.insert(QStringLiteral("pendingDisplayId"), pendingId);

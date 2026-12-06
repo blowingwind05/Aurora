@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "SessionControlCore.h"
+
+#include <utility>
+
+namespace Aurora::SessionControl {
+
+SessionControlCore::SessionControlCore(SessionControlTransport &transport, std::function<bool()> restoreVideoFormat,
+                                       QObject *parent)
+    : QObject(parent), bitrate_(transport),
+      display_(transport, [this] { return privacy_.allowsDisplayChanges(); }, std::move(restoreVideoFormat)),
+      privacy_(transport, display_), safety_(transport)
+{
+    bitrate_.setParent(this);
+    display_.setParent(this);
+    privacy_.setParent(this);
+    safety_.setParent(this);
+}
+
+bool SessionControlCore::matches(Channel channel, const QUuid &token) const
+{
+    switch (channel) {
+    case Channel::Privacy: return privacy_.matches(token);
+    case Channel::Display: return display_.matches(token);
+    case Channel::Safety:
+    case Channel::AudioGain: return safety_.matches(channel, token);
+    case Channel::Bitrate: return bitrate_.matches(token);
+    case Channel::Count: break;
+    }
+    return false;
+}
+
+bool SessionControlCore::complete(Channel channel, const QUuid &token, const Stream::Control::Result &result)
+{
+    if (!matches(channel, token))
+        return false;
+
+    switch (channel) {
+    case Channel::Privacy: privacy_.complete(result); break;
+    case Channel::Display: display_.complete(result); break;
+    case Channel::Safety: safety_.completeSafety(result); break;
+    case Channel::AudioGain: safety_.completeAudioGain(result); break;
+    case Channel::Bitrate: bitrate_.complete(result); break;
+    case Channel::Count: break;
+    }
+    return true;
+}
+
+bool SessionControlCore::allowsPlaybackReplacement() const
+{
+    return !display_.blocksPlaybackReplacement() && privacy_.allowsDisplayChanges();
+}
+
+void SessionControlCore::initializePreferences(const QJsonObject &preferences)
+{
+    privacy_.initializePreferences(preferences);
+    safety_.initializePreferences(preferences);
+}
+
+} // namespace Aurora::SessionControl
