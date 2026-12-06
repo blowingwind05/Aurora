@@ -294,6 +294,7 @@ void SupervisorTests::videoFormatRequiresMatchingPresentationAndCommit()
     const auto frame = parse(R"("status":"pending","canConfigure":false,"pendingDisplayId":10,"switchGeneration":7,"firstFrame":0)");
     const auto committedGeneration = parse(R"("status":"ok","canConfigure":true,"switchGeneration":7)");
     const auto committedFormat = parse(R"("status":"ok","canConfigure":true,"videoWidth":2560,"videoHeight":1440,"videoFps":144)");
+    const auto alreadyCurrent = parse(R"("status":"ok","canConfigure":true,"displayId":10,"videoWidth":2560,"videoHeight":1440,"videoFps":144)");
     const auto wrongFormat = parse(R"("status":"ok","canConfigure":true,"switchGeneration":7,"videoWidth":1920,"videoHeight":1080,"videoFps":144)");
     auto wrongGeneration = committedGeneration;
     wrongGeneration.insert(QStringLiteral("switchGeneration"), 8);
@@ -305,8 +306,12 @@ void SupervisorTests::videoFormatRequiresMatchingPresentationAndCommit()
     switching.begin(QStringLiteral("10"), requested);
     QCOMPARE(switching.observe(parse(R"("status":"mode-unavailable","canConfigure":true)")), SwitchProgress::Unsupported);
     QCOMPARE(switching.observe(parse(R"("status":"busy","canConfigure":true)")), SwitchProgress::Rejected);
-    QCOMPARE(switching.observe(pending), SwitchProgress::Poll);
     QCOMPARE(switching.observe(committedFormat), SwitchProgress::Poll);
+    QCOMPARE(switching.observe(alreadyCurrent), SwitchProgress::Poll);
+    QCOMPARE(switching.observe(committedFormat, true), SwitchProgress::Poll);
+    QCOMPARE(switching.observe(alreadyCurrent, true), SwitchProgress::Unsupported);
+    QCOMPARE(switching.observe(pending), SwitchProgress::Poll);
+    QCOMPARE(switching.observe(alreadyCurrent, true), SwitchProgress::Poll);
     QCOMPARE(switching.observe(frame), SwitchProgress::Present);
     switching.presentationRequested();
     QCOMPARE(switching.generation(), quint32(7));
@@ -835,14 +840,17 @@ void SupervisorTests::bitrateChangesWithoutRestarting()
 
 void SupervisorTests::videoFormatWaitsForCommit_data()
 {
-    QTest::addColumn<bool>("matchingFormat");
-    QTest::newRow("keep-worker-after-exact-commit") << true;
-    QTest::newRow("restore-original-after-wrong-fps") << false;
+    QTest::addColumn<QByteArray>("replyMode");
+    QTest::newRow("keep-worker-after-exact-commit") << QByteArray();
+    QTest::newRow("restore-original-after-wrong-fps") << QByteArray("wrong-fps");
+    QTest::newRow("resume-if-host-already-uses-target") << QByteArray("already-current");
 }
 
 void SupervisorTests::videoFormatWaitsForCommit()
 {
-    QFETCH(bool, matchingFormat);
+    QFETCH(QByteArray, replyMode);
+    const bool alreadyCurrent = replyMode == "already-current";
+    const bool matchingFormat = replyMode != "wrong-fps";
     Fixture fixture;
     QVERIFY(fixture.install("video-format"));
     QWindow owner;
@@ -863,25 +871,41 @@ void SupervisorTests::videoFormatWaitsForCommit()
     const auto window = owner.winId();
     auto replacement = picture("144");
     replacement.sessionPreferences.insert("resolution", "2560x1440");
-    replacement.sessionPreferences.insert("bitrate", "45000");
-    QVERIFY2(session.reconfigureVideo(replacement), qPrintable(session.videoSettingsMessage()));
-    QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("present 30"), 4000);
-    QVERIFY(applied.isEmpty());
-    QVERIFY(!fixture.videoEvents().contains("release 30"));
-    QCOMPARE(session.videoSettings().value("fps").toString(), QString("30"));
+    replacement.sessionPreferences.insert("bitrate", alreadyCurrent ? "20000" : "45000");
     QFile gate(fixture.videoReadyGate);
-    QVERIFY(gate.open(QIODevice::WriteOnly));
-    if (!matchingFormat)
-        QCOMPARE(gate.write("wrong-fps"), qint64(9));
-    gate.close();
+    const auto deliverHostReply = [&] {
+        if (!gate.open(QIODevice::WriteOnly))
+            return false;
+        const bool written = gate.write(replyMode) == replyMode.size();
+        gate.close();
+        return written;
+    };
+    if (alreadyCurrent)
+        QVERIFY(deliverHostReply());
+    QVERIFY2(session.reconfigureVideo(replacement), qPrintable(session.videoSettingsMessage()));
+    if (!alreadyCurrent) {
+        QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("present 30"), 4000);
+        QVERIFY(applied.isEmpty());
+        QVERIFY(!fixture.videoEvents().contains("release 30"));
+        QCOMPARE(session.videoSettings().value("fps").toString(), QString("30"));
+        QVERIFY(deliverHostReply());
+    }
     QTRY_COMPARE_WITH_TIMEOUT(applied.size(), 1, 4000);
     QCOMPARE(applied.first().first().toBool(), matchingFormat);
-    QList<QByteArray> events{"start 30", "ready 30", "pause 30", "prepare 30", "present 30"};
-    if (matchingFormat)
-        events.append("release 30");
-    else
-        events.append(QList<QByteArray>{"exit 30", "start 30", "ready 30"});
-    QTRY_COMPARE_WITH_TIMEOUT(fixture.videoEvents(), events, 2000);
+    if (alreadyCurrent) {
+        QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("ready 144"), 2000);
+        const auto events = fixture.videoEvents();
+        QCOMPARE(events.count("start 144"), 1);
+        QVERIFY(!events.contains("present 30"));
+        QVERIFY(!events.contains("overlap 144"));
+    } else {
+        QList<QByteArray> events{"start 30", "ready 30", "pause 30", "prepare 30", "present 30"};
+        if (matchingFormat)
+            events.append("release 30");
+        else
+            events.append(QList<QByteArray>{"exit 30", "start 30", "ready 30"});
+        QTRY_COMPARE_WITH_TIMEOUT(fixture.videoEvents(), events, 2000);
+    }
     QCOMPARE(session.videoSettings().value("fps").toString(), QString(matchingFormat ? "144" : "30"));
     QCOMPARE(session.videoSettings().value("resolution").toString(), QString(matchingFormat ? "2560x1440" : "1920x1080"));
     QCOMPARE(session.videoSettings().value("bitrate").toString(), QString("20000"));

@@ -292,33 +292,37 @@ int fakeVideoFormat(int argc, char **argv)
     const auto gate = qEnvironmentVariable("AURORA_TEST_VIDEO_READY");
     QFile configured(gate + QStringLiteral(".configured"));
     const auto operation = QByteArray(argv[4]);
+    const QByteArray inventory = R"("activeDisplayId":10,"canCreate":false,"canConfigure":true,"displays":[
+        {"id":10,"kind":"physical","name":"Fixture","ready":true,"removable":false}])";
+    const QByteArray current = R"("status":"ok","videoWidth":2560,"videoHeight":1440,"videoFps":144)";
+    QFile commit(gate);
+    const auto replyMode = commit.open(QIODevice::ReadOnly) ? commit.readAll() : QByteArray();
+    const auto reportState = [&](const QByteArray &state) {
+        auto response = '{' + state + ',' + inventory + '}';
+        response.replace('\n', ' ');
+        report(response.constData());
+        return 0;
+    };
     if (operation == "configure") {
         if (argc != 9 || QByteArray(argv[5]) != "10" || QByteArray(argv[6]) != "2560" ||
             QByteArray(argv[7]) != "1440" || QByteArray(argv[8]) != "144" ||
             !configured.open(QIODevice::WriteOnly | QIODevice::NewOnly))
             return 25;
-        // The host accepted the request, but the original HTTP reply was lost.
+        if (replyMode == "already-current")
+            return reportState(current + R"(,"displayId":10)");
+        // An actual format change is pending, but the configure reply was lost.
         return 4;
     }
     if (argc != 5 || operation != "list")
         return 24;
-    const QByteArray inventory = R"("activeDisplayId":10,"canCreate":false,"canConfigure":true,"displays":[
-        {"id":10,"kind":"physical","name":"Fixture","ready":true,"removable":false}])";
-    QByteArray state = R"("status":"ok","videoWidth":1920,"videoHeight":1080,"videoFps":30)";
-    if (configured.exists()) {
-        QFile commit(gate);
-        if (QFile::exists(gate + QStringLiteral(".presented")) && commit.open(QIODevice::ReadOnly)) {
-            state = commit.readAll() == "wrong-fps" ?
-                QByteArray(R"("status":"ok","videoWidth":2560,"videoHeight":1440,"videoFps":120)") :
-                QByteArray(R"("status":"ok","videoWidth":2560,"videoHeight":1440,"videoFps":144)");
-        } else {
-            state = R"("status":"pending","pendingDisplayId":10,"switchGeneration":7,"firstFrame":49)";
-        }
-    }
-    auto response = '{' + state + ',' + inventory + '}';
-    response.replace('\n', ' ');
-    report(response.constData());
-    return 0;
+    if (!configured.exists())
+        return reportState(R"("status":"ok","videoWidth":1920,"videoHeight":1080,"videoFps":30)");
+    if (replyMode == "already-current")
+        return reportState(current);
+    if (!commit.isOpen() || !QFile::exists(gate + QStringLiteral(".presented")))
+        return reportState(R"("status":"pending","pendingDisplayId":10,"switchGeneration":7,"firstFrame":49)");
+    return reportState(replyMode == "wrong-fps" ?
+        QByteArray(R"("status":"ok","videoWidth":2560,"videoHeight":1440,"videoFps":120)") : current);
 }
 
 LPCWSTR wide(const QString &text)
