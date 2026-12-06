@@ -59,7 +59,8 @@ void SessionSupervisor::synchronizePlaybackPreferences(SessionPlaybackSettings s
     view_.preferenceArguments = std::move(settings.preferenceArguments);
     view_.sessionPreferences = std::move(settings.sessionPreferences);
     confirmedVideoSettings_ = view_.sessionPreferences;
-    if (!actualBitrate.isUndefined())
+    // The Mac playback worker reports its applied bitrate with its preferences.
+    if (platform_ == Stream::RuntimePlatform::Windows && !actualBitrate.isUndefined())
         confirmedVideoSettings_.insert(QStringLiteral("bitrate"), actualBitrate);
     emit videoSettingsChanged();
 }
