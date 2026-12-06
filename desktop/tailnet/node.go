@@ -75,13 +75,17 @@ type embeddedNode struct {
 }
 
 func startNode(parent context.Context, dir string) *embeddedNode {
-	ctx, cancel := context.WithCancel(parent)
 	hostname, _ := os.Hostname()
 	hostname, _, _ = strings.Cut(hostname, ".")
 	hostname = "aurora-" + strings.Trim(hostname, "-")
 	if hostname == "aurora-" {
 		hostname = "aurora-desktop"
 	}
+	return startNamedNode(parent, dir, hostname)
+}
+
+func startNamedNode(parent context.Context, dir, hostname string) *embeddedNode {
+	ctx, cancel := context.WithCancel(parent)
 	n := &embeddedNode{
 		ctx: ctx, cancel: cancel, done: make(chan struct{}), ready: make(chan struct{}),
 		server: &tsnet.Server{
@@ -235,6 +239,10 @@ func (n *embeddedNode) login(ctx context.Context) (bool, error) {
 	if status.BackendState == ipn.Running.String() {
 		return false, nil
 	}
+	if (n.wantsLogin && status.AuthURL != "") || status.BackendState == ipn.NeedsMachineAuth.String() ||
+		(status.BackendState == ipn.Starting.String() && (n.wantsLogin || status.HaveNodeKey)) {
+		return true, nil
+	}
 	if n.loggingOut {
 		return false, errors.New("embedded node is signing out; retry when ready")
 	}
@@ -269,9 +277,6 @@ func (n *embeddedNode) readStatus(ctx context.Context) (*ipnstate.Status, error)
 	default:
 		return &ipnstate.Status{BackendState: "Starting"}, nil
 	}
-	if n.loginErr != nil {
-		return nil, fmt.Errorf("start interactive login: %w", n.loginErr)
-	}
 	status, err := n.client.Status(ctx)
 	if err != nil {
 		n.updateRoutes(nil)
@@ -287,8 +292,12 @@ func (n *embeddedNode) readStatus(ctx context.Context) (*ipnstate.Status, error)
 	}
 	if status.BackendState == ipn.Running.String() {
 		n.wantsLogin = false
+		n.loginErr = nil
+	} else if n.loginErr != nil && status.BackendState == ipn.NeedsLogin.String() {
+		n.updateRoutes(nil)
+		return nil, fmt.Errorf("start interactive login: %w", n.loginErr)
 	}
-	if !n.wantsLogin || !officialLoginURL(status.AuthURL) {
+	if !n.wantsLogin || status.BackendState != ipn.NeedsLogin.String() || !officialLoginURL(status.AuthURL) {
 		status.AuthURL = ""
 	}
 	n.updateRoutes(snapshotFromStatus(status))
@@ -304,7 +313,7 @@ func officialLoginURL(raw string) bool {
 func snapshotFromStatus(status *ipnstate.Status) *nodeSnapshot {
 	self := status.Self
 	if status.BackendState != ipn.Running.String() || self == nil || self.ID == "" || self.UserID.IsZero() ||
-		self.ShareeNode || (self.Tags != nil && self.Tags.Len() != 0) || status.CurrentTailnet == nil {
+		!self.AltSharerUserID.IsZero() || self.ShareeNode || (self.Tags != nil && self.Tags.Len() != 0) || status.CurrentTailnet == nil {
 		return nil
 	}
 	snapshot := &nodeSnapshot{

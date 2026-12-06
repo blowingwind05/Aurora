@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"tailscale.com/net/tsaddr"
 )
 
 type PortForwardRuleStatus struct {
@@ -27,6 +29,7 @@ type PortForwardRuleStatus struct {
 }
 
 type activePortForward struct {
+	leaseID   string
 	meta      PortForwardRuleStatus
 	listener  net.Listener
 	cancel    context.CancelFunc
@@ -68,13 +71,18 @@ func (m *MobileTailnetManager) startPortForward(
 	if err != nil {
 		return PortForwardRuleStatus{}, fmt.Errorf("targetHost must be a literal IP address: %w", err)
 	}
+	ip = ip.Unmap()
 	if ip.IsLoopback() || ip.IsUnspecified() {
 		return PortForwardRuleStatus{}, errors.New("refusing to forward to loopback or unspecified target")
 	}
 
-	viaTailnet := gameStreamTailnet.Contains(ip)
+	viaTailnet := gameStreamTailnet.Contains(ip) || tsaddr.TailscaleULARange().Contains(ip)
 
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ctx.Err() != nil {
+		return PortForwardRuleStatus{}, errors.New("manager closed")
+	}
 	if m.forwards == nil {
 		m.forwards = make(map[string]*activePortForward)
 	}
@@ -82,13 +90,12 @@ func (m *MobileTailnetManager) startPortForward(
 		id = newProfileID()
 	}
 	if existing, ok := m.forwards[id]; ok {
-		delete(m.forwards, id)
-		existing.close()
+		m.removeForwardLocked(id, existing)
 	}
 	node := m.activeNode
 	parentCtx := m.ctx
 	customDial := m.customDialer
-	m.mu.Unlock()
+	var lease auxiliaryLease
 
 	var dialFn func(ctx context.Context, network, addr string) (net.Conn, error)
 	if customDial != nil {
@@ -97,11 +104,24 @@ func (m *MobileTailnetManager) startPortForward(
 		if node == nil || node.server == nil {
 			return PortForwardRuleStatus{}, errors.New("Tailscale node is not active for tailnet port forward")
 		}
+		node.mu.Lock()
+		defer node.mu.Unlock()
+		checkCtx, cancel := context.WithTimeout(node.ctx, requestTimeout)
+		defer cancel()
+		if _, err := node.readStatus(checkCtx); err != nil {
+			return PortForwardRuleStatus{}, err
+		}
 		snap := node.snapshot.Load()
-		if snap == nil || snap.peers[ip] == "" {
+		if snap == nil || snap.peers[ip] == "" || !node.verifyPeer(checkCtx, snap, ip, snap.peers[ip]) {
 			return PortForwardRuleStatus{}, errors.New("target tailnet IP is not an authorized peer of this account")
 		}
-		dialFn = node.server.Dial
+		lease = auxiliaryLease{peer: ip, id: snap.peers[ip]}
+		dialFn = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if !node.verifyPeer(ctx, snap, ip, snap.peers[ip]) {
+				return nil, errors.New("tailnet forward peer identity changed")
+			}
+			return node.server.Dial(ctx, network, addr)
+		}
 	} else {
 		d := &net.Dialer{Timeout: 5 * time.Second}
 		dialFn = d.DialContext
@@ -178,38 +198,40 @@ func (m *MobileTailnetManager) startPortForward(
 		wg.Wait()
 	}()
 
-	m.mu.Lock()
-	if m.ctx.Err() != nil {
-		m.mu.Unlock()
-		pf.close()
-		return PortForwardRuleStatus{}, errors.New("manager closed")
+	if lease.peer.IsValid() {
+		pf.leaseID = newLeaseID()
+		lease.stop = pf.close
+		node.aux[pf.leaseID] = lease
 	}
 	m.forwards[id] = pf
-	m.mu.Unlock()
 
 	return pf.snapshot(), nil
 }
 
 func (m *MobileTailnetManager) stopPortForward(id string) bool {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	pf, ok := m.forwards[id]
 	if ok {
-		delete(m.forwards, id)
+		m.removeForwardLocked(id, pf)
 	}
-	m.mu.Unlock()
-	if ok && pf != nil {
+	return ok
+}
+
+func (m *MobileTailnetManager) removeForwardLocked(id string, pf *activePortForward) {
+	delete(m.forwards, id)
+	if pf.leaseID != "" {
+		m.activeNode.mu.Lock()
+		m.activeNode.closeAuxLease(pf.leaseID)
+		m.activeNode.mu.Unlock()
+	} else {
 		pf.close()
-		return true
 	}
-	return false
 }
 
 func (m *MobileTailnetManager) closeAllPortForwardsLocked() {
 	for id, pf := range m.forwards {
-		delete(m.forwards, id)
-		if pf != nil {
-			pf.close()
-		}
+		m.removeForwardLocked(id, pf)
 	}
 }
 
@@ -217,8 +239,13 @@ func (m *MobileTailnetManager) listPortForwards() []PortForwardRuleStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]PortForwardRuleStatus, 0, len(m.forwards))
-	for _, pf := range m.forwards {
-		out = append(out, pf.snapshot())
+	for id, pf := range m.forwards {
+		select {
+		case <-pf.done:
+			delete(m.forwards, id)
+		default:
+			out = append(out, pf.snapshot())
+		}
 	}
 	return out
 }

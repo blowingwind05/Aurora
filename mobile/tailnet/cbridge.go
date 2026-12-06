@@ -10,6 +10,9 @@ package main
 import "C"
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime/debug"
 	"unsafe"
 )
 
@@ -18,11 +21,20 @@ func AuroraTailnetInit(rootDir *C.char, deviceModel *C.char) *C.char {
 	globalManagerMu.Lock()
 	defer globalManagerMu.Unlock()
 
+	root := C.GoString(rootDir)
+	if root != "" {
+		_ = os.MkdirAll(root, 0700)
+		if f, err := os.OpenFile(filepath.Join(root, "go-crash.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600); err == nil {
+			_ = debug.SetCrashOutput(f, debug.CrashOptions{})
+			_ = f.Close()
+		}
+	}
+
 	if globalManager != nil {
 		globalManager.Close()
 		globalManager = nil
 	}
-	mgr, err := NewMobileTailnetManager(C.GoString(rootDir), C.GoString(deviceModel))
+	mgr, err := NewMobileTailnetManager(root, C.GoString(deviceModel))
 	if err != nil {
 		payload, _ := json.Marshal(map[string]any{"ok": false, "error": err.Error()})
 		return C.CString(string(payload))
@@ -33,26 +45,24 @@ func AuroraTailnetInit(rootDir *C.char, deviceModel *C.char) *C.char {
 
 //export AuroraTailnetCall
 func AuroraTailnetCall(requestJSON *C.char) *C.char {
-	globalManagerMu.Lock()
-	mgr := globalManager
-	globalManagerMu.Unlock()
+	globalManagerMu.RLock()
+	defer globalManagerMu.RUnlock()
 
-	if mgr == nil {
+	if globalManager == nil {
 		return C.CString(`{"id":null,"ok":false,"result":null,"error":"AuroraTailnet not initialized"}`)
 	}
-	reply := mgr.CallJSON(C.GoString(requestJSON))
+	reply := globalManager.CallJSON(C.GoString(requestJSON))
 	return C.CString(reply)
 }
 
 //export AuroraTailnetShutdown
 func AuroraTailnetShutdown() {
 	globalManagerMu.Lock()
-	mgr := globalManager
-	globalManager = nil
-	globalManagerMu.Unlock()
+	defer globalManagerMu.Unlock()
 
-	if mgr != nil {
-		mgr.Close()
+	if globalManager != nil {
+		globalManager.Close()
+		globalManager = nil
 	}
 }
 
