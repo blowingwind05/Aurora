@@ -109,8 +109,13 @@ Item {
             chrome.width = 655
             chrome.layoutWidth = 761
             compare(chrome.compact, false)
+            const controls = findChild(chrome, "controlCenter")
+            verify(controls.showLabel)
+            verify(controls.availableWidth >= controls.implicitContentWidth,
+                   "Control Center needs enough room for its icon and full label")
             chrome.layoutWidth = 759
             compare(chrome.compact, true)
+            verify(!controls.showLabel)
             verify(findChild(chrome, "compactDisplays").visible)
             verify(!findChild(chrome, "compactDisplays").enabled)
             chrome.layoutWidth = 400
