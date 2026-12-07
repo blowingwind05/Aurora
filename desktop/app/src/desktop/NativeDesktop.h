@@ -59,12 +59,10 @@ private:
 #ifdef Q_OS_WIN
     enum class HostProvisionFailure { None, Install, Remove, Preference };
     void initializeHostProvisioning();
-    void offerPortableHostProvisioning();
-    void beginHostProvisioning(Aurora::Host::HostServiceProvisioner::Mode mode, bool enableHosting);
     bool handleHostProvisioning(const QString &action);
     void advanceHostProvisioning();
     void hostProvisionerFinished(bool success, bool cancelled, const QString &message);
-    void finishHostProvisioning(const QString &message, HostProvisionFailure failure, bool resumePortable = false);
+    void finishHostProvisioning(const QString &message, HostProvisionFailure failure);
 #endif
     void refreshHostWallpaper();
     void initializeDeviceWallpapers(const QString &runtime);
@@ -253,19 +251,14 @@ private:
     std::unique_ptr<Aurora::Host::LifecycleController> host;
     bool portableHostAvailable = false;
 #ifdef Q_OS_WIN
-    enum class HostProvisionStage { StoppingPortable, RunningSetup, CheckingService };
+    enum class HostProvisionStage { RunningSetup, CheckingService };
     struct HostProvisionRequest {
         Aurora::Host::HostServiceProvisioner::Mode mode;
         HostProvisionStage stage;
-        bool resumePortableOnFailure;
-        bool enableHosting;
     };
     std::unique_ptr<Aurora::Host::HostServiceProvisioner> hostProvisioner;
     std::optional<HostProvisionRequest> hostProvision;
     QTimer hostProvisionDeadline;
-    bool hostMigrationAvailable = false;
-    bool portableHostPackage = false;
-    bool portableHostOfferPending = false;
     QString hostProvisionFeedback;
     HostProvisionFailure hostProvisionFailure = HostProvisionFailure::None;
 #endif

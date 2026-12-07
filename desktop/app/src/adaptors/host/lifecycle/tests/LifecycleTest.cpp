@@ -4,6 +4,10 @@
 #include "LoopbackFixture.h"
 #ifdef Q_OS_WIN
 #include "HostServiceProvisioner.h"
+#include "WindowsClipboardPipeClient.h"
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QUuid>
 #endif
 
 #include <QCoreApplication>
@@ -488,6 +492,9 @@ private:
     std::shared_ptr<ServiceReplay> replay_;
 };
 
+SettingsReadResult readSettings(LifecycleController &controller);
+SettingsSaveResult saveSettings(LifecycleController &controller, SettingsVersion version, int id, QJsonObject changes);
+
 void testInstalledService(const QDir &fixtures, const QDir &identities)
 {
     const auto cert = identities.filePath(QStringLiteral("pinned-cert.pem"));
@@ -512,6 +519,14 @@ void testInstalledService(const QDir &fixtures, const QDir &identities)
 
     auto deps = fakeDependencies(replay);
     deps.makeService = [service] { return std::make_unique<FixtureService>(service); };
+#ifdef Q_OS_WIN
+    QLocalServer clipboardPipe;
+    const auto pipeName = QStringLiteral("AuroraClipboardTest-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    require(clipboardPipe.listen(pipeName), QStringLiteral("Could not listen for the service clipboard client."));
+    deps.makeClipboardClient = [pipeName] {
+        return std::make_unique<WindowsClipboardPipeClient>(pipeName, CompanionPlatform{}, true);
+    };
+#endif
     deps.openAdmin = [replay, port = server.serverPort()](const QString &profile, const QByteArray &token,
                                                          QString &error) -> std::unique_ptr<ReadinessAdmin> {
         ++replay->adminOpens;
@@ -541,6 +556,10 @@ void testInstalledService(const QDir &fixtures, const QDir &identities)
     service->signaled = true;
     await([&] { return !controller.state().settingsSession.isEmpty(); },
           QStringLiteral("Ready service did not create a pinned admin session."));
+#ifdef Q_OS_WIN
+    await([&] { return clipboardPipe.hasPendingConnections(); }, QStringLiteral("Ready service did not connect clipboard."));
+    std::unique_ptr<QLocalSocket> firstClipboard(clipboardPipe.nextPendingConnection());
+#endif
     const auto session = controller.state().settingsSession;
     require(controller.state().phase == Phase::Ready && controller.state().adminIdentity.port == server.serverPort() &&
             controller.state().adminIdentity.certificateSha256.size() == 32 &&
@@ -552,10 +571,9 @@ void testInstalledService(const QDir &fixtures, const QDir &identities)
             QStringLiteral("Tailnet pairing preflight was not available."));
     await([&] { return pending.has_value(); }, QStringLiteral("Tailnet pairing preflight did not finish."));
     require(*pending && pending->supportsClientGrant && pending->pairings.isEmpty() &&
-            !controller.readSettings([](auto) {}) && !controller.saveSettings({}, [](auto) {}) &&
             !controller.approvePairing(session, SupervisorPairingApproval::authorized(
                 QStringLiteral("id"), QStringLiteral("1234"), QStringLiteral("peer")), [](auto) {}),
-            QStringLiteral("Service exposed a settings or PIN operation."));
+            QStringLiteral("Service exposed a legacy PIN operation."));
     const auto approve = [&](SupervisorPairingApproval operation) {
         std::optional<HostAdminClient::ApprovalResult> result;
         require(controller.approvePairing(session, std::move(operation), [&](auto value) { result = std::move(value); }),
@@ -577,8 +595,34 @@ void testInstalledService(const QDir &fixtures, const QDir &identities)
     require(controller.state().settingsSession == session && service->starts == 1 && server.receivedRequests == 3,
             QStringLiteral("Service refresh altered the active authorization or started a host."));
 
+    const auto settings = readSettings(controller);
+    require(settings.status == SettingsStatus::Complete && settings.snapshot &&
+            settings.snapshot->version.session == session, QStringLiteral("Service settings read lost its session."));
+    const auto key = QStringLiteral("sunshine_name");
+    const auto name = QStringLiteral("Updated service host");
+    const auto saved = saveSettings(controller, settings.snapshot->version, 7, {{key, name}});
+    require(saved.status == SettingsStatus::Complete && saved.saved.contains(key) && saved.snapshot &&
+            saved.snapshot->config.value(QStringLiteral("values")).toObject().value(key).toString() == name &&
+            server.writes.size() == 1 && server.config.value(key).toString() == name &&
+            server.authorization == "Basic " + (QByteArray("aurora-local:") + firstToken).toBase64(),
+            QStringLiteral("Could not save and verify authenticated service settings."));
+
+    ++service->pid;
+    await([&] {
+        return !controller.state().settingsSession.isEmpty() && controller.state().settingsSession != session;
+    }, QStringLiteral("A live SCM PID replacement retained the previous admin session."));
+#ifdef Q_OS_WIN
+    await([&] { return firstClipboard->state() == QLocalSocket::UnconnectedState && clipboardPipe.hasPendingConnections(); },
+          QStringLiteral("A live SCM PID replacement retained the previous clipboard client."));
+    std::unique_ptr<QLocalSocket> secondClipboard(clipboardPipe.nextPendingConnection());
+#endif
+
     require(controller.restart(), QStringLiteral("Service restart was not accepted."));
     await([&] { return service->stops == 1; }, QStringLiteral("Restart did not stop the service."));
+#ifdef Q_OS_WIN
+    await([&] { return secondClipboard->state() == QLocalSocket::UnconnectedState; },
+          QStringLiteral("Restart did not stop the clipboard client."));
+#endif
     spin(45);
     require(service->starts == 1 && controller.state().phase == Phase::Restarting,
             QStringLiteral("Restart did not wait for SCM to confirm stop."));
@@ -618,96 +662,57 @@ void testServiceDetection(const QDir &fixtures)
     using Backend = LifecycleController::Backend;
     const auto replay = std::make_shared<Replay>();
     const auto service = std::make_shared<ServiceReplay>();
-    service->phase = ServicePhase::Unavailable;
+    service->phase = ServicePhase::Absent;
     auto deps = fakeDependencies(replay);
     deps.makeService = [service] { return std::make_unique<FixtureService>(service); };
     LifecycleController controller(layoutFor(fixtures, QStringLiteral("Service detection")), std::move(deps),
                                     {800, 10, 30000}, nullptr, true);
+    const auto awaitAbsent = [&] {
+        await([&] {
+            const auto state = controller.state();
+            return state.backend == Backend::WindowsService && state.phase == Phase::Stopped &&
+                state.serviceStatusKnown && !state.serviceInstalled && !state.serviceActive;
+        }, QStringLiteral("Missing service did not publish a stopped service backend."));
+        require(!controller.start() && !controller.restart() && replay->portChecks == 0 && replay->launches == 0,
+                QStringLiteral("A missing service allowed a portable host launch."));
+    };
+    awaitAbsent();
+    require(service->starts == 0, QStringLiteral("Restore tried to start an absent service."));
+
+    service->phase = ServicePhase::Unavailable;
     awaitPhase(controller, Phase::Failed);
     require(controller.state().backend == Backend::WindowsService && !controller.state().serviceStatusKnown &&
-            !controller.start() && replay->portChecks == 0, QStringLiteral("An SCM access failure allowed a portable launch."));
-
-    service->phase = ServicePhase::Absent;
-    await([&] { return controller.state().backend == Backend::Portable; },
-          QStringLiteral("Confirmed missing service did not restore the portable backend."));
-    require(controller.start(), QStringLiteral("The portable host could not be started."));
-    awaitPhase(controller, Phase::Ready);
-    require(replay->launches == 1 && service->starts == 0, QStringLiteral("Portable launch used the wrong backend."));
+            !controller.start(), QStringLiteral("An SCM access failure allowed a host launch."));
 
     service->phase = ServicePhase::Stopped;
-    await([&] { return controller.state().backend == Backend::WindowsService; },
-          QStringLiteral("Service arrival was not observed."));
-    require(replay->stops == 1 && controller.state().settingsSession.isEmpty() && service->starts == 0,
-            QStringLiteral("The portable host was not retired when the service appeared."));
-
+    await([&] { return controller.state().serviceInstalled && controller.state().serviceStatusKnown; },
+          QStringLiteral("Service installation was not observed."));
     require(controller.start(), QStringLiteral("The ordinary allow action did not accept the installed stopped service."));
     await([&] { return service->starts == 1; }, QStringLiteral("The ordinary allow action did not reach SCM."));
-    require(replay->launches == 1, QStringLiteral("The ordinary allow action started a second user-mode host."));
     service->phase = ServicePhase::Running;
     service->signaled = true;
     awaitPhase(controller, Phase::Ready);
+    require(!controller.readSettings([](auto) {}) && !controller.saveSettings({}, [](auto) {}),
+            QStringLiteral("Unauthenticated service settings were available."));
 
     service->phase = ServicePhase::Stopping;
     awaitPhase(controller, Phase::Stopping);
-    require(!controller.start() && replay->launches == 1, QStringLiteral("Portable host started before service removal."));
     service->phase = ServicePhase::Absent;
-    await([&] { return controller.state().backend == Backend::Portable; }, QStringLiteral("Removal did not restore the portable backend."));
-    require(controller.start(), QStringLiteral("Cannot restore user-mode hosting after service removal."));
-    awaitPhase(controller, Phase::Ready);
-    require(replay->launches == 2 && service->starts == 1,
-            QStringLiteral("Host pickup after service removal selected the wrong backend."));
+    awaitAbsent();
     shutdown(controller);
 }
 
 #ifdef Q_OS_WIN
-void testProvisionerMigrationOffer(const QDir &fixtures, const QDir &identities)
+void testProvisionerAvailability(const QDir &fixtures)
 {
-    const QDir root(fixtures.filePath(QStringLiteral("Migration")));
-    const QDir profile(root.filePath(QStringLiteral("profile")));
-    const auto pairState = profile.filePath(QStringLiteral("sunshine_state.json"));
-    const auto credentials = profile.filePath(QStringLiteral("credentials"));
-    require(QDir().mkpath(credentials), QStringLiteral("Could not stage the synthetic portable profile."));
-    const auto write = [](const QString &path, const QByteArray &data) {
-        QFile file(path);
-        require(file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(data) == data.size(),
-                QStringLiteral("Could not stage a portable migration fixture file."));
-    };
-
-    using Provisioner = HostServiceProvisioner;
-    Provisioner provisioner(root.path());
-    require(!provisioner.available() && !Provisioner::canOfferMigration(profile.path()),
-            QStringLiteral("An empty package or profile was reported available."));
-    const auto helper = root.filePath(QStringLiteral("Components/Host/AuroraHostServiceProvisioner.exe"));
-    require(QDir().mkpath(QFileInfo(helper).absolutePath()), QStringLiteral("Could not stage the helper path."));
-    write(helper, "Fixture placeholder, never executed.");
+    const QDir root(fixtures.filePath(QStringLiteral("Provisioning")));
+    HostServiceProvisioner provisioner(root.path());
+    require(!provisioner.available(), QStringLiteral("An empty package was reported available."));
+    QFile helper(root.filePath(QStringLiteral("Components/Host/AuroraHostServiceProvisioner.exe")));
+    require(QDir().mkpath(QFileInfo(helper).absolutePath()) && helper.open(QIODevice::WriteOnly),
+            QStringLiteral("Could not stage the helper path."));
+    helper.close();
     require(provisioner.available(), QStringLiteral("The exact package-relative helper was not recognized."));
-    require(!provisioner.portablePackage(), QStringLiteral("An installed package must not auto-elevate."));
-    write(root.filePath(QStringLiteral("Components/Host/portable-host-setup")), {});
-    require(provisioner.portablePackage(), QStringLiteral("The portable setup marker was not recognized."));
-
-    QFile publicCert(identities.filePath(QStringLiteral("pinned-cert.pem")));
-    require(publicCert.open(QIODevice::ReadOnly), QStringLiteral("Could not read the synthetic public certificate."));
-    const auto certificate = publicCert.readAll();
-    write(profile.filePath(QStringLiteral("credentials/cacert.pem")), certificate);
-    write(profile.filePath(QStringLiteral("credentials/cakey.pem")), "Fixture key metadata only.");
-    const auto writeState = [&](const QJsonArray &devices) {
-        write(pairState, QJsonDocument(QJsonObject{{QStringLiteral("root"), QJsonObject{
-            {QStringLiteral("uniqueid"), QStringLiteral("49f59b30-7381-4a8a-8547-ea464ec81751")},
-            {QStringLiteral("named_devices"), devices}}}}).toJson(QJsonDocument::Compact));
-    };
-    writeState({});
-    require(!Provisioner::canOfferMigration(profile.path()), QStringLiteral("An empty pairing list offered migration."));
-
-    QJsonObject client{{QStringLiteral("uuid"), QStringLiteral("2660e627-3ef8-4512-8dab-f9fd515cdc70")},
-        {QStringLiteral("name"), QStringLiteral("Fixture peer")}, {QStringLiteral("cert"), QString::fromLatin1(certificate)},
-        {QStringLiteral("enabled"), QStringLiteral("true")}};
-    writeState({client});
-    require(Provisioner::canOfferMigration(profile.path()), QStringLiteral("Valid existing pairs did not offer opt-in migration."));
-    client.insert(QStringLiteral("cert"), QStringLiteral("invalid"));
-    writeState({client});
-    require(!Provisioner::canOfferMigration(profile.path()), QStringLiteral("An invalid client certificate offered migration."));
-    write(pairState, QByteArray(1024 * 1024 + 1, ' '));
-    require(!Provisioner::canOfferMigration(profile.path()), QStringLiteral("An oversized profile was offered for migration."));
 }
 #endif
 
@@ -1055,7 +1060,7 @@ int main(int argc, char **argv)
     testInstalledService(fixtures, identities);
     testServiceDetection(fixtures);
 #ifdef Q_OS_WIN
-    testProvisionerMigrationOffer(fixtures, identities);
+    testProvisionerAvailability(fixtures);
 #endif
     QTextStream(stdout) << "PASS: ephemeral port ownership and pinned admin, worker launch and cleanup, "
                           "retry, restart, cancellation, versioned settings, supervisor-authorized pairing, and SCM service management\n";

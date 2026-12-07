@@ -16,6 +16,7 @@
 namespace Aurora::Host {
 
 class LifecycleWorker;
+class WindowsClipboardPipeClient;
 
 class ReadinessAdmin
 {
@@ -39,6 +40,7 @@ struct LifecycleDependencies
     std::function<PortCheck(HostPlatform, const PortFamily &)> checkPortOwnership;
     std::function<std::unique_ptr<ReadinessAdmin>(const QString &, const QByteArray &, QString &)> openAdmin;
     std::function<std::unique_ptr<InstalledHostService>()> makeService;
+    std::function<std::unique_ptr<WindowsClipboardPipeClient>()> makeClipboardClient;
 };
 
 struct LifecycleTiming
@@ -68,6 +70,7 @@ public:
         Backend backend = Backend::Portable;
         bool serviceActive = false;
         bool serviceStatusKnown = false;
+        bool serviceInstalled = false;
     };
 
     LifecycleController(std::optional<HostLayout> layout, bool restoreHosting, QObject *parent = nullptr);

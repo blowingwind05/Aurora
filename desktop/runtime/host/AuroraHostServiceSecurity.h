@@ -18,6 +18,7 @@
 
 namespace Aurora::HostService {
 
+inline constexpr wchar_t PrivateConfigAcl[] = L"O:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)";
 inline constexpr wchar_t Name[] = L"AuroraHostService";
 inline constexpr wchar_t Directory[] = L"Aurora Host Service";
 inline constexpr wchar_t WorkerArgument[] = L"--aurora-protected-worker";
@@ -89,17 +90,8 @@ inline bool ownTokenIsSystem()
     return ownTokenSystemStatus().value_or(false);
 }
 
-inline bool administratorOwned(HANDLE handle, SE_OBJECT_TYPE type, DWORD writeRights,
-                               const std::wstring_view* readOnlyPrincipal = nullptr)
+inline bool approvedAccess(PSID owner, PACL acl, DWORD writeRights, const std::wstring_view* readOnlyPrincipal)
 {
-    PSID owner = nullptr;
-    PACL acl = nullptr;
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
-    if (GetSecurityInfo(handle, type, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-                        &owner, nullptr, &acl, nullptr, &descriptor) != ERROR_SUCCESS)
-        return false;
-    const auto freeDescriptor = [](void* value) { LocalFree(value); };
-    const std::unique_ptr<void, decltype(freeDescriptor)> security(descriptor, freeDescriptor);
     if (!trustedOwner(owner) || !acl)
         return false;
     for (WORD index = 0; index < acl->AceCount; ++index) {
@@ -107,7 +99,10 @@ inline bool administratorOwned(HANDLE handle, SE_OBJECT_TYPE type, DWORD writeRi
         if (!GetAce(acl, index, &ace))
             return false;
         const auto* header = static_cast<ACE_HEADER*>(ace);
-        if ((header->AceFlags & INHERIT_ONLY_ACE) || header->AceType == ACCESS_DENIED_ACE_TYPE)
+        if (header->AceType == ACCESS_DENIED_ACE_TYPE)
+            continue;
+        // A private profile must also create private children, including Sunshine-generated keys.
+        if ((header->AceFlags & INHERIT_ONLY_ACE) && !(readOnlyPrincipal && readOnlyPrincipal->empty()))
             continue;
         if (header->AceType != ACCESS_ALLOWED_ACE_TYPE)
             return false;
@@ -127,6 +122,20 @@ inline bool administratorOwned(HANDLE handle, SE_OBJECT_TYPE type, DWORD writeRi
         }
     }
     return true;
+}
+
+inline bool administratorOwned(HANDLE handle, SE_OBJECT_TYPE type, DWORD writeRights,
+                               const std::wstring_view* readOnlyPrincipal = nullptr)
+{
+    PSID owner = nullptr;
+    PACL acl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (GetSecurityInfo(handle, type, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                        &owner, nullptr, &acl, nullptr, &descriptor) != ERROR_SUCCESS)
+        return false;
+    const auto freeDescriptor = [](void* value) { LocalFree(value); };
+    const std::unique_ptr<void, decltype(freeDescriptor)> security(descriptor, freeDescriptor);
+    return approvedAccess(owner, acl, writeRights, readOnlyPrincipal);
 }
 
 inline bool protectedPath(const std::filesystem::path& path, bool directory,
@@ -171,7 +180,7 @@ inline std::wstring readOwnerSid()
     std::string_view sid(content.data(), static_cast<std::size_t>(file.gcount()));
     while (!sid.empty() && (sid.back() == '\n' || sid.back() == '\r'))
         sid.remove_suffix(1);
-    if (!sid.starts_with("S-") || sid.find_first_not_of("S-0123456789") != std::string_view::npos)
+    if (sid.substr(0, 2) != "S-" || sid.find_first_not_of("S-0123456789") != std::string_view::npos)
         return {};
     return {sid.begin(), sid.end()};
 }

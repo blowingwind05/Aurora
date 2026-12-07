@@ -12,6 +12,11 @@ target_compile_features(AuroraHostEntryFixture PRIVATE cxx_std_17)
 target_include_directories(AuroraHostEntryFixture PRIVATE "${host_entry}")
 target_link_libraries(AuroraHostEntryFixture PRIVATE OpenSSL::Crypto)
 
+if(WIN32)
+    include("${host_entry}/tests/CompanionTarget.cmake")
+    target_host_companion(AuroraHostEntryFixture)
+endif()
+
 enable_testing()
 add_test(NAME AuroraHostBootstrap COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_LIST_DIR}/HostBootstrapTest.py" "$<TARGET_FILE:AuroraHostEntryFixture>")

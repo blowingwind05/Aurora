@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "LifecycleController.h"
 #include "HostCompanionServer.h"
+#include "WindowsClipboardPipeClient.h"
 #include <QCryptographicHash>
 #include <QDebug>
 #include "SettingsSession.h"
@@ -154,19 +155,17 @@ public:
                 const auto observed = service_->status();
                 if (restoreHosting && observed.phase == ServicePhase::Stopped)
                     beginServiceOperation(ServiceOperation::Start);
-                if (observeService(observed))
-                    return;
+                observeService(observed);
             }
+            return;
         }
-        if (current()) {
-            if (restoreHosting && layout_)
-                beginStart(Phase::Starting);
-            else if (service_)
-                publish(Phase::Stopped);
-        }
+        if (current() && restoreHosting && layout_)
+            beginStart(Phase::Starting);
+        else if (dependencies_.makeService)
+            publish(Phase::Stopped);
     }
 
-    void handle(LifecycleController::Action action, quint64 request, Backend expectedBackend)
+    void handle(LifecycleController::Action action, quint64 request)
     {
         using Action = LifecycleController::Action;
         if (latest_->load() != request)
@@ -186,24 +185,16 @@ public:
             const auto observed = service_->status();
             if (!current())
                 return;
+            // A new controller request invalidates even a readiness read still in flight.
+            cancelRead();
             if (observed.phase != ServicePhase::Absent) {
-                if (expectedBackend != Backend::WindowsService) {
-                    // This request was issued against the portable host before SCM selection changed.
-                    observeService(observed);
-                    return;
-                }
                 serviceError_.clear();
                 const auto operation = action == Action::Start ? ServiceOperation::Start
                     : action == Action::Restart ? ServiceOperation::RestartStop : ServiceOperation::Stop;
                 beginServiceOperation(operation);
-                observeService(observed);
-                return;
             }
-            if (expectedBackend == Backend::WindowsService) {
-                observeService(observed);
-                publish(Phase::Stopped, QStringLiteral("Aurora 锁屏服务已移除。"));
-                return;
-            }
+            observeService(observed);
+            return;
         }
 
         if (action == Action::Start || action == Action::Restart) {
@@ -236,7 +227,8 @@ public:
                     return;
                 emit settingsReadFinished(operation, result);
                 if (lostAuthentication(error)) {
-                    publish(Phase::Stopping);
+                    if (backend_ == Backend::Portable)
+                        publish(Phase::Stopping);
                     fail(result.error);
                 }
             }, Qt::QueuedConnection);
@@ -256,7 +248,8 @@ public:
                     return;
                 emit settingsSaveFinished(operation, result);
                 if (lostAuthentication(error)) {
-                    publish(Phase::Stopping);
+                    if (backend_ == Backend::Portable)
+                        publish(Phase::Stopping);
                     fail(result.error);
                 }
             }, Qt::QueuedConnection);
@@ -364,13 +357,14 @@ private:
             const bool ready = phase == Phase::Ready && settings_ && admin_;
             const auto identity = ready ? admin_->identity() : AdminIdentity{};
             emit progressed({request_, phase, error, cleanupPending, ready ? settings_->id() : QString{}, identity,
-                             backend_, serviceActive_, serviceStatusKnown_});
+                             backend_, serviceActive_, serviceStatusKnown_, serviceInstalled_});
         }
     }
 
     void cancelRead()
     {
         ++readId_;
+        clipboardClient_.reset();
         companion_.reset();
         settings_.reset();
         admin_.reset();
@@ -429,8 +423,6 @@ private:
             return;
         }
 
-        if (service_ && observeService(service_->status()))
-            return;
         if (dependencies_.makeProcess)
             host_ = std::make_unique<BundledHost>(*layout_, dependencies_.makeProcess());
         else
@@ -478,7 +470,13 @@ private:
 
     void poll()
     {
-        if (!current() || (service_ && observeService(service_->status())) || !host_)
+        if (!current())
+            return;
+        if (service_) {
+            observeService(service_->status());
+            return;
+        }
+        if (!host_)
             return;
         if (!host_->running()) {
             handleExit();
@@ -567,18 +565,10 @@ private:
                 return;
             }
             serviceAdminError_.clear();
-            const auto control = service_->controlDirectory();
-            if (!control.isEmpty()) {
-                const QDir profile(QDir(control).absoluteFilePath("../Aurora Host Service"));
-                QFile key(profile.filePath("credentials/cakey.pem"));
-                QFile state(profile.filePath("sunshine_state.json"));
-                if (key.open(QIODevice::ReadOnly) && state.open(QIODevice::ReadOnly)) {
-                    startCompanion(std::make_unique<HostCompanionServer>(profile));
-                } else {
-                    qWarning() << "Host companion unavailable: the desktop process cannot read the protected"
-                                  " Windows service private key or pairing state.";
-                }
-            }
+            clipboardClient_ = dependencies_.makeClipboardClient ? dependencies_.makeClipboardClient()
+                                                                : std::make_unique<WindowsClipboardPipeClient>();
+            if (clipboardClient_)
+                clipboardClient_->start();
             createSettingsSession();
             publish(Phase::Ready, serviceError_);
             return;
@@ -668,33 +658,22 @@ private:
         }
     }
 
-    bool observeService(const ServiceStatus &observed)
+    void observeService(const ServiceStatus &observed)
     {
         if (!current())
-            return true;
-        if (observed.phase == ServicePhase::Absent) {
-            if (backend_ == Backend::WindowsService) {
-                finishServiceOperation();
-                cancelRead();
-                serviceActive_ = serviceStatusKnown_ = false;
-                serviceProcessId_ = 0;
-                serviceAdminError_.clear();
-                backend_ = Backend::Portable;
-                if (!host_)
-                    publish(Phase::Stopped);
-            }
-            return false;
-        }
-
+            return;
         backend_ = Backend::WindowsService;
+        serviceInstalled_ = observed.phase != ServicePhase::Absent;
         serviceStatusKnown_ = observed.phase != ServicePhase::Unavailable;
-        serviceActive_ = serviceStatusKnown_ && observed.phase != ServicePhase::Stopped;
-        if (host_) {
-            QString error;
-            if (!cleanUp(error)) {
-                publish(Phase::Failed, error, true);
-                return true;
-            }
+        serviceActive_ = serviceInstalled_ && serviceStatusKnown_ && observed.phase != ServicePhase::Stopped;
+        if (!serviceInstalled_) {
+            finishServiceOperation();
+            cancelRead();
+            serviceProcessId_ = 0;
+            serviceAdminError_.clear();
+            nextServiceAdminAttempt_ = 0;
+            publish(Phase::Stopped);
+            return;
         }
         const bool ready = observed.phase == ServicePhase::Running && observed.ready && observed.processId;
         if (!ready || serviceProcessId_ != observed.processId) {
@@ -706,10 +685,10 @@ private:
 
         advanceService(observed, ready);
         switch (serviceOperation_) {
-        case ServiceOperation::Start: publish(Phase::Starting); return true;
-        case ServiceOperation::Stop: publish(Phase::Stopping); return true;
+        case ServiceOperation::Start: publish(Phase::Starting); return;
+        case ServiceOperation::Stop: publish(Phase::Stopping); return;
         case ServiceOperation::RestartStop:
-        case ServiceOperation::RestartStart: publish(Phase::Restarting); return true;
+        case ServiceOperation::RestartStart: publish(Phase::Restarting); return;
         case ServiceOperation::None: break;
         }
 
@@ -727,7 +706,6 @@ private:
                 error = QStringLiteral("Aurora 锁屏服务已启动，远控宿主尚未就绪。");
             publish(observed.phase == ServicePhase::Stopped && error.isEmpty() ? Phase::Stopped : Phase::Failed, error);
         }
-        return true;
     }
 
     void beginServiceAdminRead()
@@ -765,10 +743,12 @@ private:
     QString lastReadError_;
     std::unique_ptr<BundledHost> host_;
     std::unique_ptr<HostCompanionServer> companion_;
+    std::unique_ptr<WindowsClipboardPipeClient> clipboardClient_;
     std::unique_ptr<ReadinessAdmin> admin_;
     std::unique_ptr<SettingsSession> settings_;
     std::unique_ptr<InstalledHostService> service_;
     Backend backend_ = Backend::Portable;
+    bool serviceInstalled_ = false;
     bool serviceActive_ = false;
     bool serviceStatusKnown_ = false;
     quint32 serviceProcessId_ = 0;
@@ -859,7 +839,7 @@ bool LifecycleController::acceptsRequests() const
 bool LifecycleController::start()
 {
     if (!acceptsRequests() || state_.backend == Backend::Detecting ||
-        (state_.backend == Backend::WindowsService && (!state_.serviceStatusKnown || state_.serviceActive)) ||
+        (state_.backend == Backend::WindowsService && (!state_.serviceInstalled || !state_.serviceStatusKnown || state_.serviceActive)) ||
         (state_.phase != Phase::Stopped && state_.phase != Phase::Failed && state_.phase != Phase::Stopping))
         return false;
     submit(Action::Start, Phase::Starting);
@@ -905,7 +885,7 @@ bool LifecycleController::refreshService()
 
 bool LifecycleController::readSettings(SettingsReadCompletion completion)
 {
-    if (!acceptsRequests() || state_.backend != Backend::Portable || state_.phase != Phase::Ready ||
+    if (!acceptsRequests() || state_.settingsSession.isEmpty() || state_.phase != Phase::Ready ||
         pendingAdmin_ || !completion)
         return false;
 
@@ -922,7 +902,7 @@ bool LifecycleController::readSettings(SettingsReadCompletion completion)
 
 bool LifecycleController::saveSettings(SettingsEdit edit, SettingsSaveCompletion completion)
 {
-    if (!acceptsRequests() || state_.backend != Backend::Portable || state_.phase != Phase::Ready ||
+    if (!acceptsRequests() || state_.settingsSession.isEmpty() || state_.phase != Phase::Ready ||
         pendingAdmin_ || !completion)
         return false;
 
@@ -992,8 +972,8 @@ void LifecycleController::enqueue(Action action, quint64 request)
 {
     latest_->store(request);
     auto *worker = worker_;
-    QMetaObject::invokeMethod(worker, [worker, action, request, expectedBackend = state_.backend] {
-        worker->handle(action, request, expectedBackend);
+    QMetaObject::invokeMethod(worker, [worker, action, request] {
+        worker->handle(action, request);
     }, Qt::QueuedConnection);
 }
 
@@ -1004,7 +984,7 @@ void LifecycleController::setState(State state)
         state_.settingsSession == state.settingsSession && state_.adminIdentity.port == state.adminIdentity.port &&
         state_.adminIdentity.certificateSha256 == state.adminIdentity.certificateSha256 &&
         state_.backend == state.backend && state_.serviceActive == state.serviceActive &&
-        state_.serviceStatusKnown == state.serviceStatusKnown)
+        state_.serviceStatusKnown == state.serviceStatusKnown && state_.serviceInstalled == state.serviceInstalled)
         return;
 
     if (pendingAdmin_ && state.settingsSession != state_.settingsSession) {
