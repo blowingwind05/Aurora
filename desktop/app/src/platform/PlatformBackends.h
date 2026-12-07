@@ -39,6 +39,8 @@ QVariantMap highContrastToolTipColors();
 
 #ifdef Q_OS_WIN
 QString windowsStartupCommand(const QString &launcher);
+#elif defined(Q_OS_MACOS)
+void setDesktopDockVisible(bool visible);
 #endif
 
 } // namespace Aurora::Platform

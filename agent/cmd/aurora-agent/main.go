@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -18,9 +19,14 @@ func run() error {
 	sunshineState := flag.String("sunshine-state", os.Getenv("AURORA_SUNSHINE_STATE_FILE"), "path to Sunshine sunshine_state.json for paired client certificate auth")
 	trustLoopback := flag.Bool("trust-loopback", false, "trust connections originating from 127.0.0.1/::1 (e.g. WhoIs-verified AuroraTailnet)")
 	shareDir := flag.String("share-dir", "", "shared directory (defaults to ~/Downloads/AuroraShare)")
+	exitWithParent := flag.Bool("exit-with-parent", false, "stop when the launching process exits")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
+	}
+	parent := os.Getppid()
+	if *exitWithParent && parent <= 1 {
+		return nil
 	}
 	server, err := agent.NewServer(agent.Config{
 		ListenAddr:        *listen,
@@ -32,18 +38,36 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	defer server.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *exitWithParent {
+		go watchParent(ctx, parent, stop)
+	}
 	finished := make(chan error, 1)
 	go func() { finished <- server.ListenAndServe() }()
+	var serveErr error
 	select {
-	case err := <-finished:
-		return err
+	case serveErr = <-finished:
 	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		return server.Shutdown(shutdown)
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return errors.Join(serveErr, server.Shutdown(shutdown))
+}
+
+func watchParent(ctx context.Context, parent int, stop context.CancelFunc) {
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if os.Getppid() != parent {
+				stop()
+				return
+			}
+		}
 	}
 }
 

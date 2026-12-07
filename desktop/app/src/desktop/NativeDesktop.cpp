@@ -2,6 +2,9 @@
 #include "NativeDesktop.h"
 #include "adaptors/stream/control/ControlAdapter.h"
 #include "preferences/ProviderSelection.h"
+#ifdef Q_OS_MACOS
+#include "platform/PlatformBackends.h"
+#endif
 
 #include <QApplication>
 #include <QClipboard>
@@ -1482,6 +1485,14 @@ void NativeDesktop::initializeTray()
     connect(&tray, &DesktopTray::openRequested, this, [this] { activate(); });
     connect(&tray, &DesktopTray::settingsRequested, this, [this] { activate(QStringLiteral("settings")); });
     connect(&tray, &DesktopTray::quitRequested, this, &NativeDesktop::requestExit);
+#ifdef Q_OS_MACOS
+    // Qt's Cocoa delegate also emits ApplicationActive for Dock and Finder reopen events.
+    connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive && tray.isVisible() &&
+            !snapshot.value(QStringLiteral("windowVisible")).toBool())
+            activate();
+    });
+#endif
     tray.setVisible(preferences.closeToTray());
 }
 
@@ -1491,6 +1502,9 @@ void NativeDesktop::activate(const QString &page)
     snapshot.insert(QStringLiteral("windowVisible"), true);
     snapshot.insert(QStringLiteral("windowActivation"),
                     snapshot.value(QStringLiteral("windowActivation")).toInt() + 1);
+#ifdef Q_OS_MACOS
+    Aurora::Platform::setDesktopDockVisible(true);
+#endif
     emit stateChanged(snapshot);
 #ifdef Q_OS_WIN
     if (portableHostOfferPending)
@@ -1532,6 +1546,9 @@ void NativeDesktop::handleRequest(const QJsonObject &request)
         snapshot.insert(QStringLiteral("windowVisible"), false);
         refreshDeviceWallpapers();
         publishTailnetStatus(tailnetStatus);
+#ifdef Q_OS_MACOS
+        Aurora::Platform::setDesktopDockVisible(false);
+#endif
     } else {
         requestExit();
     }

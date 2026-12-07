@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "DesktopTray.h"
+#ifndef Q_OS_MACOS
 #include "TrayMenuPlacement.h"
 
 #include <QApplication>
@@ -189,17 +190,15 @@ void styleTrayMenu(QMenu &menu)
 } // namespace
 #endif
 
+DesktopTray::DesktopTray() = default;
+DesktopTray::~DesktopTray() = default;
+
 bool DesktopTray::initialize()
 {
     if (!QSystemTrayIcon::isSystemTrayAvailable())
         return false;
 
-#ifdef Q_OS_MACOS
-    QIcon icon(QStringLiteral(":/aurora/brand/AuroraMenuBarTemplate.png"));
-    icon.setIsMask(true);
-#else
     const auto icon = QApplication::windowIcon();
-#endif
     if (icon.isNull())
         return false;
 
@@ -247,3 +246,7 @@ bool DesktopTray::isAvailable() const
 {
     return !tray.icon().isNull() && QSystemTrayIcon::isSystemTrayAvailable();
 }
+
+bool DesktopTray::isVisible() const { return tray.isVisible(); }
+void DesktopTray::setVisible(bool visible) { tray.setVisible(visible); }
+#endif

@@ -17,6 +17,7 @@ public:
     ~BundledAgent();
 
     bool start(QString &error);
+    void beginStop();
     void stop();
     bool running() const;
 
