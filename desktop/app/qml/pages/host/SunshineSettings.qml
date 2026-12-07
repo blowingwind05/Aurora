@@ -31,7 +31,6 @@ Column {
         if (pin)
             pin.clear()
     }
-    signal advancedRequested()
     signal restartRequested()
 
     spacing: 12
@@ -81,12 +80,6 @@ Column {
                 SectionHeading {
                     Layout.fillWidth: true
                     text: qsTr("常用设置")
-                }
-                SunshineLink {
-                    objectName: "sunshineOpenAdvanced"
-                    text: qsTr("全部配置项")
-                    icon.source: AuroraTheme.icon("chevron-right")
-                    onClicked: settings.advancedRequested()
                 }
             }
             SunshineField {
