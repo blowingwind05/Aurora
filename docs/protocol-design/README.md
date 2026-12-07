@@ -40,7 +40,7 @@ Aurora 的网络与安全设计围绕一条铁律展开：**控制面的信任�
 - [独立串流窗口视觉规范](../visual-design/stream-session.md)
 - [上游引擎源码与构建入口](../../desktop/upstream/README.md)
 - [运行时子程序入口](../../desktop/runtime/README.md)
-- [宿主机伴生服务线协议（`AURORA/AGENT/1`）](../../agent/SPEC.md)
+- [宿主机伴生服务线协议（`AURORA/AGENT/1`）](companion.md)
 
 ---
 
