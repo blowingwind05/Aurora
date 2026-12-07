@@ -2,6 +2,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 class AuroraHostBootstrap {
 public:
@@ -32,5 +33,11 @@ enum class AuroraHostServiceDesktop { Denied, Ordinary, Locked };
 AuroraHostServiceDesktop auroraHostServiceDesktop();
 // Compatibility for engine versions that still consume boolean admission.
 bool auroraHostServiceDesktopAllowed();
-void auroraHostServiceReady();
+using AuroraHostAuthorize = bool (*)(std::string_view);
+void auroraHostServiceReady(AuroraHostAuthorize authorize);
+#ifdef _WIN32
+std::string sanitizeServiceSunshineConfig(std::string_view input);
+bool auroraHostSaveServiceConfig(std::string_view input);
+#endif
+void auroraHostCompanionExpireGrants();
 int runAuroraHost(AuroraHostBootstrap& bootstrap, int argc, char** argv);

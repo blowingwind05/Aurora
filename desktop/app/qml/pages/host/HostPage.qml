@@ -35,8 +35,9 @@ Item {
     readonly property bool allowed: hostState.allowed === true
     readonly property bool running: hostState.status === "running"
     readonly property bool serviceMode: hostState.serviceMode === true
+    readonly property bool serviceInstalled: hostState.serviceInstalled !== undefined ? hostState.serviceInstalled === true : serviceMode
     readonly property bool canRestartService: hostState.serviceRestartAvailable === true
-    readonly property bool restartInCommonSettings: running && sunshineEditor.ready
+    readonly property bool restartInCommonSettings: running && sunshineEditor.ready && (!serviceMode || canRestartService)
     readonly property bool showPermissionGuide: hostState.permissionsAvailable === true && hostState.permissionsGranted !== true
     readonly property int grantedPermissionCount: (hostState.screenRecordingGranted === true ? 1 : 0)
         + (hostState.accessibilityGranted === true ? 1 : 0)
@@ -58,10 +59,6 @@ Item {
     onCanToggleChanged: {
         if (!canToggle && stopDialog.visible)
             stopDialog.close()
-    }
-    onServiceModeChanged: {
-        if (serviceMode)
-            advanced = false
     }
     onAllowedChanged: {
         if (!allowed && stopDialog.visible)
@@ -278,7 +275,7 @@ Item {
                 text: address.value
                 font.family: AuroraTheme.windows ? "Consolas" : AuroraTheme.mac ? "Menlo" : "monospace"
                 font.pixelSize: 12
-                font.weight: Font.DemiBold
+                font.weight: AuroraTheme.emphasisWeight
                 wrapMode: Text.WrapAnywhere
             }
         }
@@ -551,42 +548,46 @@ Item {
                         color: AuroraTheme.muted
                         wrapMode: Text.Wrap
                     }
-                    AuroraButton {
-                        visible: page.serviceMode && sunshineEditor.state.reauthorizeAvailable === true
-                        enabled: !page.busy && !sunshineEditor.state.busy
-                        quiet: true
-                        text: qsTr("允许当前账号的设备连接")
-                        onClicked: sunshineEditor.command("sunshineReauthorize", {
-                            pairingConfirmation: sunshineEditor.state.pairingConfirmation || ""
-                        })
-                    }
-                    AuroraButton {
-                        objectName: "hostProvisionService"
-                        readonly property bool retrySetup: page.hostState.provisionRetryAvailable === true
-                        visible: page.hostState.provisionAvailable === true || retrySetup
-                        enabled: !page.busy
-                        quiet: true
-                        text: retrySetup ? qsTr("重试启用锁屏远控")
-                            : page.serviceMode ? qsTr("卸载锁屏服务") : qsTr("启用锁屏远控")
-                        onClicked: {
-                            sunshineEditor.finish(function() {
-                                if (retrySetup) {
-                                    page.actionRequested("hostProvisionRetry")
-                                    return
-                                }
-                                if (!page.serviceMode)
-                                    page.actionRequested("hostProvisionCheckMigration")
-                                provisionDialog.removeService = page.serviceMode
-                                provisionDialog.open()
-                            }, true)
+                    Flow {
+                        id: serviceActions
+                        readonly property bool showReauthorize: page.serviceMode && !sunshineEditor.state.status
+                            && sunshineEditor.state.reauthorizeAvailable === true
+                        readonly property bool retrySetup: !page.serviceInstalled && page.hostState.provisionRetryAvailable === true
+                        readonly property bool showProvision: !page.serviceInstalled
+                            && (page.hostState.provisionAvailable === true || retrySetup)
+                        visible: showReauthorize || showProvision
+                        width: parent.width
+                        spacing: 8
+                        topPadding: 8
+                        bottomPadding: 8
+
+                        AuroraButton {
+                            visible: serviceActions.showReauthorize
+                            enabled: !page.busy && !sunshineEditor.state.busy
+                            quiet: true
+                            text: qsTr("允许当前账号的设备连接")
+                            onClicked: sunshineEditor.command("sunshineReauthorize", {
+                                pairingConfirmation: sunshineEditor.state.pairingConfirmation || ""
+                            })
                         }
-                    }
-                    AuroraButton {
-                        objectName: "hostRestartService"
-                        visible: page.canRestartService
-                        quiet: true
-                        text: qsTr("重启被控服务")
-                        onClicked: page.confirmServiceRestart()
+                        AuroraButton {
+                            objectName: "hostProvisionService"
+                            visible: serviceActions.showProvision
+                            enabled: !page.busy
+                            primary: true
+                            text: serviceActions.retrySetup ? qsTr("重试安装被控服务") : qsTr("安装被控服务")
+                            onClicked: {
+                                sunshineEditor.finish(function() {
+                                    if (serviceActions.retrySetup) {
+                                        page.actionRequested("hostProvisionRetry")
+                                        return
+                                    }
+                                    page.actionRequested("hostProvisionCheckMigration")
+                                    provisionDialog.removeService = false
+                                    provisionDialog.open()
+                                }, true)
+                            }
+                        }
                     }
                     AuroraButton {
                         anchors.right: parent.right
@@ -793,7 +794,7 @@ Item {
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: "Aurora"
                                         font.pixelSize: 13
-                                        font.weight: Font.DemiBold
+                                        font.weight: AuroraTheme.emphasisWeight
                                         color: dragHover.hovered ? AuroraTheme.actionBlue : AuroraTheme.ink
                                     }
                                 }
@@ -873,7 +874,7 @@ Item {
 
             SunshineSettings {
                 width: parent.width
-                visible: !page.serviceMode && !!sunshineEditor.state.status
+                visible: !!sunshineEditor.state.status
                 active: page.visible && !page.advanced
                 inset: page.panelInset
                 editor: sunshineEditor
@@ -918,15 +919,16 @@ Item {
         id: provisionDialog
         objectName: "hostProvisionDialog"
         property bool removeService: false
-        heading: removeService ? qsTr("卸载 Aurora 锁屏服务？") : qsTr("启用锁屏远控？")
+        danger: removeService
+        heading: removeService ? qsTr("卸载被控服务？") : qsTr("安装被控服务？")
         message: removeService
-            ? qsTr("卸载会结束正在进行的远控并删除锁屏服务的配对。卸载后仍可使用便携被控。")
-            : qsTr("Aurora 会安装 Windows 锁屏服务。如果便携被控正在运行，将先关闭。请使用当前 Windows 账号确认一次系统管理员提示。")
-        action: removeService ? qsTr("卸载") : qsTr("启用")
+            ? qsTr("卸载会停止本机被控，断开当前远控会话，并移除 Aurora 的 Windows 服务及其设备配对记录。")
+            : qsTr("Aurora 将在 Windows 中注册被控服务。请在系统弹出的管理员权限提示中确认一次。")
+        action: removeService ? qsTr("卸载") : qsTr("安装")
         optionLabel: !removeService && page.hostState.provisionMigrationAvailable === true
-            ? qsTr("保留现有便携被控配对") : ""
+            ? qsTr("保留已配对的设备") : ""
         onAccepted: {
-            if (page.busy || page.serviceMode !== removeService)
+            if (page.busy || page.serviceInstalled !== removeService)
                 return
             page.actionRequested(removeService ? "hostProvisionRemove"
                 : optionChecked ? "hostProvisionMigrate" : "hostProvisionInstall")

@@ -1,6 +1,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtTest 1.2
+import "../../desktop/app/qml/common" as Aurora
 import "../../desktop/app/qml/pages/host" as Host
 
 Item {
@@ -155,12 +156,14 @@ Item {
             compare(lookup("sunshineRestartDialog").visible, false)
         }
 
-        function test_portableLockScreenOnlyOffersRetryAfterFailure() {
+        function test_serviceInstallationRetryAfterFailure() {
             const state = hostState(false, "disabled")
             page.hostState = state
             verify(!lookup("hostProvisionService").visible)
             state.provisionRetryAvailable = true
             page.hostState = Object.assign({}, state)
+            compare(lookup("hostProvisionService").text, "重试安装被控服务")
+            verify(lookup("hostProvisionService").primary)
             click("hostProvisionService")
             compare(hostAction.count, 1)
             compare(hostAction.signalArguments[0][0], "hostProvisionRetry")
@@ -175,7 +178,7 @@ Item {
             compare(hostAction.signalArguments[0][0], "hostRetry")
         }
 
-        function test_lockScreenServiceRequiresExplicitMigrationConsent() {
+        function test_serviceInstallationRequiresExplicitMigrationConsent() {
             const state = hostState(false, "disabled")
             state.provisionAvailable = true
             state.provisionMigrationAvailable = true
@@ -215,6 +218,58 @@ Item {
             compare(settingsAction.count, 1)
             compare(settingsAction.signalArguments[0][0], "sunshineRestart")
             compare(settingsAction.signalArguments[0][1].session, "fixture")
+        }
+
+        function test_serviceSettingsAndRestart() {
+            const state = hostState(false, "running", "ready")
+            state.serviceMode = true
+            state.serviceInstalled = true
+            state.serviceRestartAvailable = true
+            state.provisionAvailable = true
+            page.hostState = state
+            tryCompare(lookup("sunshineCommon"), "visible", true)
+            verify(!findChild(page, "hostRestartService"))
+            verify(!lookup("hostProvisionService").visible)
+            click("sunshineRestart")
+            click("sunshineRestartDialog:confirm")
+            compare(hostAction.count, 1)
+            compare(hostAction.signalArguments[0][0], "hostRestart")
+
+            click("sunshineOpenAdvanced")
+            tryCompare(page, "advanced", true)
+            click("sunshineBack")
+            tryCompare(lookup("sunshineCommon"), "visible", true)
+        }
+
+        function test_serviceProvisionAction_data() {
+            return [
+                {tag: "installed hides provision", serviceMode: true, installed: true, visible: false},
+                {tag: "missing shows install", serviceMode: true, installed: false, visible: true},
+                {tag: "legacy installed hides provision", serviceMode: true, visible: false},
+                {tag: "legacy missing shows install", serviceMode: false, visible: true}
+            ]
+        }
+
+        function test_serviceProvisionAction(data) {
+            const state = hostState(false, "disabled")
+            state.serviceMode = data.serviceMode
+            state.provisionAvailable = true
+            if (data.installed !== undefined)
+                state.serviceInstalled = data.installed
+            page.hostState = state
+
+            const action = lookup("hostProvisionService")
+            tryCompare(action, "visible", data.visible)
+            if (!data.visible)
+                return
+            compare(action.text, "安装被控服务")
+            compare(action.primary, true)
+            click("hostProvisionService")
+            const confirm = lookup("hostProvisionDialog:confirm")
+            tryCompare(confirm, "visible", true)
+            compare(confirm.danger, false)
+            click("hostProvisionDialog:confirm")
+            compare(hostAction.signalArguments[hostAction.count - 1][0], "hostProvisionInstall")
         }
     }
 }

@@ -5,17 +5,10 @@
 
 namespace {
 
-using Aurora::Host::HostLayout;
 using Aurora::Host::HostServiceProvisioner;
 using Mode = HostServiceProvisioner::Mode;
 using Backend = Aurora::Host::LifecycleController::Backend;
 using Phase = Aurora::Host::LifecycleController::Phase;
-
-bool canOfferMigration()
-{
-    const auto layout = HostLayout::installed();
-    return layout && HostServiceProvisioner::canOfferMigration(layout->profileDirectory());
-}
 
 } // namespace
 
@@ -24,14 +17,9 @@ void NativeDesktop::initializeHostProvisioning()
     auto provisioner = std::make_unique<HostServiceProvisioner>(QCoreApplication::applicationDirPath());
     if (!provisioner->available())
         return;
-    portableHostPackage = provisioner->portablePackage();
-    portableHostOfferPending = portableHostPackage && portableHostAvailable;
     hostProvisioner = std::move(provisioner);
     connect(hostProvisioner.get(), &HostServiceProvisioner::finished, this, &NativeDesktop::hostProvisionerFinished);
-    connect(host.get(), &Aurora::Host::LifecycleController::stateChanged, this, [this] {
-        offerPortableHostProvisioning();
-        advanceHostProvisioning();
-    });
+    connect(host.get(), &Aurora::Host::LifecycleController::stateChanged, this, &NativeDesktop::advanceHostProvisioning);
     hostProvisionDeadline.setSingleShot(true);
     connect(&hostProvisionDeadline, &QTimer::timeout, this, [this] {
         if (!hostProvision)
@@ -41,127 +29,48 @@ void NativeDesktop::initializeHostProvisioning()
     });
 }
 
-void NativeDesktop::offerPortableHostProvisioning()
-{
-    if (!portableHostOfferPending || hostProvision || !snapshot.value(QStringLiteral("windowVisible")).toBool())
-        return;
-    const auto state = host->state();
-    if (state.backend == Backend::Detecting ||
-        (state.backend == Backend::WindowsService && !state.serviceStatusKnown) ||
-        state.phase == Phase::Starting || state.phase == Phase::Stopping || state.phase == Phase::Restarting)
-        return;
-
-    portableHostOfferPending = false;
-    if (preferences.claimPortableHostProvisioning() != Aurora::Preferences::StartupClaim::Claimed ||
-        state.backend != Backend::Portable)
-        return;
-
-    beginHostProvisioning(canOfferMigration() ? Mode::OfferMigration : Mode::Install, false);
-}
-
 bool NativeDesktop::handleHostProvisioning(const QString &action)
 {
-    if (!action.startsWith(QLatin1String("hostProvision")))
-        return false;
-    if (!hostProvisioner || hostProvision)
-        return true;
-
     const auto state = host->state();
-    if (state.backend == Backend::Detecting || state.phase == Phase::Starting ||
-        state.phase == Phase::Stopping || state.phase == Phase::Restarting)
-        return true;
-
-    if (portableHostPackage && action != QLatin1String("hostProvisionRemove")) {
-        if (action == QLatin1String("hostProvisionRetry") && state.backend == Backend::Portable &&
-            preferences.portableHostProvisioningFailed())
-            beginHostProvisioning(canOfferMigration() ? Mode::OfferMigration : Mode::Install, false);
-        return true;
-    }
-
-    if (action == QLatin1String("hostProvisionCheckMigration")) {
-        hostMigrationAvailable = state.backend == Backend::Portable && canOfferMigration();
-        publishHostState();
-        return true;
-    }
-
+    const bool install = action == QLatin1String("hostProvisionInstall") ||
+        (action == QLatin1String("hostEnable") && !state.serviceInstalled);
     const bool remove = action == QLatin1String("hostProvisionRemove");
-    const bool migrate = action == QLatin1String("hostProvisionMigrate");
-    if (!remove && !migrate && action != QLatin1String("hostProvisionInstall"))
-        return true;
-    if (remove ? state.backend != Backend::WindowsService : state.backend != Backend::Portable)
-        return true;
-    if (migrate && (!hostMigrationAvailable || !canOfferMigration())) {
-        hostMigrationAvailable = false;
-        finishHostProvisioning(tr("原有配对已变化，请重新确认是否迁移。"), HostProvisionFailure::Install);
-        return true;
-    }
+    if (!install && !remove)
+        return action.startsWith(QLatin1String("hostProvision"));
 
-    beginHostProvisioning(remove ? Mode::Remove : migrate ? Mode::Migrate : Mode::Install, !remove);
-    return true;
-}
+    if (!hostProvisioner || hostProvision || state.backend != Backend::WindowsService ||
+        !state.serviceStatusKnown || state.phase == Phase::Starting || state.phase == Phase::Stopping ||
+        state.phase == Phase::Restarting || state.serviceInstalled != remove)
+        return true;
 
-void NativeDesktop::beginHostProvisioning(Mode mode, bool enableHosting)
-{
-    const auto state = host->state();
-    const bool remove = mode == Mode::Remove;
-    hostProvisionFeedback = remove ? tr("正在卸载锁屏服务…") : tr("正在准备锁屏远控…");
+    hostProvisionFeedback = remove ? tr("正在卸载锁屏服务…") : tr("正在安装锁屏服务…");
     hostProvisionFailure = HostProvisionFailure::None;
-    hostProvision = HostProvisionRequest{mode, HostProvisionStage::StoppingPortable,
-        !remove && preferences.managedHostAllowed(), enableHosting};
-    if (!remove && (state.phase == Phase::Ready || state.cleanupPending)) {
-        if (!host->stop())
-            finishHostProvisioning(tr("请先关闭便携被控，再启用锁屏远控。"), HostProvisionFailure::Install);
-    } else {
-        advanceHostProvisioning();
-    }
-    publishHostState();
+    const auto mode = remove ? Mode::Remove : Mode::Install;
+    hostProvision = HostProvisionRequest{mode, HostProvisionStage::RunningSetup};
+    QString error;
+    bool cancelled = false;
+    if (!hostProvisioner->start(mode, cancelled, error))
+        hostProvisionerFinished(false, cancelled, error);
+    else
+        publishHostState();
+    return true;
 }
 
 void NativeDesktop::advanceHostProvisioning()
 {
-    if (!hostProvision)
+    if (!hostProvision || hostProvision->stage != HostProvisionStage::CheckingService)
         return;
     const auto state = host->state();
-    const auto mode = hostProvision->mode;
-    if (hostProvision->stage == HostProvisionStage::StoppingPortable) {
-        if (state.phase == Phase::Stopping)
-            return;
-        if (mode != Mode::Remove) {
-            if (state.backend != Backend::Portable || state.cleanupPending || state.phase == Phase::Ready) {
-                finishHostProvisioning(tr("未能确认便携被控已退出，未启动锁屏服务安装。"),
-                                       HostProvisionFailure::Install);
-                return;
-            }
-            if (mode == Mode::Migrate && !canOfferMigration()) {
-                finishHostProvisioning(tr("原有配对已变化，请重新确认是否迁移。"),
-                                       HostProvisionFailure::Install, hostProvision->resumePortableOnFailure);
-                return;
-            }
-        }
-
-        hostProvision->stage = HostProvisionStage::RunningSetup;
-        QString error;
-        bool cancelled = false;
-        if (!hostProvisioner->start(mode, cancelled, error))
-            hostProvisionerFinished(false, cancelled, error);
+    const bool install = hostProvision->mode == Mode::Install;
+    if (state.backend != Backend::WindowsService || !state.serviceStatusKnown || state.serviceInstalled != install)
         return;
-    }
 
-    if (hostProvision->stage != HostProvisionStage::CheckingService)
-        return;
-    if (mode == Mode::Remove) {
-        if (state.backend == Backend::Portable) {
-            finishHostProvisioning(tr("锁屏服务已卸载。"), HostProvisionFailure::None, preferences.managedHostAllowed());
-        }
-    } else if (state.backend == Backend::WindowsService && state.serviceStatusKnown) {
-        const bool enableHosting = hostProvision->enableHosting;
-        const bool remembered = !enableHosting || preferences.setManagedHostAllowed(true);
-        finishHostProvisioning(remembered ? tr("锁屏服务已安装。")
-            : tr("锁屏服务已安装，但无法保存本机被控状态。"),
-            remembered ? HostProvisionFailure::None : HostProvisionFailure::Preference);
-        if (!state.serviceActive && (enableHosting || preferences.managedHostAllowed()))
-            host->start();
-    }
+    const bool remembered = preferences.setManagedHostAllowed(install);
+    const auto message = install ? tr("锁屏服务已安装。") : tr("锁屏服务已卸载。");
+    finishHostProvisioning(remembered ? message : message + tr("无法保存本机被控状态。"),
+                           remembered ? HostProvisionFailure::None : HostProvisionFailure::Preference);
+    if (install && !state.serviceActive)
+        host->start();
 }
 
 void NativeDesktop::hostProvisionerFinished(bool success, bool cancelled, const QString &message)
@@ -171,7 +80,7 @@ void NativeDesktop::hostProvisionerFinished(bool success, bool cancelled, const 
     if (!success) {
         const auto failure = cancelled ? HostProvisionFailure::None
             : hostProvision->mode == Mode::Remove ? HostProvisionFailure::Remove : HostProvisionFailure::Install;
-        finishHostProvisioning(message, failure, hostProvision->resumePortableOnFailure);
+        finishHostProvisioning(message, failure);
         return;
     }
     hostProvision->stage = HostProvisionStage::CheckingService;
@@ -179,16 +88,11 @@ void NativeDesktop::hostProvisionerFinished(bool success, bool cancelled, const 
     advanceHostProvisioning();
 }
 
-void NativeDesktop::finishHostProvisioning(const QString &message, HostProvisionFailure failure, bool resumePortable)
+void NativeDesktop::finishHostProvisioning(const QString &message, HostProvisionFailure failure)
 {
     hostProvisionDeadline.stop();
-    if (portableHostPackage && hostProvision && hostProvision->mode != Mode::Remove)
-        preferences.setPortableHostProvisioningFailed(failure == HostProvisionFailure::Install);
     hostProvision.reset();
-    hostMigrationAvailable = false;
     hostProvisionFeedback = message;
     hostProvisionFailure = failure;
-    if (resumePortable && portableHostAvailable && host->state().backend == Backend::Portable)
-        host->start();
     publishHostState();
 }

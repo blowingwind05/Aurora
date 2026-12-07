@@ -7,6 +7,10 @@
 
 #ifdef _WIN32
 #include "AuroraHostServiceSecurity.h"
+#include "AuroraHostCompanion.h"
+#include <algorithm>
+#include <mutex>
+#include <set>
 #include <openssl/rand.h>
 #include <filesystem>
 #else
@@ -29,6 +33,7 @@ AuroraHostBootstrap::~AuroraHostBootstrap()
     clearPassword();
 #ifdef _WIN32
     if (stopEvent_) {
+        Aurora::Companion::stopService();
         CloseHandle(stopEvent_);
     }
     if (readyEvent_) {
@@ -152,6 +157,7 @@ HANDLE serviceStop = nullptr;
 bool fixedProfileFile(const std::filesystem::path& path, std::string_view content)
 {
     using namespace Aurora::HostService;
+    const std::wstring_view noAdditionalReader;
     const auto file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                                   FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (file != INVALID_HANDLE_VALUE) {
@@ -161,9 +167,9 @@ bool fixedProfileFile(const std::filesystem::path& path, std::string_view conten
             written != content.size())
             return false;
         created.reset();
-        return protectedPath(path, false);
+        return protectedPath(path, false, &noAdditionalReader);
     }
-    if (GetLastError() != ERROR_FILE_EXISTS || !protectedPath(path, false))
+    if (GetLastError() != ERROR_FILE_EXISTS || !protectedPath(path, false, &noAdditionalReader))
         return false;
     std::ifstream existing(path, std::ios::binary);
     std::string bytes(content.size() + 1, '\0');
@@ -185,8 +191,14 @@ bool publishControlFile(const std::filesystem::path& published, std::wstring_vie
     }
     if (GetFileAttributesW(temporary.c_str()) != INVALID_FILE_ATTRIBUTES && !DeleteFileW(temporary.c_str()))
         return false;
-    const auto raw = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (owner.empty() && !ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PrivateConfigAcl, SDDL_REVISION_1, &descriptor, nullptr))
+        return false;
+    SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor, FALSE};
+    const auto raw = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, descriptor ? &attributes : nullptr, CREATE_NEW,
                                  FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (descriptor) LocalFree(descriptor);
     if (raw == INVALID_HANDLE_VALUE)
         return false;
     Handle file(raw);
@@ -199,7 +211,7 @@ bool publishControlFile(const std::filesystem::path& published, std::wstring_vie
         DeleteFileW(temporary.c_str());
         return false;
     }
-    return true;
+    return protectedPath(published, false, &owner);
 }
 
 bool optionalIdentityFile(const std::filesystem::path& path, std::wstring_view reader, bool& present)
@@ -234,21 +246,41 @@ bool publishServiceCertificate()
 
 // The elevated engine only sees this fixed application list.
 constexpr std::string_view ServiceApps = R"({"env":{},"apps":[{"name":"Desktop","image-path":"desktop.png"}]})";
-constexpr std::string_view ServiceConfig =
+constexpr std::string_view PinnedConfig =
     "port = 48989\n"
     "origin_web_ui_allowed = pc\n"
     "lan_encryption_mode = 2\n"
     "wan_encryption_mode = 2\n"
     "upnp = disabled\n"
     "system_tray = disabled\n"
-    "capture = ddx\n"
-    "min_log_level = info\n"
     "cert = credentials/cacert.pem\n"
     "pkey = credentials/cakey.pem\n"
     "file_state = sunshine_state.json\n"
     "credentials_file = account.json\n"
     "file_apps = apps.json\n"
     "log_path = sunshine.log\n";
+const std::string ServiceConfig = std::string(PinnedConfig) + "capture = ddx\nmin_log_level = info\n";
+constexpr size_t ConfigLimit = 1024 * 1024;
+
+bool prepareServiceConfig(const std::filesystem::path& profile)
+{
+    const auto file = profile / L"sunshine.conf";
+    const std::wstring_view noAdditionalReader;
+    bool present = false;
+    if (!optionalIdentityFile(file, noAdditionalReader, present))
+        return false;
+    if (!present)
+        return publishControlFile(file, noAdditionalReader, ServiceConfig);
+    std::ifstream stream(file, std::ios::binary);
+    std::string input(ConfigLimit + 1, '\0');
+    stream.read(input.data(), static_cast<std::streamsize>(input.size()));
+    if (!stream.eof() || stream.bad())
+        return false;
+    input.resize(static_cast<size_t>(stream.gcount()));
+    stream.close();
+    const auto sanitized = sanitizeServiceSunshineConfig(input);
+    return sanitized.size() <= ConfigLimit && (sanitized == input || publishControlFile(file, noAdditionalReader, sanitized));
+}
 #endif
 }
 
@@ -303,7 +335,65 @@ bool auroraHostServiceDesktopAllowed()
     return !auroraHostServiceMode() || auroraHostServiceDesktop() != AuroraHostServiceDesktop::Denied;
 }
 
-void auroraHostServiceReady()
+#ifdef _WIN32
+std::string sanitizeServiceSunshineConfig(std::string_view input)
+{
+    static const std::set<std::string_view> tunables = {
+        "encoder", "adapter_name", "output_name", "fps", "capture", "audio_sink", "virtual_sink",
+        "stream_audio", "hevc_mode", "av1_mode", "qp", "min_threads", "min_log_level", "sw_preset",
+        "sw_tune", "max_bitrate", "minimum_fps_target", "key_rightalt_to_key_win", "nvenc_preset",
+        "nvenc_vbv_increase", "nvenc_spatial_aq", "nvenc_twopass", "nvenc_h264_cavlc",
+        "nvenc_split_encode", "nvenc_realtime_hags", "nvenc_opengl_vulkan_on_dxgi",
+        "nvenc_latency_over_power", "amd_quality", "amd_rc", "amd_coder", "amd_usage",
+        "amd_preanalysis", "amd_vbaq", "amd_enforce_hrd", "amd_max_au_size", "qsv_preset",
+        "qsv_coder", "qsv_slow_hevc", "dd_configuration_option", "dd_resolution_option",
+        "dd_manual_resolution", "dd_refresh_rate_option", "dd_manual_refresh_rate", "dd_hdr_option",
+        "dd_config_revert_on_disconnect", "dd_config_revert_delay", "dd_wa_hdr_toggle_delay",
+        "dd_mode_remapping", "sunshine_name", "gamepad", "gamepad_driver", "controller", "keyboard",
+        "mouse", "native_pen_touch", "high_resolution_scrolling", "always_send_scancodes", "key_repeat_delay",
+        "key_repeat_frequency", "back_button_timeout", "ds4_back_as_touchpad_click", "motion_as_ds4",
+        "touchpad_as_ds4", "virtualhid_randomize_mac", "fec_percentage", "packetsize",
+    };
+    const auto trim = [](std::string_view s) {
+        const auto first = s.find_first_not_of(" \t");
+        return first == s.npos ? std::string_view{} : s.substr(first, s.find_last_not_of(" \t") - first + 1);
+    };
+    std::string result(PinnedConfig);
+    std::set<std::string_view> written;
+    while (!input.empty()) {
+        const auto end = input.find('\n');
+        auto line = input.substr(0, end);
+        input.remove_prefix(end == input.npos ? input.size() : end + 1);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        line = line.substr(0, line.find('#'));
+        const auto eq = line.find('=');
+        if (eq == line.npos) continue;
+        const auto key = trim(line.substr(0, eq));
+        const auto value = trim(line.substr(eq + 1));
+        // Emit only scalar options. Sunshine's '[' syntax can consume subsequent lines.
+        if (!tunables.count(key) || value.empty() || value.front() == '[' ||
+            std::any_of(value.begin(), value.end(), [](unsigned char c) { return c < 32 || c == 127; }) ||
+            !written.insert(key).second) continue;
+        result.append(key).append(" = ").append(value).append("\n");
+    }
+    return result;
+}
+
+bool auroraHostSaveServiceConfig(std::string_view input)
+{
+    static std::mutex writes;
+    std::lock_guard lock(writes);
+    const std::wstring_view noAdditionalReader;
+    const auto profile = Aurora::HostService::profileDirectory();
+    if (!serviceHost || input.size() > ConfigLimit || profile.empty() ||
+        !Aurora::HostService::protectedPath(profile, true, &noAdditionalReader))
+        return false;
+    const auto sanitized = sanitizeServiceSunshineConfig(input);
+    return sanitized.size() <= ConfigLimit && publishControlFile(profile / L"sunshine.conf", noAdditionalReader, sanitized);
+}
+#endif
+
+void auroraHostServiceReady(AuroraHostAuthorize authorize)
 {
 #ifdef _WIN32
     if (!serviceHost || !serviceReady || WaitForSingleObject(serviceStop, 0) != WAIT_TIMEOUT)
@@ -313,7 +403,25 @@ void auroraHostServiceReady()
         SetEvent(serviceStop);
         return;
     }
+    Aurora::Companion::Options options;
+    options.profile = Aurora::HostService::profileDirectory();
+    options.ownerSid = Aurora::HostService::readOwnerSid();
+    options.serviceSession = serviceSession;
+    options.clients.authorizeNewConnection = authorize;
+    options.clients.stillPaired = [file = options.profile / L"sunshine_state.json"](std::string_view pem) {
+        return Aurora::Companion::pairedInState(file, pem);
+    };
+    const std::wstring_view noAdditionalReader;
+    if (!Aurora::HostService::sessionOwnedBy(serviceSession, options.ownerSid) ||
+        !Aurora::HostService::protectedPath(options.profile / L"credentials" / L"cakey.pem", false, &noAdditionalReader) ||
+        !Aurora::Companion::startService(std::move(options))) {
+        std::fputs("Aurora could not start the service companion.\n", stderr);
+        SetEvent(serviceStop);
+        return;
+    }
     SetEvent(serviceReady);
+#else
+    (void)authorize;
 #endif
 }
 
@@ -343,7 +451,7 @@ bool AuroraHostBootstrap::initializeService()
         !protectedPath(control, true, &approvedReader) ||
         !protectedPath(control / L"credentials", true, &approvedReader) ||
         !optionalIdentityFile(control / L"credentials" / L"cacert.pem", approvedReader, publicCertPresent) ||
-        !fixedProfileFile(profile / L"sunshine.conf", ServiceConfig) ||
+        !prepareServiceConfig(profile) ||
         !fixedProfileFile(profile / L"apps.json", ServiceApps))
         return false;
 

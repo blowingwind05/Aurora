@@ -7,21 +7,29 @@ Button {
     property bool selected: false
     property bool primary: false
     property bool quiet: false
+    property bool danger: false
+    readonly property bool hasLabel: text.length > 0 && display !== AbstractButton.IconOnly
+    // Fixed-width sidebar rows position their own icon and text inside an unsized contentItem.
+    readonly property int labelPadding: hasLabel && implicitContentWidth > 0 ? (primary ? 12 : 10) : 0
     property string hint: ""
-    property color hoverFill: AuroraTheme.hover
+    property color hoverFill: danger ? AuroraTheme.dangerHover : AuroraTheme.hover
     property int focusOffset: 0
     property color foreground: !enabled ? AuroraTheme.disabled : primary ? AuroraTheme.onAccent
+        : danger ? (quiet && !(hovered || down || visualFocus) ? AuroraTheme.muted : AuroraTheme.danger)
         : selected || (quiet && (hovered || visualFocus)) ? AuroraTheme.blue
         : quiet ? AuroraTheme.muted : hovered ? AuroraTheme.hoverInk : AuroraTheme.ink
 
     flat: false
     hoverEnabled: true
-    padding: 0
+    leftPadding: labelPadding
+    rightPadding: labelPadding
+    topPadding: 0
+    bottomPadding: 0
     leftInset: 0
     rightInset: 0
     topInset: 0
     bottomInset: 0
-    implicitWidth: Math.max(34, implicitContentWidth + (primary ? 22 : 0))
+    implicitWidth: Math.max(34, implicitContentWidth + leftPadding + rightPadding)
     implicitHeight: 34
     spacing: 5
     font.family: AuroraTheme.font
@@ -48,7 +56,8 @@ Button {
 
     background: Rectangle {
         radius: 7
-        color: control.primary ? (control.hovered || control.down ? AuroraTheme.blueHover : AuroraTheme.blue)
+        color: control.primary && control.danger ? AuroraTheme.danger
+            : control.primary ? (control.hovered || control.down ? AuroraTheme.blueHover : AuroraTheme.blue)
             : control.selected ? AuroraTheme.selected
             : control.enabled && (control.hovered || control.down) ? control.hoverFill : "transparent"
         border.width: control.visualFocus && control.focusOffset === 0 ? 2 : 0

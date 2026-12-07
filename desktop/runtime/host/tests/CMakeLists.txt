@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-only
+cmake_minimum_required(VERSION 3.20)
+project(AuroraHostCompanionTests LANGUAGES CXX)
+enable_testing()
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+find_program(OPENSSL_PROGRAM openssl REQUIRED)
+include(CompanionTarget.cmake)
+add_executable(AuroraHostCompanionTests AuroraHostCompanionTests.cpp ../AuroraHostBootstrap.cpp)
+target_compile_features(AuroraHostCompanionTests PRIVATE cxx_std_17)
+target_compile_definitions(AuroraHostCompanionTests PRIVATE AURORA_COMPANION_TEST)
+target_host_companion(AuroraHostCompanionTests)
+add_test(NAME AuroraHostCompanionTests COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/CompanionTests.py" "$<TARGET_FILE:AuroraHostCompanionTests>" "${OPENSSL_PROGRAM}")
+set_tests_properties(AuroraHostCompanionTests PROPERTIES TIMEOUT 150)
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../../tests/runtime-entry" runtime-entry)

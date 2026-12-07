@@ -9,6 +9,7 @@ Popup {
     property string heading
     property string message
     property string action
+    property bool danger: false
     property bool confirmed: false
     property string optionLabel: ""
     readonly property bool optionChecked: optionLabel.length > 0 && option.checked
@@ -89,6 +90,7 @@ Popup {
                 objectName: dialog.objectName + ":confirm"
                 Layout.minimumWidth: 90
                 primary: true
+                danger: dialog.danger
                 text: dialog.action
                 onClicked: {
                     dialog.confirmed = true

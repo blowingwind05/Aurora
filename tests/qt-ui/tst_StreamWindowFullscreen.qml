@@ -100,6 +100,7 @@ Item {
             chrome.togglePanel("connection", anchor)
             const popup = findChild(chrome, "streamPanelOverlay")
             tryCompare(popup, "visible", true)
+            tryCompare(popup, "active", true)
             otherWindow.show()
             otherWindow.transientParent = null
             otherWindow.requestActivate()
