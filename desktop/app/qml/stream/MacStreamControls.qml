@@ -43,7 +43,6 @@ StreamPanel {
         readonly property Item panelAnchor: null
         readonly property int panelFocusReason: Qt.MouseFocusReason
         readonly property bool fullScreen: menu.fullScreen
-        readonly property bool immersiveFullscreenLabels: true
         readonly property bool canSetFullScreen: true
         readonly property bool canDisconnect: true
         readonly property var preferences: controlPreferences.settings

@@ -115,9 +115,7 @@ Column {
             cornerRadius: 6
             rowStyle: true
             enabled: center.session.canSetFullScreen
-            text: center.session.immersiveFullscreenLabels === true
-                ? (center.session.fullScreen ? qsTr("退出沉浸全屏") : qsTr("沉浸全屏"))
-                : (center.session.fullScreen ? qsTr("退出全屏") : qsTr("全屏"))
+            text: center.session.fullScreen ? qsTr("退出全屏") : qsTr("全屏")
             icon.source: Qt.resolvedUrl(center.session.fullScreen ? "icons/unfull.svg" : "icons/full.svg")
             onClicked: {
                 const session = center.session

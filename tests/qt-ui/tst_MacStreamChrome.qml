@@ -72,7 +72,7 @@ Item {
             click(menu, "controlConnectionDetails")
             compare(details.count, 1)
             const exit = click(menu, "fullScreen")
-            compare(exit.text, "退出沉浸全屏")
+            compare(exit.text, "退出全屏")
             compare(fullscreen.count, initial + 1)
             menu.fullScreen = false
             menu.visible = false
@@ -125,7 +125,7 @@ Item {
 
             menu.focusInitial(Qt.TabFocusReason)
             tryCompare(findChild(menu, "controlPage:safety"), "activeFocus", true)
-            click(menu, "fullScreen")
+            compare(click(menu, "fullScreen").text, "全屏")
             compare(fullscreen.count, 1)
             click(menu, "disconnectRemote")
             compare(disconnect.count, 1)

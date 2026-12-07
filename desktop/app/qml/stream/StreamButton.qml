@@ -11,6 +11,9 @@ Aurora.AuroraButton {
     property bool rowStyle: false
     property url trailingIcon
     spacing: rowStyle ? 9 : 5
+    // The streaming button's content item already handles horizontal insets.
+    leftPadding: 0
+    rightPadding: 0
 
     implicitHeight: 32
     focusPolicy: Qt.StrongFocus

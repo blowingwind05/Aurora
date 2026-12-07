@@ -233,6 +233,7 @@ struct Viewer {
     NSSize videoSize = {};
     NSRect metalFrame = {};
     int releaseEvents = 0;
+    int fullscreenEvents = 0;
 
     Viewer()
     {
@@ -285,6 +286,9 @@ struct Viewer {
                 if (!SDL_WaitEventTimeout(&event, 16)) continue;
                 if (event.type == SDL_USEREVENT && event.user.code == static_cast<Sint32>(AuroraToolbarAction::ReleaseMouse))
                     ++releaseEvents;
+                if (event.type == SDL_USEREVENT && event.user.windowID == SDL_GetWindowID(sdl) &&
+                    event.user.code == static_cast<Sint32>(AuroraToolbarAction::ToggleFullscreen))
+                    ++fullscreenEvents;
                 if (event.type == SDL_USEREVENT && event.user.code == static_cast<Sint32>(AuroraToolbarAction::SyncFullscreenChrome))
                     syncAuroraSessionFullscreenChrome(sdl);
                 if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP)
@@ -599,11 +603,20 @@ bool testNativeToolbarWithQtControls()
 
 bool testFullscreenTransitions()
 {
+    SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "1");
     Viewer viewer;
     if (!check(viewer.install(), "install the toolbar for native fullscreen")) return false;
     const auto windowedAspect = viewer.window.contentAspectRatio;
     if (!check(windowedAspect.width > 0 && windowedAspect.height > 0, "start with a constrained windowed aspect"))
         return false;
+    AuroraMacTitleBarView* title = nullptr;
+    if (!check(viewer.wait([&] {
+        for (auto* window : QGuiApplication::allWindows()) {
+            if (auto* bar = qobject_cast<AuroraMacTitleBarView*>(window)) title = bar;
+        }
+        return title && title->isVisible() && title->onControls;
+    }), "playback starts with a windowed title bar")) return false;
+
     const auto changeMode = [&](bool fullscreen) {
         prepareAuroraSessionToolbarForFullscreenChange(viewer.sdl);
         bool accepted = false;
@@ -614,35 +627,23 @@ bool testFullscreenTransitions()
             return false;
         }
         finishAuroraSessionToolbarFullscreenChange(viewer.sdl, accepted);
-        return accepted && viewer.wait([&] {
+        const bool reached = accepted && viewer.wait([&] {
             const auto aspect = fullscreen ? NSZeroSize : windowedAspect;
             return !auroraSessionToolbarTransitioning(viewer.sdl) &&
                 bool(viewer.window.styleMask & NSWindowStyleMaskFullScreen) == fullscreen &&
                 bool(viewer.window.toolbar.visible) != fullscreen &&
+                title->isVisible() != fullscreen &&
                 NSEqualSizes(viewer.window.contentAspectRatio, aspect);
         });
-    };
-    for (int trial = 0; trial < 3; ++trial) {
-        if (!check(changeMode(true), "enter immersive fullscreen") ||
-            !check(changeMode(false), "exit native fullscreen and restore the toolbar")) return false;
-    }
-
-    AuroraMacTitleBarView* title = nullptr;
-    [viewer.window toggleFullScreen:nil];
-    if (!check(viewer.wait([&] {
-        for (auto* window : QGuiApplication::allWindows()) {
-            if (auto* bar = qobject_cast<AuroraMacTitleBarView*>(window)) title = bar;
+        if (!reached) {
+            const auto aspect = viewer.window.contentAspectRatio;
+            std::fprintf(stderr, "Fullscreen target=%d accepted=%d native=%d SDL=0x%x transition=%d toolbar=%d title=%d aspect=%gx%g\n",
+                         fullscreen, accepted, bool(viewer.window.styleMask & NSWindowStyleMaskFullScreen),
+                         SDL_GetWindowFlags(viewer.sdl), auroraSessionToolbarTransitioning(viewer.sdl),
+                         viewer.window.toolbar.visible, title->isVisible(), aspect.width, aspect.height);
         }
-        return (viewer.window.styleMask & NSWindowStyleMaskFullScreen) &&
-            !auroraSessionToolbarTransitioning(viewer.sdl) && !viewer.window.toolbar.visible &&
-            title && title->isVisible() && title->onControls;
-    }), "the native green-button path shows the persistent Aurora title bar")) return false;
-    auto* titleView = reinterpret_cast<NSView*>(title->winId());
-    const auto titleBounds = [titleView convertRect:titleView.bounds toView:nil];
-    const auto videoBounds = [viewer.video convertRect:viewer.video.bounds toView:nil];
-    if (!check(std::abs(NSMaxY(titleBounds) - NSMaxY(videoBounds)) < 1 &&
-               std::abs(NSWidth(titleBounds) - NSWidth(videoBounds)) < 1,
-               "the system fullscreen title bar spans the top of the video")) return false;
+        return reached;
+    };
 
     const auto toggleFromControls = [&] {
         QQuickItem* button = nullptr;
@@ -654,25 +655,34 @@ bool testFullscreenTransitions()
             return button != nullptr;
         }) && clickQuickControl(button);
     };
-    postClick(titleView, title->controlsRect());
-    if (!check(toggleFromControls() && viewer.wait([&] {
-        return !title->isVisible() && (viewer.window.styleMask & NSWindowStyleMaskFullScreen);
-    }), "switch from system fullscreen to immersive without leaving the Space")) return false;
-
-    for (NSWindow* panel in viewer.window.childWindows) {
-        if ([NSStringFromClass(panel.contentView.class) isEqualToString:@"AuroraFloatingControlsButton"]) {
-            [((NSButton*)panel.contentView) performClick:nil];
-            break;
+    for (int trial = 0; trial < 3; ++trial) {
+        const auto entry = viewer.fullscreenEvents;
+        if (trial == 1) {
+            auto* titleView = reinterpret_cast<NSView*>(title->winId());
+            postClick(titleView, title->controlsRect());
+            if (!check(toggleFromControls(), "open fullscreen from the windowed control center")) return false;
+        } else {
+            auto* green = [viewer.window standardWindowButton:NSWindowZoomButton];
+            if (!check(green && green.enabled, "the native green button is available")) return false;
+            [green performClick:nil];
         }
-    }
-    if (!check(toggleFromControls() && viewer.wait([&] {
-        return title->isVisible() && (viewer.window.styleMask & NSWindowStyleMaskFullScreen);
-    }), "exiting immersive restores the title bar in the same fullscreen Space")) return false;
+        if (!check(viewer.wait([&] { return viewer.fullscreenEvents == entry + 1; }),
+                   "both entry points dispatch exactly one playback fullscreen request") ||
+            !check(changeMode(true), "enter fullscreen with the title bar hidden")) return false;
 
-    [viewer.window toggleFullScreen:nil];
-    if (!check(viewer.wait([&] {
-        return !(viewer.window.styleMask & NSWindowStyleMaskFullScreen) && viewer.window.toolbar.visible;
-    }), "exit system fullscreen and restore the windowed title bar")) return false;
+        bool opened = false;
+        for (NSWindow* panel in viewer.window.childWindows) {
+            if ([NSStringFromClass(panel.contentView.class) isEqualToString:@"AuroraFloatingControlsButton"]) {
+                [((NSButton*)panel.contentView) performClick:nil];
+                opened = true;
+                break;
+            }
+        }
+        if (!check(opened && toggleFromControls(), "open the fullscreen control center and request exit") ||
+            !check(viewer.wait([&] { return viewer.fullscreenEvents == entry + 2; }),
+                   "exiting fullscreen dispatches exactly one playback request") ||
+            !check(changeMode(false), "exit fullscreen directly to the windowed title bar")) return false;
+    }
     return check(viewer.window.contentView == viewer.video &&
                  reinterpret_cast<NSView*>(viewer.metal).superview == viewer.video,
                  "preserve the SDL window and its Metal view through fullscreen changes");
