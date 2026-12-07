@@ -37,7 +37,6 @@ Aurora 设备间的远控统一通过 Tailscale 核验账号、设备节点和�
 ```text
 Aurora/
 ├── .github/workflows/              # Windows / macOS 构建、验收测试与来源证明
-├── agent/                          # Go 伴生参考实现 (AURORA/AGENT/1，用于移动端联调与协议参考)
 ├── mobile/                         # 移动端代码与文档（尚无桌面同级发布包）
 ├── desktop/                        # 桌面端产品、运行时与构建打包
 │   ├── Assets/                     # 正式随包分发的图标与默认壁纸素材
@@ -129,4 +128,4 @@ Aurora/
 
 ### 8. 移动端主控与长尾功能靠后排期
 
-桌面核心稳定性与双机真机验收优先级最高。移动端已有[视觉方案](visual-design/mobile.md)、[交互原型](visual-design/aurora-mobile-preview.html)以及 `mobile/`、`agent/` 的基础协议与参考实现，后续精力充裕时再推进移动端主控（登录、发现、配对、出画、触控与键盘）以及其他通用远控长尾功能。
+桌面核心稳定性与双机真机验收优先级最高。移动端已有[视觉方案](visual-design/mobile.md)、[交互原型](visual-design/aurora-mobile-preview.html)以及 `mobile/` 的基础实现（伴生线协议统一见 [companion.md](protocol-design/companion.md)），后续精力充裕时再推进移动端主控（登录、发现、配对、出画、触控与键盘）并切换至桌面同源 mTLS 伴生通道。

@@ -62,13 +62,11 @@
 - **身份、选路与会话状态机**：Tailscale 节点管理（[`desktop/tailnet`](../desktop/tailnet/README.md)）、设备发现、配对授权与跨平台 [`SessionControlCore`](../desktop/runtime/stream/session-control/SessionControlCore.h)。
 - **需要特殊权限边界的平台辅助件**：例如 Windows UIAccess 隐私遮罩（[`desktop/runtime/host/privacy-overlay`](../desktop/runtime/host/privacy-overlay/PrivacyOverlay.cpp)），只在开启屏保时由宿主按本地租约按需拉起，既不污染媒体进程权限，也不常驻后台。
 
-## 3. 关于仓库中的 `agent/` Go 包
+## 3. 原独立 `agent/` Go 包已退役
 
-仓库根目录的 [`agent/`](../agent/)（实现 `AURORA/AGENT/1` JSON-RPC 协议，覆盖文件沙盒传输、持久终端、剪贴板与系统电源接口，见 [SPEC.md](../agent/SPEC.md)）已完成安全加固和单元测试覆盖。
-
-当前定位很明确：
-- **桌面端不将其打包为独立常驻进程 `AuroraAgent.exe`**。
-- 它作为**移动端联调与协议参考实现**保留在仓库中，后续推进移动端或抽取宿主控制协议时可直接复用其契约与安全校验经验。
+早期在仓库根目录试验过的独立 Go 伴生守护进程 `agent/` 已整体移除，原因很简单：
+- **桌面端不再打包或维护独立的 `AuroraAgent.exe` 常驻进程**，所有非媒体宿主能力统一收拢到桌面宿主生命周期内的 mTLS [`HostCompanionServer`](../desktop/app/src/adaptors/host/companion/HostCompanionServer.cpp)。
+- `AURORA/AGENT/1` 线协议契约已迁至 [docs/protocol-design/companion.md](protocol-design/companion.md)，供桌面端与后续移动端统一对接。
 
 ## 4. 引擎分叉的长期维护原则
 

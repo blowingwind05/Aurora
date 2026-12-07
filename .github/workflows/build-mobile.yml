@@ -1,11 +1,10 @@
-name: Build Aurora Mobile & Agent (Android, iOS & Sidecar)
+name: Build Aurora Mobile (Android & iOS)
 
 on:
   push:
     branches: [main]
     paths:
       - '.github/workflows/build-mobile.yml'
-      - 'agent/**'
       - 'mobile/**'
       - 'desktop/tailnet/**'
       - 'desktop/Assets/Wallpapers/**'
@@ -20,7 +19,7 @@ concurrency:
 
 jobs:
   android:
-    name: AuroraAgent, C17 Core & Android APK
+    name: C17 Core & Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -44,10 +43,6 @@ jobs:
           go-version: '1.27.4'
 
       - uses: android-actions/setup-android@v3
-
-      - name: Verify AuroraAgent Sidecar (Go)
-        working-directory: agent
-        run: go test -v ./...
 
       - name: Verify C17 AuroraCore & Moonlight Bridge
         run: |
