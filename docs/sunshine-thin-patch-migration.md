@@ -1,71 +1,80 @@
-# Sunshine 极薄补丁演进与 `AuroraAgent` 解耦迁移指南
+# 媒体引擎定位与非媒体能力解耦边界
 
-## 1. 背景与技术路线重构动因
+本文说明 Aurora 对 `sunshine-aurora` 和 `moonlight-aurora` 两个上游 fork 的架构定位，以及媒体面与非媒体面宿主能力的划分原则。
 
-在早期 Aurora Desktop 分支中，`desktop/upstream/sunshine-aurora` 累积了 **+9,031 / -140 行（横跨 41 个文件）** 的侵入式改动，大量非媒体能力（桌面壁纸抓取、隐私屏保窗口、电源控制、多屏枚举等）直接耦合进 `src/nvhttp.cpp` 与采集线程。这导致跟进上游 LizardByte/Sunshine 的新特性（如 **AV1 10-bit**、**YUV 4:4:4 原生桌面真彩**、**Vulkan/WGC 低延迟管线**、**macOS ScreenCaptureKit 增强**）时面临极高的合并冲突成本。
+## 1. 为什么放弃「<300 行极薄补丁 + 独立 `AuroraAgent.exe`」路线
 
-相比之下，`moonlight-common-c-aurora` 仅改动 **+91 / -6 行（6 个文件）**，证明底层串流协议完全可以通过极薄补丁维持 100% 上游兼容。
+早期设计曾尝试把 `sunshine-aurora` 压成 300 行以内的极薄补丁，再在桌面端拆出一个独立常驻进程 `AuroraAgent.exe` 承接其余宿主功能。随着桌面端实际落地，我们明确放弃了这个设想，原因很直接：
 
-因此，Aurora 确立 **「超薄媒体面补丁 (<300 行) + 独立伴生守护进程 (`AuroraAgent`)」** 的双平面架构：
+1. **核心串流体验天然长在媒体管线里**：无撕裂切屏屏障（Display Barrier）、无光标采集、同连接热切分辨率与帧率、实时动态码率重配、Windows 锁屏后采集自动恢复，全都强依赖采集表面句柄与编码器帧生命周期。强行拆到外部进程，不仅换不来低维护成本，反而会制造跨进程竞态、切屏黑闪和状态撕裂，客观上不可能压进 300 行。
+2. **桌面端多一个常驻进程得不偿失**：在已经拥有 `Aurora` 主进程、`AuroraHost` 和 `AuroraTailnet` 的前提下，再引入一个常驻 `AuroraAgent.exe`，只会增加安装包体积、签名策略、保活联动和故障排查负担。
 
-```
+因此，Aurora 确立了更务实的双层架构：**把 `sunshine-aurora` 和 `moonlight-aurora` 当作 Aurora 专属媒体引擎库来维护，同时把非媒体宿主能力挡在媒体引擎之外。**
+
+```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│                        Aurora Host (Windows / macOS / Linux)            │
+│                    Aurora Desktop Host (Windows / macOS)                │
 │                                                                         │
 │  ┌───────────────────────────────────┐  ┌─────────────────────────────┐ │
-│  │  Upstream Sunshine + Thin Patch   │  │   AuroraAgent Sidecar (Go)  │ │
-│  │        (< 300 LOC total)          │  │  (`agent/` · TCP 43827)     │ │
-│  │ ───────────────────────────────── │  │ ─────────────────────────── │ │
-│  │ • GPU 零拷贝采集 (DXGI/WGC/SCK)   │  │ • `system.capabilities`     │ │
-│  │ • 硬编码 (AV1/HEVC/H.264/4:4:4)   │  │ • `system.power` 电源控制   │ │
-│  │ • Opus 低延迟音频 & 多点触控/笔   │  │ • `terminal.*` 持久远程终端 │ │
-│  │ • 保留薄钩子 1: Display Barrier   │  │ • `fs.*` 沙盒文件快传       │ │
-│  │ • 保留薄钩子 2: 实时动态码率调节  │  │ • `clipboard.*` 双向剪贴板  │ │
-│  │ • 保留薄钩子 3: 无光标/虚拟屏钩子 │  │ • 壁纸缓存与隐私遮罩窗口    │ │
-│  └─────────────────┬─────────────────┘  └──────────────┬──────────────┘ │
+│  │   AuroraHost (sunshine-aurora)    │  │  Aurora mTLS 宿主控制层     │ │
+│  │        专用媒体引擎库             │  │  (内聚在 Aurora 桌面/宿主   │ │
+│  │ ───────────────────────────────── │  │   体系内，无额外常驻 exe)   │ │
+│  │ • 采集与硬编 (DXGI/WGC/SCK/NVENC) │  │ ─────────────────────────── │ │
+│  │ • Display Barrier 无撕裂切屏      │  │ • 剪贴板同步（规划）        │ │
+│  │ • 实时码率热调 (最高 150 Mbps)    │  │ • 文件快传（规划）          │ │
+│  │ • 分辨率/帧率同连接热切           │  │ • 电源管理与远控辅助        │ │
+│  │ • 无光标采集 & 虚拟屏绑定         │  │ • 后续自动解锁（规划）      │ │
+│  │ • Windows 锁屏采集恢复            │  │ • 独立特权件按需拉起        │ │
+│  └─────────────────┬─────────────────┘  │   (如 UIAccess 隐私遮罩)    │ │
+│                    │                    └──────────────┬──────────────┘ │
 └────────────────────┼───────────────────────────────────┼────────────────┘
-                     │ RTP / ENet / mTLS                 │ JSON-RPC 2.0 (`AURORA/AGENT/1`)
+                     │ RTSP / RTP / ENet / 配对 HTTPS    │ mTLS 控制信道
                      ▼                                   ▼
         ┌──────────────────────────────────────────────────────────┐
-        │   Aurora Mobile (Alpha · Android Compose / iOS SwiftUI)  │
-        │   Shared C17 (`moonlight-common-c` + `aurora_core`)      │
-        │   Shared Go (`mobile/tailnet` Userspace WireGuard Mesh)  │
+        │   AuroraStream (moonlight-aurora) + SessionControlCore   │
+        │   桌面主程序 (Qt Quick / C++) + AuroraTailnet (tsnet)    │
         └──────────────────────────────────────────────────────────┘
 ```
 
----
+## 2. 职责边界：什么进媒体引擎，什么留在外面
 
-## 2. 职责边界与逐项迁移映射表
+判断一项能力该不该放进 `sunshine-aurora` 或 `moonlight-aurora`，只看一条标准：**它是否直接依赖采集器、编解码器、传输会话或帧渲染生命周期。**
 
-### 2.1 必须保留在 Sunshine 媒体管线内的极薄补丁（合计目标 `< 260` 行）
+### 留在媒体引擎内（清晰模块化）
 
-只有**强依赖编码器帧生命周期或采集表面句柄**的能力才允许留在 Sunshine 内部：
+以下能力属于媒体面本身，直接保留在 `sunshine-aurora`（静态库 `aurora_sunshine_engine`）和 `moonlight-aurora`（静态库 `AuroraMoonlightEngine`）中，由第一方入口 `AuroraHost` 和 `AuroraStream` 链接（见[运行时入口说明](../desktop/runtime/README.md)）：
 
-| 补丁点 | 涉及上游文件 | 预估行数 | 保留原因（为何不能放到外部进程） |
-| :--- | :--- | :---: | :--- |
-| **1. `AURORA_DISPLAY_BARRIER` 无撕裂切屏屏障** | `src/stream.cpp`, `src/video.cpp` | ~75 行 | 必须在编码器切出新显示器首帧 IDR 并收到客户端加密控制流确认 (`0x41554453 "AUDS"`) 后，才能释放旧帧状态并解除隐私遮罩，消除切屏黑闪与旧画面泄露。 |
-| **2. `/aurora-video-bitrate-v2` 实时码率热调节** | `src/nvhttp.cpp`, `src/video.cpp` | ~65 行 | 需要在不断开 RTSP/RTP 会话的前提下直接重配 NVENC / AMF / QSV / VideoToolbox 的 `averageBitrate` 与 VBV 缓冲区并按需插入 IDR。 |
-| **3. 无光标采集开关 (`cursorless capture`)** | `src/platform/windows/display_base.cpp`, `src/platform/macos/av_video.m` | ~45 行 | 客户端触控板模式使用本地 120Hz 预测光标渲染时，需在 DXGI/WGC/ScreenCaptureKit 采集参数中关闭宿主硬件光标合成，消除“双鼠标残影”。 |
-| **4. 虚拟显示器输出绑定句柄** | `src/video.cpp` | ~55 行 | 当 `AuroraAgent` 调用虚拟显示器驱动（如 IddSampleDriver / VirtualDisplay）创建匹配手机屏幕比例的扩展屏后，Sunshine 只需按指定 `output_name` 绑定采集目标。 |
+| 模块 | 位置 | 保留原因 |
+| --- | --- | --- |
+| 采集、硬编解码与音频流 | `sunshine-aurora` / `moonlight-aurora` | 媒体引擎核心，直接复用并演进 DXGI、WGC、ScreenCaptureKit、AVCapture、NVENC、VideoToolbox 等底层管线。 |
+| `AURORA_DISPLAY_BARRIER` 无撕裂切屏 | `sunshine-aurora` + `moonlight-common-c-aurora` | 需要与新显示器首帧 IDR 及加密可靠控制流回执严格同步，避免切屏黑闪和错位点击。 |
+| 实时动态码率热调（`/aurora-video-bitrate-v2`） | `sunshine-aurora` + `desktop/protocol/bitrate/` | 需在不中断 RTSP/RTP 的前提下直接重配编码器码率与上限（独立协商 150 Mbps 上限）。 |
+| 同连接分辨率 / 帧率热切换与虚拟屏绑定 | `sunshine-aurora` + `moonlight-aurora` | 需原子预检显示模式、重建视频管线并保持音频与控制连接不断开。 |
+| 无光标采集（`cursorless capture`） | `sunshine-aurora` | 主控使用本地指针时，必须在采集参数层关闭系统光标合成，避免双鼠标残影。 |
+| Windows 锁屏采集恢复 | `sunshine-aurora` | 锁屏 / 安全桌面切换会触发采集会话失效，必须在采集线程内部完成恢复与重建。 |
+| 用户态回环中继端口簇（`auroraRelayBasePort`） | `moonlight-common-c-aurora` | 让内置 `AuroraTailnet` 和移动端用户态组网免系统 VPN 权限即可透明中继串流。 |
 
-### 2.2 从 `sunshine-aurora` 剥离并下沉至 `AuroraAgent` (`agent/`) 的模块（削减 `> 8,700` 行分叉代码）
+### 留在媒体引擎之外（Aurora mTLS 宿主控制层）
 
-| 原 `sunshine-aurora` 侵入实现 | 现 `AuroraAgent` (`AURORA/AGENT/1`) 替代方案 | 收益 |
-| :--- | :--- | :--- |
-| `nvhttp.cpp` `/aurora-power` 及平台关机/锁屏实现 | `agent/system.go` (`system.power`: `lock` / `sleep` / `restart` / `shutdown`) | 零侵入 `nvhttp.cpp`；即使 Sunshine 未启动串流也可管理主机电源。 |
-| `nvhttp.cpp` `/aurora-wallpaper` 桌面壁纸读取与缓存 | `AuroraAgent` 壁纸与外观服务 | 避免在 Sunshine HTTPS 线程内链接 GDI+/Shell/AppKit 图像编码库。 |
-| `aurora_privacy_shield.*` (~2,400 行跨平台遮罩窗口与 PNG 持久化) | 独立伴生进程渲染置顶遮罩窗口，通过本地 IPC 与 `AURORA_DISPLAY_BARRIER` 联动 | 彻底解除 Sunshine 对 GUI 窗口消息循环与 PNG 解码器的耦合。 |
-| 旧版无远程终端能力（需先开视频流再点开 CMD） | `agent/terminal.go` (`terminal.create/list/write/read/resize/close` + 256KB 环形重连缓冲) | 对标并超越 UU 远程 macOS `tmux` 终端：弱网免视频流即可秒开 PowerShell / zsh，断线重连不丢上下文。 |
-| 旧版无文件传输与双向剪贴板能力 | `agent/files.go` (`fs.list/upload/download` 沙盒防穿越 + SHA-256 校验) 与 `agent/clipboard.go` | 补齐生产力核心闭环，严格限制在 `~/Downloads/AuroraShare` 安全沙盒内并拦截符号链接与 NTFS ADS 逃逸。 |
-| 客户端硬编码端口与无通用端口映射 | `mobile/tailnet/port_forward.go` (`127.0.0.1:<localPort> -> <peer>:<remotePort>`) | 零系统 VPN 权限即可在手机浏览器安全访问远端 Vite、Jupyter、SSH、Ollama 等内网服务。 |
+以下非媒体能力**不进入** Sunshine 或 Moonlight 的源码树，由 Aurora 自己的 mTLS 宿主伴生层或桌面主程序承接，且桌面端不再拆出独立的 `AuroraAgent.exe` 进程：
 
----
+- **通用远控与生产力能力**：双向剪贴板、文件传输、主机电源控制、后续的自动解锁能力。
+- **身份、选路与会话状态机**：Tailscale 节点管理（[`desktop/tailnet`](../desktop/tailnet/README.md)）、设备发现、配对授权与跨平台 [`SessionControlCore`](../desktop/runtime/stream/session-control/SessionControlCore.h)。
+- **需要特殊权限边界的平台辅助件**：例如 Windows UIAccess 隐私遮罩（[`desktop/runtime/host/privacy-overlay`](../desktop/runtime/host/privacy-overlay/PrivacyOverlay.cpp)），只在开启屏保时由宿主按本地租约按需拉起，既不污染媒体进程权限，也不常驻后台。
 
-## 3. `moonlight-common-c` 极薄补丁维持策略
+## 3. 关于仓库中的 `agent/` Go 包
 
-`desktop/upstream/moonlight-aurora/moonlight-common-c/moonlight-common-c` 当前仅包含两处轻量扩展，由桌面端与移动端 (`mobile/core`) 100% 共享：
+仓库根目录的 [`agent/`](../agent/)（实现 `AURORA/AGENT/1` JSON-RPC 协议，覆盖文件沙盒传输、持久终端、剪贴板与系统电源接口，见 [SPEC.md](../agent/SPEC.md)）已完成安全加固和单元测试覆盖。
 
-1. **`auroraRelayBasePort` (`Limelight.h`, `Connection.c`, `RtspConnection.c`, `ControlStream.c`, `VideoStream.c`, `AudioStream.c`)**：允许 `mobile/tailnet` 在用户态打开单组本地回环中继端口簇，透明承载 RTSP/Video/Audio/Control，无需系统级 `VpnService` / `NEPacketTunnelProvider`。
-2. **`LiSendAuroraDisplayBarrier(uint32_t generation, uint32_t firstFrameIndex)` (`ControlStream.c`)**：复用 Moonlight 现有 AES-128-GCM 加密 ENet 控制通道发送 12 字节屏障帧，零额外端口、零明文侧信道。
+当前定位很明确：
+- **桌面端不将其打包为独立常驻进程 `AuroraAgent.exe`**。
+- 它作为**移动端联调与协议参考实现**保留在仓库中，后续推进移动端或抽取宿主控制协议时可直接复用其契约与安全校验经验。
 
-后续升级上游 `moonlight-common-c` 时，只需对上述 6 个文件执行 `git rebase upstream/master`，预计每次升级维护工作量不超过 15 分钟。
+## 4. 引擎分叉的长期维护原则
+
+把两个 fork 定位为专用媒体引擎，并不意味着可以随意改乱上游代码。日常开发遵守四条纪律：
+
+1. **扩展独立成文件**：Aurora 专属的协议解析、状态机和平台逻辑尽量放在独立头文件/源文件中（公共协议如 `desktop/protocol/bitrate/`、`desktop/protocol/identity/` 直接放在主仓维护，构建时注入），上游原有文件只留最小接入点。
+2. **保持 `moonlight-common-c-aurora` 极简**：底层的 `moonlight-common-c` 只维护 `auroraRelayBasePort` 和 `LiSendAuroraDisplayBarrier` 两处轻量改动，桌面端与移动端共享，跟进上游时几乎零冲突。
+3. **版本显式锁定**：主仓通过 Git submodule 指针固定引擎提交，[`desktop/upstream/EngineSources.json`](../desktop/upstream/EngineSources.json) 记录上游发行版基线，每次发行产物都在 `SOURCE.txt` 中留档可追溯的源码提交。
+4. **按深度顺序推进提交**：修改嵌套依赖时，严格按照「嵌套子模块 → 引擎 fork → Aurora 主仓」的顺序提交并推送，确保任意全新克隆都能完整还原构建。
