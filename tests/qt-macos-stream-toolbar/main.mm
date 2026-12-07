@@ -19,11 +19,13 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QMutex>
 #include <QQuickStyle>
 #include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QThreadPool>
 #include <QTimer>
 #include <atomic>
 #include <cmath>
@@ -39,17 +41,26 @@ std::atomic<unsigned> privacyEnableRequests{0};
 std::atomic<unsigned> restoredPrivacyRequests{0};
 std::atomic<unsigned> postSwitchDisplayReads{0};
 constexpr char fixtureSafetySession[] = "0123456789abcdef0123456789abcdef";
+QMutex safetyFixtureMutex;
 
 bool isToolbarFixture(const AuroraPrivacyTarget& target)
 {
-    return target.program == QCoreApplication::applicationFilePath();
+    return target.endpoint == QLatin1String("127.0.0.1:47989") &&
+           target.uuid == QLatin1String("12345678-1234-1234-1234-123456789abc");
+}
+
+AuroraPrivacyTarget fixtureTarget()
+{
+    return {QStringLiteral("127.0.0.1:47989"), QStringLiteral("12345678-1234-1234-1234-123456789abc"),
+            QString::fromLatin1(fixtureSafetySession)};
 }
 }
 
 AuroraPrivacyState runAuroraPrivacyCommand(const AuroraPrivacyTarget& target, AuroraPrivacyOperation action,
-                                           const std::atomic<bool>&)
+                                           const std::atomic<bool>& live, const std::atomic<bool>* requestLive)
 {
-    if (isToolbarFixture(target) && target.environment.contains("AURORA_FIXTURE_DEVICE_SETTINGS")) {
+    if (!live || (requestLive && !*requestLive)) return AuroraPrivacyState::Unavailable;
+    if (isToolbarFixture(target) && qEnvironmentVariableIsSet("AURORA_FIXTURE_DEVICE_SETTINGS")) {
         if (action == AuroraPrivacyOperation::Status) return AuroraPrivacyState::Off;
         if (action == AuroraPrivacyOperation::DisplayOff) {
             ++restoredPrivacyRequests;
@@ -63,6 +74,8 @@ AuroraPrivacyState runAuroraPrivacyCommand(const AuroraPrivacyTarget& target, Au
         ++privacyEnableRequests;
         return AuroraPrivacyState::On;
     }
+    if (isToolbarFixture(target) && action == AuroraPrivacyOperation::Disable)
+        return AuroraPrivacyState::Off;
     std::abort();
 }
 
@@ -73,14 +86,17 @@ AuroraPrivacyAppearanceReply runAuroraPrivacyAppearance(const AuroraPrivacyTarge
     if (isToolbarFixture(target) && action == AuroraPrivacyAppearanceAction::Read &&
         file.isEmpty() && sessionLive && editorLive)
         return {AuroraPrivacyAppearanceState::Default, {}};
+    if (!sessionLive || !editorLive) return {};
     std::abort();
 }
 
 QByteArray runAuroraDisplayCommand(const AuroraPrivacyTarget& target, const QString& operation, const QString& id,
-                                   const std::atomic<bool>& live, const QStringList& parameters)
+                                   const std::atomic<bool>& live, const QStringList& parameters,
+                                   const std::atomic<bool>* requestLive)
 {
-    if (isToolbarFixture(target) && operation == QStringLiteral("list") && id.isEmpty() && parameters.isEmpty() && live) {
-        if (target.environment.contains("AURORA_FIXTURE_DEVICE_SETTINGS")) {
+    if (!live || (requestLive && !*requestLive)) return {};
+    if (isToolbarFixture(target) && operation == QStringLiteral("list") && id.isEmpty() && parameters.isEmpty()) {
+        if (qEnvironmentVariableIsSet("AURORA_FIXTURE_DEVICE_SETTINGS")) {
             const bool switched = restoredPrivacyRequests && ++postSwitchDisplayReads > 1;
             if (switched) {
                 return R"({"status":"ok","activeDisplayId":20,"canCreate":false,"canSelect":false,
@@ -95,10 +111,73 @@ QByteArray runAuroraDisplayCommand(const AuroraPrivacyTarget& target, const QStr
 }
 
 QByteArray runAuroraBitrateCommand(const AuroraPrivacyTarget& target, const AuroraBitrate::Request& request,
-                                  const std::atomic<bool>& live)
+                                  const std::atomic<bool>& live, const std::atomic<bool>* requestLive)
 {
-    if (isToolbarFixture(target) && !request.setting() && live)
+    if (!live || (requestLive && !*requestLive)) return {};
+    if (isToolbarFixture(target) && !request.setting())
         return QByteArrayLiteral("unsupported");
+    std::abort();
+}
+
+QByteArray runAuroraSessionSafetyCommand(const AuroraPrivacyTarget& target, const QString& sessionId,
+                                        const QString& action, const std::atomic<bool>& live, int,
+                                        const std::atomic<bool>* requestLive)
+{
+    if (!live || (requestLive && !*requestLive)) return {};
+    if (!isToolbarFixture(target) || sessionId != QLatin1String(fixtureSafetySession))
+        std::abort();
+
+    QMutexLocker lock(&safetyFixtureMutex);
+    const auto gainReads = qEnvironmentVariable("AURORA_FIXTURE_GAIN_READS");
+    if (!gainReads.isEmpty() && (action == QLatin1String("gain-status") || action == QLatin1String("gain-37"))) {
+        QFile current(gainReads + QStringLiteral(".value"));
+        if (action == QLatin1String("gain-37")) {
+            if (!current.open(QIODevice::WriteOnly) || current.write("37") != 2) std::abort();
+            return {}; // The host applied the gain and the acknowledgment was lost.
+        }
+        QFile reads(gainReads);
+        if (!reads.open(QIODevice::WriteOnly | QIODevice::Append)) std::abort();
+        const bool first = reads.size() == 0;
+        if (reads.write("1", 1) != 1) std::abort();
+        if (first) return "unavailable";
+        return current.open(QIODevice::ReadOnly) && current.readAll() == "37" ? "gain 37" : "gain 65";
+    }
+
+    const auto devicePath = qEnvironmentVariable("AURORA_FIXTURE_DEVICE_SETTINGS");
+    const auto retryPath = qEnvironmentVariable("AURORA_TEST_SAFETY_REQUESTS");
+    const bool remembered = !devicePath.isEmpty();
+    if (remembered || (!retryPath.isEmpty() && (action == QLatin1String("status") || action == QLatin1String("mute-off")))) {
+        QFile requests(remembered ? devicePath : retryPath);
+        if (!requests.open(QIODevice::ReadWrite | QIODevice::Append) || !requests.seek(0)) std::abort();
+        const auto prior = requests.readAll().split('\n');
+        const auto record = action.toLatin1() + '\n';
+        if (requests.write(record) != record.size() || !requests.flush()) std::abort();
+        if (remembered) {
+            if (action == QLatin1String("status"))
+                return prior.contains("status") ? "ok 0 1 0 1 1 1" : "starting 0 1 0 0 0 1";
+            if (action == QLatin1String("lock-on")) return "ok 0 1 1 1 1 1";
+            if (action == QLatin1String("gain-status")) return "gain 65";
+            if (action == QLatin1String("gain-51")) return "gain 51";
+            std::abort();
+        }
+        if (action == QLatin1String("mute-off")) return "pending";
+        if (!prior.contains("status")) return "unavailable";
+        return prior.count("mute-off") >= 2 ? "ok 0 1 0 1 1 1" : "ok 1 1 0 1 1 1";
+    }
+
+    if (action == QLatin1String("status")) {
+        const auto path = qEnvironmentVariable("AURORA_FIXTURE_SAFETY_READS");
+        if (!path.isEmpty()) {
+            QFile reads(path);
+            if (!reads.open(QIODevice::WriteOnly | QIODevice::Append)) std::abort();
+            const bool first = reads.size() == 0;
+            if (reads.write("1", 1) != 1) std::abort();
+            if (first) return "unavailable";
+        }
+        return "ok 0 1 0 1 1 1";
+    }
+    if (action == QLatin1String("gain-status")) return "gain 65";
+    if (action == QLatin1String("gain-51")) return "gain 51";
     std::abort();
 }
 
@@ -178,6 +257,8 @@ struct Viewer {
     {
         if (!sdl) return;
         closeAuroraFullscreenControls(sdl);
+        clearAuroraSessionToolbar(sdl);
+        QThreadPool::globalInstance()->waitForDone();
         if (metal) SDL_Metal_DestroyView(metal);
         SDL_DestroyWindow(sdl);
     }
@@ -274,7 +355,7 @@ bool emitsPlaybackReconfiguration(QQuickItem* control, const QByteArray& expecte
     return clicked && restored && QByteArray(recorded, static_cast<int>(size)).contains(expected);
 }
 
-bool testAudioPage(Viewer& viewer, const std::shared_ptr<AuroraSessionPrivacy>& privacy, const QString& gainReads)
+bool testAudioPage(Viewer& viewer, const QString& gainReads)
 {
     auto* controls = openSettingsPage(viewer, QStringLiteral("audio"));
     if (!controls) return false;
@@ -295,11 +376,8 @@ bool testAudioPage(Viewer& viewer, const std::shared_ptr<AuroraSessionPrivacy>& 
         const auto state = root->property("controlState").toMap();
         return state.value("audioGain").toMap().value("confirmedValue").toInt() == 51;
     }) && QFileInfo(gainReads).size() >= 3, "read back an unacknowledged write before applying the queued gain")) return false;
-    const auto previous = privacy->state;
-    privacy->state = AuroraPrivacyState::Off;
     auto* surround = visibleItemNamed(root, QStringLiteral("audioConfiguration:5.1-surround"));
     const bool requested = emitsPlaybackReconfiguration(surround, "aurora-stream-reconfigure/1\taudio-config\t5.1-surround\n");
-    privacy->state = previous;
     if (!check(requested, "request audio format reconfiguration from the shared control")) return false;
     auto* host = reinterpret_cast<NSView*>(controls->winId());
     postKey(host.window, 53, @"\033");
@@ -340,24 +418,24 @@ bool testAppearanceEditor(Viewer& viewer, const std::shared_ptr<AuroraSessionPri
     auto* close = visibleItemNamed(editor->rootObject(), QStringLiteral("privacyEditorClose"));
     if (!check(close, "locate the appearance editor close button")) return false;
     postClick(view, close->mapRectToScene(QRectF(0, 0, close->width(), close->height())));
-    return check(viewer.wait([&] { return !auroraPrivacyEditorOwnsInput() &&
-                       visibleItemNamed(root, QStringLiteral("privacyAppearance")); }), "close editor and restore the shared safety page");
+    if (!check(viewer.wait([&] { return !auroraPrivacyEditorOwnsInput() &&
+        visibleItemNamed(root, QStringLiteral("privacyAppearance")); }), "close editor and restore the shared safety page"))
+        return false;
+    return check(clickQuickControl(visibleItemNamed(root, QStringLiteral("privacyScreen:off"))) &&
+        viewer.wait([&] { return privacy->state == AuroraPrivacyState::Off && !privacy->busy; }),
+        "confirm privacy is off before requesting a playback change");
 }
 
 bool testQtToolbar()
 {
-    Viewer viewer;
     const QTemporaryDir safetyFixture;
     if (!check(safetyFixture.isValid(), "create the safety status fixture")) return false;
+    Viewer viewer;
     const auto statusReads = safetyFixture.filePath(QStringLiteral("status-reads"));
     const auto gainReads = safetyFixture.filePath(QStringLiteral("gain-reads"));
-    AuroraPrivacyTarget target{QCoreApplication::applicationFilePath(), QCoreApplication::applicationDirPath(),
-                               QStringLiteral("fixture-host"), QStringLiteral("fixture-uuid"),
-                               QProcessEnvironment::systemEnvironment()};
-    target.environment.insert(QStringLiteral("AURORA_STREAM_SAFETY_SESSION"), QString::fromLatin1(fixtureSafetySession));
-    target.environment.insert(QStringLiteral("AURORA_FIXTURE_SAFETY_READS"), statusReads);
-    target.environment.insert(QStringLiteral("AURORA_FIXTURE_GAIN_READS"), gainReads);
-    auto privacy = std::make_shared<AuroraSessionPrivacy>(target);
+    qputenv("AURORA_FIXTURE_SAFETY_READS", QFile::encodeName(statusReads));
+    qputenv("AURORA_FIXTURE_GAIN_READS", QFile::encodeName(gainReads));
+    auto privacy = std::make_shared<AuroraSessionPrivacy>(fixtureTarget());
     if (!check(viewer.install(privacy), "create SDL/Metal window and install toolbar")) return false;
     if (!check(viewer.wait([&] { return privacy->state == AuroraPrivacyState::Off && !privacy->busy; }) &&
                privacyStatusReads.load() == 2, "recover privacy status after one unavailable reply while starting playback")) return false;
@@ -467,7 +545,7 @@ bool testQtToolbar()
         }
         return false;
     }), "return to the control center home")) return false;
-    if (!testAudioPage(viewer, privacy, gainReads)) return false;
+    if (!testAudioPage(viewer, gainReads)) return false;
     postKey(NSApp.keyWindow, 53, @"\033");
     if (!check(viewer.wait([&] { return bar && bar->rootObject()->property("panelKind").toString().isEmpty(); }),
                "close the menu before resizing")) return false;
@@ -485,13 +563,38 @@ bool testQtToolbar()
     }), "loss of the Cocoa host selects the native fallback");
 }
 
-bool testNativeFallback()
+bool testNativeToolbarWithQtControls()
 {
-    qputenv("AURORA_QT_SESSION_TOOLBAR", "0");
+    qputenv("AURORA_QT_SESSION", "0");
     Viewer viewer;
-    if (!check(viewer.install(), "install fallback toolbar")) return false;
-    return check([viewer.window.toolbar.items.firstObject.itemIdentifier isEqualToString:@"AuroraSessionContext"] &&
-                 viewer.video == viewer.window.contentView, "native toolbar opt-out preserves SDL content");
+    if (!check(viewer.install(), "install with the native toolbar")) return false;
+    if (!check([viewer.window.toolbar.items.firstObject.itemIdentifier isEqualToString:@"AuroraSessionContext"] &&
+               viewer.video == viewer.window.contentView, "native toolbar preserves SDL content")) return false;
+
+    NSButton* trigger = nil;
+    for (NSToolbarItem* item in viewer.window.toolbar.items) {
+        if (![item.itemIdentifier isEqualToString:@"AuroraSessionActions"]) continue;
+        for (NSView* view in item.view.subviews) {
+            if (![view isKindOfClass:NSButton.class]) continue;
+            auto* button = (NSButton*)view;
+            if (button.action == NSSelectorFromString(@"showControls:")) {
+                trigger = button;
+                break;
+            }
+        }
+    }
+    if (!check(trigger != nil, "the native toolbar contains a control center trigger")) return false;
+    [trigger performClick:nil];
+    return check(viewer.wait([] {
+        for (auto* window : QGuiApplication::allWindows()) {
+            if (auto* controls = qobject_cast<AuroraMacControlsView*>(window); controls && controls->isVisible()) {
+                auto* root = controls->rootObject();
+                return visibleItemNamed(root, QStringLiteral("controlPage:quality")) &&
+                    visibleItemNamed(root, QStringLiteral("fullScreen"));
+            }
+        }
+        return false;
+    }), "the native toolbar opens the shared Qt control center even with Qt chrome disabled");
 }
 
 bool testFullscreenTransitions()
@@ -577,20 +680,16 @@ bool testFullscreenTransitions()
 
 bool testUnconfirmedSafety()
 {
-    Viewer viewer;
     QTemporaryDir log;
     if (!check(log.isValid(), "create temporary safety fixture state")) return false;
+    Viewer viewer;
     const auto requestsPath = log.filePath(QStringLiteral("requests"));
     const auto requests = [&] {
         QFile file(requestsPath);
         return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
     };
-    AuroraPrivacyTarget target{QCoreApplication::applicationFilePath(), QCoreApplication::applicationDirPath(),
-                               QStringLiteral("fixture-host"), QStringLiteral("fixture-uuid"),
-                               QProcessEnvironment::systemEnvironment()};
-    target.environment.insert(QStringLiteral("AURORA_STREAM_SAFETY_SESSION"), QString::fromLatin1(fixtureSafetySession));
-    target.environment.insert(QStringLiteral("AURORA_TEST_SAFETY_REQUESTS"), requestsPath);
-    auto privacy = std::make_shared<AuroraSessionPrivacy>(target);
+    qputenv("AURORA_TEST_SAFETY_REQUESTS", QFile::encodeName(requestsPath));
+    auto privacy = std::make_shared<AuroraSessionPrivacy>(fixtureTarget());
     if (!check(viewer.install(privacy), "install toolbar for unconfirmed safety controls")) return false;
     QPointer<AuroraMacTitleBarView> title;
     if (!check(viewer.wait([&] {
@@ -634,12 +733,8 @@ bool testRememberedDeviceSettings()
     if (!check(log.isValid(), "create the device preference fixture")) return false;
     const auto requestsPath = log.filePath(QStringLiteral("requests"));
     Viewer viewer;
-    AuroraPrivacyTarget target{QCoreApplication::applicationFilePath(), QCoreApplication::applicationDirPath(),
-                               QStringLiteral("fixture-host"), QStringLiteral("fixture-uuid"),
-                               QProcessEnvironment::systemEnvironment()};
-    target.environment.insert(QStringLiteral("AURORA_STREAM_SAFETY_SESSION"), QString::fromLatin1(fixtureSafetySession));
-    target.environment.insert(QStringLiteral("AURORA_FIXTURE_DEVICE_SETTINGS"), requestsPath);
-    auto privacy = std::make_shared<AuroraSessionPrivacy>(target);
+    qputenv("AURORA_FIXTURE_DEVICE_SETTINGS", QFile::encodeName(requestsPath));
+    auto privacy = std::make_shared<AuroraSessionPrivacy>(fixtureTarget());
     if (!check(viewer.install(privacy), "start a new session with saved device preferences")) return false;
     QByteArray recorded;
     QVariantMap display;
@@ -864,67 +959,6 @@ bool testConnectionTitleDrag()
 
 int main(int argc, char** argv)
 {
-    if (argc == 7 && QByteArray(argv[1]) == "--aurora-runtime" && QByteArray(argv[2]) == "session-safety") {
-        if (QByteArray(argv[5]) != fixtureSafetySession) return 2;
-        const auto action = QByteArray(argv[6]);
-        const auto gainReads = qEnvironmentVariable("AURORA_FIXTURE_GAIN_READS");
-        if (!gainReads.isEmpty() && (action == "gain-status" || action == "gain-37")) {
-            QFile current(gainReads + QStringLiteral(".value"));
-            if (action == "gain-37") {
-                if (!current.open(QIODevice::WriteOnly) || current.write("37") != 2) return 2;
-                return 4; // The host applied the gain, but the reply was lost.
-            }
-            QFile reads(gainReads);
-            if (!reads.open(QIODevice::WriteOnly | QIODevice::Append)) return 2;
-            const bool first = reads.size() == 0;
-            if (reads.write("1", 1) != 1) return 2;
-            if (first) std::puts("unavailable");
-            else if (current.open(QIODevice::ReadOnly) && current.readAll() == "37") std::puts("gain 37");
-            else std::puts("gain 65");
-            return 0;
-        }
-        const auto devicePath = qEnvironmentVariable("AURORA_FIXTURE_DEVICE_SETTINGS");
-        if (!devicePath.isEmpty()) {
-            QFile requests(devicePath);
-            if (!requests.open(QIODevice::ReadWrite | QIODevice::Append) || !requests.seek(0)) return 2;
-            const auto prior = requests.readAll().split('\n');
-            const auto record = action + '\n';
-            if (requests.write(record) != record.size() || !requests.flush()) return 2;
-            if (action == "status")
-                std::puts(prior.contains("status") ? "ok 0 1 0 1 1 1" : "starting 0 1 0 0 0 1");
-            else if (action == "lock-on") std::puts("ok 0 1 1 1 1 1");
-            else if (action == "gain-status") std::puts("gain 65");
-            else if (action == "gain-51") std::puts("gain 51");
-            else return 2;
-            return 0;
-        }
-        const auto requestsPath = qEnvironmentVariable("AURORA_TEST_SAFETY_REQUESTS");
-        if (!requestsPath.isEmpty() && (action == "status" || action == "mute-off")) {
-            QFile requests(requestsPath);
-            if (!requests.open(QIODevice::ReadWrite | QIODevice::Append) || !requests.seek(0)) return 2;
-            const auto prior = requests.readAll().split('\n');
-            const bool changed = prior.count("mute-off") >= 2;
-            const auto record = action + '\n';
-            if (requests.write(record) != record.size() || !requests.flush()) return 2;
-            if (action == "mute-off") std::puts("pending");
-            else if (!prior.contains("status")) std::puts("unavailable");
-            else std::puts(changed ? "ok 0 1 0 1 1 1" : "ok 1 1 0 1 1 1");
-        } else if (action == "status") {
-            const auto path = qEnvironmentVariable("AURORA_FIXTURE_SAFETY_READS");
-            bool first = false;
-            if (!path.isEmpty()) {
-                QFile reads(path);
-                if (!reads.open(QIODevice::WriteOnly | QIODevice::Append)) return 2;
-                first = reads.size() == 0;
-                if (reads.write("1", 1) != 1) return 2;
-            }
-            std::puts(first ? "unavailable" : "ok 0 1 0 1 1 1");
-        } else if (action == "gain-status") std::puts("gain 65");
-        else if (action == "gain-37") std::puts("gain 37");
-        else if (action == "gain-51") std::puts("gain 51");
-        else return 2;
-        return 0;
-    }
     const bool fullscreenOnly = argc == 2 && QByteArray(argv[1]) == "--fullscreen";
     const bool unconfirmedSafetyOnly = argc == 2 && QByteArray(argv[1]) == "--unconfirmed-safety";
     const bool rememberedSettingsOnly = argc == 2 && QByteArray(argv[1]) == "--remembered-settings";
@@ -947,10 +981,10 @@ int main(int argc, char** argv)
             unconfirmedSafetyOnly ? testUnconfirmedSafety() :
             rememberedSettingsOnly ? testRememberedDeviceSettings() :
             connectionDragOnly ? testConnectionTitleDrag() :
-            mainTitleBarOnly ? testMainWindowTitleBar() : testQtToolbar() && testNativeFallback();
+            mainTitleBarOnly ? testMainWindowTitleBar() : testQtToolbar() && testNativeToolbarWithQtControls();
         if (passed) {
             std::puts(fullscreenOnly ? "PASS native fullscreen round trips reuse the SDL and Metal views"
-                                     : "PASS windowed Qt titlebar, Cocoa delivery, local focus, and native fallback");
+                                     : "PASS windowed Qt titlebar, Cocoa delivery, local focus, and shared controls from the native toolbar");
         }
         app.exit(passed ? 0 : 1);
     });

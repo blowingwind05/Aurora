@@ -21,12 +21,13 @@ Windows、macOS 和手机端共用这套界面图标。Lucide 官方 SVG 来源�
 | 设备卡片「更多工具」 | [Fluent Apps Regular](fluent/ic_fluent_apps_24_regular.svg)，右上角为菱形，16 px 显示，随按钮前景着色。[上游 SVG](https://github.com/microsoft/fluentui-system-icons/blob/main/assets/Apps/SVG/ic_fluent_apps_24_regular.svg) · [本地 MIT 许可](fluent/LICENSE) |
 | 设备卡片「重启」「关机」 | [rotate-ccw.svg](lucide/rotate-ccw.svg) · [power.svg](lucide/power.svg) |
 | 串流窗口「控制中心」 | [双横向滑杆](prototype/stream-control-center.svg)，原型定制，16 px 显示 |
+| 串流控制中心「退出全屏」 | [fullscreen-exit-2.svg](keyline/fullscreen-exit-2.svg)，Keyline Icons 原稿顺时针旋转 90°，左上和右下两只折角向内收。[上游原稿](https://keylineicons.com/icons/fullscreen-exit-2) · [本地 MIT 许可](keyline/LICENSE) |
 | 手机串流「键盘」和「触控模式」 | [键盘](prototype/mobile-keyboard.svg) · [触控板](prototype/mobile-touchpad.svg)。原型 CSS 内嵌同一 SVG，修改源稿时同步更新。[手机原型样式](../../source/aurora-mobile.css) |
 | 退出 Tailscale 登录 | [log-out.svg](lucide/log-out.svg) |
 | 返回本机被控 | [arrow-left.svg](lucide/arrow-left.svg) |
 | 已登录空列表中的「检查 Tailscale」 | 纯文字主按钮 |
 | 「全部配置项」入口 | [chevron-right.svg](lucide/chevron-right.svg) |
-| 展开连接帮助 | [chevron-down.svg](lucide/chevron-down.svg) |
+| 下拉选择、显示器与连接详情展开 | [chevron-down.svg](lucide/chevron-down.svg) |
 | Windows 原型标题栏的最小化、最大化和关闭 | [minus.svg](lucide/minus.svg) · [square.svg](lucide/square.svg) · [x.svg](lucide/x.svg) |
 
 ## Windows 托盘菜单

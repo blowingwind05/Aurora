@@ -24,6 +24,6 @@ set_target_properties(AuroraSystemTailscale PROPERTIES AUTOMOC ON)
 target_include_directories(AuroraSystemTailscale PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(AuroraSystemTailscale PUBLIC AuroraNativeTailscale PRIVATE advapi32 shell32)
 
-if(BUILD_TESTING AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR))
     add_subdirectory(tests)
 endif()

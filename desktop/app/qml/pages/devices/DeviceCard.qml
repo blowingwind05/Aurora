@@ -19,10 +19,13 @@ FocusScope {
     property bool connectionPending: false
     property bool reduceMotion: false
     property bool supportsPower: false
+    property bool autoUnlockEnabled: false
+    property bool hasSavedPassword: false
     property int deviceEpoch: -1
     signal connectRequested(string deviceId)
     signal toolRequested(string deviceId, string action)
     signal copyRequested(string address)
+    signal autoUnlockRequested(string deviceId, string displayName, bool autoUnlockEnabled, bool hasSavedPassword)
     signal powerConfirmationRequested(bool restart, int epoch, Item source)
 
     onDeviceEpochChanged: if (toolsMenu.visible) toolsMenu.close()
@@ -59,7 +62,7 @@ FocusScope {
 
     Rectangle {
         anchors.fill: parent
-        color: "white"
+        color: AuroraTheme.surface
         radius: card.cardRadius
     }
 
@@ -74,7 +77,7 @@ FocusScope {
 
         Rectangle {
             anchors.fill: parent
-            color: "#446D66"
+            color: AuroraTheme.wallpaperPlaceholder
         }
         Item {
             id: wallpapers
@@ -105,14 +108,14 @@ FocusScope {
         Rectangle {
             anchors.fill: parent
             visible: !card.online
-            color: Qt.rgba(251 / 255, 251 / 255, 251 / 255, 0.3)
+            color: AuroraTheme.wallpaperOfflineVeil
         }
         Rectangle {
             anchors.fill: parent
             gradient: Gradient {
-                GradientStop { position: 0.26; color: "#000B1122" }
-                GradientStop { position: 0.68; color: "#700B1122" }
-                GradientStop { position: 1.0; color: "#DB0B1122" }
+                GradientStop { position: 0.26; color: AuroraTheme.wallpaperGradientStart }
+                GradientStop { position: 0.68; color: AuroraTheme.wallpaperGradientMiddle }
+                GradientStop { position: 1.0; color: AuroraTheme.wallpaperGradientEnd }
             }
         }
 
@@ -130,10 +133,10 @@ FocusScope {
                 width: parent.width
                 text: card.displayName
                 textFormat: Text.PlainText
-                color: "white"
-                font.family: AuroraTheme.windows ? "Segoe UI, Microsoft YaHei UI" : AuroraTheme.font
+                color: AuroraTheme.wallpaperTitle
+                font.family: AuroraTheme.font
                 font.pixelSize: 17
-                font.weight: Font.DemiBold
+                font.weight: AuroraTheme.emphasisWeight
                 wrapMode: Text.WrapAnywhere
                 maximumLineCount: 2
                 elide: Text.ElideRight
@@ -145,7 +148,7 @@ FocusScope {
 
                 component Address: Text {
                     width: Math.min(implicitWidth, parent.width)
-                    color: "#F3F6FF"
+                    color: AuroraTheme.wallpaperAddress
                     font.family: AuroraTheme.font
                     font.pixelSize: card.compactAddress ? 11 : 12
                     textFormat: Text.PlainText
@@ -168,7 +171,7 @@ FocusScope {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 1
                         height: 10
-                        color: "#70F3F6FF"
+                        color: AuroraTheme.wallpaperDivider
                     }
                 }
                 Address {
@@ -206,7 +209,7 @@ FocusScope {
             width: statusText.implicitWidth + 30
             height: 24
             radius: 6
-            color: "#F5F7FA"
+            color: AuroraTheme.subtleSurface
             Accessible.name: card.ready ? qsTr("在线，可以连接") : card.online
                 ? qsTr("在线，未检测到串流") : qsTr("离线")
             Accessible.role: Accessible.StaticText
@@ -221,15 +224,15 @@ FocusScope {
                     radius: 4
                     color: card.ready ? AuroraTheme.statusBlue : "transparent"
                     border.width: card.ready ? 0 : 1.5
-                    border.color: card.online ? "#956522" : "#68788D"
+                    border.color: card.online ? AuroraTheme.warning : AuroraTheme.offlineIndicator
                 }
                 Text {
                     id: statusText
                     text: card.online ? qsTr("在线") : qsTr("离线")
-                    color: card.ready ? AuroraTheme.statusBlue : "#5C6878"
+                    color: card.ready ? AuroraTheme.statusBlue : AuroraTheme.muted
                     font.family: AuroraTheme.font
                     font.pixelSize: 12
-                    font.weight: Font.DemiBold
+                    font.weight: AuroraTheme.emphasisWeight
                 }
             }
             MouseArea {
@@ -343,7 +346,7 @@ FocusScope {
                     x: more.width - width
                     property real anchorTop: 0
                     y: anchorTop >= height + 8 ? -height - 3 : more.height + 3
-                    property var powerChoice: null
+                    property var pendingChoice: null
                     readonly property string powerUnavailable: {
                         if (card.powerAvailable)
                             return ""
@@ -356,11 +359,9 @@ FocusScope {
                         return qsTr("被控端未声明支持远程电源操作。")
                     }
 
-                    function choosePower(restart) {
-                        if (!card.powerAvailable)
-                            return
-                        powerChoice = {
-                            restart: restart,
+                    function choose(action) {
+                        pendingChoice = {
+                            action: action,
                             deviceId: card.deviceId,
                             displayName: card.displayName,
                             epoch: card.deviceEpoch
@@ -369,15 +370,19 @@ FocusScope {
                     }
 
                     onAboutToShow: {
-                        powerChoice = null
+                        pendingChoice = null
                         anchorTop = more.mapToItem(null, 0, 0).y
                     }
                     onClosed: {
-                        const choice = powerChoice
-                        powerChoice = null
-                        if (choice && card.powerAvailable && choice.deviceId === card.deviceId &&
-                                choice.displayName === card.displayName && choice.epoch === card.deviceEpoch)
-                            card.powerConfirmationRequested(choice.restart, choice.epoch, more)
+                        const choice = pendingChoice
+                        pendingChoice = null
+                        if (!choice || choice.deviceId !== card.deviceId || choice.displayName !== card.displayName
+                                || choice.epoch !== card.deviceEpoch)
+                            return
+                        if (choice.action === "autoUnlock")
+                            card.autoUnlockRequested(card.deviceId, card.displayName, card.autoUnlockEnabled, card.hasSavedPassword)
+                        else if (card.powerAvailable)
+                            card.powerConfirmationRequested(choice.action === "restart", choice.epoch, more)
                     }
 
                     DeviceMenuItem {
@@ -402,12 +407,19 @@ FocusScope {
                         contentItem: Item {}
                     }
                     DeviceMenuItem {
+                        objectName: "autoUnlock-" + card.deviceId
+                        text: qsTr("自动解锁…")
+                        icon.source: AuroraTheme.icon("settings")
+                        enabled: card.deviceId !== ""
+                        onTriggered: toolsMenu.choose("autoUnlock")
+                    }
+                    DeviceMenuItem {
                         objectName: "restart-" + card.deviceId
                         enabled: card.powerAvailable
                         text: qsTr("重启")
                         icon.source: AuroraTheme.icon("rotate-ccw")
                         Accessible.description: enabled ? "" : toolsMenu.powerUnavailable
-                        onTriggered: toolsMenu.choosePower(true)
+                        onTriggered: toolsMenu.choose("restart")
                     }
                     DeviceMenuItem {
                         objectName: "shutdown-" + card.deviceId
@@ -415,7 +427,7 @@ FocusScope {
                         text: qsTr("关机")
                         icon.source: AuroraTheme.icon("power")
                         Accessible.description: enabled ? "" : toolsMenu.powerUnavailable
-                        onTriggered: toolsMenu.choosePower(false)
+                        onTriggered: toolsMenu.choose("shutdown")
                     }
                     AuroraMenuItem {
                         objectName: "powerUnavailable-" + card.deviceId

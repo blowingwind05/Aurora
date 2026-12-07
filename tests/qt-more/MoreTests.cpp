@@ -161,7 +161,7 @@ private slots:
         const QList<QUrl> expected{
             QUrl("https://github.com/blowingwind05/Aurora"),
             QUrl::fromEncoded("https://github.com/blowingwind05/Aurora"
-                "#%E4%BB%8E%E6%9E%81%E5%85%89%E7%AA%97%E5%8F%A3%E5%BC%80%E5%A7%8B"),
+                "#%E5%BC%80%E5%A7%8B%E4%BD%BF%E7%94%A8"),
             QUrl("mailto:blowingwind05@mail.ustc.edu.cn"),
             QUrl("https://github.com/blowingwind05/Aurora/issues/new/choose"),
             QUrl("https://github.com/blowingwind05"),

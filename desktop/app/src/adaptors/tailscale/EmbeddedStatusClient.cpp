@@ -81,11 +81,12 @@ struct EmbeddedStatusClient::Reply
     QByteArray packet;
     QString remoteId;
     quint16 port = 0;
+    quint16 agentPort = 0;
     bool verified = false;
 };
 
-StreamLease::StreamLease(EmbeddedStatusClient *client, quint64 token, quint16 port)
-    : client(client), token(token), relayPort(port)
+StreamLease::StreamLease(EmbeddedStatusClient *client, quint64 token, quint16 port, quint16 agentPort)
+    : client(client), token(token), relayPort(port), companionPort(agentPort)
 {
 }
 
@@ -646,7 +647,10 @@ EmbeddedStatusClient::Reply EmbeddedStatusClient::decode(const Request &request,
         const auto port = lease.value("port");
         const int number = port.toInt();
         reply.remoteId = lease.value("lease").toString();
-        if (lease.size() != 2 || !validLeaseId(reply.remoteId) || port.toDouble() != number || number <= 5
+        const auto agent = lease.value("agentPort");
+        if (agent.isDouble() && agent.toInt() > 0 && agent.toInt() <= 65535)
+            reply.agentPort = quint16(agent.toInt());
+        if (lease.size() != (agent.isUndefined() ? 2 : 3) || !validLeaseId(reply.remoteId) || port.toDouble() != number || number <= 5
             || number > 65535 - 21 || std::any_of(leases.cbegin(), leases.cend(), [&](const Lease &owned) {
                 return !owned.pairing && owned.remoteId == reply.remoteId;
             })) {
@@ -736,7 +740,7 @@ void EmbeddedStatusClient::notify(quint64 id, const Request &completed, Reply re
             if (completed.cancelled)
                 enqueueClose(id, lease);
             else
-                result.lease.reset(new StreamLease(this, id, reply.port));
+                result.lease.reset(new StreamLease(this, id, reply.port, reply.agentPort));
         }
         if (completed.cancelled)
             result.error = StatusError::Cancelled;

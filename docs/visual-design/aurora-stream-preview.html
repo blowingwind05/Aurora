@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Aurora 串流窗口</title>
   <link rel="stylesheet" href="source/aurora-stream.css">
+  <script src="source/aurora-frame-rates.js" defer></script>
   <script src="source/aurora-stream.js" defer></script>
   <script src="source/aurora-stream-privacy.js" defer></script>
   <script src="source/aurora-stream-safety.js" defer></script>
@@ -13,7 +14,7 @@
   <svg class="glyph-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <symbol id="glyph-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
     <symbol id="glyph-full" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3"/></symbol>
-    <symbol id="glyph-unfull" viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3m13-5v3a2 2 0 0 0 2 2h3m0 8h-3a2 2 0 0 0-2 2v3m-8 0v-3a2 2 0 0 0-2-2H3"/></symbol>
+    <symbol id="glyph-unfull" viewBox="0 0 24 24"><path transform="rotate(90 12 12)" d="M21 10H14.5C14.22386 10 14 9.77614 14 9.5V3M3 14H9.5C9.77614 14 10 14.22386 10 14.5V21" /></symbol>
     <symbol id="glyph-controls" viewBox="0 0 24 24"><path d="M3 7h2.5m5 0H21M3 17h10.5m5 0H21"/><circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/></symbol>
     <symbol id="glyph-disconnect" viewBox="0 0 24 24"><path d="M10 17l5-5-5-5m5 5H3m10-8h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5"/></symbol>
     <symbol id="glyph-check" viewBox="0 0 24 24"><path stroke-width="3" d="m5 12 4 4L19 6"/></symbol>
@@ -160,12 +161,7 @@
                     <label><input type="radio" name="resolution" value="1440p"><span>1440p</span></label>
                     <label><input type="radio" name="resolution" value="4K"><span>4K</span></label>
                   </div></fieldset>
-                  <fieldset><legend>帧率</legend><div class="control-choices">
-                    <label><input type="radio" name="fps" value="30"><span>30 FPS</span></label>
-                    <label><input type="radio" name="fps" value="60" checked><span>60 FPS</span></label>
-                    <label><input type="radio" name="fps" value="120"><span>120 FPS</span></label>
-                    <label><input type="radio" name="fps" value="144"><span>144 FPS</span></label>
-                  </div></fieldset>
+                  <fieldset><legend>帧率</legend><div class="control-choices" data-frame-rate-choices></div></fieldset>
                   <div class="control-range"><label for="control-bitrate">视频码率</label><output for="control-bitrate">20 Mbps</output><input type="range" id="control-bitrate" min="0.5" max="150" step="0.5" value="20"></div>
                   <fieldset><legend>视频编码</legend><div class="control-choices">
                     <label><input type="radio" name="codec" value="auto" checked><span>自动</span></label>

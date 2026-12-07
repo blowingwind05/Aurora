@@ -37,6 +37,9 @@ public:
     static SupervisorPairingApproval clientGrant(QString name, QByteArray challenge,
         QByteArray certificate, QByteArray signature);
     static SupervisorPairingApproval expireClientGrants();
+    QByteArray grantCertificate() const { return grant_ ? grant_->certificate : QByteArray{}; }
+    QByteArray grantScope() const { return grant_ ? grant_->challenge.right(32).toHex() : QByteArray{}; }
+    bool expiresClientGrants() const { return expireGrants_; }
     bool isClientGrantOperation() const { return grant_.has_value() || expireGrants_; }
 
 private:

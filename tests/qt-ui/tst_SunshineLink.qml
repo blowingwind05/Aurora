@@ -8,7 +8,7 @@ Item {
     width: 360
     height: 100
 
-    Text { id: heading; x: 14; text: "允许极光控制这台 Mac" }
+    Text { id: heading; x: 14; text: "允许 Aurora 控制这台 Mac" }
 
     Host.SunshineLink {
         id: link

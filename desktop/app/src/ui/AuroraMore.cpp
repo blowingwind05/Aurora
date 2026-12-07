@@ -27,7 +27,7 @@ const QHash<QString, QUrl> &projectLinks()
 {
     static const QHash<QString, QUrl> links{
         {QStringLiteral("source"), QUrl(repository)},
-        {QStringLiteral("help"), QUrl(repository + QStringLiteral("#从极光窗口开始"))},
+        {QStringLiteral("help"), QUrl(repository + QStringLiteral("#开始使用"))},
         {QStringLiteral("mail"), QUrl(QStringLiteral("mailto:") + feedbackEmail)},
         {QStringLiteral("issues"), QUrl(repository + QStringLiteral("/issues/new/choose"))},
         {QStringLiteral("author"), QUrl(QStringLiteral("https://github.com/blowingwind05"))},

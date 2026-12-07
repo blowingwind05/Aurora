@@ -84,7 +84,7 @@ Item {
     }
 
     component Panel: Rectangle {
-        color: "white"
+        color: AuroraTheme.surface
         radius: 11
         border.color: AuroraTheme.panelLine
     }
@@ -141,7 +141,7 @@ Item {
                         width: 11
                         height: 11
                         icon.source: AuroraTheme.iconAsset("phosphor/check-bold.svg")
-                        icon.color: "white"
+                        icon.color: AuroraTheme.surface
                     }
                 }
 
@@ -162,7 +162,7 @@ Item {
                         var count = 10
                         var step = (Math.PI * 2) / count
                         var dash = step * 0.56
-                        ctx.strokeStyle = "#906016"
+                        ctx.strokeStyle = AuroraTheme.warning
                         ctx.lineWidth = 1.4
                         ctx.lineCap = "butt"
                         for (var i = 0; i < count; ++i) {
@@ -171,7 +171,7 @@ Item {
                             ctx.arc(cx, cy, r, start, start + dash, false)
                             ctx.stroke()
                         }
-                        ctx.fillStyle = "#906016"
+                        ctx.fillStyle = AuroraTheme.warning
                         ctx.beginPath()
                         ctx.arc(cx, cy, 2.2, 0, Math.PI * 2)
                         ctx.fill()
@@ -211,7 +211,7 @@ Item {
                     text: permission.status
                     font.pixelSize: 12
                     font.weight: Font.Medium
-                    color: permission.granted ? AuroraTheme.statusBlue : "#906016"
+                    color: permission.granted ? AuroraTheme.statusBlue : AuroraTheme.warning
                     Accessible.ignored: true
                 }
 
@@ -221,8 +221,8 @@ Item {
                     implicitWidth: ctaRow.implicitWidth + 22
                     implicitHeight: 30
                     radius: 7
-                    color: permission.hovered || permission.down ? "#EDF2FC" : "white"
-                    border.color: permission.hovered || permission.down ? "#BBD3F8" : AuroraTheme.panelLine
+                    color: permission.hovered || permission.down ? AuroraTheme.permissionActionHover : AuroraTheme.surface
+                    border.color: permission.hovered || permission.down ? AuroraTheme.permissionActionBorder : AuroraTheme.panelLine
 
                     Row {
                         id: ctaRow
@@ -234,7 +234,7 @@ Item {
                             text: qsTr("前往授权")
                             font.pixelSize: 12
                             font.weight: Font.Medium
-                            color: permission.hovered || permission.down ? "#2350B4" : AuroraTheme.ink
+                            color: permission.hovered || permission.down ? AuroraTheme.actionBlue : AuroraTheme.ink
                             Accessible.ignored: true
                         }
                         AuroraGlyph {
@@ -243,7 +243,7 @@ Item {
                             height: 13
                             rotation: -45
                             icon.source: AuroraTheme.icon("arrow-right")
-                            icon.color: permission.hovered || permission.down ? "#2350B4" : AuroraTheme.ink
+                            icon.color: permission.hovered || permission.down ? AuroraTheme.actionBlue : AuroraTheme.ink
                         }
                     }
                 }
@@ -464,8 +464,8 @@ Item {
                                 radius: 9
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
-                                color: page.allowed ? AuroraTheme.blue : "#F0F3F7"
-                                border.color: page.allowed ? AuroraTheme.blue : "#8E9BB0"
+                                color: page.allowed ? AuroraTheme.blue : AuroraTheme.subtleSurface
+                                border.color: page.allowed ? AuroraTheme.blue : AuroraTheme.switchOffLine
                                 opacity: allowSwitch.enabled ? 1 : 0.55
 
                                 Rectangle {
@@ -474,7 +474,7 @@ Item {
                                     radius: 6
                                     x: page.allowed ? 17 : 3
                                     anchors.verticalCenter: parent.verticalCenter
-                                    color: page.allowed ? "white" : "#6D7C92"
+                                    color: page.allowed ? AuroraTheme.onAccent : AuroraTheme.switchOffThumb
                                 }
                                 Rectangle {
                                     anchors.fill: parent
@@ -626,7 +626,7 @@ Item {
 
                             HostText {
                                 Layout.fillWidth: true
-                                text: qsTr("允许Aurora控制这台Mac")
+                                text: qsTr("允许 Aurora 控制这台 Mac")
                                 font.pixelSize: 15
                                 font.weight: AuroraTheme.headingWeight
                                 wrapMode: Text.Wrap
@@ -646,7 +646,7 @@ Item {
                             implicitWidth: permissionProgress.implicitWidth + 18
                             implicitHeight: 24
                             radius: 6
-                            color: page.grantedPermissionCount === 2 ? "#EAF1FD" : AuroraTheme.frame
+                            color: page.grantedPermissionCount === 2 ? AuroraTheme.permissionGrantedSurface : AuroraTheme.frame
 
                             HostText {
                                 id: permissionProgress
@@ -684,7 +684,7 @@ Item {
                         width: parent.width
                         implicitHeight: dragHelperLayout.implicitHeight + 20
                         radius: 8
-                        color: "#F6F8FC"
+                        color: AuroraTheme.permissionDropSurface
                         border.color: AuroraTheme.divider
 
                         GridLayout {
@@ -730,7 +730,7 @@ Item {
                                 implicitHeight: 38
                                 radius: 7
                                 clip: true
-                                color: dragHover.hovered ? "#EDF2FC" : "white"
+                                color: dragHover.hovered ? AuroraTheme.permissionActionHover : AuroraTheme.surface
                                 border.width: dragHover.hovered ? 1 : 0
                                 border.color: AuroraTheme.blue
                                 Accessible.name: qsTr("把 Aurora 拖到系统设置的权限列表")
@@ -754,7 +754,7 @@ Item {
                                         var w = width - 1
                                         var h = height - 1
                                         var r = 6.5
-                                        ctx.strokeStyle = "#B9C7DC"
+                                        ctx.strokeStyle = AuroraTheme.permissionDropLine
                                         ctx.lineWidth = 1
                                         ctx.setLineDash([4, 3])
                                         ctx.beginPath()
@@ -794,7 +794,7 @@ Item {
                                         text: "Aurora"
                                         font.pixelSize: 13
                                         font.weight: Font.DemiBold
-                                        color: dragHover.hovered ? "#2350B4" : AuroraTheme.ink
+                                        color: dragHover.hovered ? AuroraTheme.actionBlue : AuroraTheme.ink
                                     }
                                 }
                                 HoverHandler {
@@ -864,7 +864,7 @@ Item {
                         visible: text.length > 0
                         text: page.hostState.permissionsFeedback || ""
                         font.pixelSize: 12
-                        color: page.hostState.permissionsFailed ? "#9C2B2B" : AuroraTheme.muted
+                        color: page.hostState.permissionsFailed ? AuroraTheme.danger : AuroraTheme.muted
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.StaticText
                     }
@@ -887,7 +887,7 @@ Item {
                 width: parent.width
                 visible: text.length > 0
                 text: page.hostState.feedback || ""
-                color: page.hostState.feedbackFailed ? "#9C2B2B" : AuroraTheme.muted
+                color: page.hostState.feedbackFailed ? AuroraTheme.danger : AuroraTheme.muted
                 wrapMode: Text.Wrap
             }
         }
@@ -959,10 +959,10 @@ Item {
                 allowSwitch.forceActiveFocus(Qt.TabFocusReason)
         }
 
-        Overlay.modal: Rectangle { color: "#5919283F" }
+        Overlay.modal: Rectangle { color: AuroraTheme.scrim }
         background: Rectangle {
             radius: 13
-            color: "white"
+            color: AuroraTheme.surface
             border.color: AuroraTheme.panelLine
         }
         contentItem: ColumnLayout {
@@ -972,7 +972,7 @@ Item {
                 Layout.fillWidth: true
                 text: qsTr("要关闭本机被控吗？")
                 font.pixelSize: 21
-                font.weight: Font.DemiBold
+                font.weight: AuroraTheme.headingWeight
                 wrapMode: Text.Wrap
                 Accessible.role: Accessible.Heading
             }
@@ -994,7 +994,7 @@ Item {
                     text: qsTr("取消")
                     background: Rectangle {
                         radius: 7
-                        color: cancelStop.hovered ? AuroraTheme.hover : "white"
+                        color: cancelStop.hovered ? AuroraTheme.hover : AuroraTheme.surface
                         border.color: cancelStop.visualFocus ? AuroraTheme.blue : AuroraTheme.panelLine
                         border.width: cancelStop.visualFocus ? 2 : 1
                     }
@@ -1005,10 +1005,10 @@ Item {
                     objectName: "hostApplyStop"
                     Layout.minimumWidth: 76
                     text: qsTr("关闭被控")
-                    foreground: "#9C2B2B"
+                    foreground: AuroraTheme.danger
                     background: Rectangle {
                         radius: 7
-                        color: applyStop.hovered || applyStop.visualFocus ? "#F6D7D7" : "#FBE7E7"
+                        color: applyStop.hovered || applyStop.visualFocus ? AuroraTheme.dangerHover : AuroraTheme.dangerFill
                         border.width: applyStop.visualFocus ? 2 : 0
                         border.color: AuroraTheme.blue
                     }

@@ -43,7 +43,7 @@ Item {
     readonly property bool connected: account.state === "Connected"
     readonly property bool refreshing: account.refreshing === true
     readonly property color statusColor: connected ? AuroraTheme.statusBlue :
-        ["NeedsLogin", "NeedsApproval", "Starting"].indexOf(account.state) >= 0 ? "#906016" : "#59667A"
+        ["NeedsLogin", "NeedsApproval", "Starting"].indexOf(account.state) >= 0 ? AuroraTheme.warning : AuroraTheme.muted
 
     component Body: Text {
         textFormat: Text.PlainText
@@ -61,7 +61,7 @@ Item {
         implicitHeight: implicitContentHeight + topPadding + bottomPadding
         background: Rectangle {
             radius: 11
-            color: "white"
+            color: AuroraTheme.surface
             border.color: AuroraTheme.panelLine
         }
     }
@@ -88,7 +88,7 @@ Item {
             var radius = center - 1
             brush.lineWidth = 2
             brush.lineCap = "round"
-            brush.strokeStyle = "#D6E4FA"
+            brush.strokeStyle = AuroraTheme.progressTrack
             brush.beginPath()
             brush.arc(center, center, radius, 0, Math.PI * 2)
             brush.stroke()
@@ -128,7 +128,7 @@ Item {
             width: parent.width
             text: operation.message
             visible: text.length > 0
-            color: operation.retryAvailable ? "#A13F39" : AuroraTheme.muted
+            color: operation.retryAvailable ? AuroraTheme.danger : AuroraTheme.muted
         }
         AuroraButton {
             id: retry
@@ -488,38 +488,6 @@ Item {
                         Component.onCompleted: if (visible && enabled) forceActiveFocus(Qt.TabFocusReason)
                     }
                 }
-            }
-
-            AuroraButton {
-                id: help
-                objectName: "tailscaleHelp"
-                text: qsTr("连接帮助")
-                quiet: true
-                hoverFill: "transparent"
-                checkable: true
-                contentItem: Row {
-                    spacing: 5
-                    Body {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: help.text
-                        color: help.foreground
-                    }
-                    AuroraGlyph {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 15
-                        height: 15
-                        icon.source: AuroraTheme.icon("chevron-down")
-                        icon.color: help.foreground
-                        rotation: help.checked ? 180 : 0
-                    }
-                }
-            }
-
-            Body {
-                width: parent.width
-                visible: help.checked
-                text: qsTr("在两台设备上登录同一 Tailscale 账号，回到「我的设备」连接电脑。"
-                           + "如果设备在线但无法连接，检查对端的 Sunshine 是否已运行。")
             }
         }
     }

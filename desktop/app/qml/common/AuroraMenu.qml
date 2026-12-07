@@ -11,7 +11,7 @@ Menu {
 
     background: Rectangle {
         radius: menu.panelRadius
-        color: "white"
+        color: AuroraTheme.surface
         border.color: AuroraTheme.panelLine
     }
 }

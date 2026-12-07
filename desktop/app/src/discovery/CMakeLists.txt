@@ -13,7 +13,7 @@ target_compile_features(aurora_native_discovery PUBLIC cxx_std_17)
 target_include_directories(aurora_native_discovery PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(aurora_native_discovery PUBLIC Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Network)
 
-if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND BUILD_TESTING)
+if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR))
     add_executable(AuroraDiscoveryFixtures DiscoveryFixtures.cpp)
     target_link_libraries(AuroraDiscoveryFixtures PRIVATE aurora_native_discovery)
     foreach(fixture catalog trust routes consumer session-lan)

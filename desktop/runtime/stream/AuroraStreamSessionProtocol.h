@@ -14,16 +14,32 @@ constexpr char SwitchRequest[] = "aurora-route-switch/1,stop\n";
 constexpr char Reconfigure[] = "aurora-stream-reconfigure/1\t";
 constexpr char ReconfigureDenied[] = "aurora-route-switch/1,deny\n";
 static_assert(sizeof(ReconfigureDenied) == sizeof(SwitchRequest));
+inline constexpr char CompanionUiReady[] = "aurora-companion/1,ready";
+inline constexpr char CompanionUiState[] = "aurora-companion/1,state ";
+inline constexpr char ManageUnlockPassword[] = "aurora-companion/1,manage";
+inline constexpr char PlaybackActivated[] = "aurora-companion/1,activated";
+inline constexpr char UnlockInputPrefix[] = "aurora-unlock/1 ";
+inline constexpr int UnlockInputLimit = 512;
 constexpr char SwitchChannel[] = "AURORA_STREAM_ROUTE_SWITCH";
 constexpr char DisplayChannel[] = "AURORA_STREAM_DISPLAY_CONTROL";
+constexpr char StderrCapture[] = "AURORA_STREAM_CAPTURE_STDERR";
 constexpr char DisplayPause[] = "aurora-display/1,pause\n";
 constexpr char DisplayPaused[] = "aurora-display/1,paused";
 constexpr char DisplayPauseDenied[] = "aurora-display/1,pause-denied";
 constexpr char DisplayPresent[] = "aurora-display/1,present,";
 constexpr char DisplayRelease[] = "aurora-display/1,release\n";
+constexpr char DisplayReleased[] = "aurora-display/1,released";
+constexpr char DisplayReleaseDenied[] = "aurora-display/1,release-denied";
 constexpr char VideoFormatPrepare[] = "aurora-video-format-prepare,";
 constexpr char VideoFormatPrepared[] = "aurora-video-format-prepared";
 constexpr char VideoFormatPrepareDenied[] = "aurora-video-format-prepare-denied";
+constexpr char PairedControlAvailable[] = "aurora-control/1,ready";
+constexpr char PairedControlRequest[] = "aurora-control/1,request\t";
+constexpr char PairedControlResponse[] = "aurora-control/1,result\t";
+constexpr int PairedControlRequestLimit = 512;
+constexpr int PairedControlOutputLimit = 8194;
+constexpr int PairedControlResponseLimit = ((PairedControlOutputLimit + 2) / 3) * 4 + 96;
+constexpr int PairedControlMaxInFlight = 5;
 
 } // namespace StreamSession
 } // namespace Aurora

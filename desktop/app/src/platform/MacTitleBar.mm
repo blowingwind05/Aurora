@@ -81,3 +81,11 @@ bool installMacTitleBar(QWindow &window)
             [native standardWindowButton:NSWindowZoomButton] != nil;
     }
 }
+
+void configureMacSessionDialog(QWindow &window)
+{
+    auto *view = reinterpret_cast<NSView *>(window.winId());
+    view.window.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
+                                     NSWindowCollectionBehaviorFullScreenAuxiliary;
+    view.window.level = NSFloatingWindowLevel;
+}

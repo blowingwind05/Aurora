@@ -32,10 +32,10 @@ Popup {
             canceled()
     }
 
-    Overlay.modal: Rectangle { color: "#5919283F" }
+    Overlay.modal: Rectangle { color: AuroraTheme.scrim }
     background: Rectangle {
         radius: 13
-        color: "white"
+        color: AuroraTheme.surface
         border.color: AuroraTheme.panelLine
     }
 
@@ -48,7 +48,7 @@ Popup {
             color: AuroraTheme.ink
             font.family: AuroraTheme.font
             font.pixelSize: 21
-            font.weight: Font.DemiBold
+            font.weight: AuroraTheme.headingWeight
             Accessible.role: Accessible.Heading
         }
         Text {
@@ -79,7 +79,7 @@ Popup {
                 text: qsTr("取消")
                 background: Rectangle {
                     radius: 7
-                    color: cancel.hovered ? AuroraTheme.hover : "white"
+                    color: cancel.hovered ? AuroraTheme.hover : AuroraTheme.surface
                     border.width: cancel.visualFocus ? 2 : 1
                     border.color: cancel.visualFocus ? AuroraTheme.blue : AuroraTheme.panelLine
                 }

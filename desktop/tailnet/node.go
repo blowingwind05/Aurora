@@ -465,9 +465,10 @@ func (n *embeddedNode) openStream(ctx context.Context, address string, port int)
 	lease := newLeaseID()
 	n.leases[lease] = nodeLease{relay: relay, peer: ip, id: snapshot.peers[ip]}
 	return struct {
-		Lease string `json:"lease"`
-		Port  int    `json:"port"`
-	}{lease, relay.BasePort}, nil
+		Lease     string `json:"lease"`
+		Port      int    `json:"port"`
+		AgentPort int    `json:"agentPort,omitempty"`
+	}{lease, relay.BasePort, relay.AgentPort}, nil
 }
 
 func newLeaseID() string {

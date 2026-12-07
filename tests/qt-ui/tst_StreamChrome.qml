@@ -222,7 +222,7 @@ Item {
             const disconnect = lookup("disconnectRemote")
             mouseMove(disconnect, disconnect.width / 2, disconnect.height / 2)
             tryCompare(disconnect, "hovered", true)
-            compare(disconnect.foreground.toString(), "#9a3241")
+            compare(disconnect.foreground, Aurora.AuroraTheme.danger)
             click("disconnectRemote")
             compare(disconnectSpy.count, 1)
             compare(chrome.panelKind, "")

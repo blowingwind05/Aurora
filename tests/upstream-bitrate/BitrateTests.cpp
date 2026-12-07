@@ -99,6 +99,16 @@ int main()
     require(ClientBitrate::parseConfirmation(statusRequest, QByteArray::fromStdString(control.status()), recovered) &&
             recovered.requestedKbps == 8000 && recovered.revision == 5,
             "Driver rejection preserves the last confirmed rate and consumes the revision");
+    control.detach();
+    const int rebuiltRate = recovered.encoderKbps - 100;
+    control.attach(rebuiltRate);
+    require(ClientBitrate::parseConfirmation(statusRequest, QByteArray::fromStdString(control.status()), recovered) &&
+            recovered.requestedKbps == 8000 && recovered.encoderKbps == rebuiltRate && recovered.revision == 5,
+            "A rebuilt encoder reports its actual target and keeps live control available");
+    require(control.resume_target() == rebuiltRate, "Another rebuild starts from the current encoder target");
+    require(control.submit({token, 9000, 5}).empty(), "A rebuilt encoder with a different target still accepts changes");
+    control.apply([](int target) { return target; });
+    require(control.await().starts_with("applied "), "The rebuilt encoder can confirm the next change");
     control.close();
     require(control.status() == "unavailable", "Ending the session revokes status");
     require(control.submit(*change) == "unavailable", "Ending the session revokes changes");

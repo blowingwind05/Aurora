@@ -123,7 +123,7 @@ FocusScope {
     Rectangle {
         anchors.fill: parent
         radius: 9
-        color: "white"
+        color: Aurora.AuroraTheme.surface
         border.color: Aurora.AuroraTheme.panelLine
     }
     MouseArea { anchors.fill: parent }

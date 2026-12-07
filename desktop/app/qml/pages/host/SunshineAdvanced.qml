@@ -129,7 +129,7 @@ ColumnLayout {
                     height: fields.height + 5
                     radius: 11
                     border.color: AuroraTheme.panelLine
-                    color: "white"
+                    color: AuroraTheme.surface
 
                     Column {
                         id: fields

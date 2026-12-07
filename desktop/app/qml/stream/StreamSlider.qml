@@ -15,8 +15,8 @@ Slider {
         height: 8
         y: (slider.height - height) / 2
         radius: 3
-        color: "#EEEEEE"
-        border.color: "#AEB1B5"
+        color: Aurora.AuroraTheme.divider
+        border.color: Aurora.AuroraTheme.frameLine
 
         Rectangle {
             x: 1

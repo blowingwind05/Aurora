@@ -1,0 +1,776 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "SessionControlCore.h"
+#include "../../AuroraStreamSessionProtocol.h"
+
+#include <QJsonDocument>
+#include <QSignalSpy>
+#include <QtTest>
+
+#include <array>
+#include <utility>
+
+using namespace Aurora;
+using namespace Aurora::SessionControl;
+using namespace Aurora::Stream::Control;
+using Action = Stream::SessionSafetyAction;
+using Change = BitrateSessionController::Change;
+
+namespace {
+
+class FakeTransport final : public SessionControlTransport
+{
+public:
+    Context state;
+    QJsonObject saved;
+    QList<QByteArray> commands;
+    QList<QUuid> cancelled;
+    bool acceptCommands = true;
+    bool releaseNeedsReply = false;
+    bool acceptRelease = true;
+    bool acceptRequests = true;
+    bool canRestore = false;
+    int restoreAttempts = 0;
+    SessionControlCore core{*this, [this] {
+        ++restoreAttempts;
+        return canRestore;
+    }};
+
+    FakeTransport()
+    {
+        state.streaming = true;
+        state.activePlayback = true;
+        state.controlsAvailable = true;
+        state.displayAvailable = true;
+        state.privacyAvailable = true;
+        state.privacyDisplayOffAvailable = true;
+        state.safetyReadable = true;
+    }
+
+    Context context() const override { return state; }
+    const QJsonObject &preferences() const override { return saved; }
+
+    bool startRequest(Channel channel, const Request &request) override
+    {
+        auto &pending = pending_[index(channel)];
+        if (pending || !acceptRequests)
+            return false;
+        pending = request;
+        ++sent_[index(channel)];
+        return true;
+    }
+
+    void cancelRequest(Channel channel, const QUuid &token) override
+    {
+        QCOMPARE(request(channel).token, token);
+        cancelled.append(token);
+    }
+
+    bool sendDisplayCommand(const QByteArray &command) override
+    {
+        commands.append(command);
+        return acceptCommands && (command != StreamSession::DisplayRelease || acceptRelease);
+    }
+
+    bool displayReleaseNeedsReply() const override { return releaseNeedsReply; }
+
+    bool busy(Channel channel) const { return pending_[index(channel)].has_value(); }
+    int sent(Channel channel) const { return sent_[index(channel)]; }
+    Request request(Channel channel) const { return pending_[index(channel)].value(); }
+
+    void reply(Channel channel, Result result)
+    {
+        const auto pending = std::exchange(pending_[index(channel)], std::nullopt);
+        QVERIFY(pending);
+        QVERIFY(core.complete(channel, pending->token, result));
+    }
+
+private:
+    static std::size_t index(Channel channel) { return static_cast<std::size_t>(channel); }
+    static constexpr auto count = static_cast<std::size_t>(Channel::Count);
+    std::array<std::optional<Request>, count> pending_;
+    std::array<int, count> sent_{};
+};
+
+QJsonObject displaySnapshot(int active = 1, const QString &status = QStringLiteral("ok"))
+{
+    return {{"status", status}, {"activeDisplayId", active}, {"canCreate", true}, {"canSelect", true},
+        {"canConfigure", true}, {"videoWidth", 1920}, {"videoHeight", 1080}, {"videoFps", 60},
+        {"displays", QJsonArray{
+            QJsonObject{{"id", 1}, {"name", "Physical"}, {"kind", "physical"}, {"ready", true},
+                        {"width", 3840}, {"height", 2160},
+                        {"selectable", true}, {"removable", true}},
+            QJsonObject{{"id", 2}, {"name", "Virtual"}, {"kind", "virtual"}, {"ready", true},
+                        {"selectable", true}, {"removable", true}}
+        }}};
+}
+
+QByteArray json(const QJsonObject &object)
+{
+    return QJsonDocument(object).toJson(QJsonDocument::Compact);
+}
+
+void replyDisplay(FakeTransport &transport, const QJsonObject &snapshot = displaySnapshot())
+{
+    Result result{Status::DisplayReported};
+    result.displaySnapshot = json(snapshot);
+    transport.reply(Channel::Display, result);
+}
+
+void replyBitrate(FakeTransport &transport, Status status, int kbps, quint32 revision,
+                  const QString &session = QStringLiteral("encoder"))
+{
+    Result result{status};
+    result.bitrate = VideoBitrate{session, kbps, kbps, 20000, revision};
+    transport.reply(Channel::Bitrate, result);
+}
+
+void replyGain(FakeTransport &transport, int gain)
+{
+    Result result{Status::SafetyReported};
+    result.audioGain = gain;
+    transport.reply(Channel::AudioGain, result);
+}
+
+void prepareDisplay(FakeTransport &transport)
+{
+    transport.core.privacy().refresh();
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Off});
+    QVERIFY(transport.core.display().requestDisplay("list"));
+    replyDisplay(transport);
+}
+
+} // namespace
+
+class SessionControlTests final : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void sameDisplayPendingRequiresConfiguration_data();
+    void sameDisplayPendingRequiresConfiguration();
+    void bitrateRevisionAndRange();
+    void bitrateRetriesAndCancellation();
+    void bitrateReportsUnsupportedLiveChange();
+    void displayInventoryAndRecovery();
+    void displayDiscoveryRetries();
+    void displaySelectAndPresentation();
+    void displayHotFormat();
+    void displayReleaseResult_data();
+    void displayReleaseResult();
+    void displayRestoresFormatWhenPresentationFails();
+    void displayBarriersTimeoutAndReset();
+    void displaySwitchDeadline();
+    void privacyModeAndDisplayRefresh();
+    void privacyAppearanceAndCancellation();
+    void privacyRetryAndUnsupported();
+    void safetyPreferencesAndFinish();
+    void safetyReadsBackAfterLostWrite();
+    void audioGainCoalescesAndReadsBack();
+    void audioGainVerifiesLostAcknowledgment();
+    void audioGainReadRetryAndRevoke();
+};
+
+void SessionControlTests::sameDisplayPendingRequiresConfiguration_data()
+{
+    QTest::addColumn<QJsonValue>("canConfigure");
+    QTest::addColumn<int>("pending");
+    QTest::addColumn<bool>("accepted");
+    QTest::newRow("false") << QJsonValue(false) << 1 << false;
+    QTest::newRow("true") << QJsonValue(true) << 1 << true;
+    QTest::newRow("absent") << QJsonValue(QJsonValue::Undefined) << 1 << false;
+    QTest::newRow("string") << QJsonValue(QStringLiteral("true")) << 1 << false;
+    QTest::newRow("other-display") << QJsonValue(false) << 2 << true;
+}
+
+void SessionControlTests::sameDisplayPendingRequiresConfiguration()
+{
+    QFETCH(QJsonValue, canConfigure);
+    QFETCH(int, pending);
+    QFETCH(bool, accepted);
+    auto snapshot = displaySnapshot();
+    snapshot.insert("canConfigure", canConfigure);
+    snapshot.insert("pendingDisplayId", pending);
+    snapshot.insert("switchGeneration", 10);
+    const auto parsed = AuroraDisplayControls::snapshot(json(snapshot));
+    QCOMPARE(!parsed.isEmpty(), accepted);
+    if (accepted)
+        QCOMPARE(parsed.value("pendingDisplayId").toString(), QString::number(pending));
+}
+
+void SessionControlTests::bitrateRevisionAndRange()
+{
+    FakeTransport transport;
+    auto &bitrate = transport.core.bitrate();
+    QSignalSpy changed(&bitrate, &BitrateSessionController::changed);
+    QSignalSpy finished(&bitrate, &BitrateSessionController::changeFinished);
+    QCOMPARE(bitrate.requestChange(499, 15000), Change::Unavailable);
+    QCOMPARE(bitrate.requestChange(15000, 15000), Change::Unchanged);
+    QCOMPARE(bitrate.requestChange(16000, 15000), Change::Unconfirmed);
+    QCOMPARE(transport.request(Channel::Bitrate).operation, Operation::BitrateStatus);
+    QCOMPARE(bitrate.requestChange(16000, 15000), Change::Busy);
+    replyBitrate(transport, Status::BitrateReported, 14000, 8);
+
+    QCOMPARE(bitrate.requestChange(20001, 15000), Change::Unavailable);
+    QCOMPARE(bitrate.requestChange(20000, 15000), Change::Started);
+    const auto request = transport.request(Channel::Bitrate);
+    QCOMPARE(request.operation, Operation::BitrateSet);
+    QVERIFY(request.bitrate);
+    QCOMPARE(request.bitrate->kbps, 20000);
+    QCOMPARE(request.bitrate->session, QStringLiteral("encoder"));
+    QCOMPARE(request.bitrate->revision, quint32(8));
+    replyBitrate(transport, Status::BitrateApplied, 20000, 7);
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.takeFirst().first().toBool(), false);
+    QVERIFY(transport.busy(Channel::Bitrate));
+    replyBitrate(transport, Status::BitrateReported, 3000, 99, QStringLiteral("other-encoder"));
+    QVariantMap settings;
+    bitrate.addSettings(settings);
+    QCOMPARE(settings.value("bitrate").toInt(), 14000);
+    QVERIFY(!settings.contains("liveBitrateMaximum"));
+    QCOMPARE(bitrate.requestChange(18000, 15000), Change::Unconfirmed);
+    QCOMPARE(transport.sent(Channel::Bitrate), 3);
+    QTRY_COMPARE_WITH_TIMEOUT(transport.sent(Channel::Bitrate), 4, 1100);
+    replyBitrate(transport, Status::BitrateReported, 14000, 8);
+    QCOMPARE(changed.last().first().toString(), QStringLiteral("已重新确认当前码率。"));
+    QCOMPARE(bitrate.requestChange(18000, 15000), Change::Started);
+    replyBitrate(transport, Status::BitrateApplied, 18000, 9);
+    QCOMPARE(finished.takeFirst().first().toBool(), true);
+    bitrate.addSettings(settings);
+    QCOMPARE(settings.value("liveBitrateMaximum").toInt(), 20000);
+    QCOMPARE(settings.value("bitrate").toInt(), 18000);
+}
+
+void SessionControlTests::bitrateRetriesAndCancellation()
+{
+    FakeTransport transport;
+    auto &bitrate = transport.core.bitrate();
+    bitrate.refresh();
+    for (const auto delay : {350, 700, 1400, 2800}) {
+        const int sent = transport.sent(Channel::Bitrate);
+        transport.reply(Channel::Bitrate, {Status::TimedOut});
+        QTest::qWait(delay / 2);
+        bitrate.refresh();
+        QCOMPARE(transport.sent(Channel::Bitrate), sent);
+        QTRY_COMPARE_WITH_TIMEOUT(transport.sent(Channel::Bitrate), sent + 1, delay + 600);
+    }
+    transport.reply(Channel::Bitrate, {Status::TimedOut});
+    QTest::qWait(400);
+    QCOMPARE(transport.sent(Channel::Bitrate), 5);
+    bitrate.refresh();
+    const auto token = transport.request(Channel::Bitrate).token;
+    QVERIFY(!transport.core.complete(Channel::Bitrate, QUuid::createUuid(), {Status::TimedOut}));
+    transport.state.finishing = true;
+    bitrate.reset();
+    QCOMPARE(transport.cancelled, QList<QUuid>{token});
+    transport.reply(Channel::Bitrate, {Status::Cancelled});
+    QVERIFY(!bitrate.busy());
+    QVERIFY(!transport.core.complete(Channel::Bitrate, token, {Status::TimedOut}));
+
+    transport.state.finishing = false;
+    bitrate.refresh();
+    transport.reply(Channel::Bitrate, {Status::CapabilityUnavailable});
+    bitrate.refresh();
+    QVERIFY(!transport.busy(Channel::Bitrate));
+    QCOMPARE(bitrate.requestChange(18000, 15000), Change::Unavailable);
+}
+
+void SessionControlTests::bitrateReportsUnsupportedLiveChange()
+{
+    FakeTransport transport;
+    auto &bitrate = transport.core.bitrate();
+    QSignalSpy unsupported(&bitrate, &BitrateSessionController::liveChangeUnsupported);
+    QVERIFY(!bitrate.statusChecked());
+    bitrate.refresh();
+    QVERIFY(bitrate.needsService());
+    replyBitrate(transport, Status::BitrateReported, 14000, 8);
+    QVERIFY(bitrate.statusChecked());
+    QCOMPARE(bitrate.liveBitrate()->encoderKbps, 14000);
+    QCOMPARE(bitrate.requestChange(16000, 14000), Change::Started);
+    transport.reply(Channel::Bitrate, {Status::CapabilityUnavailable});
+    QCOMPARE(unsupported.size(), 1);
+    QCOMPARE(unsupported.first().first().toInt(), 16000);
+    QCOMPARE(transport.request(Channel::Bitrate).operation, Operation::BitrateStatus);
+    transport.reply(Channel::Bitrate, {Status::CapabilityUnavailable});
+    QVERIFY(!bitrate.liveBitrate());
+    QVERIFY(!bitrate.needsService());
+}
+
+void SessionControlTests::displayInventoryAndRecovery()
+{
+    FakeTransport transport;
+    auto &display = transport.core.display();
+    QVERIFY(!display.requestDisplay("create"));
+    prepareDisplay(transport);
+    QVERIFY(!display.requestDisplay("remove", "1"));
+    QVERIFY(!display.requestDisplay("remove", "02"));
+    QVERIFY(display.requestDisplay("create"));
+    const auto create = transport.request(Channel::Display).display;
+    QCOMPARE(create.operation, QStringLiteral("create"));
+    QVERIFY(create.createRequest);
+    QCOMPARE(display.state().value("creating").toBool(), true);
+    replyDisplay(transport, displaySnapshot(1, "capacity"));
+    QCOMPARE(display.state().value("message").toString(), QStringLiteral("当前会话已达到虚拟显示器上限。"));
+    QVERIFY(display.requestDisplay("remove", "2"));
+    QCOMPARE(transport.request(Channel::Display).display.id, quint32(2));
+    transport.reply(Channel::Display, {Status::TimedOut});
+    QCOMPARE(transport.request(Channel::Display).display.operation, QStringLiteral("list"));
+    replyDisplay(transport);
+    QCOMPARE(display.state().value("message").toString(), QStringLiteral("被控端未确认显示器变更。"));
+}
+
+void SessionControlTests::displayDiscoveryRetries()
+{
+    FakeTransport transport;
+    auto &display = transport.core.display();
+    display.discover();
+    QCOMPARE(transport.request(Channel::Display).display.operation, QStringLiteral("list"));
+    transport.reply(Channel::Display, {Status::TimedOut});
+    QVERIFY(display.needsService());
+    display.discover();
+    QCOMPARE(transport.sent(Channel::Display), 1);
+    QTRY_COMPARE_WITH_TIMEOUT(transport.sent(Channel::Display), 2, 1500);
+    transport.reply(Channel::Display, {Status::CapabilityUnavailable});
+    QVERIFY(!display.needsService());
+
+    display.reset();
+    display.discover();
+    replyDisplay(transport);
+    display.discover();
+    QCOMPARE(transport.sent(Channel::Display), 3);
+}
+
+void SessionControlTests::displaySelectAndPresentation()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &display = transport.core.display();
+    QVERIFY(!display.requestDisplay("select", "1"));
+    QVERIFY(display.requestDisplay("select", "2"));
+    QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayPause));
+    QVERIFY(!transport.core.allowsPlaybackReplacement());
+    display.beginPausedDisplaySwitch(true);
+    QCOMPARE(transport.request(Channel::Display).display.operation, QStringLiteral("select"));
+    auto pending = displaySnapshot();
+    pending.insert("pendingDisplayId", 2);
+    pending.insert("switchGeneration", 42);
+    pending.insert("firstFrame", 7);
+    replyDisplay(transport, pending);
+    QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayPresent) + "42,7\n");
+    QVERIFY(!transport.busy(Channel::Display));
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+    QCOMPARE(transport.request(Channel::Display).display.operation, QStringLiteral("list"));
+    replyDisplay(transport, displaySnapshot(2));
+    QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayRelease));
+    QVERIFY(transport.core.allowsPlaybackReplacement());
+    QCOMPARE(display.state().value("activeDisplayId").toString(), QStringLiteral("2"));
+}
+
+void SessionControlTests::displayHotFormat()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &display = transport.core.display();
+    QSignalSpy finished(&display, &DisplaySessionController::formatChangeFinished);
+    const QVariantMap current{{"resolution", "1920x1080"}, {"fps", 60}};
+    auto plan = display.planVideoFormat(current, {{"resolution", "host"}, {"fps", 60}}, {});
+    QVERIFY(plan && !plan->alreadyCurrent);
+    QCOMPARE(plan->displayId, QStringLiteral("1"));
+    QVERIFY(plan->format == (AuroraDisplayControls::VideoFormat{3840, 2160, 60}));
+    plan = display.planVideoFormat({{"resolution", "1280x720"}, {"fps", 60}}, current, {});
+    QVERIFY(plan && plan->alreadyCurrent);
+    QVERIFY(!display.planVideoFormat(current, {{"resolution", "2560x1440"}, {"fps", 17}}, {}));
+    QVERIFY(!display.planVideoFormat(current, {{"resolution", "2560x1440"}, {"fps", 60}, {"hdr", true}}, {}));
+    QVERIFY(display.beginDisplaySwitch("1", {2560, 1440, 120}));
+    display.beginPausedDisplaySwitch(true);
+    QCOMPARE(transport.commands.last(), QByteArray(StreamSession::VideoFormatPrepare) + "2560,1440,120\n");
+    display.beginPreparedVideoFormat(true);
+    const auto configure = transport.request(Channel::Display).display;
+    QCOMPARE(configure.operation, QStringLiteral("configure"));
+    QCOMPARE(configure.width, 2560);
+    QCOMPARE(configure.height, 1440);
+    QCOMPARE(configure.fps, 120);
+    auto pending = displaySnapshot();
+    pending.insert("pendingDisplayId", 1);
+    pending.insert("switchGeneration", 12);
+    pending.insert("firstFrame", 0);
+    replyDisplay(transport, pending);
+    QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayPresent) + "12,0\n");
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+    auto applied = displaySnapshot();
+    applied.insert("videoWidth", 2560);
+    applied.insert("videoHeight", 1440);
+    applied.insert("videoFps", 120);
+    applied.insert("switchGeneration", 12);
+    replyDisplay(transport, applied);
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.first().at(0).toBool(), true);
+    QCOMPARE(finished.first().at(1).toBool(), false);
+
+    QVERIFY(display.beginDisplaySwitch("1", {1920, 1080, 60}));
+    display.beginPausedDisplaySwitch(true);
+    display.beginPreparedVideoFormat(true);
+    transport.reply(Channel::Display, {Status::CapabilityUnavailable});
+    QCOMPARE(finished.size(), 2);
+    QCOMPARE(finished.last().at(0).toBool(), false);
+    QCOMPARE(finished.last().at(1).toBool(), true);
+}
+
+void SessionControlTests::displayReleaseResult_data()
+{
+    QTest::addColumn<QByteArray>("outcome");
+    QTest::newRow("local-release-false") << QByteArray("local-false");
+    QTest::newRow("pipe-acknowledged") << QByteArray("ack");
+    QTest::newRow("pipe-denied") << QByteArray("deny");
+    QTest::newRow("pipe-unconfirmed") << QByteArray("timeout");
+}
+
+void SessionControlTests::displayReleaseResult()
+{
+    QFETCH(QByteArray, outcome);
+    FakeTransport transport;
+    transport.releaseNeedsReply = outcome != "local-false";
+    transport.acceptRelease = transport.releaseNeedsReply;
+    prepareDisplay(transport);
+    auto &display = transport.core.display();
+    QSignalSpy stopped(&display, &DisplaySessionController::stopRequested);
+    QVERIFY(display.requestDisplay("select", "2"));
+    display.beginPausedDisplaySwitch(true);
+    auto pending = displaySnapshot();
+    pending.insert("pendingDisplayId", 2);
+    pending.insert("switchGeneration", 42);
+    pending.insert("firstFrame", 7);
+    replyDisplay(transport, pending);
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+    replyDisplay(transport, displaySnapshot(2));
+    QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayRelease));
+    if (transport.releaseNeedsReply) {
+        QVERIFY(display.state().value("busy").toBool());
+        QVERIFY(!transport.core.allowsPlaybackReplacement());
+        if (outcome != "timeout")
+            display.confirmDisplayRelease(outcome == "ack");
+    }
+    if (outcome == "ack")
+        QVERIFY(stopped.isEmpty());
+    else
+        QTRY_COMPARE_WITH_TIMEOUT(stopped.size(), 1, 3500);
+    QVERIFY(!display.switchActive());
+    display.confirmDisplayRelease(true);
+    QVERIFY(!display.switchActive());
+}
+
+void SessionControlTests::displayRestoresFormatWhenPresentationFails()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &display = transport.core.display();
+    QSignalSpy finished(&display, &DisplaySessionController::formatChangeFinished);
+    QSignalSpy stopped(&display, &DisplaySessionController::stopRequested);
+    QVERIFY(!display.beginDisplaySwitch("", {2560, 1440, 120}));
+    QVERIFY(!display.beginDisplaySwitch("01", {2560, 1440, 120}));
+    QVERIFY(!display.beginDisplaySwitch("1", {2561, 1440, 120}));
+    QVERIFY(transport.commands.isEmpty());
+
+    QVERIFY(display.beginDisplaySwitch("1", {2560, 1440, 120}));
+    display.beginPausedDisplaySwitch(true);
+    display.beginPreparedVideoFormat(true);
+    transport.acceptCommands = false;
+    transport.canRestore = true;
+    auto pending = displaySnapshot();
+    pending.insert("pendingDisplayId", 1);
+    pending.insert("switchGeneration", 12);
+    pending.insert("firstFrame", 0);
+    replyDisplay(transport, pending);
+    QCOMPARE(transport.restoreAttempts, 1);
+    QCOMPARE(stopped.size(), 0);
+    QCOMPARE(finished.size(), 0);
+    QVERIFY(!display.switchActive());
+}
+
+void SessionControlTests::displayBarriersTimeoutAndReset()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &display = transport.core.display();
+    QSignalSpy stopped(&display, &DisplaySessionController::stopRequested);
+    QSignalSpy finished(&display, &DisplaySessionController::formatChangeFinished);
+    QVERIFY(display.requestDisplay("select", "2"));
+    QTRY_COMPARE_WITH_TIMEOUT(stopped.size(), 1, 3200);
+    QVERIFY(!display.switchActive());
+    display.beginPausedDisplaySwitch(true);
+    QVERIFY(!transport.busy(Channel::Display));
+
+    QVERIFY(display.beginDisplaySwitch("1", {2560, 1440, 120}));
+    display.beginPausedDisplaySwitch(true);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3200);
+    QCOMPARE(finished.last().at(1).toBool(), true);
+    QVERIFY(!transport.busy(Channel::Display));
+
+    QVERIFY(display.requestDisplay("select", "2"));
+    display.beginPausedDisplaySwitch(true);
+    const auto token = transport.request(Channel::Display).token;
+    transport.state.finishing = true;
+    display.reset();
+    QCOMPARE(transport.cancelled, QList<QUuid>{token});
+    transport.reply(Channel::Display, {Status::Cancelled});
+    QVERIFY(!display.switchActive());
+    QVERIFY(!display.state().value("busy").toBool());
+    QVERIFY(!display.state().contains("activeDisplayId"));
+}
+
+void SessionControlTests::displaySwitchDeadline()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &display = transport.core.display();
+    QSignalSpy stopped(&display, &DisplaySessionController::stopRequested);
+    QVERIFY(display.requestDisplay("select", "2"));
+    display.beginPausedDisplaySwitch(true);
+    const auto token = transport.request(Channel::Display).token;
+    QTRY_COMPARE_WITH_TIMEOUT(stopped.size(), 1, 19000);
+    QVERIFY(!display.switchActive());
+    QCOMPARE(transport.cancelled, QList<QUuid>{token});
+    QVERIFY(!transport.core.complete(Channel::Display, token, {Status::DisplayReported}));
+    QCOMPARE(display.state().value("message").toString(), QStringLiteral("切换显示器超时，串流已结束。"));
+}
+
+void SessionControlTests::privacyModeAndDisplayRefresh()
+{
+    FakeTransport transport;
+    transport.saved.insert("privacy-mode", "display-off");
+    transport.core.initializePreferences(transport.saved);
+    auto &privacy = transport.core.privacy();
+    QSignalSpy saved(&privacy, &PrivacySessionController::preferenceChangeRequested);
+    QVERIFY(!transport.core.allowsPlaybackReplacement());
+    privacy.refresh();
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Off});
+    QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyDisplayOff);
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::DisplayOff});
+    QCOMPARE(privacy.state().toMap().value("mode").toString(), QStringLiteral("display-off"));
+    QVERIFY(!transport.core.allowsPlaybackReplacement());
+    QCOMPARE(transport.request(Channel::Display).display.operation, QStringLiteral("list"));
+    replyDisplay(transport, displaySnapshot(2));
+    QCOMPARE(saved.size(), 1);
+    privacy.setMode("off");
+    QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyOff);
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Off});
+    QVERIFY(transport.core.allowsPlaybackReplacement());
+    replyDisplay(transport);
+    transport.state.privacyDisplayOffAvailable = false;
+    privacy.setMode("display-off");
+    QVERIFY(!transport.busy(Channel::Privacy));
+    privacy.setMode("off");
+    QCOMPARE(saved.size(), 3);
+}
+
+void SessionControlTests::privacyAppearanceAndCancellation()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &privacy = transport.core.privacy();
+    QVERIFY(!privacy.requestAppearance("save", QUrl("https://example.invalid/image.png")));
+    QVERIFY(privacy.canEditAppearance());
+    QVERIFY(privacy.requestAppearance("read", {}));
+    QVERIFY(privacy.needsService());
+    QVERIFY(!privacy.canEditAppearance());
+    QCOMPARE(privacy.appearance().value("state").toString(), QStringLiteral("loading"));
+    Result result{Status::AppearanceReported};
+    result.appearanceImage = "YQ==";
+    transport.reply(Channel::Privacy, result);
+    QCOMPARE(privacy.appearance().value("state").toString(), QStringLiteral("ready"));
+    QCOMPARE(privacy.appearance().value("image").toString(), QStringLiteral("data:image/png;base64,YQ=="));
+    const auto local = QUrl::fromLocalFile("/example.png");
+    QVERIFY(privacy.requestAppearance("save", local));
+    QCOMPARE(transport.request(Channel::Privacy).appearanceFile, local.toLocalFile());
+    transport.reply(Channel::Privacy, {Status::AppearanceRefreshQueued});
+    QCOMPARE(privacy.appearance().value("state").toString(), QStringLiteral("saved"));
+    QVERIFY(privacy.requestAppearance("reset", {}));
+    QCOMPARE(transport.request(Channel::Privacy).operation, Operation::AppearanceReset);
+    transport.reply(Channel::Privacy, {Status::TimedOut});
+    QCOMPARE(privacy.appearance().value("state").toString(), QStringLiteral("unconfirmed"));
+
+    QVERIFY(privacy.requestAppearance("read", {}));
+    const auto appearanceToken = transport.request(Channel::Privacy).token;
+    privacy.cancelAppearance();
+    QCOMPARE(transport.cancelled, QList<QUuid>{appearanceToken});
+    transport.reply(Channel::Privacy, {Status::Cancelled});
+    QVERIFY(privacy.canEditAppearance());
+    QVERIFY(!privacy.needsService());
+
+    privacy.setMode("screensaver");
+    const auto token = transport.request(Channel::Privacy).token;
+    transport.state.finishing = true;
+    privacy.revoke();
+    const QList<QUuid> cancelled{appearanceToken, token};
+    QCOMPARE(transport.cancelled, cancelled);
+    transport.reply(Channel::Privacy, {Status::Cancelled});
+    QVERIFY(privacy.appearance().isEmpty());
+    QVERIFY(!privacy.state().toMap().contains("mode"));
+}
+
+void SessionControlTests::privacyRetryAndUnsupported()
+{
+    FakeTransport transport;
+    auto &privacy = transport.core.privacy();
+    privacy.refresh();
+    transport.reply(Channel::Privacy, {Status::TimedOut});
+    QCOMPARE(privacy.message(), QStringLiteral("隐私保护状态暂未确认，正在重试。"));
+    privacy.refresh();
+    QCOMPARE(transport.sent(Channel::Privacy), 1);
+    QTRY_COMPARE_WITH_TIMEOUT(transport.sent(Channel::Privacy), 2, 1100);
+    transport.reply(Channel::Privacy, {Status::CapabilityUnavailable});
+    privacy.refresh();
+    QVERIFY(!transport.busy(Channel::Privacy));
+    QVERIFY(!privacy.state().isValid());
+    QVERIFY(transport.core.allowsPlaybackReplacement());
+}
+
+void SessionControlTests::safetyPreferencesAndFinish()
+{
+    FakeTransport transport;
+    auto &safety = transport.core.safety();
+    QSignalSpy saved(&safety, &SafetySessionController::preferenceChangeRequested);
+    transport.saved.insert("lock-on-end", "on");
+    transport.core.initializePreferences(transport.saved);
+    safety.refresh();
+    QCOMPARE(transport.request(Channel::Safety).safetyAction, Action::Status);
+    Result state{Status::SafetyReported};
+    state.safety = SessionSafetyState{false, true, false, true, true, true, true};
+    transport.reply(Channel::Safety, state);
+    QCOMPARE(safety.state().value("starting").toBool(), true);
+    QVERIFY(!safety.state().value("confirmed").toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Safety), 1100);
+    state.safety->starting = false;
+    transport.reply(Channel::Safety, state);
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Safety), 1100);
+    QCOMPARE(transport.request(Channel::Safety).safetyAction, Action::LockOn);
+    state.safety->lockOnEnd = true;
+    transport.reply(Channel::Safety, state);
+    QCOMPARE(saved.size(), 0);
+    safety.requestSafety("unknown", true);
+    QVERIFY(!transport.busy(Channel::Safety));
+    safety.requestSafety("mute", true);
+    QCOMPARE(transport.request(Channel::Safety).safetyAction, Action::MuteOn);
+    state.safety->muted = true;
+    transport.reply(Channel::Safety, state);
+    safety.requestSafety("restore-audio", false);
+    QCOMPARE(transport.request(Channel::Safety).safetyAction, Action::RestoreOff);
+    state.safety->restoreAudio = false;
+    transport.reply(Channel::Safety, state);
+    QCOMPARE(saved.size(), 2);
+    QCOMPARE(saved.first().first().toString(), QStringLiteral("mute"));
+    QCOMPARE(saved.last().last().toString(), QStringLiteral("off"));
+    QVERIFY(!safety.finishSession());
+    transport.state.activePlayback = false;
+    transport.state.safetyReadable = false;
+    transport.state.finishing = true;
+    transport.state.safetyFinishAvailable = true;
+    QVERIFY(safety.finishSession());
+    QCOMPARE(transport.request(Channel::Safety).safetyAction, Action::Finish);
+    transport.reply(Channel::Safety, state);
+    transport.reply(Channel::AudioGain, {Status::Cancelled});
+    QVERIFY(!safety.busy());
+}
+
+void SessionControlTests::safetyReadsBackAfterLostWrite()
+{
+    FakeTransport transport;
+    auto &safety = transport.core.safety();
+    QSignalSpy saved(&safety, &SafetySessionController::preferenceChangeRequested);
+    safety.refresh();
+    Result state{Status::SafetyReported};
+    state.safety = SessionSafetyState{false, true, false, true, true, true, false};
+    transport.reply(Channel::Safety, state);
+    safety.requestSafety("lock-on-end", true);
+    QCOMPARE(transport.request(Channel::Safety).safetyAction, Action::LockOn);
+    transport.reply(Channel::Safety, {Status::TimedOut});
+    QVERIFY(!safety.state().value("confirmed").toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Safety), 1100);
+    QCOMPARE(transport.request(Channel::Safety).safetyAction, Action::Status);
+    state.safety->lockOnEnd = true;
+    transport.reply(Channel::Safety, state);
+    QCOMPARE(saved.size(), 1);
+    QVERIFY(safety.state().value("requested").toMap().isEmpty());
+    QVERIFY(!transport.busy(Channel::Safety));
+}
+
+void SessionControlTests::audioGainCoalescesAndReadsBack()
+{
+    FakeTransport transport;
+    auto &safety = transport.core.safety();
+    QSignalSpy saved(&safety, &SafetySessionController::preferenceChangeRequested);
+    safety.refresh();
+    Result state{Status::SafetyReported};
+    state.safety = SessionSafetyState{};
+    transport.reply(Channel::Safety, state);
+    QVERIFY(!safety.audioGain().value("writable").toBool());
+    replyGain(transport, 25);
+    QVERIFY(safety.audioGain().value("writable").toBool());
+    safety.requestAudioGain(-1);
+    safety.requestAudioGain(101);
+    QVERIFY(!transport.busy(Channel::AudioGain));
+    safety.requestAudioGain(30);
+    safety.requestAudioGain(40);
+    safety.requestAudioGain(100);
+    QCOMPARE(transport.request(Channel::AudioGain).audioGain.value(), 30);
+    QCOMPARE(safety.audioGain().value("value").toInt(), 100);
+    QVERIFY(safety.hasPendingAudioGainWrite());
+    transport.reply(Channel::AudioGain, {Status::TimedOut});
+    QCOMPARE(transport.request(Channel::AudioGain).safetyAction, Action::GainStatus);
+    safety.requestAudioGain(0);
+    replyGain(transport, 30);
+    QCOMPARE(transport.request(Channel::AudioGain).audioGain.value(), 100);
+    replyGain(transport, 100);
+    QCOMPARE(safety.audioGain().value("value").toInt(), 100);
+    QVERIFY(!safety.hasPendingAudioGainWrite());
+    QCOMPARE(saved.size(), 1);
+    QCOMPARE(saved.first().last().toString(), QStringLiteral("100"));
+}
+
+void SessionControlTests::audioGainVerifiesLostAcknowledgment()
+{
+    FakeTransport transport;
+    auto &safety = transport.core.safety();
+    QSignalSpy saved(&safety, &SafetySessionController::preferenceChangeRequested);
+    safety.refresh();
+    Result state{Status::SafetyReported};
+    state.safety = SessionSafetyState{};
+    transport.reply(Channel::Safety, state);
+    replyGain(transport, 25);
+    safety.requestAudioGain(30);
+    transport.reply(Channel::AudioGain, {Status::TimedOut});
+    QVERIFY(safety.hasPendingAudioGainWrite());
+    QVERIFY(safety.audioGain().value("pending").toBool());
+    QCOMPARE(safety.audioGain().value("confirmedValue").toInt(), 25);
+    transport.reply(Channel::AudioGain, {Status::TimedOut});
+    QVERIFY(safety.hasPendingAudioGainWrite());
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::AudioGain), 1100);
+    replyGain(transport, 30);
+    QCOMPARE(saved.size(), 1);
+    QCOMPARE(saved.first().last().toString(), QStringLiteral("30"));
+    QCOMPARE(safety.audioGain().value("confirmedValue").toInt(), 30);
+    QVERIFY(!safety.hasPendingAudioGainWrite());
+}
+
+void SessionControlTests::audioGainReadRetryAndRevoke()
+{
+    FakeTransport transport;
+    auto &safety = transport.core.safety();
+    safety.refresh();
+    transport.reply(Channel::AudioGain, {Status::TimedOut});
+    safety.refresh();
+    QCOMPARE(transport.sent(Channel::AudioGain), 1);
+    QTRY_COMPARE_WITH_TIMEOUT(transport.sent(Channel::AudioGain), 2, 1100);
+    const auto safetyToken = transport.request(Channel::Safety).token;
+    const auto gainToken = transport.request(Channel::AudioGain).token;
+    transport.state.finishing = true;
+    safety.revoke();
+    const QList<QUuid> cancelled{safetyToken, gainToken};
+    QCOMPARE(transport.cancelled, cancelled);
+    transport.reply(Channel::Safety, {Status::Cancelled});
+    transport.reply(Channel::AudioGain, {Status::Cancelled});
+    QVERIFY(!safety.busy());
+    QVERIFY(!safety.audioGain().value("available").toBool());
+}
+
+QTEST_GUILESS_MAIN(SessionControlTests)
+#include "SessionControlTests.moc"

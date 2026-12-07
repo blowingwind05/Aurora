@@ -5,7 +5,7 @@ Item {
     id: avatar
     property url photo
     property string initial: ""
-    property color fallbackBackground: "#DEECFA"
+    property color fallbackBackground: AuroraTheme.avatarBackground
     property color fallbackForeground: AuroraTheme.statusBlue
 
     Image {
@@ -28,7 +28,7 @@ Item {
             color: avatar.fallbackForeground
             font.family: AuroraTheme.font
             font.pixelSize: avatar.width <= 24 ? 13 : 18
-            font.weight: Font.DemiBold
+            font.weight: AuroraTheme.emphasisWeight
         }
     }
 

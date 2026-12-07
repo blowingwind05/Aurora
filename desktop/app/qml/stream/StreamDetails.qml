@@ -118,7 +118,7 @@ Column {
             text: details.connection ? details.session.connectionMetrics.latency || ""
                                      : details.activeDisplay ? details.activeDisplay.kind || "" : ""
             color: details.connection ? Aurora.AuroraTheme.ink : Aurora.AuroraTheme.muted
-            font.weight: details.connection ? Font.DemiBold : Font.Normal
+            font.weight: details.connection ? Aurora.AuroraTheme.emphasisWeight : Font.Normal
             font.pixelSize: details.connection ? 15 : 12
         }
     }

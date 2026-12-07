@@ -20,7 +20,6 @@ REPOSITORY = DESKTOP.parent
 WIN_STREAM = "Components/Stream"
 WIN_HOST = "Components/Host"
 WIN_TAILNET = "Components/Tailscale"
-WIN_AGENT = "Components/Agent"
 
 
 def require_file(path):
@@ -107,14 +106,11 @@ def stage_ui(ui_directory):
     copy_tree(assets / "icons", ui_directory / "desktop/Assets/icons")
 
 
-def stage_windows(destination, launcher, streamer, sunshine, tailscale, agent=None):
+def stage_windows(destination, launcher, streamer, sunshine, tailscale):
     pe_executable(launcher, windowed=True)
     pe_executable(streamer / "AuroraStream.exe")
     pe_executable(sunshine / "AuroraHost.exe")
     pe_executable(tailscale / "AuroraTailnet.exe")
-    if agent:
-        pe_executable(agent / "AuroraAgent.exe")
-        require_file(agent / "licenses/SOURCE.txt")
     require_file(streamer / "licenses/SOURCE.txt")
     require_file(sunshine / "licenses/SOURCE.txt")
     require_file(sunshine / "zlib1.dll")
@@ -141,14 +137,11 @@ def stage_windows(destination, launcher, streamer, sunshine, tailscale, agent=No
 
     stream_target = destination / WIN_STREAM
     copy_tree(streamer, stream_target, ignore=shutil.ignore_patterns(
-        "Aurora.exe", "AuroraQtShell.exe", "ui", "QtPreview", "portable.dat", "Moonlight Game Streaming Project"
+        "Aurora.exe", "AuroraQtShell.exe", "AuroraAgent.exe", "ui", "QtPreview", "portable.dat", "Moonlight Game Streaming Project"
     ))
     copy_tree(sunshine, destination / WIN_HOST)
     copy_file(tailscale / "AuroraTailnet.exe", destination / WIN_TAILNET / "AuroraTailnet.exe")
     copy_tree(tailscale / "licenses", destination / WIN_TAILNET / "licenses")
-    if agent:
-        copy_file(agent / "AuroraAgent.exe", destination / WIN_AGENT / "AuroraAgent.exe")
-        copy_tree(agent / "licenses", destination / WIN_AGENT / "licenses")
     copy_file(launcher, destination / "Aurora.exe")
     for library in stream_target.iterdir():
         if library.is_file() and library.suffix.lower() == ".dll":
@@ -173,7 +166,7 @@ def stage_macos(destination, launcher, runtime_app, architecture, deploy_qt):
 
 
 def stage_macos_components(destination, launcher, streamer_contents, host, tailnet, tailnet_licenses,
-                           architecture, deploy_qt, agent=None, agent_licenses=None):
+                           architecture, deploy_qt):
     macho_executable(launcher, architecture)
     if streamer_contents:
         streamer_resources = streamer_contents / "Resources"
@@ -183,9 +176,6 @@ def stage_macos_components(destination, launcher, streamer_contents, host, tailn
     if tailnet:
         macho_executable(tailnet, architecture)
         require_file(tailnet_licenses / "SOURCE.txt")
-    if agent:
-        macho_executable(agent, architecture)
-        require_file(agent_licenses / "SOURCE.txt")
     if host:
         macho_executable(host / "Contents/MacOS/AuroraHost", architecture)
         with require_file(host / "Contents/Info.plist").open("rb") as info:
@@ -215,9 +205,6 @@ def stage_macos_components(destination, launcher, streamer_contents, host, tailn
     if tailnet:
         copy_file(tailnet, contents / "MacOS/AuroraTailnet")
         copy_tree(tailnet_licenses, resources / "Tailscale/licenses")
-    if agent:
-        copy_file(agent, contents / "MacOS/AuroraAgent")
-        copy_tree(agent_licenses, resources / "Agent/licenses")
     if streamer_contents:
         copy_tree(streamer_resources / "ThirdParty/Moonlight", resources / "ThirdParty/Moonlight")
         copy_file(streamer_resources / "AuroraStreamBrand.png", resources / "AuroraStreamBrand.png")
@@ -307,7 +294,7 @@ def main():
     windows = platform.add_parser("windows")
     for flag in ("launcher", "streamer-directory", "sunshine-directory", "tailscale-directory", "output"):
         windows.add_argument("--" + flag, type=Path, required=True)
-    windows.add_argument("--agent-directory", type=Path, help="Output directory from agent/Build-Agent.ps1")
+    windows.add_argument("--agent-directory", type=Path, help="Deprecated; accepted and ignored")
     mac = platform.add_parser("macos")
     mac.add_argument("--output", type=Path, required=True)
     mac.add_argument("--architecture", choices=("arm64", "x64"), required=True)
@@ -319,7 +306,7 @@ def main():
     mac.add_argument("--qt-bin", type=Path, help="Qt SDK bin directory for deploying a custom launcher")
     mac.add_argument("--host-app", type=Path, help="AuroraHost.app from Build-Mac-Sunshine.sh")
     mac.add_argument("--tailscale-directory", type=Path, help="Output directory from Build-Tailnet.ps1")
-    mac.add_argument("--agent-directory", type=Path, help="Output directory from agent/Build-Agent.ps1")
+    mac.add_argument("--agent-directory", type=Path, help="Deprecated; accepted and ignored")
     args = parser.parse_args()
 
     if args.platform == "macos":
@@ -340,12 +327,10 @@ def main():
             if sys.platform != "win32" or args.output.suffix.lower() == ".app":
                 raise ValueError("Stage the Windows portable folder on Windows.")
             win_inputs = [args.streamer_directory, args.sunshine_directory, args.tailscale_directory]
-            if args.agent_directory:
-                win_inputs.append(args.agent_directory)
             check_output_location(args.output, *win_inputs)
             assemble(args.output, lambda folder: stage_windows(
                 folder, args.launcher, args.streamer_directory, args.sunshine_directory,
-                args.tailscale_directory, args.agent_directory))
+                args.tailscale_directory))
         else:
             if sys.platform != "darwin" or args.output.name != "Aurora.app":
                 raise ValueError("Stage Aurora.app on macOS.")
@@ -360,17 +345,15 @@ def main():
                 assemble(args.output, lambda bundle: stage_macos(
                     bundle, args.launcher, args.runtime_app, args.architecture, deploy_qt))
             else:
-                input_trees = (args.streamer_contents, args.host_app, args.tailscale_directory, args.agent_directory)
+                input_trees = (args.streamer_contents, args.host_app, args.tailscale_directory)
                 check_output_location(args.output, *(path for path in input_trees if path is not None))
                 # The streamer builder deploys its launcher alongside the shared Qt runtime.
                 launcher = args.launcher or args.streamer_contents / "MacOS/Aurora"
                 tailnet = args.tailscale_directory
-                agent_dir = args.agent_directory
                 assemble(args.output, lambda bundle: stage_macos_components(
                     bundle, launcher, args.streamer_contents, args.host_app,
                     tailnet / "AuroraTailnet" if tailnet else None, tailnet / "licenses" if tailnet else None,
-                    args.architecture, deploy_qt,
-                    agent_dir / "AuroraAgent" if agent_dir else None, agent_dir / "licenses" if agent_dir else None))
+                    args.architecture, deploy_qt))
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f"Native Aurora packaging failed: {error}", file=sys.stderr)
         return 1

@@ -1,0 +1,74 @@
+# 宿主机伴生服务线协议（`AURORA/AGENT/1`）
+
+本协议定义了 Aurora 桌面端宿主伴生服务 [`HostCompanionServer`](../../desktop/app/src/adaptors/host/companion/HostCompanionServer.cpp) 与主控端 [`CompanionClient`](../../desktop/app/src/companion/CompanionClient.cpp) 之间在 TCP `43827` 上使用的 JSON-RPC 2.0 线协议。早期根目录下的独立 Go 实现（`agent/`）已退役，桌面端统一由宿主生命周期内托管的 `HostCompanionServer` 承接。
+
+## 1. 传输与零信任鉴权
+
+- **全路径强制 mTLS（TLS 1.2+）**：无论走局域网、公网 IPv6、系统 Tailscale 还是内置 `AuroraTailnet` 字节中继，全部运行在双向 TLS 之上；禁用 TLS Session Ticket 与 Session Sharing，绝不走明文 TCP，也不允许回环免密。
+- **帧前宿主证书固定（Certificate Pinning）**：主控在发送包括 `ping` 在内的第一帧之前，必须校验经 Tailscale 认证通道获取的 32 字节宿主叶证书（DER）SHA-256 指纹，并出示已配对客户端证书与私钥；指纹不匹配、凭据缺失或握手失败立即断开。
+- **服务端校验**：
+  - 握手阶段核验客户端证书有效性与 Sunshine 配对记录（`named_devices` 中的 `enabled`、`aurora_unpaired` 及 Tailscale 短期 `ClientProof` 授权）；
+  - 已建立的长连接在每条请求前继续核验配对未撤销/未禁用；宿主登出或清理授权（`clearGrants`）时立即断开活跃连接；
+  - 遇到非法 JSON、超限帧或 HTTP 走私帧立即返回错误并断开连接。
+- **报文中不携带明文 `auth` 字段**：证书指纹是公开信息，绝不充当静态口令。
+
+## 2. 帧格式
+
+- **编码**：UTF-8，换行符（`\n`）分隔的单行 JSON-RPC 2.0 对象，单行上限 4 MiB，单次剪贴板/文件块载荷上限 **256 KiB**。
+- **请求**：
+  ```json
+  { "jsonrpc": "2.0", "id": 1, "method": "system.capabilities", "params": {} }
+  ```
+- **响应**：
+  ```json
+  { "jsonrpc": "2.0", "id": 1, "result": { ... } }
+  ```
+  失败时返回：
+  ```json
+  { "jsonrpc": "2.0", "id": 1, "error": { "code": -32000, "message": "..." } }
+  ```
+
+## 3. 方法清单
+
+### 3.1 `ping`
+- **Params**：`{}`
+- **Result**：`{ "protocol": "AURORA/AGENT/1" }`
+
+### 3.2 `system.capabilities`
+- **Params**：`{}`
+- **Result**：
+  ```json
+  {
+    "protocol": "AURORA/AGENT/1",
+    "hostname": "Study-PC",
+    "os": "windows",
+    "arch": "amd64",
+    "agentVersion": "0.8.0",
+    "features": ["clipboard", "files", "lockState", "power"],
+    "displays": []
+  }
+  ```
+
+### 3.3 `system.lockState`（只读锁屏状态）
+供主控端「锁屏时自动解锁」在注入密码前向宿主机确认当前是否确实处于锁屏界面：
+- **Params**：`{}`
+- **Result**：`{ "locked": true, "supported": true }`
+- **平台实现**：Windows 使用 `WTSQuerySessionInformationW(WTSSessionInfoEx)`（及活动输入桌面兜底）；macOS 使用 `CGSessionCopyCurrentDictionary()` 的 `CGSSessionScreenIsLocked`。
+
+### 3.4 `clipboard.get` / `clipboard.set`
+- `clipboard.get`：Params `{}` → Result `{ "text": "..." }`
+- `clipboard.set`：Params `{ "text": "..." }` → Result `{ "ok": true }`
+- **约束**：UTF-8 文本不超过 256 KiB、不含空字符（`\0`）；读取时自动跳过密码管理器等标记的隐私/敏感剪贴板格式（Windows `ExcludeClipboardContentFromMonitorProcessing` 等，macOS `org.nspasteboard.ConcealedType` 等）。
+
+### 3.5 `system.power`
+- **Params**：`{ "action": "lock" | "sleep" | "restart" | "shutdown", "dryRun": false }`
+- **Result**：`{ "accepted": true, "action": "restart" }`
+
+### 3.6 沙箱文件传输（`fs.*`）
+所有相对路径严格限定在宿主共享根目录（默认 `~/Downloads/AuroraShare`）内，拒绝 `..` 路径穿越、符号链接逃逸与 Windows NTFS ADS：
+- `fs.list`：Params `{ "path": "." }` → Result `{ "entries": [ { "name": "...", "path": "...", "isDir": false, "size": 1024, "modTime": 1733130000 } ] }`
+- `fs.upload`：Params `{ "path": "notes.txt", "offset": 0, "dataBase64": "...", "truncate": true }` → Result `{ "written": 512, "totalSize": 512 }`
+- `fs.download`：Params `{ "path": "notes.txt", "offset": 0, "maxBytes": 65536 }` → Result `{ "dataBase64": "...", "offset": 0, "size": 512, "totalSize": 512, "eof": true, "sha256": "..." }`
+
+### 3.7 `terminal.*`（桌面宿主默认禁用）
+桌面端 `HostCompanionServer` 默认拒绝所有 `terminal.*` 调用并返回 JSON-RPC `-32601`（`terminal feature disabled`），避免在未设计独立终端隔离策略前暴露远程 Shell 攻击面。

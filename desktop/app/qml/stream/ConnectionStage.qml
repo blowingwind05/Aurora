@@ -4,7 +4,7 @@ import QtQuick.Controls 2.12
 
 Rectangle {
     id: stage
-    color: "white"
+    color: stage.surface
 
     property bool connecting: true
     property bool failed: false
@@ -12,8 +12,19 @@ Rectangle {
     property bool reduceMotion: false
     property string heading: qsTr("正在连接…")
     property string detail: ""
+    readonly property int uiEmphasisWeight: Qt.platform.os === "windows" ? Font.Bold : Font.DemiBold
     readonly property string uiFont: Qt.platform.os === "windows" ? "Microsoft YaHei UI"
         : Qt.platform.os === "osx" ? "PingFang SC" : Qt.application.font.family
+
+    // Keep these local colors in sync with AuroraTheme for the stand-alone resource.
+    readonly property color surface: "#FFFFFF"
+    readonly property color onAccent: "#FFFFFF"
+    readonly property color connectionProgressTrack: "#D4E0F2"
+    readonly property color blue: "#087CF5"
+    readonly property color ink: "#19283F"
+    readonly property color muted: "#526176"
+    readonly property color bluePressed: "#175CB7"
+    readonly property color blueHover: "#076DDA"
 
     signal retryRequested()
     signal quitPreviousRequested()
@@ -35,7 +46,7 @@ Rectangle {
                 radius: 13
                 color: "transparent"
                 border.width: 2
-                border.color: "#D4E0F2"
+                border.color: stage.connectionProgressTrack
             }
 
             Canvas {
@@ -43,7 +54,7 @@ Rectangle {
                 onPaint: {
                     const ctx = getContext("2d")
                     ctx.reset()
-                    ctx.strokeStyle = "#087CF5"
+                    ctx.strokeStyle = stage.blue
                     ctx.lineWidth = 2
                     ctx.lineCap = "round"
                     ctx.beginPath()
@@ -66,10 +77,10 @@ Rectangle {
             horizontalAlignment: Text.AlignHCenter
             text: stage.heading
             elide: Text.ElideRight
-            color: "#19283F"
+            color: stage.ink
             font.family: stage.uiFont
             font.pixelSize: 18
-            font.weight: Font.DemiBold
+            font.weight: stage.uiEmphasisWeight
             Accessible.description: stage.connecting ? stage.detail : ""
             ToolTip.text: stage.detail
             ToolTip.visible: hover.hovered && stage.connecting && stage.detail.length > 0
@@ -98,7 +109,7 @@ Rectangle {
                 textFormat: TextEdit.PlainText
                 font.family: stage.uiFont
                 font.pixelSize: 13
-                color: "#526176"
+                color: stage.muted
                 padding: 2
                 background: null
                 onTextChanged: cursorPosition = 0
@@ -116,7 +127,7 @@ Rectangle {
             text: stage.failed ? qsTr("重试") : qsTr("退出应用")
             font.family: stage.uiFont
             font.pixelSize: 13
-            font.weight: Font.DemiBold
+            font.weight: stage.uiEmphasisWeight
             onClicked: {
                 if (stage.failed)
                     stage.retryRequested()
@@ -127,16 +138,16 @@ Rectangle {
             contentItem: Text {
                 text: actionButton.text
                 font: actionButton.font
-                color: "white"
+                color: stage.onAccent
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
             }
 
             background: Rectangle {
                 radius: 7
-                color: actionButton.down ? "#175CB7" : actionButton.hovered ? "#076BD7" : "#087CF5"
+                color: actionButton.down ? stage.bluePressed : actionButton.hovered ? stage.blueHover : stage.blue
                 border.width: actionButton.visualFocus ? 1 : 0
-                border.color: "#19283F"
+                border.color: stage.ink
             }
         }
     }

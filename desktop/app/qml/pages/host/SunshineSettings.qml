@@ -59,7 +59,7 @@ Column {
     }
 
     component Card: Rectangle {
-        color: "white"
+        color: AuroraTheme.surface
         radius: 11
         border.color: AuroraTheme.panelLine
     }
@@ -113,7 +113,7 @@ Column {
                 implicitWidth: implicitContentWidth + 20
                 background: Rectangle {
                     radius: 7
-                    color: restart.hovered ? AuroraTheme.hover : "white"
+                    color: restart.hovered ? AuroraTheme.hover : AuroraTheme.surface
                     border.color: restart.visualFocus ? AuroraTheme.blue : AuroraTheme.panelLine
                     border.width: restart.visualFocus ? 2 : 1
                 }

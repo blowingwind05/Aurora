@@ -30,6 +30,8 @@ const auto PortableHostProvisioning = QStringLiteral("portable-host-setup-asked"
 const auto PortableHostProvisioningFailure = QStringLiteral("portable-host-setup-failed");
 const auto StreamFile = QStringLiteral("stream-preferences.json");
 const auto Bitrate = QStringLiteral("bitrate");
+const auto ClipboardSync = QStringLiteral("clipboard-sync");
+const auto AutoUnlock = QStringLiteral("auto-unlock");
 
 constexpr int MaxStreamBytes = 16 * 1024;
 
@@ -98,6 +100,8 @@ const QMap<QString, QStringList> &streamOptions()
         {QStringLiteral("mute-on-focus-loss"), defaultOff},
         {QStringLiteral("keep-awake"), defaultOn},
         {QStringLiteral("absolute-mouse"), defaultOn},
+        {ClipboardSync, defaultOn},
+        {AutoUnlock, defaultOff},
         {QStringLiteral("capture-system-keys"), {QStringLiteral("never"), QStringLiteral("fullscreen"),
             QStringLiteral("always")}},
         {QStringLiteral("touchscreen-trackpad"), defaultOff},
@@ -318,6 +322,8 @@ QStringList StreamPreferenceSnapshot::arguments(bool useViewerDefault, bool useB
 {
     QMap<QString, QString> effective;
     for (auto entry = overrides.cbegin(); entry != overrides.cend(); ++entry) {
+        if (entry.key() == ClipboardSync || entry.key() == AutoUnlock)
+            continue;
         if ((entry.key() == Bitrate || streamOptions().contains(entry.key())) && validStreamValue(entry.key(), entry.value()))
             effective.insert(entry.key(), entry.value());
     }
@@ -353,7 +359,10 @@ QStringList StreamPreferenceSnapshot::arguments(bool useViewerDefault, bool useB
 
 QJsonObject StreamPreferenceSnapshot::sessionControlSnapshot() const
 {
-    QJsonObject snapshot;
+    const auto toggle = [this](const QString &option) {
+        return QJsonObject{{"value", value(option) == QLatin1String("on")}, {"writable", true}};
+    };
+    QJsonObject snapshot{{"clipboardSync", toggle(ClipboardSync)}, {"autoUnlock", toggle(AutoUnlock)}};
     for (const auto &option : sessionControlOptions()) {
         const auto selected = value(option);
         if (!selected.isEmpty())
@@ -390,7 +399,8 @@ std::optional<SessionControlChange> SessionControlChange::fromReconfigureLine(co
 
 bool SessionControlChange::isValid() const
 {
-    return sessionControlOptions().contains(option) && validStreamValue(option, value);
+    return (sessionControlOptions().contains(option) || option == ClipboardSync || option == AutoUnlock)
+        && validStreamValue(option, value);
 }
 
 bool SessionControlChange::isVideoSetting() const

@@ -1,52 +1,80 @@
-# 协议验收
+# 协议验收与测试矩阵
 
-[协议方案](README.md) · [连接与会话授权](connection.md) · [即时码率](live-bitrate.md)
+[协议总览](README.md) · [连接与会话授权](connection.md) · [即时码率与实时画质](live-bitrate.md) · [会话安全与隐私保护](session-safety.md)
 
-## 合并条件
+本篇把当前**已落地的自动化测试覆盖**与**仍需真实双机硬件补齐的实测项**清晰拆开，并保留核心协议门禁项的追踪记录。
 
-| 优先级 | 候选实现与影响 | 需要落地的改动和回归 |
+---
+
+## 一、自动化测试覆盖（CI 与本地离线回归）
+
+### 1. Windows 自动化套件（支持 Qt5 / Qt6 离线回归与 CI）
+
+| 测试目标 / 脚本 | 覆盖范围 | 入口 |
 | --- | --- | --- |
-| P1 · 阻止合并 | 内置中继的 Moonlight 寻址检查 UUID 和活动端点。直连的播放与 `list` 仍走通用寻址，可匹配已存地址并使用另一路径。控制进程则使用建连阶段选定的 UUID 和精确端点，播放与控制可能脱节。 | 用同一精确目标约束 `list`、播放和控制。覆盖缓存地址变化、直连地址复用、主机 UUID 或证书变化、同一设备经三种路径连接。[Moonlight 寻址](https://github.com/blowingwind05/moonlight-aurora/blob/639e79c997beda47126763f3785c14a2ef9a44a6/app/backend/computerseeker.cpp) · [建连与配对复核](../../desktop/app/src/desktop/NativeDesktopSessions.cpp#L205) |
-| P1 · 阻止合并 | Sunshine 按 TLS 证书匹配唯一活动串流，状态请求未携带会话令牌。持同一已配对身份的不同播放进程会共享这一授权范围。请求通过 HTTPS 验证后可以等待编码线程，领取变更时也没有配对授权的复核。 | 由配对的启动响应交付令牌，查询与设置均匹配会话。复用停流与配对撤销路径，在应用前检查待执行操作。覆盖异证书、同证书不同会话、禁用或解绑后的排队请求，以及断流和重连。[会话所有权](https://github.com/blowingwind05/Sunshine-aurora/blob/c6a2b19e8cc1ff1fd909971721b8edbea1d985c6/src/rtsp.cpp) · [编码执行](../../desktop/protocol/bitrate/HostControl.h#L222) · [现有隐私撤销](https://github.com/blowingwind05/Sunshine-aurora/blob/c6a2b19e8cc1ff1fd909971721b8edbea1d985c6/src/nvhttp.cpp) |
-| P1 · 阻止合并 | 单槽只限制同一时间的待执行数量。请求只有会话令牌和目标值，较早的设置晚到时仍可覆盖新值。已开始的驱动调用可在 HTTP 超时后成功。刷新结果更新了滑块，但主控仍按保存的旧值判定是否提交。 | 对会话版本做原子比较和递增，区分等待、失败及已确认。覆盖延迟、重复、乱序、丢失应答及重新选择旧偏好值。以远端确认值更新会话显示，按对应 ACK 保存偏好。[队列](../../desktop/protocol/bitrate/HostControl.h#L179) · [状态刷新](../../desktop/app/src/session/SessionBitrate.cpp#L47) · [偏好比较](../../desktop/app/src/desktop/NativeDesktopSessions.cpp#L285) |
-| P1 · 阻止合并 | 旧宿主 404、当前编码器暂不可用和会话资格不满足可落到同一个 `unavailable`。主仓已允许重新查询，但设置路径仍可在缺少能力快照时进入重连。 | 区分明确缺少能力与暂态。状态未知时先查询，用户知情后再进行会中重协商。覆盖旧版 AuroraStream、旧宿主、首次出画、捕获重建、预算越界和隐私约束。[404 处理](https://github.com/blowingwind05/moonlight-aurora/blob/639e79c997beda47126763f3785c14a2ef9a44a6/app/backend/nvhttp.cpp) · [能力缓存](../../desktop/app/src/session/SessionBitrate.cpp#L21) · [重协商决策](../../desktop/app/src/session/SessionVideo.cpp#L59) |
-| P2 · 维护 | 码率入口单独组装已配对 POST，通用 `openConnection` 增加了仅码率使用的 404 输出参数。主仓已将 FEC、音频和包开销合并为 `adjusted_encoder_kbps`。 | 让已有配对 POST 封装统一处理证书、重定向、超时和响应上限，在控制层解释认证后的 HTTP 状态。用共享协议样例验证字段约束，并对齐首次协商和重配置的预算结果。[预算代码](../../desktop/protocol/bitrate/HostControl.h#L97) · [Moonlight 配对 POST](https://github.com/blowingwind05/moonlight-aurora/blob/639e79c997beda47126763f3785c14a2ef9a44a6/app/backend/nvhttp.cpp) |
+| **`SessionControlTests`**（`aurora_session_control_tests`） | 跨平台 `SessionControlCore` 四大状态机：码率查询/设置/退避、Display Barrier 切换与热改分辨率/FPS、输入释放显式确认（`released` / `release-denied` / 超时兜底）、隐私模式与素材编辑器、安全开关与采集音量并发恢复。 | [SessionControlTests.cpp](../../desktop/runtime/stream/session-control/tests/SessionControlTests.cpp) |
+| **`SupervisorTests`**（`AuroraSessionSupervisorTests`） | 会话监督全生命周期：弱网 8 秒计时清零、局域网回迁发现与冷却、换路安全交接、缺少指纹/强制停流、断链恢复、热调画质回退重协商、macOS 隐私否决与未请求退出码。 | [SupervisorTests.cpp](../../desktop/app/src/session/tests/SupervisorTests.cpp) |
+| **`ControlTest`** | `ControlAdapter` 路由与租约复核、活动播放控制通道（`aurora-control/1`）分派与回退、响应大小上限与超时、码率/安全/隐私/显示/素材协议报文校验与错误码归类。 | [ControlTest.cpp](../../desktop/app/src/adaptors/stream/control/tests/ControlTest.cpp) |
+| **`StreamTests`**（`AuroraNativeStreamTests`） | `StreamProcess` 进程启停、Windows Job Object 绑定、`stderr` 64 KiB 环形尾缓冲截断、超长行省略以及私钥/令牌/URL 凭据脱敏规则。 | [StreamTests.cpp](../../desktop/app/src/adaptors/stream/tests/StreamTests.cpp) |
+| **`HostCompanionTests`** | 宿主机伴生服务 `HostCompanionServer`（TCP `43827`）：缺证/错指纹拒启、强制 mTLS 握手、未配对/过期/禁用客户端拒绝（含 `ping` 拦截）、剪贴板敏感格式防护、沙箱路径防逃逸与 JSON-RPC 2.0 严格词法校验。 | [HostCompanionTests.cpp](../../desktop/app/src/adaptors/host/companion/tests/HostCompanionTests.cpp) |
+| **`CoverageGraceTests`**（`AuroraPrivacyCoverageTests`） | UIAccess 隐私遮罩 `CoverageGrace` 逻辑：2.8 秒宽限内自愈重置（`heal`）、宽限耗尽退出（`timeout`）、丢失 `WDA_EXCLUDEFROMCAPTURE` 零宽限立即退出（`affinity`）。 | [CoverageGraceTests.cpp](../../desktop/runtime/host/privacy-overlay/CoverageGraceTests.cpp) |
+| **`AuroraUpstreamBitrateTests`** & **`AuroraPrivacyImageTests`** | 共享码率状态机与四版 NVENC 模拟回调、开销扣除对齐；Windows WIC 隐私素材解码、不透明度逐像素校验、共享内存像素交接格式。 | [BitrateTests.cpp](../../tests/upstream-bitrate/BitrateTests.cpp) · [PrivacyImageTests.cpp](../../tests/windows-privacy-image/PrivacyImageTests.cpp) |
+| **QML 界面测试套件（11 项）** | `tests/qt-ui/tst_*.qml`：桌面视觉态、电源控制、失焦静音、宿主重启、Mac 顶栏与串流壳、菜单悬停、隐私屏保编辑器、Windows 串流全屏与 Sunshine 联动。 | [Replay.ps1](../../tests/qt-ui/Replay.ps1) |
+| **双向 TLS 回环脚本** | `Test-PinnedStreamerAccess.py --check-session-controls`：空宿主缓存下 IPv4 / IPv6 回环双向 TLS 校验、`ClientProof` OpenSSL 验签、错指纹/错 UUID 拒发控制 POST、已认证 404 与 `unavailable` 区分。 | [Test-PinnedStreamerAccess.py](../../tests/runtime-entry/Test-PinnedStreamerAccess.py) |
 
-## 验收矩阵
+### 2. macOS 自动化与 GitHub Actions 流水线（`arm64` & `x64`）
 
-| 范围 | 已有入口 | 新增覆盖 |
+[build-macos.yml](../../.github/workflows/build-macos.yml) 与 [verify-native-macos.yml](../../.github/workflows/verify-native-macos.yml) 在 `macos-15`（arm64）与 `macos-15-intel`（x64）原生 runner 上执行：
+
+- **全组件源码校验与深度签名检查**：核验 Moonlight / Sunshine 子模块锁定提交与 `SOURCE.txt`，对 `Aurora.app` 与 `AuroraHost.app` 执行 `codesign --verify --deep --strict`、`lipo` 架构核对、`otool` 动态库与 `@rpath` 闭环扫描，以及纯净环境下的 `--check-native` 与 `--aurora-runtime-info` 探针。
+- **QML Chrome 套件（4 项）**：`tst_MacStreamChrome.qml`、`tst_MacConnectedTitleBar.qml`、`tst_PrivacyScreensaverEditor.qml`、`tst_HostRestart.qml`。
+- **6 项原生 Cocoa 窗口与工具栏集成测试**（[tests/qt-macos-stream-toolbar/CMakeLists.txt](../../tests/qt-macos-stream-toolbar/CMakeLists.txt)）：
+  1. `MacStreamToolbarCocoa`：SDL/Metal 窗口内 44pt Qt 顶栏布局、Cocoa 坐标点击、F6/Space 本地焦点拦截、素材编辑器、音频增益恢复与原生回退。
+  2. `MacStreamFullscreenCocoa`：原生绿色全屏与沉浸全屏往返切换，验证 SDL 窗口与 Metal 视图复用。
+  3. `MacStreamUnconfirmedSafetyCocoa`：启动期安全状态未确认时的自动补读、并发写与重试确认。
+  4. `MacStreamRememberedSettingsCocoa`：等待宿主安全就绪后再恢复记忆偏好，以及关屏后自动跟随虚拟显示器刷新顶栏。
+  5. `MacMainTitleBarCocoa`：主窗口原生交通灯垂直居中对齐与全屏往返恢复。
+  6. `MacConnectionTitleDragCocoa`：连接页/失败页空白标题栏拖拽交接，以及首帧出画后无缝复用同一原生窗口与 Metal 渲染视图。
+
+### 3. 网络中继、配对与宿主管理离线测试
+
+- **AuroraTailnet（Go）**：[relay_test.go](../../desktop/tailnet/relay_test.go)、[pair_source_test.go](../../desktop/tailnet/pair_source_test.go)、双节点真实 DERP + 本地控制面认证通道集成测试 [node_integration_test.go](../../desktop/tailnet/node_integration_test.go)。
+- **配对与宿主管理**：[PairingClientFixtures.cpp](../../desktop/app/src/pairing/client/PairingClientFixtures.cpp)、[HostAdminClientTest.cpp](../../desktop/app/src/adaptors/host/admin/tests/HostAdminClientTest.cpp)、系统 Tailscale 与配对宿主单测。
+
+---
+
+## 二、仍需真实双机硬件补齐的验收项
+
+自动化测试已覆盖协议解析、状态机边界、mTLS 回环与打包完整性，但以下依赖真实物理硬件、网卡与驱动的行为仍需在两机环境中实测签收：
+
+| 类别 | 待实测场景 | 关注指标 / 通过标准 |
 | --- | --- | --- |
-| 证书和配对 | [配对离线测试](../../desktop/app/src/pairing/client/PairingClientFixtures.cpp) · [宿主管理证书测试](../../desktop/app/src/adaptors/host/admin/tests/HostAdminClientTest.cpp) | 使用本地测试证书验证实际 Moonlight 配对 HTTPS。覆盖证书替换、重定向、缺少或禁用的客户端证书、已固定证书的旧版 404。 |
-| 会话与路径 | [会话监督测试](../../desktop/app/src/session/tests/SupervisorTests.cpp) · [转发测试](../../desktop/tailnet/relay_test.go) · [配对来源测试](../../desktop/tailnet/pair_source_test.go) | 局域网、系统 Tailscale 直达及内置中继使用同一授权断言。覆盖控制使用原租约、失效后清理、播放进程替换和隐私遮罩保护。 |
-| 协议输入与兼容 | [控制进程测试](../../desktop/app/src/adaptors/stream/control/tests/ControlTest.cpp#L157) | 三端复用成功及拒绝样例。覆盖空或超长字段、重复字段、负数、溢出、上限、不可用与暂不可用、错误版本及异常响应。 |
-| NVENC 与失败恢复 | [Sunshine 码率候选](https://github.com/blowingwind05/Sunshine-aurora/blob/c6a2b19e8cc1ff1fd909971721b8edbea1d985c6/src/rtsp.cpp) · [会话测试](../../desktop/app/src/session/tests/SupervisorTests.cpp#L361) | 使用可控时钟和假的驱动回调验证排队、超时及晚到结果，并用支持和不支持动态调整的 Windows 环境验证编码器能力与画面连续性。 |
+| **真实多路径与切网** | 真实公网 IPv6 直连；播放中插拔网线 / 切换 Wi-Fi 触发断链恢复与局域网自动回迁；跨设备连续换路。 | 切网后无感 `/resume` 原应用、无残余旧租约、不误触隐私拦截。 |
+| **冷启动时延基线** | 局域网 / 系统 Tailscale / 内置 Tailscale 三条路径，分别在宿主冷启动与已就绪状态下实测。 | 记录并对比「点击 → 配对复核 → RTSP 建立 → 首帧呈现」的 P50 / P90。 |
+| **真实 NVENC 码率与热画质** | 支持与不支持动态 CBR 重配置的 Windows 显卡实测：150 Mbps 上限内连续拖拉码率、原地热切分辨率与 `30/60/120/144 FPS`（含跟随被控端）。 | 画面连续无花屏卡死，超限或不支持时顺滑回退重协商，鼠标落点零偏移。 |
+| **跨端真机切屏** | Windows 主控连 Mac、Mac 主控连 Mac、双端连 Windows 虚拟扩展屏（增删多块并切屏）。 | Display Barrier 与鼠标坐标映射准确，结束会话自动回收虚拟屏。 |
+| **隐私遮罩与锁屏服务** | `AuroraPrivacySetup.exe` 真实签名安装、UIAccess 令牌验真、Windows 物理屏/控制端双视角实拍、锁屏受保护服务模式（`AuroraHostService`）下遮罩丢失断流验证；macOS 隐私屏保与调度中心/Space 切换双机实测。 | 物理屏全程不漏桌面，控制端画面不含遮罩层，异常断流与热键 `Ctrl+Alt+Shift+F11` 立即生效。 |
 
-Windows AuroraStream `d805192` 的[回环测试](../../tests/runtime-entry/Test-PinnedStreamerAccess.py)使用空宿主缓存和独立客户端证书验证双向 TLS。测试确认错误指纹在发送 HTTPS 请求前被拒绝，错误 UUID 和宿主拒绝的客户端也无法授权，选路探测的三次请求均走 HTTPS。同一证书生成的挑战签名用 OpenSSL 验证，并覆盖随机数、宿主指纹和授权范围任一字段变化后的验签失败。
+---
 
-Sunshine 授权候选的隔离夹具编译了验签、证书链与状态读写代码，验证真实 AuroraStream 签名的登记，以及错误宿主指纹、损坏签名、换证书或换范围、过期、重启、禁用、解绑、批量解绑和状态写入失败。Sunshine `7567a68` 通过 Windows 正式宿主打包，`54dc5c2` 通过 Windows 增量构建和原生管理回环。原生回环覆盖能力声明、管理认证、证明登记、短期授权撤销和禁用后拒绝。
+## 三、协议合并门禁追踪（原审计 P1 / P2 项）
 
-双节点 tsnet 回归通过本地控制服务与 DERP 建立真实的认证通道，验证签名桥接、授权消息往返和实际节点 ID 的复核。隔离的 Windows 端到端验证使用主仓固定的 Moonlight `c7cb5b2` 和 Sunshine `54dc5c2`，通过了桌面配对客户端、tsnet、AuroraStream 签名以及原生 Sunshine 验签和撤销。测试使用独立配置，范围是身份与授权。冷启动到首帧、真实网络换路和 macOS 原生仍需验证。
+下表保留历次协议评审确立的核心不变量，作为持续回归门禁：
 
-同一锁定版本已通过 Windows 便携包组装、依赖扫描、SHA-256 校验及独立桌面的 `--check-native` 自检，并核对了包内 Moonlight 与 Sunshine 的源码提交。AuroraTailnet 也已从同一 Tailscale 提交交叉编译为 macOS arm64 和 x64，验证了构建元数据。
+| 级别 | 协议不变量 | 当前落地状态与锚点 |
+| --- | --- | --- |
+| **P1** | **寻址与控制目标严格同源**：`list`、播放与控制必须绑定同一 UUID、精确端点与固定证书指纹，禁止直连回退到缓存旧地址。 | 已在直连、公网 IPv6 与中继路径统一强制固定指纹校验（[ControlAdapter.cpp](../../desktop/app/src/adaptors/stream/control/ControlAdapter.cpp) · [Test-PinnedStreamerAccess.py](../../tests/runtime-entry/Test-PinnedStreamerAccess.py)）。 |
+| **P1** | **会话所有权与撤销复核**：控制请求校验客户端证书与唯一活动串流所有权；停流/解绑/禁用立即阻断在途变更。 | 已落地活动串流证书匹配与编码/音频线程执行前复核；将码率令牌改由 `/launch` 响应下发的 v3 提案暂缓，待后续整体升级时同步验证。 |
+| **P1** | **单槽并发与原子 `revision`**：防旧请求乱序覆盖新值、区分驱动超时后的 `pending` 与 `expired`、仅按对应 ACK 保存偏好。 | 已在 [HostControl.h](../../desktop/protocol/bitrate/HostControl.h) 与 [BitrateSessionController.cpp](../../desktop/runtime/stream/session-control/BitrateSessionController.cpp) 实现并覆盖离线回归。 |
+| **P1** | **明确缺能力与暂态严格分离**：区分经固定证书验真的旧宿主 404 / `unsupported` 与编码器重建 `unavailable` / 网络超时，未知能力先查再决。 | 已在 `ControlAdapter` 与 `SessionControlCore` 分离处理并加入指数退避重查。 |
+| **P2** | **统一配对 POST 与预算算法**：初始 RTSP 协商与实时调整复用 `adjusted_encoder_kbps`；伴生与会话控制共用标准 mTLS 与长度上限。 | 预算算法已合二为一（[HostControl.h](../../desktop/protocol/bitrate/HostControl.h#L107)），会话控制统一经活动播放通道或受限适配器收发。 |
 
-Windows 复验包 `Aurora-0.8-source-integrated-6eceae0f` 使用相同的上游锁定版本，通过依赖扫描、SHA-256 校验及独立桌面启动自检。会话隔离回归覆盖弱网计时清零、换路交接及断链恢复。包内 AuroraStream 的双向 TLS 测试覆盖 IPv4 与 IPv6 回环，证书不匹配时没有发送 HTTP 请求。
+---
 
-在没有宿主证书缓存的新配置下，锁定的 Moonlight `c7cb5b2` 能执行固定证书的播放访问检查，隐私和码率子命令却依赖旧配对保存的证书。基于该版本的本地 Moonlight 候选 `7741be0` 复用了播放探测的 HTTPS、指纹、UUID 和 `PairStatus` 校验，使用本次验证的证书发送控制 POST。`Test-PinnedStreamerAccess.py --check-session-controls` 在 Windows 上验证了 IPv4 和 IPv6 回环的隐私及码率状态请求。错误指纹、错误 UUID 和宿主拒绝授权时均没有发送控制 POST。回归还区分了已认证的隐私状态查询 404、宿主返回的暂不可用与修改请求失败。macOS 换路的 C++ 守卫通过了合成状态测试，AppKit 界面和原生构建仍待验收。
+## 四、历史审计快照（可追溯基线）
 
-Windows 公网 IPv6 会话的隔离回归覆盖出画前的控制拒绝、旧组件兼容、指纹缺失、端点不一致、隐私状态未确认及经认证确认缺少隐私接口。桌面和播放组件已通过构建，主仓子模块锁定通过该回归的 Moonlight `7741be0`。真实公网连接、跨设备连续换路和 macOS 原生构建仍需验收。
-
-使用独立 Git 索引，以 Moonlight `7741be0`、Sunshine `54dc5c2` 和 Tailscale `cbc74fe` 组装了 Windows 候选便携包。迁移至 `desktop/packaging/` 的串流构建入口、两个引擎版本记录、依赖扫描、SHA-256、隔离桌面启动自检和包内 AuroraStream 的 IPv4/IPv6 双向 TLS 回归均通过。macOS 原生验收会核对 donor 中的两个引擎版本记录后再重新组装。
-
-局域网回迁的离线发现回归覆盖远程开始播放时没有候选、随后发现同一设备的新地址、重复或冲突的地址、未启用被控的设备及已失效的节点授权。使用同一组引擎组装了含回迁和比较冷却的 Windows 候选，两个引擎的版本记录、依赖扫描、SHA-256 和隔离桌面启动自检均通过。切换物理网络后持续出画的端到端行为仍待验收。
-
-暂缓的 Sunshine 本地候选 `4595223` 曾通过 Windows 编译前端检查和协议回归，覆盖本次启动令牌的校验、旧请求及旧令牌的拒绝和停流后的失效。主仓共享解析和测试已恢复为现有码率协议，Sunshine 子模块继续固定在 `54dc5c2`。
-
-## 审计快照
-
-基线提交为 `ea421b0b4af9eeb51474696aba64c70c36f7d62f`，连同 2026-11-25 的未提交主控改动。Windows Sunshine 在审计期间接入外部候选，随后把初始协商与即时调整的开销计算合为同一实现。表中发现已复核到更新后的主仓补丁。
-
-- Moonlight `0029-aurora-live-bitrate.patch` SHA-256 · `792e41af871ca383d9b97faf72f30e1ec6926e7102ab26668aeb75eea27b6485`
-- Sunshine 主仓 `0015-aurora-windows-live-video-bitrate.patch` SHA-256 · `24f5a2ed852d5482a0b5df101886295bccc6b0ed3e0a3db259b279efdf635cdc`
-- Sunshine 外部候选 `Aurora-sunshine-live-bitrate-ea421b0.patch` SHA-256 · `50a2351a30fa9ca07b01d27309553e7173b8a37aef04ed3367d1f0c8f8720640`
-
-`stream-control-offline` 和 `AuroraSessionSupervisor` 在 Windows 上离线构建并通过。Sunshine 外部候选的合成测试使用四版 NVENC SDK 头文件通过，主仓更新后的控制器用 SDK 13.1 重跑通过。覆盖解析、会话授权、生命周期、预算和模拟驱动。Moonlight HTTPS 实现通过本地应用检查。真实 HTTPS、实际显卡与三条网络路径的端到端行为仍需验收。
+- 初始协议审计基线提交：`ea421b0b4af9eeb51474696aba64c70c36f7d62f`（2026-11-25），后续演进已直接收编至主仓子模块（`desktop/upstream/moonlight-aurora` 与 `desktop/upstream/sunshine-aurora`）及第一方 `desktop/protocol/`、`desktop/runtime/` 目录。
+- 历史参考补丁摘要（归档留痕）：
+  - Moonlight `0029-aurora-live-bitrate.patch` SHA-256：`792e41af871ca383d9b97faf72f30e1ec6926e7102ab26668aeb75eea27b6485`
+  - Sunshine 主仓 `0015-aurora-windows-live-video-bitrate.patch` SHA-256：`24f5a2ed852d5482a0b5df101886295bccc6b0ed3e0a3db259b279efdf635cdc`
+  - Sunshine 外部候选 `Aurora-sunshine-live-bitrate-ea421b0.patch` SHA-256：`50a2351a30fa9ca07b01d27309553e7173b8a37aef04ed3367d1f0c8f8720640`

@@ -33,7 +33,7 @@ Item {
         height: sidebar.rowHeight
         spacing: 0
         font.pixelSize: 14
-        font.weight: selected ? Font.DemiBold : Font.Medium
+        font.weight: selected ? AuroraTheme.emphasisWeight : Font.Normal
         Accessible.name: subtitle ? text + "，" + subtitle : text
         hint: sidebar.compact || titleLabel.truncated || subtitleLabel.truncated
             ? (subtitle ? text + " · " + subtitle : text) : ""
@@ -58,8 +58,7 @@ Item {
                     visible: button.initialAvatar
                     photo: button.initialAvatar ? sidebar.accountAvatar : ""
                     initial: Array.from(button.text)[0] || ""
-                    fallbackBackground: "#DCE9F8"
-                    fallbackForeground: "#2350B4"
+                    fallbackForeground: AuroraTheme.actionBlue
                 }
             }
             Column {

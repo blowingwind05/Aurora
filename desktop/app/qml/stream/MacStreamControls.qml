@@ -13,6 +13,7 @@ StreamPanel {
     signal toggleFullscreenRequested()
     signal disconnectRequested()
     signal closeRequested()
+    signal manageUnlockPasswordRequested()
     signal settingRequested(string name, string value)
     signal bitrateRequested(int kbps)
     signal audioGainRequested(int gain)
@@ -23,7 +24,10 @@ StreamPanel {
 
     StreamControlPreferences {
         id: controlPreferences
-        values: menu.controlState.preferences || ({})
+        values: Object.assign({}, menu.controlState.preferences || {}, menu.controlState.companion ? {
+            "auto-unlock": menu.controlState.companion.autoUnlockEnabled ? "on" : "off",
+            "clipboard-sync": menu.controlState.companion.clipboardEnabled ? "on" : "off"
+        } : {})
         writable: menu.controlState.settingsWritable === true
         inputWritable: menu.controlState.inputWritable === true
         bitrateWritable: menu.controlState.bitrateWritable === true
@@ -72,6 +76,13 @@ StreamPanel {
         function mouseModeRequested(mode) { menu.settingRequested("absolute-mouse", mode === "desktop" ? "on" : "off") }
         function swapMouseButtonsRequested(enabled) { menu.settingRequested("mouse-buttons-swap", enabled ? "on" : "off") }
         function reverseScrollRequested(enabled) { menu.settingRequested("reverse-scroll-direction", enabled ? "on" : "off") }
+        readonly property var companion: menu.controlState.companion || ({})
+        readonly property bool hasUnlockPassword: companion.hasUnlockPassword === true
+        readonly property string clipboardSyncMessage: companion.clipboardSyncMessage || ""
+        readonly property string autoUnlockMessage: companion.autoUnlockMessage || ""
+        function clipboardSyncRequested(enabled) { menu.settingRequested("clipboard-sync", enabled ? "on" : "off") }
+        function autoUnlockRequested(enabled) { menu.settingRequested("auto-unlock", enabled ? "on" : "off") }
+        function manageUnlockPasswordRequested() { menu.manageUnlockPasswordRequested() }
         function releaseMouseRequested() { menu.releaseMouseRequested() }
         function sessionSafetyRequested(option, enabled) { menu.safetyRequested(option, enabled) }
         function privacyModeRequested(mode) { menu.privacyRequested(mode) }

@@ -8,6 +8,16 @@ QtObject {
     property bool bitrateWritable: writable
     property int bitrateMaximum: 150000
 
+    function desktopToggle(key, option, defaultValue) {
+        const setting = values[key]
+        const raw = values[option]
+        return {
+            value: raw === "on" || raw === "off" ? raw === "on"
+                : setting && typeof setting.value === "boolean" ? setting.value : defaultValue,
+            writable: writable && (!setting || setting.writable === true)
+        }
+    }
+
     readonly property var settings: ({
         resolution: {value: values.resolution, writable: writable, options: [
             {value: "host", label: qsTr("跟随被控端")}, {value: "1280x720", label: "720p"},
@@ -32,6 +42,8 @@ QtObject {
         remoteAudioMuted: values["audio-on-host"] === undefined ? null :
             {value: values["audio-on-host"] === "off", writable: writable},
         swapMouseButtons: {value: values["mouse-buttons-swap"] === "on", writable: inputWritable},
+        clipboardSync: desktopToggle("clipboardSync", "clipboard-sync", true),
+        autoUnlock: desktopToggle("autoUnlock", "auto-unlock", false),
         reverseScroll: {value: values["reverse-scroll-direction"] === "on", writable: inputWritable}
     })
     readonly property var mouseMode: ({

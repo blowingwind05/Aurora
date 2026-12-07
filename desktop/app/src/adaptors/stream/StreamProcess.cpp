@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "StreamProcess.h"
+#include "../../../../runtime/stream/AuroraStreamSessionProtocol.h"
 
 #include <QFileInfo>
+#include <QLoggingCategory>
+#include <QRegularExpression>
 #include <QThread>
+
+#include <cstring>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
 
 namespace Aurora::Stream {
+
+Q_LOGGING_CATEGORY(streamDiagnostics, "aurora.stream.diagnostics")
 
 #ifdef Q_OS_WIN
 struct StreamProcess::WindowsJob
@@ -62,6 +69,7 @@ struct StreamProcess::WindowsJob
 StreamProcess::StreamProcess(QObject *parent) : QProcess(parent)
 {
     setInputChannelMode(ForwardedInputChannel);
+    connect(this, &QProcess::readyReadStandardError, this, &StreamProcess::drainStandardError);
 #ifdef Q_OS_WIN
     connect(this, qOverload<int, ExitStatus>(&QProcess::finished), this, [this] { job_.reset(); });
     connect(this, &QProcess::errorOccurred, this, [this](ProcessError error) {
@@ -114,10 +122,12 @@ bool StreamProcess::launch(const Command &command, QString *error)
     setProgram(command.program);
     setWorkingDirectory(command.workingDirectory);
     setArguments(command.arguments);
-    setProcessEnvironment(command.environment);
-    setProcessChannelMode(command.captureOutput ? SeparateChannels : ForwardedChannels);
+    auto environment = command.environment;
+    environment.remove(StreamSession::StderrCapture);
     if (command.captureOutput)
-        setStandardErrorFile(nullDevice());
+        environment.insert(StreamSession::StderrCapture, QStringLiteral("1"));
+    setProcessEnvironment(environment);
+    setProcessChannelMode(command.captureOutput ? SeparateChannels : ForwardedChannels);
     QProcess::start();
     return true;
 }
@@ -127,6 +137,93 @@ void StreamProcess::cancel()
     Q_ASSERT(QThread::currentThread() == thread());
     if (state() != NotRunning)
         kill();
+}
+
+void StreamProcess::drainStandardError()
+{
+    const auto bytes = readAllStandardError();
+    int start = 0;
+    while (start < bytes.size()) {
+        const int newline = bytes.indexOf('\n', start);
+        const int end = newline < 0 ? static_cast<int>(bytes.size()) : newline + 1;
+        if (!stderrLongLine_) {
+            const int room = DiagnosticTailLimit - static_cast<int>(stderrLine_.size());
+            stderrLine_.append(bytes.constData() + start, qMin(end - start, room));
+            if (end - start > room) {
+                // A truncated line can contain a partial credential name or value.
+                redactDiagnosticLine(stderrLine_, stderrPrivateKey_);
+                stderrLongLine_ = true;
+                stderrLine_.clear();
+            }
+        }
+        if (newline >= 0) {
+            appendDiagnostic(stderrLongLine_ ? QByteArray("[oversized stderr line omitted]\n")
+                                             : redactDiagnosticLine(stderrLine_, stderrPrivateKey_));
+            stderrLine_.clear();
+            stderrLongLine_ = false;
+        }
+        start = end;
+    }
+}
+
+QByteArray StreamProcess::redactDiagnosticLine(const QByteArray &line, bool &privateKey) const
+{
+    if (line.isEmpty())
+        return {};
+    auto text = QString::fromUtf8(line);
+    static const QRegularExpression privateKeyBegin(QStringLiteral(R"(-----BEGIN [^-\r\n]*PRIVATE KEY-----)"));
+    static const QRegularExpression privateKeyEnd(QStringLiteral(R"(-----END [^-\r\n]*PRIVATE KEY-----)"));
+    if (privateKey || privateKeyBegin.match(text).hasMatch()) {
+        privateKey = !privateKeyEnd.match(text).hasMatch();
+        return "[private key redacted]\n";
+    }
+
+    static const QRegularExpression token(QStringLiteral("[0-9a-f]{32,}"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression query(QStringLiteral(R"((\?)[^\s<>"']*=\S*)"));
+    static const QRegularExpression credentials(QStringLiteral(
+        R"re((\b(?:password|passwd|passphrase|pwd|(?:client[_. -]?)?secret|(?:access[_. -]?|refresh[_. -]?|session[_. -]?)?token|api[_. -]?key|private[_. -]?key|certificate[_. -]?key|authorization|cookie|rikey(?:id)?)["']?[ \t]*[:=][ \t]*)[^\r\n]*)re"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression userInfo(QStringLiteral(R"((://)[^/\s@]+@)"));
+    text.replace(userInfo, QStringLiteral("\\1[redacted]@"));
+    text.replace(query, QStringLiteral("\\1[redacted]"));
+    text.replace(credentials, QStringLiteral("\\1[redacted]"));
+    text.replace(token, QStringLiteral("[redacted]"));
+    return text.toUtf8();
+}
+
+void StreamProcess::appendDiagnostic(const QByteArray &line)
+{
+    if (line.size() >= DiagnosticTailLimit) {
+        stderrTail_ = line.right(DiagnosticTailLimit);
+        stderrOffset_ = 0;
+        return;
+    }
+    const int fill = qMin(DiagnosticTailLimit - static_cast<int>(stderrTail_.size()), static_cast<int>(line.size()));
+    stderrTail_.append(line.constData(), fill);
+    const int remaining = static_cast<int>(line.size()) - fill;
+    if (remaining == 0)
+        return;
+    const int first = qMin(DiagnosticTailLimit - stderrOffset_, remaining);
+    std::memcpy(stderrTail_.data() + stderrOffset_, line.constData() + fill, first);
+    std::memcpy(stderrTail_.data(), line.constData() + fill + first, remaining - first);
+    stderrOffset_ = (stderrOffset_ + remaining) % DiagnosticTailLimit;
+}
+
+QByteArray StreamProcess::diagnosticTail()
+{
+    drainStandardError();
+    auto tail = stderrTail_.mid(stderrOffset_) + stderrTail_.left(stderrOffset_);
+    bool privateKey = stderrPrivateKey_;
+    tail += stderrLongLine_ ? QByteArray("[oversized stderr line omitted]\n")
+                            : redactDiagnosticLine(stderrLine_, privateKey);
+    return tail.right(DiagnosticTailLimit);
+}
+
+void StreamProcess::logDiagnosticTail(const char *reason)
+{
+    const auto tail = diagnosticTail();
+    if (!tail.isEmpty())
+        qCWarning(streamDiagnostics) << reason << "Moonlight stderr" << QString::fromUtf8(tail);
 }
 
 } // namespace Aurora::Stream

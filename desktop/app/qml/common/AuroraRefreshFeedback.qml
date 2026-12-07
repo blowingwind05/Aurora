@@ -87,7 +87,7 @@ Item {
             height: width
             radius: width / 2
             anchors.verticalCenter: parent.verticalCenter
-            color: slot.displayedFailure ? "#A13F39" : AuroraTheme.statusBlue
+            color: slot.displayedFailure ? AuroraTheme.danger : AuroraTheme.statusBlue
             Accessible.ignored: true
         }
         Text {
@@ -100,7 +100,7 @@ Item {
             wrapMode: Text.Wrap
             font.family: AuroraTheme.font
             font.pixelSize: 12
-            color: slot.displayedFailure ? "#A13F39" : AuroraTheme.muted
+            color: slot.displayedFailure ? AuroraTheme.danger : AuroraTheme.muted
         }
     }
 }

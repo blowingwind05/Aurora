@@ -27,3 +27,12 @@ set_source_files_properties(PrivacyOverlay.rc PROPERTIES
 )
 target_link_options(AuroraPrivacyOverlay PRIVATE /MANIFEST:NO /guard:cf /DEPENDENTLOADFLAG:0x800)
 target_link_libraries(AuroraPrivacyOverlay PRIVATE advapi32 dwmapi gdi32 msimg32 shell32 user32)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(AuroraPrivacyCoverageTests CoverageGraceTests.cpp)
+    target_compile_features(AuroraPrivacyCoverageTests PRIVATE cxx_std_17)
+    add_test(NAME PrivacyCoverageHeals COMMAND AuroraPrivacyCoverageTests heal)
+    add_test(NAME PrivacyCoverageTimesOut COMMAND AuroraPrivacyCoverageTests timeout)
+    add_test(NAME PrivacyCoverageAffinityLoss COMMAND AuroraPrivacyCoverageTests affinity)
+endif()

@@ -59,6 +59,12 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
             [this](const QString &option, const QString &value) {
         if (!ownsConnection() || !connection->launched)
             return;
+        if (option == "clipboard-sync" || option == "auto-unlock") {
+            if (value != "on" && value != "off") return;
+            if (option == "clipboard-sync") changeClipboardSync(value == "on");
+            else updateUnlockPassword(connection->peerId, value == "on", {}, false);
+            return;
+        }
         const Aurora::Preferences::SessionControlChange change{option, value};
         if (!change.isValid())
             return;
@@ -75,6 +81,7 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
     connect(&trustDeadline, &QTimer::timeout, this, [this] {
         failRoute(tr("等待串流组件验证配对超时。"), true);
     });
+    initializeCompanion();
     initializePairingClient();
     initializeRouteQuality();
     initializeDeviceWallpapers(runtime);
@@ -350,7 +357,8 @@ void NativeDesktop::launchPreparedSession()
     SessionView view;
     const auto selection = streamPreferences.read().withHostOverrides(deviceStreamPreferences().read().overrides);
     connection->playbackPreferences = selection;
-    auto initial = playbackSettings(selection);
+    refreshCompanionPreferences();
+    auto initial = playbackSettings(connection->playbackPreferences);
     view.preferenceArguments = std::move(initial.preferenceArguments);
     view.sessionPreferences = std::move(initial.sessionPreferences);
     view.startFullScreen = selection.value(QStringLiteral("display-mode")) == QLatin1String("fullscreen");
@@ -369,6 +377,7 @@ void NativeDesktop::launchPreparedSession()
         return;
     }
     connection->launched = true;
+    attachCompanion();
     sessionWindow.show();
     reportConnection({}, false);
 }
@@ -520,6 +529,8 @@ void NativeDesktop::cancelConnection(const QString &reason)
         pairingClient->cancel(pairingAttempt->exchange);
         return;
     }
+    sessionWindow.closeUnlockDialog();
+    companion_.reset();
     endRouteQuality();
     const auto prior = std::exchange(connection, std::nullopt);
     if (!prior)

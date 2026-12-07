@@ -187,6 +187,10 @@ AuroraMainWindow {
     onHostActionRequested: function(action) { auroraBridge.send(action, "", 0) }
     onSunshineRequested: function(action, data) { auroraBridge.sendSunshine(action, data) }
     onRefreshRequested: auroraBridge.send("refresh", "", 0)
+    onSaveAutoUnlockRequested: function(deviceId, enabled, password) {
+        auroraBridge.saveAutoUnlock(deviceId, deviceEpoch, enabled, password)
+    }
+    onClearUnlockPasswordRequested: function(deviceId) { auroraBridge.clearUnlockPassword(deviceId, deviceEpoch) }
     onConnectRequested: function(deviceId) { auroraBridge.send("connect", deviceId, snapshot.deviceEpoch) }
     onDevicePowerRequested: function(deviceId, restart, epoch) {
         if (snapshot.deviceAccess !== "ready" || snapshot.deviceEpoch !== epoch || !deviceId)
