@@ -266,6 +266,92 @@ func TestGameStreamRelayRoundTrip(t *testing.T) {
 	listener.Close()
 }
 
+func TestGameStreamUDPStalledDialDoesNotBlockOtherPeers(t *testing.T) {
+	relay, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { relay.Close() })
+	target, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { target.Close() })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	relayDone := make(chan struct{})
+	var calls atomic.Int32
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		if calls.Add(1) == 1 {
+			close(firstStarted)
+			select {
+			case <-releaseFirst:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, address)
+	}
+	go func() {
+		defer close(relayDone)
+		forwardGameStreamUDP(ctx, relay, target.LocalAddr().String(), dial, func(netip.Addr) bool { return true })
+	}()
+	t.Cleanup(func() {
+		cancel()
+		relay.Close()
+		select {
+		case <-relayDone:
+		case <-time.After(2 * time.Second):
+			t.Error("UDP relay kept a dial or peer after cancellation")
+		}
+	})
+
+	client := func() net.Conn {
+		connection, err := net.Dial("udp4", relay.LocalAddr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { connection.Close() })
+		return connection
+	}
+	first, second := client(), client()
+	if _, err := first.Write([]byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-firstStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first peer never reached the dial")
+	}
+	if _, err := second.Write([]byte("second")); err != nil {
+		t.Fatal(err)
+	}
+
+	readPacket := func(expected string) net.Addr {
+		target.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var buffer [64]byte
+		n, sender, err := target.ReadFrom(buffer[:])
+		if err != nil || string(buffer[:n]) != expected {
+			t.Fatalf("target expected %q, got %q: %v", expected, buffer[:n], err)
+		}
+		return sender
+	}
+	secondTarget := readPacket("second")
+	if _, err := target.WriteTo([]byte("reply"), secondTarget); err != nil {
+		t.Fatal(err)
+	}
+	second.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var reply [64]byte
+	if n, err := second.Read(reply[:]); err != nil || string(reply[:n]) != "reply" {
+		t.Fatalf("working peer reply %q: %v", reply[:n], err)
+	}
+
+	close(releaseFirst)
+	readPacket("first")
+}
+
 func TestGameStreamRelayRestoresPartialBind(t *testing.T) {
 	node := &relayTestNode{exposed: make(map[string]string), failUDP: true}
 	relay, err := startHostRelay(t.Context(), node, 48989, func(netip.Addr) tailcfg.StableNodeID { return "test-peer" })

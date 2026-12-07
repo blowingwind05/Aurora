@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -394,17 +395,73 @@ func spliceGameStreamTCP(ctx context.Context, client, server net.Conn) {
 func forwardGameStreamUDP(ctx context.Context, socket net.PacketConn, target string, dial relayDial,
 	allowPeer func(netip.Addr) bool,
 ) {
+	const connectingQueueLimit = 4
+	type peerState struct {
+		conn   net.Conn
+		queued [][]byte
+	}
+
+	ctx, cancelAll := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	var mu sync.Mutex
-	peers := make(map[netip.AddrPort]net.Conn)
+	peers := make(map[netip.AddrPort]*peerState)
 	defer func() {
-		mu.Lock()
-		for _, conn := range peers {
-			conn.Close()
-		}
-		mu.Unlock()
+		cancelAll()
 		workers.Wait()
 	}()
+	forward := func(conn net.Conn, packet []byte) {
+		conn.SetReadDeadline(time.Now().Add(gameStreamUDPIdle))
+		conn.SetWriteDeadline(time.Now().Add(gameStreamDialTimeout))
+		conn.Write(packet)
+	}
+	connectPeer := func(key netip.AddrPort, peer *peerState) {
+		defer func() {
+			mu.Lock()
+			delete(peers, key)
+			mu.Unlock()
+		}()
+		dialContext, cancel := context.WithTimeout(ctx, gameStreamDialTimeout)
+		conn, err := dial(dialContext, "udp4", target)
+		cancel()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		stop := context.AfterFunc(ctx, func() { conn.Close() })
+		defer stop()
+
+		// Preserve the first probe and keep later datagrams from overtaking it.
+		for {
+			mu.Lock()
+			queued := peer.queued
+			peer.queued = nil
+			if len(queued) == 0 {
+				peer.conn = conn
+				mu.Unlock()
+				break
+			}
+			mu.Unlock()
+			if ctx.Err() != nil || !allowPeer(key.Addr().Unmap()) {
+				return
+			}
+			for _, packet := range queued {
+				forward(conn, packet)
+			}
+		}
+
+		udp := net.UDPAddrFromAddrPort(key)
+		reply := make([]byte, 65535)
+		for {
+			conn.SetReadDeadline(time.Now().Add(gameStreamUDPIdle))
+			count, err := conn.Read(reply)
+			if err != nil || !allowPeer(key.Addr().Unmap()) {
+				return
+			}
+			if _, err := socket.WriteTo(reply[:count], udp); err != nil && ctx.Err() != nil {
+				return
+			}
+		}
+	}
 
 	buffer := make([]byte, 65535)
 	for {
@@ -418,47 +475,23 @@ func forwardGameStreamUDP(ctx context.Context, socket net.PacketConn, target str
 		}
 		key := udp.AddrPort()
 		mu.Lock()
-		conn := peers[key]
-		canAdd := len(peers) < gameStreamPeerLimit
-		mu.Unlock()
-		if conn == nil {
-			if !canAdd {
+		peer := peers[key]
+		if peer == nil {
+			if len(peers) == gameStreamPeerLimit {
+				mu.Unlock()
 				continue
 			}
-			dialContext, cancel := context.WithTimeout(ctx, gameStreamDialTimeout)
-			conn, err = dial(dialContext, "udp4", target)
-			cancel()
-			if err != nil {
-				continue
-			}
-			mu.Lock()
-			peers[key] = conn
-			mu.Unlock()
-			workers.Go(func() {
-				defer func() {
-					conn.Close()
-					mu.Lock()
-					delete(peers, key)
-					mu.Unlock()
-				}()
-				reply := make([]byte, 65535)
-				for {
-					conn.SetReadDeadline(time.Now().Add(gameStreamUDPIdle))
-					count, err := conn.Read(reply)
-					if err != nil {
-						return
-					}
-					if !allowPeer(key.Addr().Unmap()) {
-						return
-					}
-					if _, err := socket.WriteTo(reply[:count], udp); err != nil && ctx.Err() != nil {
-						return
-					}
-				}
-			})
+			peer = &peerState{}
+			peers[key] = peer
+			workers.Go(func() { connectPeer(key, peer) })
 		}
-		conn.SetReadDeadline(time.Now().Add(gameStreamUDPIdle))
-		conn.SetWriteDeadline(time.Now().Add(gameStreamDialTimeout))
-		conn.Write(buffer[:size])
+		conn := peer.conn
+		if conn == nil && len(peer.queued) < connectingQueueLimit {
+			peer.queued = append(peer.queued, bytes.Clone(buffer[:size]))
+		}
+		mu.Unlock()
+		if conn != nil {
+			forward(conn, buffer[:size])
+		}
 	}
 }
