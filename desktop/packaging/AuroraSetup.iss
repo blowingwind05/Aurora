@@ -64,6 +64,9 @@ Type: files; Name: "{app}\Components\Host\portable-host-setup"
 Name: "{commonpf64}\Aurora Installer"; Check: HasProtectedUninstaller; Flags: uninsalwaysuninstall
 
 [Tasks]
+#ifdef AuroraVirtualDisplay
+Name: virtualdisplay; Description: "Install virtual display driver (MttVDD 26.12.3, required for blank-screen privacy and extra virtual displays)"; Flags: unchecked
+#endif
 Name: privacyoverlay; Description: "Enable enhanced privacy (UIAccess, installs a local signing certificate)"; Flags: unchecked
 #ifdef AuroraHostServicePayload
 Name: hostservice; Description: "Enable hosting while Windows is locked"
@@ -201,6 +204,11 @@ end;
 const
   ServiceNotFound = 1060;
   RestartRequired = 3010;
+#ifdef AuroraVirtualDisplay
+  VirtualDisplayTask = 'virtualdisplay';
+  VirtualDisplayHelper = 'Install Virtual Display.exe';
+  VirtualDisplayHash = '{#GetSHA256OfFile(AuroraSourceDir + "\Install Virtual Display.exe")}';
+#endif
   PrivacyTask = 'privacyoverlay';
   PrivacyHelper = 'AuroraPrivacyOverlay.exe';
   PrivacyDirectory = '{commonpf64}\Aurora Privacy';
@@ -215,6 +223,8 @@ var
   FoundInstalledPrivacyOverlay: Boolean;
   HostServiceDeferred: Boolean;
 #ifdef AuroraVirtualDisplay
+  FoundInstalledVirtualDisplay, FoundOtherVirtualDisplay: Boolean;
+  VirtualDisplayHelperPath: String;
   DisplayDriverRestartPending: Boolean;
   DisplayDriverError: String;
 #endif
@@ -255,8 +265,46 @@ begin
   Result := False;
 end;
 
+#ifdef AuroraVirtualDisplay
+function ExtractVirtualDisplayHelper: String;
+begin
+  if VirtualDisplayHelperPath = '' then
+  begin
+    ExtractTemporaryFile(VirtualDisplayHelper);
+    VirtualDisplayHelperPath := ExpandConstant('{tmp}\' + VirtualDisplayHelper);
+  end;
+  Result := VirtualDisplayHelperPath;
+end;
+
+function ProbeVirtualDisplay(const Helper, Command: String): Boolean;
+var
+  Code: Integer;
+begin
+  if not Exec(Helper, Command, ExtractFileDir(Helper), SW_HIDE, ewWaitUntilTerminated, Code) then
+    RaiseException('Could not start the virtual display probe: ' + SysErrorMessage(Code));
+  if (Code <> 0) and (Code <> 1) then
+    RaiseException(Format('Virtual display %s failed (Windows error %d).', [Command, Code]));
+  Result := Code = 0;
+end;
+#endif
+
 procedure InitializeWizard;
 begin
+#ifdef AuroraVirtualDisplay
+  try
+    FoundInstalledVirtualDisplay := ProbeVirtualDisplay(ExtractVirtualDisplayHelper, '/probe-owned');
+    FoundOtherVirtualDisplay := ProbeVirtualDisplay(ExtractVirtualDisplayHelper, '/probe-conflicts');
+  except
+    FoundInstalledVirtualDisplay := False;
+    FoundOtherVirtualDisplay := False;
+    Log('Virtual display probe skipped during wizard initialization: ' + GetExceptionMessage);
+  end;
+  if not HasExplicitTaskOptions then
+  begin
+    if FoundInstalledVirtualDisplay then WizardSelectTasks(VirtualDisplayTask)
+    else WizardSelectTasks('!' + VirtualDisplayTask);
+  end;
+#endif
   { Inno restores remembered tasks. Also resume an already provisioned overlay. }
   FoundInstalledPrivacyOverlay := FileExists(ExpandConstant(PrivacyDirectory + '\' + PrivacyHelper)) and
     RunPrivacyProvisioning('Probe', '');
@@ -277,7 +325,16 @@ begin
   Result := MemoDirInfo + NewLine + NewLine +
     'ViGEmBus virtual gamepad driver will be installed if it is missing.';
 #ifdef AuroraVirtualDisplay
-  Result := Result + NewLine + 'The virtual display driver will be installed if it is missing.';
+  if WizardIsTaskSelected(VirtualDisplayTask) then
+  begin
+    Result := Result + NewLine + NewLine + 'Virtual display driver (MttVDD 26.12.3)' + NewLine +
+      Space + 'Setup will install or upgrade the driver and restore your display layout and HDR settings.';
+    if FoundOtherVirtualDisplay then
+      Result := Result + NewLine + Space + 'Another virtual display driver was detected. ' +
+        'Sibling UMDF display drivers will briefly restart and remote sessions may be interrupted.';
+  end
+  else if FoundInstalledVirtualDisplay then
+    Result := Result + NewLine + 'Setup will remove the Aurora virtual display driver.';
 #endif
   if WizardIsTaskSelected(PrivacyTask) then
     Result := Result + NewLine + NewLine + 'Enhanced privacy overlay (UIAccess)' + NewLine +
@@ -408,29 +465,45 @@ begin
 end;
 
 #ifdef AuroraVirtualDisplay
-procedure InstallVirtualDisplay;
+procedure ConfigureVirtualDisplay(const Command, Operation: String);
 var
   Code: Integer;
-  Command: String;
+  Arguments: String;
 begin
   try
-    { Execute the helper extracted privately by Setup, even for a custom app directory. }
-    ExtractTemporaryFile('Install Virtual Display.exe');
+    Arguments := Command;
+    if WizardSilent then Arguments := Arguments + '-silent';
+    if not Exec(ExtractVirtualDisplayHelper, Arguments, ExpandConstant('{tmp}'),
+      SW_HIDE, ewWaitUntilTerminated, Code) then
+      DisplayDriverError := 'Could not start virtual display driver ' + Operation + ': ' + SysErrorMessage(Code)
+    else if Code = RestartRequired then
+      DisplayDriverRestartPending := True
+    else if Code = 170 then
+      DisplayDriverError := 'End active virtual display sessions before retrying driver ' + Operation + '.'
+    else if Code <> 0 then
+      DisplayDriverError := Format('Virtual display driver %s failed (Windows error %d).', [Operation, Code]);
+  except
+    DisplayDriverError := 'Could not run virtual display driver ' + Operation + ': ' + GetExceptionMessage;
+  end;
+  if DisplayDriverError <> '' then Log(DisplayDriverError);
+end;
+
+procedure InstallVirtualDisplay;
+begin
+  try
     ExtractTemporaryFile('MttVDD.inf');
     ExtractTemporaryFile('MttVDD.cat');
     ExtractTemporaryFile('MttVDD.dll');
-    if WizardSilent then Command := '/setup-silent' else Command := '/setup';
-    if not Exec(ExpandConstant('{tmp}\Install Virtual Display.exe'), Command,
-      ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code) then
-      DisplayDriverError := 'Could not start the virtual display installer: ' + SysErrorMessage(Code)
-    else if Code = RestartRequired then
-      DisplayDriverRestartPending := True
-    else if Code <> 0 then
-      DisplayDriverError := Format('Virtual display driver installation failed (Windows error %d).', [Code]);
+    ConfigureVirtualDisplay('/setup', 'installation');
   except
     DisplayDriverError := 'Could not prepare the virtual display driver: ' + GetExceptionMessage;
+    Log(DisplayDriverError);
   end;
-  if DisplayDriverError <> '' then Log(DisplayDriverError);
+end;
+
+procedure RemoveVirtualDisplay;
+begin
+  ConfigureVirtualDisplay('/remove', 'removal');
 end;
 #endif
 
@@ -438,7 +511,8 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssPostInstall then Exit;
 #ifdef AuroraVirtualDisplay
-  InstallVirtualDisplay;
+  if WizardIsTaskSelected(VirtualDisplayTask) then InstallVirtualDisplay
+  else if FoundInstalledVirtualDisplay then RemoveVirtualDisplay;
 #endif
   if PrivacyWarning <> '' then Log(PrivacyWarning);
   if not ProtectedUninstaller then Exit;
@@ -485,19 +559,48 @@ begin
 #ifdef AuroraVirtualDisplay
     if DisplayDriverRestartPending then
       WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
-        'Restart Windows when convenient to use virtual displays.';
+        'Restart Windows to finish configuring the virtual display driver.';
     if DisplayDriverError <> '' then
       WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
-        DisplayDriverError + ' You can retry with Install Virtual Display.exe in the Aurora folder.';
+        DisplayDriverError + ' Run Setup again to retry.';
 #endif
   end;
 end;
 
+#ifdef AuroraVirtualDisplay
+procedure UninstallVirtualDisplay;
+var
+  Installed, Helper: String;
+  Code: Integer;
+begin
+  Installed := ExpandConstant('{app}\' + VirtualDisplayHelper);
+  if not FileExists(Installed) then Exit;
+  { A custom app folder can be user-writable. Verify and run a private copy. }
+  Helper := ExpandConstant('{tmp}\' + VirtualDisplayHelper);
+  if not CopyFile(Installed, Helper, True) or
+     (CompareText(GetSHA256OfFile(Helper), VirtualDisplayHash) <> 0) then
+    RaiseException('Could not verify the installed virtual display helper. Repair Aurora and retry uninstalling.');
+  if not ProbeVirtualDisplay(Helper, '/probe-owned') then Exit;
+  if not Exec(Helper, '/remove-silent', ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code) then
+    Log('Could not start virtual display removal: ' + SysErrorMessage(Code))
+  else if Code = 170 then
+    RaiseException('End active virtual display sessions, then retry uninstalling Aurora.')
+  else if Code = RestartRequired then
+    Log('Virtual display removal requires a Windows restart to complete cleanup.')
+  else if Code <> 0 then
+    Log(Format('Virtual display removal returned Windows error %d: %s', [Code, SysErrorMessage(Code)]));
+end;
+#endif
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   { Called after confirmation, before Inno removes its uninstall entry. }
-  if (CurUninstallStep <> usUninstall) or (CompareText(ExtractFileDir(ExpandConstant('{uninstallexe}')),
-       ExpandConstant(ProtectedInstallerDirectory)) <> 0) then Exit;
+  if CurUninstallStep <> usUninstall then Exit;
+#ifdef AuroraVirtualDisplay
+  UninstallVirtualDisplay;
+#endif
+  if CompareText(ExtractFileDir(ExpandConstant('{uninstallexe}')),
+       ExpandConstant(ProtectedInstallerDirectory)) <> 0 then Exit;
   if (RegKeyExists(HKLM, HostServiceKey) or DirExists(ExpandConstant(HostProfileDirectory)) or
      DirExists(ExpandConstant(HostServiceDirectory)) or DirExists(ExpandConstant(HostControlDirectory)) or
      DirExists(ExpandConstant(HostServiceDirectory + '.previous'))) and not RunHostSetup('Remove', False) then

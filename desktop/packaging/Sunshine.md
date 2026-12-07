@@ -56,9 +56,13 @@ Windows CI 另从便携树运行 `Aurora.exe --check-native`，限制 PATH 并�
 
 ### Windows 虚拟显示器
 
-Windows x64 安装包默认尝试安装 [MttVDD 25.7.23](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/25.7.23)，由 Windows 检查驱动签名与安装策略。交互安装时，如果 Windows 显示驱动发布者提示，由用户确认。安装工具检查待命输出并恢复安装前的物理屏布局。串流时的「关闭显示器」从已有兼容虚拟输出中选用一块，以当前串流分辨率启用，并核实系统实际应用了该分辨率。无法匹配分辨率时会尝试恢复物理屏布局。退出关屏或结束会话时恢复原布局。
+Windows x64 安装包提供可选的虚拟显示驱动任务。首次安装时默认不勾选；检测到 Aurora 安装的设备时，会自动勾选以升级到 SignPath Foundation 签名的 MttVDD 26.12.3。取消勾选会移除 Aurora 安装的驱动，手动移除后再次运行安装包仍默认不勾选。 [MttVDD 26.12.3](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/26.12.3)
 
-便携包随附 `Install Virtual Display.exe` 和 `Remove Virtual Display.exe`。在 Windows 被控电脑上手动运行安装工具一次。驱动是系统组件，可供安装版和便携版共用。需要清理时，在关屏和串流结束后运行移除工具，它只清理 Aurora 安装的设备及未被使用的驱动包。
+如果检测到 UU 远程的 GameViewer 等其他虚拟显示适配器，安装确认页会提示同类 UMDF 驱动将短暂重启，远程画面可能中断。手动运行安装工具时会列出检测到的适配器，确认后才继续。安装工具会检查待命输出，恢复显示布局，并回读、尝试恢复物理屏原有的 HDR 开关状态。安装、升级、重新加载和移除驱动时都保留物理屏的 HDR 设置。
+
+串流时的「关闭显示器」从已有兼容虚拟输出中选用一块，以当前串流分辨率启用，并核实系统实际应用了该分辨率。无法匹配分辨率时会尝试恢复物理屏布局。退出关屏或结束会话时恢复原布局。
+
+便携包随附 `Install Virtual Display.exe` 和 `Remove Virtual Display.exe`。需要虚拟屏时，在 Windows 被控电脑上运行安装工具一次。驱动是系统组件，可供安装版和便携版共用。卸载 Aurora 时会清理它安装的设备及未被使用的驱动包，也可以单独运行移除工具。请先退出关屏模式并结束占用虚拟屏的会话。
 
 `Build-Windows.ps1` 默认下载固定版本并验证 SHA-256、发行者签名和驱动编录。离线构建可以用 `-VirtualDisplayDriverDirectory` 传入同版本已解包文件及许可证，或用 `-SkipVirtualDisplayDriver` 跳过打包。
 

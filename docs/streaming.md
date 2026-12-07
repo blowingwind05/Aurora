@@ -55,6 +55,7 @@ Windows 和 macOS 现已共用 [`desktop/runtime/stream/session-control/`](../de
 
 - 两端主控共用已配对 HTTPS 接口 `/aurora-session-displays`。Windows 宿主确认当前已有有效视频帧输出后，才允许增删虚拟屏。
 - 新增虚拟屏会启用一块 MttVDD 待命输出作为扩展屏，优先匹配当前串流分辨率与帧率，并回读确认物理屏布局。单会话最多创建 5 块虚拟屏（同时受被控端可用输出限制），每次请求带独立编号，重传幂等。
+- Windows 被控端可在安装时按需勾选 MttVDD 26.12.3（默认不勾选；已有 Aurora 安装的旧驱动会自动升级，取消勾选或卸载 Aurora 可自动清理）。若检测到 GameViewer 等其他虚拟显示驱动，安装程序会提示同类 UMDF 驱动将短暂重启，并在安装、升级、重载和移除前后保存并尝试恢复物理屏的 HDR 开关状态。
 - 切换采集目标时同样等待新画面呈现并核对帧号及鼠标坐标映射后再恢复输入；切回物理屏后可关闭虚拟屏，会话正常结束也会自动回收。详见 [Windows 虚拟显示器](../desktop/packaging/Sunshine.md#windows-虚拟显示器)。
 
 ### 输入释放确认（`DisplayRelease`）

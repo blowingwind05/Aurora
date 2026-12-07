@@ -10,6 +10,8 @@
 #include <shlobj.h>
 #include <wincrypt.h>
 
+#include "VirtualDisplayLogic.h"
+
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -21,6 +23,7 @@
 #include <vector>
 
 namespace {
+using namespace aurora::virtual_display;
 constexpr GUID displayClass {0x4d36e968, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
 constexpr DEVPROPKEY addedByAurora {{0x4c2da38d, 0x72e1, 0x4efa, {0x9c, 0x36, 0x4c, 0x57, 0x16, 0x08, 0xc4, 0xba}}, 2};
 constexpr wchar_t hardwareId[] = L"Root\\MttVDD\0";
@@ -29,8 +32,8 @@ constexpr wchar_t vendorSettings[] = L"SOFTWARE\\MikeTheTech\\VirtualDisplayDriv
 constexpr wchar_t settingsDrive[] = L"C:\\";
 constexpr wchar_t settingsDirectory[] = L"C:\\VirtualDisplayDriver";
 constexpr wchar_t optionsFile[] = L"option.txt";
-constexpr unsigned defaultOutputCount = 5;
-// MttVDD 25.7.23 reads the count on the first line. The remaining modes
+
+// MttVDD 26.12.3 reads the count on the first line. The remaining modes
 // retain its built-in fallback, including the 1280x720 130 Hz mode.
 constexpr std::string_view defaultOptions =
     "5\n# Aurora Virtual Display defaults v1\n"
@@ -44,9 +47,9 @@ constexpr wchar_t settingsDirectoryAcl[] = L"O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;
 constexpr wchar_t settingsFileAcl[] = L"O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;LS)";
 constexpr std::array packageFiles {L"MttVDD.inf", L"MttVDD.cat", L"MttVDD.dll"};
 constexpr std::array packageHashes {
-    L"550D211FE481E74DFE3F9D724ED78BE48B3A9113405965D683D9373E8D672F5D",
-    L"08A0093FC9B2E32B287A6F8A77CA4DE0A31830D29FC33D2B13A918DC859468F6",
-    L"C9CA837F57A98FBD43BC416A7F535A95843626E7759EAF85CF0CD7CE334DBB05"
+    L"2CB2BBF71A3174BC37E5E12BE245EB8B767B6B3AAC0AB2B36DA55CCC61F943B9",
+    L"EE3501E3120210E16CF198B57CAC55B23F4AD41A58F597199D99C47D6A5F5AC8",
+    L"B0E39E6EA01171F1DCA7B047D09100400F40883CE6A4FE1B37EB80AC095D7828"
 };
 
 struct DeviceSet {
@@ -68,23 +71,6 @@ struct FileHandle {
     HANDLE value = INVALID_HANDLE_VALUE;
     ~FileHandle() { if (value != INVALID_HANDLE_VALUE) CloseHandle(value); }
 };
-
-enum class SettingsState { absent, managed, external };
-
-struct InstallPlan {
-    unsigned minimum;
-    bool ready;
-    bool publish;
-    bool reload;
-};
-
-constexpr InstallPlan planInstall(SettingsState settings, bool exclusivelyAurora, bool registered, unsigned outputs)
-{
-    const auto minimum = exclusivelyAurora && settings != SettingsState::external ? defaultOutputCount : 1;
-    const bool ready = outputs >= minimum;
-    return {minimum, ready, !ready && exclusivelyAurora && settings == SettingsState::absent,
-        !ready && registered && outputs != 0};
-}
 
 static_assert(defaultOptions.front() == '0' + defaultOutputCount && defaultOptions[1] == '\n');
 
@@ -319,29 +305,80 @@ bool isAuroraDevice(HDEVINFO list, SP_DEVINFO_DATA &entry)
            type == DEVPROP_TYPE_BOOLEAN && value == static_cast<BYTE>(DEVPROP_TRUE);
 }
 
-bool hasHardwareId(HDEVINFO list, SP_DEVINFO_DATA &entry)
+std::vector<wchar_t> deviceProperty(HDEVINFO list, SP_DEVINFO_DATA &entry, DWORD property, DWORD expectedType)
 {
     DWORD bytes = 0;
-    SetupDiGetDeviceRegistryPropertyW(list, &entry, SPDRP_HARDWAREID, nullptr, nullptr, 0, &bytes);
-    if (bytes == 0) return false;
-    std::vector<wchar_t> ids(bytes / sizeof(wchar_t) + 2);
+    SetupDiGetDeviceRegistryPropertyW(list, &entry, property, nullptr, nullptr, 0, &bytes);
+    if (!bytes || bytes % sizeof(wchar_t)) return {};
+    std::vector<wchar_t> data(bytes / sizeof(wchar_t) + 2);
     DWORD type = 0;
-    if (!SetupDiGetDeviceRegistryPropertyW(list, &entry, SPDRP_HARDWAREID, &type,
-            reinterpret_cast<BYTE *>(ids.data()), bytes, nullptr) || type != REG_MULTI_SZ) return false;
-    for (auto id = ids.data(); *id; id += wcslen(id) + 1) {
-        if (_wcsicmp(id, hardwareId) == 0 || _wcsicmp(id, L"MttVDD") == 0) return true;
-    }
-    return false;
+    if (!SetupDiGetDeviceRegistryPropertyW(list, &entry, property, &type,
+            reinterpret_cast<BYTE *>(data.data()), bytes, nullptr) || type != expectedType) return {};
+    return data;
 }
 
-constexpr bool isPublishedInf(std::wstring_view name)
+std::vector<std::wstring_view> propertyStrings(const std::vector<wchar_t> &data)
 {
-    return name.size() > 7 && name.starts_with(L"oem") && name.ends_with(L".inf") &&
-        std::ranges::all_of(name.substr(3, name.size() - 7), [](wchar_t c) { return c >= L'0' && c <= L'9'; });
+    std::vector<std::wstring_view> result;
+    if (!data.empty()) {
+        for (auto p = data.data(); *p; p += wcslen(p) + 1) result.emplace_back(p);
+    }
+    return result;
 }
 
-static_assert(isPublishedInf(L"oem0.inf") && isPublishedInf(L"oem363.inf"));
-static_assert(!isPublishedInf(L"oem.inf") && !isPublishedInf(L"display.inf") && !isPublishedInf(L"../oem0.inf"));
+std::wstring deviceString(HDEVINFO list, SP_DEVINFO_DATA &entry, DWORD property)
+{
+    const auto data = deviceProperty(list, entry, property, REG_SZ);
+    return data.empty() ? L"" : data.data();
+}
+
+bool hasHardwareId(HDEVINFO list, SP_DEVINFO_DATA &entry)
+{
+    const auto ids = deviceProperty(list, entry, SPDRP_HARDWAREID, REG_MULTI_SZ);
+    return std::ranges::any_of(propertyStrings(ids), isMttId);
+}
+
+DWORD probeOwned()
+{
+    DeviceSet devices {SetupDiGetClassDevsW(&displayClass, nullptr, nullptr, 0)};
+    if (devices.handle == INVALID_HANDLE_VALUE) return GetLastError();
+    SP_DEVINFO_DATA entry {sizeof(entry)};
+    for (DWORD index = 0; SetupDiEnumDeviceInfo(devices.handle, index, &entry); ++index) {
+        if (hasHardwareId(devices.handle, entry) && isAuroraDevice(devices.handle, entry)) return ERROR_SUCCESS;
+    }
+    const auto error = GetLastError();
+    return error == ERROR_NO_MORE_ITEMS ? 1 : error;
+}
+
+DWORD findConflicts(std::vector<std::wstring> &names)
+{
+    DeviceSet devices {SetupDiGetClassDevsW(&displayClass, nullptr, nullptr, DIGCF_PRESENT)};
+    if (devices.handle == INVALID_HANDLE_VALUE) return GetLastError();
+    SP_DEVINFO_DATA entry {sizeof(entry)};
+    for (DWORD index = 0; SetupDiEnumDeviceInfo(devices.handle, index, &entry); ++index) {
+        const auto ids = deviceProperty(devices.handle, entry, SPDRP_HARDWAREID, REG_MULTI_SZ);
+        const auto filters = deviceProperty(devices.handle, entry, SPDRP_UPPERFILTERS, REG_MULTI_SZ);
+        if (!isThirdPartyIndirectDisplay(propertyStrings(ids), propertyStrings(filters),
+                deviceString(devices.handle, entry, SPDRP_SERVICE))) continue;
+        auto name = deviceString(devices.handle, entry, SPDRP_FRIENDLYNAME);
+        if (name.empty()) name = deviceString(devices.handle, entry, SPDRP_DEVICEDESC);
+        names.push_back(name.empty() ? L"未知虚拟显示适配器" : name);
+    }
+    const auto error = GetLastError();
+    return error == ERROR_NO_MORE_ITEMS ? ERROR_SUCCESS : error;
+}
+
+DWORD confirmConflicts()
+{
+    std::vector<std::wstring> names;
+    if (const auto status = findConflicts(names); status != ERROR_SUCCESS) return status;
+    if (names.empty()) return ERROR_SUCCESS;
+    std::wstring message = L"检测到其他虚拟显示适配器：\n";
+    for (const auto &name : names) message += L"\n" + name;
+    message += L"\n\n安装或更新 MttVDD 会短暂重启同类虚拟显示驱动并刷新屏幕，可能中断远程会话。是否继续？";
+    return MessageBoxW(nullptr, message.c_str(), L"Aurora 虚拟显示器",
+        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES ? ERROR_SUCCESS : ERROR_CANCELLED;
+}
 
 DWORD stagePackage(const std::filesystem::path &inf, std::wstring &staged)
 {
@@ -370,32 +407,38 @@ DWORD stagePackage(const std::filesystem::path &inf, std::wstring &staged)
     return result;
 }
 
-DWORD removeOwnedPackages(bool rebootPending, const std::wstring &only = {})
+DWORD removeOwnedPackages(bool rebootPending, const std::wstring &only = {}, const std::wstring &keep = {})
 {
     RegistryKey ledger;
     const auto opened = RegOpenKeyExW(HKEY_LOCAL_MACHINE, packageLedger, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &ledger.handle);
     if (opened == ERROR_FILE_NOT_FOUND) return ERROR_SUCCESS;
     if (opened != ERROR_SUCCESS) return opened;
 
-    for (;;) {
-        wchar_t name[MAX_PATH] {};
-        wchar_t stored[MAX_PATH] {};
-        DWORD nameSize = MAX_PATH;
-        DWORD type = 0;
-        DWORD bytes = sizeof(stored);
-        if (!only.empty() && !isPublishedInf(only)) return ERROR_INVALID_DATA;
-        const auto next = only.empty()
-            ? RegEnumValueW(ledger.handle, 0, name, &nameSize, nullptr, &type, reinterpret_cast<BYTE *>(stored), &bytes)
-            : RegQueryValueExW(ledger.handle, only.c_str(), nullptr, &type, reinterpret_cast<BYTE *>(stored), &bytes);
-        if (!only.empty()) {
-            if (next == ERROR_FILE_NOT_FOUND) return ERROR_SUCCESS;
-            nameSize = static_cast<DWORD>(only.copy(name, MAX_PATH - 1));
+    // Collect names first: deleting a value can reorder the remaining indices.
+    std::vector<std::wstring> candidates;
+    if (!only.empty()) {
+        if (!isPublishedInf(only)) return ERROR_INVALID_DATA;
+        candidates.push_back(only);
+    } else {
+        for (DWORD index = 0; ; ++index) {
+            wchar_t name[MAX_PATH] {};
+            DWORD length = MAX_PATH;
+            const auto next = RegEnumValueW(ledger.handle, index, name, &length, nullptr, nullptr, nullptr, nullptr);
+            if (next == ERROR_NO_MORE_ITEMS) break;
+            if (next != ERROR_SUCCESS) return next;
+            if (!isPublishedInf({name, length})) return ERROR_INVALID_DATA;
+            if (!equalName(name, keep)) candidates.emplace_back(name, length);
         }
-        if (next == ERROR_NO_MORE_ITEMS) break;
-        if (next != ERROR_SUCCESS) return next;
-        if (type != REG_SZ || bytes < sizeof(wchar_t) || bytes > sizeof(stored) || bytes % sizeof(wchar_t) ||
-            stored[bytes / sizeof(wchar_t) - 1] != L'\0' || !isPublishedInf({name, nameSize})) return ERROR_INVALID_DATA;
-
+    }
+    for (const auto &candidate : candidates) {
+        const auto *name = candidate.c_str();
+        wchar_t stored[MAX_PATH] {};
+        DWORD type = 0, bytes = sizeof(stored);
+        const auto read = RegQueryValueExW(ledger.handle, name, nullptr, &type, reinterpret_cast<BYTE *>(stored), &bytes);
+        if (read == ERROR_FILE_NOT_FOUND) continue;
+        if (read != ERROR_SUCCESS) return read;
+        if (type != REG_SZ || bytes < sizeof(wchar_t) || bytes % sizeof(wchar_t) ||
+            stored[bytes / sizeof(wchar_t) - 1] != L'\0') return ERROR_INVALID_DATA;
         wchar_t windows[MAX_PATH] {};
         const auto length = GetWindowsDirectoryW(windows, MAX_PATH);
         if (!length || length >= MAX_PATH) return ERROR_BAD_PATHNAME;
@@ -406,6 +449,7 @@ DWORD removeOwnedPackages(bool rebootPending, const std::wstring &only = {})
             if (_wcsicmp(stored, current) == 0 && !SetupUninstallOEMInfW(name, 0, nullptr)) {
                 const auto error = GetLastError();
                 if (error == ERROR_INF_IN_USE_BY_DEVICES) {
+                    if (!keep.empty()) continue;
                     return rebootPending ? ERROR_SUCCESS_REBOOT_REQUIRED : ERROR_BUSY;
                 }
                 if (error != ERROR_FILE_NOT_FOUND) return error;
@@ -416,8 +460,8 @@ DWORD removeOwnedPackages(bool rebootPending, const std::wstring &only = {})
 
         const auto deleted = RegDeleteValueW(ledger.handle, name);
         if (deleted != ERROR_SUCCESS) return deleted;
-        if (!only.empty()) return ERROR_SUCCESS;
     }
+    if (!only.empty() || !keep.empty()) return ERROR_SUCCESS;
     RegCloseKey(ledger.handle);
     ledger.handle = nullptr;
     return RegDeleteKeyW(HKEY_LOCAL_MACHINE, packageLedger);
@@ -444,6 +488,110 @@ DWORD readDisplayPaths(UINT32 flags, DisplayPaths &snapshot)
         snapshot.modes.resize(modeCount);
         return ERROR_SUCCESS;
     }
+}
+
+struct DisplaySnapshot : DisplayPaths {
+    bool virtualModeAware = false;
+    std::vector<TargetHdrRecord> hdr;
+};
+
+DWORD readActivePaths(DisplaySnapshot &snapshot)
+{
+    const auto status = readDisplayPaths(QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE, snapshot);
+    snapshot.virtualModeAware = status == ERROR_SUCCESS;
+    return snapshot.virtualModeAware ? status : readDisplayPaths(QDC_ONLY_ACTIVE_PATHS, snapshot);
+}
+
+// Windows 11 advanced-color packets from wingdi.h. Probe the ABI directly so
+// older SDKs and applications without a Windows version manifest work too.
+struct AdvancedColorInfo2 {
+    DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+    UINT32 flags;
+    DISPLAYCONFIG_COLOR_ENCODING colorEncoding;
+    UINT32 bitsPerColorChannel;
+    UINT32 activeColorMode;
+};
+struct SetHdrState {
+    DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+    UINT32 enableHdr;
+};
+static_assert(sizeof(AdvancedColorInfo2) == 36 && sizeof(SetHdrState) == 24);
+#if defined(NTDDI_WIN11_GA) && NTDDI_VERSION >= NTDDI_WIN11_GA
+static_assert(sizeof(AdvancedColorInfo2) == sizeof(DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2));
+static_assert(sizeof(SetHdrState) == sizeof(DISPLAYCONFIG_SET_HDR_STATE));
+#endif
+
+bool queryTargetHdr(LUID adapterId, UINT32 targetId, bool &supported, bool &enabled)
+{
+    AdvancedColorInfo2 info {{static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(15), sizeof(info), adapterId, targetId}};
+    if (DisplayConfigGetDeviceInfo(&info.header) == ERROR_SUCCESS) {
+        supported = (info.flags & (1u << 4)) != 0; // highDynamicRangeSupported
+        enabled = (info.flags & (1u << 5)) != 0;   // highDynamicRangeUserEnabled
+        return true;
+    }
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO legacy {{DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+        sizeof(legacy), adapterId, targetId}};
+    if (DisplayConfigGetDeviceInfo(&legacy.header) != ERROR_SUCCESS) return false;
+    supported = legacy.advancedColorSupported;
+    enabled = legacy.advancedColorEnabled;
+    return true;
+}
+
+LONG setTargetHdr(LUID adapterId, UINT32 targetId, bool enable)
+{
+    SetHdrState state {{static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(16), sizeof(state), adapterId, targetId}, enable};
+    const auto status = DisplayConfigSetDeviceInfo(&state.header);
+    if (status != ERROR_INVALID_PARAMETER && status != ERROR_NOT_SUPPORTED) return status;
+    DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE legacy {{DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE,
+        sizeof(legacy), adapterId, targetId}};
+    legacy.enableAdvancedColor = enable;
+    return DisplayConfigSetDeviceInfo(&legacy.header);
+}
+
+DWORD snapshotDesktop(DisplaySnapshot &snapshot)
+{
+    if (const auto status = readActivePaths(snapshot); status != ERROR_SUCCESS) return status;
+    snapshot.hdr.clear();
+    for (const auto &path : snapshot.paths) {
+        const auto &target = path.targetInfo;
+        TargetHdrRecord hdr {target.adapterId.HighPart, target.adapterId.LowPart, target.id};
+        if (!queryTargetHdr(target.adapterId, target.id, hdr.hdrSupported, hdr.hdrEnabled)) continue;
+        DISPLAYCONFIG_TARGET_DEVICE_NAME name {{DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+            sizeof(name), target.adapterId, target.id}};
+        if (DisplayConfigGetDeviceInfo(&name.header) == ERROR_SUCCESS) hdr.monitorDevicePath = name.monitorDevicePath;
+        snapshot.hdr.push_back(std::move(hdr));
+    }
+    return ERROR_SUCCESS;
+}
+
+void restoreHdrStates(const std::vector<TargetHdrRecord> &before)
+{
+    if (std::ranges::none_of(before, &TargetHdrRecord::hdrSupported)) return;
+    bool confirmed = false;
+    for (unsigned attempt = 0; attempt <= 5; ++attempt) {
+        // Let DWM finish the mode switch, including after a successful HDR write.
+        Sleep(150);
+        DisplaySnapshot current;
+        if (snapshotDesktop(current) != ERROR_SUCCESS) {
+            confirmed = false;
+            continue;
+        }
+        const auto actions = planHdrRestorations(before, current.hdr);
+        const bool matches = actions.empty() && std::ranges::all_of(before, [&](const auto &saved) {
+                if (!saved.hdrSupported) return true;
+                const auto found = matchHdrTarget(saved, current.hdr);
+                return found != current.hdr.end() && found->hdrSupported;
+            });
+        if (matches && (confirmed || attempt == 5)) return;
+        confirmed = matches;
+        if (attempt == 5) break;
+        for (const auto &action : actions) {
+            const auto status = setTargetHdr({action.adapterLow, action.adapterHigh}, action.targetId, action.enableHdr);
+            if (status != ERROR_SUCCESS) OutputDebugStringW((L"Aurora HDR restore returned " +
+                std::to_wstring(status) + L" for target " + std::to_wstring(action.targetId) + L"\n").c_str());
+        }
+    }
+    OutputDebugStringW(L"Aurora could not confirm all saved HDR states after the display change.\n");
 }
 
 DWORD countMttOutputs(const DisplayPaths &snapshot, bool ownedOnly, unsigned &count)
@@ -476,7 +624,7 @@ DWORD countMttOutputs(const DisplayPaths &snapshot, bool ownedOnly, unsigned &co
     return ERROR_SUCCESS;
 }
 
-bool sameSignedDriver(HDEVINFO devices, SP_DEVINFO_DATA &entry)
+bool sameSignedDriver(HDEVINFO devices, SP_DEVINFO_DATA &entry, std::wstring *activeInf = nullptr)
 {
     RegistryKey key {SetupDiOpenDevRegKey(devices, &entry, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_QUERY_VALUE)};
     if (key.handle == reinterpret_cast<HKEY>(INVALID_HANDLE_VALUE)) {
@@ -492,9 +640,11 @@ bool sameSignedDriver(HDEVINFO devices, SP_DEVINFO_DATA &entry)
     if (!length || length >= MAX_PATH) return false;
     const auto path = std::filesystem::path(windows) / L"INF" / name;
     wchar_t stored[MAX_PATH] {};
-    return matchesHash(readPackageFile(path), packageHashes.front()) &&
+    const bool verified = matchesHash(readPackageFile(path), packageHashes.front()) &&
         SetupGetInfDriverStoreLocationW(path.c_str(), nullptr, nullptr, stored, MAX_PATH, nullptr) &&
         matchesHash(readPackageFile(std::filesystem::path(stored).parent_path() / packageFiles.back()), packageHashes.back());
+    if (verified && activeInf) *activeInf = name;
+    return verified;
 }
 
 bool deviceNeedsRestart(HDEVINFO devices, SP_DEVINFO_DATA &device)
@@ -506,8 +656,8 @@ bool deviceNeedsRestart(HDEVINFO devices, SP_DEVINFO_DATA &device)
 
 DWORD reloadAdapter(HDEVINFO devices, SP_DEVINFO_DATA &device, bool &requested)
 {
-    DisplayPaths active;
-    if (const auto status = readDisplayPaths(QDC_ONLY_ACTIVE_PATHS, active); status != ERROR_SUCCESS) return status;
+    DisplaySnapshot active;
+    if (const auto status = readActivePaths(active); status != ERROR_SUCCESS) return status;
     unsigned inUse = 0;
     if (const auto status = countMttOutputs(active, true, inUse); status != ERROR_SUCCESS) return status;
     if (inUse) return ERROR_BUSY;
@@ -521,24 +671,67 @@ DWORD reloadAdapter(HDEVINFO devices, SP_DEVINFO_DATA &device, bool &requested)
     return deviceNeedsRestart(devices, device) ? ERROR_SUCCESS_REBOOT_REQUIRED : status;
 }
 
-DWORD restoreDesktop(const DisplayPaths &original)
+LONG applySavedLayout(const DisplaySnapshot &original)
 {
-    DisplayPaths active;
-    unsigned extended = 0;
-    auto status = readDisplayPaths(QDC_ONLY_ACTIVE_PATHS, active);
-    if (status == ERROR_SUCCESS) status = countMttOutputs(active, true, extended);
-    if (status != ERROR_SUCCESS || !extended) return status;
     if (original.paths.empty()) return ERROR_NOT_READY;
-    auto saved = original;
-    status = SetDisplayConfig(static_cast<UINT32>(saved.paths.size()), saved.paths.data(),
-        static_cast<UINT32>(saved.modes.size()), saved.modes.data(),
-        SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE);
-    if (status == ERROR_SUCCESS) status = readDisplayPaths(QDC_ONLY_ACTIVE_PATHS, active);
-    if (status == ERROR_SUCCESS) status = countMttOutputs(active, true, extended);
-    return status == ERROR_SUCCESS && extended ? ERROR_NOT_READY : status;
+    auto paths = original.paths;
+    auto modes = original.modes;
+    constexpr UINT32 flags = SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE;
+    const auto apply = [&](UINT32 options) {
+        return SetDisplayConfig(static_cast<UINT32>(paths.size()), paths.data(),
+            static_cast<UINT32>(modes.size()), modes.data(), options);
+    };
+    if (original.virtualModeAware) {
+        const auto status = apply(flags | SDC_VIRTUAL_MODE_AWARE);
+        if (status == ERROR_SUCCESS) return status;
+        // The legacy API expects full-width indices and only source/target modes.
+        modes.clear();
+        std::vector<UINT32> indexes(original.modes.size(), DISPLAYCONFIG_PATH_MODE_IDX_INVALID);
+        for (size_t i = 0; i < original.modes.size(); ++i) {
+            if (original.modes[i].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_DESKTOP_IMAGE) continue;
+            indexes[i] = static_cast<UINT32>(modes.size());
+            modes.push_back(original.modes[i]);
+        }
+        const auto legacyIndex = [&](const auto &endpoint, UINT32 packedIndex, DISPLAYCONFIG_MODE_INFO_TYPE type) {
+            // Some drivers return packed indices without setting SUPPORT_VIRTUAL_MODE.
+            for (const UINT32 index : {packedIndex, endpoint.modeInfoIdx}) {
+                if (index >= original.modes.size()) continue;
+                const auto &mode = original.modes[index];
+                if (mode.infoType == type && mode.id == endpoint.id &&
+                    mode.adapterId.LowPart == endpoint.adapterId.LowPart &&
+                    mode.adapterId.HighPart == endpoint.adapterId.HighPart) return indexes[index];
+            }
+            return UINT32 {DISPLAYCONFIG_PATH_MODE_IDX_INVALID};
+        };
+        for (auto &path : paths) {
+            path.sourceInfo.modeInfoIdx = legacyIndex(path.sourceInfo, path.sourceInfo.sourceModeInfoIdx,
+                DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE);
+            if (path.sourceInfo.modeInfoIdx == DISPLAYCONFIG_PATH_MODE_IDX_INVALID) return ERROR_INVALID_DATA;
+            path.targetInfo.modeInfoIdx = legacyIndex(path.targetInfo, path.targetInfo.targetModeInfoIdx,
+                DISPLAYCONFIG_MODE_INFO_TYPE_TARGET);
+            path.flags &= ~DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE;
+        }
+    }
+    return apply(flags);
 }
 
-DWORD waitForOutputs(const DisplayPaths &original, unsigned minimum, bool rebootPending, DWORD failure)
+DWORD restoreDesktop(const DisplaySnapshot &original)
+{
+    DisplaySnapshot active;
+    unsigned extended = 0;
+    auto status = readActivePaths(active);
+    if (status == ERROR_SUCCESS) status = countMttOutputs(active, true, extended);
+    if (status == ERROR_SUCCESS && extended) {
+        status = applySavedLayout(original);
+        if (status == ERROR_SUCCESS) status = readActivePaths(active);
+        if (status == ERROR_SUCCESS) status = countMttOutputs(active, true, extended);
+        if (status == ERROR_SUCCESS && extended) status = ERROR_NOT_READY;
+    }
+    restoreHdrStates(original.hdr);
+    return status;
+}
+
+DWORD waitForOutputs(const DisplaySnapshot &original, unsigned minimum, bool rebootPending, DWORD failure)
 {
     for (int attempt = 0; attempt < (rebootPending ? 1 : 40); ++attempt) {
         DisplayPaths all;
@@ -547,7 +740,9 @@ DWORD waitForOutputs(const DisplayPaths &original, unsigned minimum, bool reboot
             countMttOutputs(all, true, count) == ERROR_SUCCESS && count >= minimum) {
             if (const auto restored = restoreDesktop(original); restored != ERROR_SUCCESS) return restored;
             if (readDisplayPaths(QDC_ALL_PATHS, all) == ERROR_SUCCESS &&
-                countMttOutputs(all, true, count) == ERROR_SUCCESS && count >= minimum) return ERROR_SUCCESS;
+                countMttOutputs(all, true, count) == ERROR_SUCCESS && count >= minimum) {
+                return rebootPending ? ERROR_SUCCESS_REBOOT_REQUIRED : ERROR_SUCCESS;
+            }
         }
         if (!rebootPending) Sleep(100);
     }
@@ -568,26 +763,31 @@ DWORD removeAdapter()
         else foreign = true;
     }
     if (GetLastError() != ERROR_NO_MORE_ITEMS) return GetLastError();
+    DisplaySnapshot original;
     if (!owned.empty()) {
-        DisplayPaths active;
-        if (const auto status = readDisplayPaths(QDC_ONLY_ACTIVE_PATHS, active); status != ERROR_SUCCESS) return status;
+        if (const auto status = snapshotDesktop(original); status != ERROR_SUCCESS) return status;
         unsigned inUse = 0;
-        if (const auto status = countMttOutputs(active, true, inUse); status != ERROR_SUCCESS) return status;
+        if (const auto status = countMttOutputs(original, true, inUse); status != ERROR_SUCCESS) return status;
         if (inUse) return ERROR_BUSY;
     }
 
     bool needsRestart = false;
     for (auto &device : owned) {
-        if (!SetupDiCallClassInstaller(DIF_REMOVE, devices.handle, &device)) return GetLastError();
+        if (!SetupDiCallClassInstaller(DIF_REMOVE, devices.handle, &device)) {
+            const auto error = GetLastError();
+            restoreHdrStates(original.hdr);
+            return error;
+        }
         needsRestart |= deviceNeedsRestart(devices.handle, device);
     }
+    restoreHdrStates(original.hdr);
     const auto result = removeOwnedPackages(needsRestart);
     if (result != ERROR_SUCCESS) return result;
     if (needsRestart) return ERROR_SUCCESS_REBOOT_REQUIRED;
     return foreign ? ERROR_SUCCESS : removeDefaultSettings();
 }
 
-DWORD installAdapter(const std::filesystem::path &folder, bool unattended)
+DWORD installAdapter(const std::filesystem::path &folder, bool unattended, bool interactive)
 {
     DisplayPaths available;
     if (const auto result = readDisplayPaths(QDC_ALL_PATHS, available); result != ERROR_SUCCESS) return result;
@@ -621,14 +821,17 @@ DWORD installAdapter(const std::filesystem::path &folder, bool unattended)
 
     const auto settings = !foreign && !vendorConfigurationExists() && safeSettingsDrive()
         ? localSettingsState() : SettingsState::external;
-    const auto plan = planInstall(settings, !foreign, registered, ready);
+    const auto plan = planInstall(settings, !foreign, registered,
+        registered && sameSignedDriver(devices.handle, existing), ready);
     auto minimum = plan.minimum;
     if (plan.ready) return ERROR_SUCCESS;
     const bool reloadOnly = plan.reload;
-    if (reloadOnly && !sameSignedDriver(devices.handle, existing)) return ERROR_SUCCESS;
+    if (interactive) {
+        if (const auto status = confirmConflicts(); status != ERROR_SUCCESS) return status;
+    }
 
-    DisplayPaths original;
-    if (const auto status = readDisplayPaths(QDC_ONLY_ACTIVE_PATHS, original); status != ERROR_SUCCESS) return status;
+    DisplaySnapshot original;
+    if (const auto status = snapshotDesktop(original); status != ERROR_SUCCESS) return status;
     unsigned inUse = 0;
     if (const auto status = countMttOutputs(original, true, inUse); status != ERROR_SUCCESS) return status;
     if (inUse) return ERROR_BUSY;
@@ -645,7 +848,7 @@ DWORD installAdapter(const std::filesystem::path &folder, bool unattended)
         const auto status = publishDefaultSettings();
         if (status == ERROR_ALREADY_EXISTS || status == ERROR_FILE_EXISTS) {
             // Another installer supplied explicit settings before we published.
-            if (ready) return ERROR_SUCCESS;
+            if (ready && !plan.upgrade) return ERROR_SUCCESS;
             minimum = 1;
         } else if (status != ERROR_SUCCESS) {
             return status;
@@ -660,8 +863,14 @@ DWORD installAdapter(const std::filesystem::path &folder, bool unattended)
         bool settingsRemoved = false;
         const auto settingsStatus = published ? removeDefaultSettings(&settingsRemoved) : ERROR_SUCCESS;
         const auto restored = driverChanged ? restoreDesktop(original) : ERROR_SUCCESS;
+        if (deviceCreated) {
+            const bool removed = SetupDiCallClassInstaller(DIF_REMOVE, created.handle, &entry);
+            const auto error = removed ? ERROR_SUCCESS : GetLastError();
+            const auto layout = restoreDesktop(original);
+            if (error != ERROR_SUCCESS) return error;
+            if (layout != ERROR_SUCCESS) return layout;
+        }
         if (restored != ERROR_SUCCESS) return restored;
-        if (deviceCreated && !SetupDiCallClassInstaller(DIF_REMOVE, created.handle, &entry)) return GetLastError();
         if (deviceCreated && !staged.empty()) {
             if (const auto status = removeOwnedPackages(false, staged); status != ERROR_SUCCESS) return status;
         }
@@ -669,9 +878,10 @@ DWORD installAdapter(const std::filesystem::path &folder, bool unattended)
         if (registered && settingsRemoved && driverChanged) {
             bool requested = false;
             const auto reloaded = reloadAdapter(devices.handle, existing, requested);
-            if (reloaded == ERROR_SUCCESS_REBOOT_REQUIRED) return failure;
-            if (reloaded != ERROR_SUCCESS) return reloaded;
-            if (const auto status = restoreDesktop(original); status != ERROR_SUCCESS) return status;
+            if (requested) {
+                if (const auto status = restoreDesktop(original); status != ERROR_SUCCESS) return status;
+            }
+            if (reloaded != ERROR_SUCCESS && reloaded != ERROR_SUCCESS_REBOOT_REQUIRED) return reloaded;
         }
         return failure;
     };
@@ -706,15 +916,24 @@ DWORD installAdapter(const std::filesystem::path &folder, bool unattended)
     const bool updated = UpdateDriverForPlugAndPlayDevicesW(nullptr, hardwareId, inf.c_str(),
         unattended ? INSTALLFLAG_NONINTERACTIVE : 0, &needsRestart);
     DWORD failure = updated ? ERROR_NOT_READY : GetLastError();
-    driverChanged |= updated;
+    driverChanged = true; // A failed update can also restart sibling UMDF devices.
     if (!updated && registered && failure == ERROR_NO_MORE_ITEMS && sameSignedDriver(devices.handle, existing)) {
         // A repair can already have the pinned package, with its device stopped.
         const auto reloaded = reloadAdapter(devices.handle, existing, driverChanged);
         if (reloaded == ERROR_SUCCESS_REBOOT_REQUIRED) needsRestart = TRUE;
-        else if (reloaded != ERROR_SUCCESS) failure = reloaded;
-    }
+        else if (reloaded != ERROR_SUCCESS) return rollback(reloaded);
+        failure = ERROR_NOT_READY;
+    } else if (!updated) return rollback(failure);
     const auto status = waitForOutputs(original, minimum, needsRestart != FALSE, failure);
-    return status == ERROR_SUCCESS || status == ERROR_SUCCESS_REBOOT_REQUIRED ? status : rollback(status);
+    if (status == ERROR_SUCCESS_REBOOT_REQUIRED) return status;
+    if (status != ERROR_SUCCESS) return rollback(status);
+    if (plan.upgrade) {
+        std::wstring activeInf;
+        if (!sameSignedDriver(devices.handle, existing, &activeInf) ||
+            (!staged.empty() && !equalName(activeInf, staged))) return rollback(ERROR_INVALID_DATA);
+        return removeOwnedPackages(false, {}, activeInf);
+    }
+    return ERROR_SUCCESS;
 }
 } // namespace
 
@@ -725,11 +944,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int)
     if (!size || size >= executable.size()) return ERROR_BAD_PATHNAME;
     executable.resize(size);
     const auto executablePath = std::filesystem::path(executable);
-    const std::wstring_view command {arguments};
-    const bool unattended = command == L"/setup-silent";
-    const bool quiet = unattended || command == L"/setup";
-    const bool removing = !quiet && _wcsicmp(executablePath.filename().c_str(), L"Remove Virtual Display.exe") == 0;
-    if (!quiet && !command.empty()) return ERROR_INVALID_PARAMETER;
+    const auto action = parseCommandLine(executablePath.filename().wstring(), arguments);
+    if (action == CommandAction::invalid) return ERROR_INVALID_PARAMETER;
+    if (action == CommandAction::probeOwned) return static_cast<int>(probeOwned());
+    if (action == CommandAction::probeConflicts) {
+        std::vector<std::wstring> names;
+        const auto status = findConflicts(names);
+        return status == ERROR_SUCCESS ? static_cast<int>(names.empty()) : static_cast<int>(status);
+    }
+    const bool unattended = action == CommandAction::installSetupSilent || action == CommandAction::removeSetupSilent;
+    const bool quiet = action != CommandAction::installInteractive && action != CommandAction::removeInteractive;
+    const bool removing = action == CommandAction::removeInteractive || action == CommandAction::removeSetup ||
+        action == CommandAction::removeSetupSilent;
     const auto folder = quiet ? executablePath.parent_path()
         : executablePath.parent_path() / L"Components" / L"VirtualDisplay";
 
@@ -740,12 +966,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int)
     DWORD result = ERROR_BUSY;
     if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED) {
         if (unattended) SetupSetNonInteractiveMode(TRUE);
-        result = removing ? removeAdapter() : installAdapter(folder, unattended);
+        result = removing ? removeAdapter() : installAdapter(folder, unattended, !quiet);
         ReleaseMutex(lock);
     }
     CloseHandle(lock);
 
-    if (!quiet) {
+    if (!quiet && result != ERROR_CANCELLED) {
         const bool succeeded = result == ERROR_SUCCESS || result == ERROR_SUCCESS_REBOOT_REQUIRED;
         std::wstring message;
         if (result == ERROR_BUSY) message = removing
