@@ -363,11 +363,14 @@ private:
         if (!service_)
             timer_.stop();
         cancelRead();
+        if (agent_)
+            agent_->beginStop();
+        const bool hostStopped = !host_ || host_->stop(error);
         if (agent_) {
             agent_->stop();
             agent_.reset();
         }
-        if (host_ && !host_->stop(error)) {
+        if (!hostStopped) {
             if (error.isEmpty())
                 error = QStringLiteral("内置 Sunshine 进程仍在退出。");
             return false;

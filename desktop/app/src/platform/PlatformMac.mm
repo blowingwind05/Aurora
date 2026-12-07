@@ -11,6 +11,15 @@
 #include <IOKit/pwr_mgt/IOPMLib.h>
 
 namespace Aurora::Platform {
+
+void setDesktopDockVisible(bool visible)
+{
+    auto *app = NSApplication.sharedApplication;
+    const auto policy = visible ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory;
+    if (app.activationPolicy != policy)
+        [app setActivationPolicy:policy];
+}
+
 namespace {
 
 bool hasAuroraLauncher()

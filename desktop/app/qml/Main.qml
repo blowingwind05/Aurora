@@ -155,8 +155,15 @@ AuroraMainWindow {
         lastWindowActivation = activation
         if (snapshot.windowPage)
             navigateFromSidebar(snapshot.windowPage)
+        Qt.callLater(activateWindow)
+    }
+
+    function activateWindow() {
+        if (!visible)
+            return
         if (visibility === Window.Minimized)
             showNormal()
+        raise()
         requestActivate()
     }
 

@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "BundledAgent.h"
 
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
+
+#include <optional>
+#include <utility>
 
 #if defined(Q_OS_WIN)
 #include <windows.h>
@@ -41,6 +45,7 @@ WinJobHandle createAgentJob()
 struct BundledAgent::Impl
 {
     QProcess process;
+    std::optional<QDeadlineTimer> stopDeadline;
 #if defined(Q_OS_WIN)
     WinJobHandle job;
 #endif
@@ -84,6 +89,9 @@ bool BundledAgent::start(QString &error)
         QStringLiteral("-sunshine-state"),
         layout_.stateFile(),
     };
+#ifdef Q_OS_MACOS
+    args.append(QStringLiteral("-exit-with-parent"));
+#endif
 
     impl_->process.setWorkingDirectory(exeInfo.absolutePath());
     impl_->process.setProcessChannelMode(QProcess::ForwardedChannels);
@@ -114,13 +122,20 @@ bool BundledAgent::start(QString &error)
     return true;
 }
 
+void BundledAgent::beginStop()
+{
+    if (impl_->process.state() != QProcess::NotRunning && !impl_->stopDeadline) {
+        impl_->stopDeadline.emplace(agentStopWaitMs);
+        impl_->process.terminate();
+    }
+}
+
 void BundledAgent::stop()
 {
-    if (!impl_)
-        return;
-    if (impl_->process.state() != QProcess::NotRunning) {
-        impl_->process.terminate();
-        if (!impl_->process.waitForFinished(agentStopWaitMs)) {
+    beginStop();
+    if (const auto deadline = std::exchange(impl_->stopDeadline, std::nullopt);
+        deadline && impl_->process.state() != QProcess::NotRunning) {
+        if (!impl_->process.waitForFinished(int(deadline->remainingTime()))) {
 #if defined(Q_OS_WIN)
             if (impl_->job) {
                 impl_->job.reset();

@@ -2,6 +2,7 @@
 import ctypes
 from ctypes import wintypes
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,34 @@ def run_valid(executable, environment):
             kernel.CloseHandle(event)
 
 
+def run_orphaned(executable, environment):
+    # Keep the write end open after the launcher exits, as if another child inherited it.
+    read_fd, write_fd = os.pipe()
+    launch_host = (
+        "import subprocess, sys;"
+        "host=subprocess.Popen([sys.argv[1]], stdin=int(sys.argv[2]));"
+        "print(host.pid, flush=True)"
+    )
+    try:
+        os.write(write_fd, b"a" * 64)
+        with subprocess.Popen([sys.executable, "-c", launch_host, executable, str(read_fd)],
+                              pass_fds=(read_fd,), stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, bufsize=0, env=environment) as launcher:
+            host_pid = int(launcher.stdout.readline())
+            try:
+                output, errors = launcher.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.kill(host_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                raise
+            assert launcher.returncode == 0 and output.strip() == b"host stopped", (output, errors)
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+
+
 if __name__ == "__main__":
     executable = sys.argv[1]
     environment = os.environ.copy()
@@ -64,3 +93,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as profile:
         environment["AURORA_SUNSHINE_PROFILE"] = profile
         run_valid(executable, environment)
+        if sys.platform == "darwin":
+            run_orphaned(executable, environment)

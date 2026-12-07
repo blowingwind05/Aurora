@@ -123,9 +123,13 @@ bool AuroraHostBootstrap::waitForStop() const
 #ifdef _WIN32
     return WaitForSingleObject(stopEvent_, 200) != WAIT_TIMEOUT;
 #else
-    pollfd descriptor {STDIN_FILENO, 0, 0};
+    // A crash can leave the parent's pipe inherited elsewhere. The managed host must still exit.
+    if (getppid() == 1)
+        return true;
+    // Darwin reports a closed pipe as readable. No input is expected after the password.
+    pollfd descriptor {STDIN_FILENO, POLLIN, 0};
     const auto ready = poll(&descriptor, 1, 200);
-    return (ready > 0 && (descriptor.revents & (POLLHUP | POLLERR | POLLNVAL))) ||
+    return (ready > 0 && (descriptor.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) ||
            (ready < 0 && errno != EINTR);
 #endif
 }
