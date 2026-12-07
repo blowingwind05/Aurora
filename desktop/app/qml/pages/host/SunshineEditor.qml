@@ -5,7 +5,6 @@ import "../../common"
 QtObject {
     id: editor
     property var state: ({})
-    property var options: []
     property var drafts: ({})
     property var inFlight: null
     property int nextId: 0
@@ -120,7 +119,6 @@ QtObject {
             drafts = changes
         }
         inFlight = null
-        options = []
     }
 
     onStateChanged: {
@@ -130,8 +128,6 @@ QtObject {
                 resetForSession()
             session = current
         }
-        if (ready && options.length === 0)
-            options = config.options || []
         if (inFlight && state.result && state.result.id === inFlight.id)
             settle(state.result.saved || [], state.result.errors || {}, qsTr("Sunshine 未确认此设置。"))
         finishIfPossible()

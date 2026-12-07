@@ -259,9 +259,8 @@ Item {
             compare(hostAction.count, 1)
             compare(hostAction.signalArguments[0][0], "hostRestart")
 
-            click("sunshineOpenAdvanced")
-            tryCompare(page, "advanced", true)
-            click("sunshineBack")
+            verify(!findChild(page, "sunshineOpenAdvanced"))
+            verify(!findChild(page, "sunshineBack"))
             tryCompare(lookup("sunshineCommon"), "visible", true)
         }
 

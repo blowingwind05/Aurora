@@ -12,7 +12,6 @@ Item {
     property bool reduceMotion: false
     signal actionRequested(string action)
     signal sunshineRequested(string action, var data)
-    property bool advanced: false
     readonly property bool hasUnfinishedSettings: sunshineEditor.dirty || sunshineEditor.inFlight !== null
 
     function finishSettings(callback) { sunshineEditor.finish(callback, true) }
@@ -66,11 +65,8 @@ Item {
     }
     onVisibleChanged: {
         sunshineEditor.loadIfNeeded(visible)
-        if (!visible) {
-            advanced = false
-            if (stopDialog.visible)
-                stopDialog.close()
-        }
+        if (!visible && stopDialog.visible)
+            stopDialog.close()
     }
 
     component HostText: Text {
@@ -309,7 +305,7 @@ Item {
         HostText {
             objectName: "hostPageTitle"
             anchors.verticalCenter: parent.verticalCenter
-            text: page.advanced ? qsTr("全部配置项") : qsTr("本机被控")
+            text: qsTr("本机被控")
             font.pixelSize: page.compact ? 21 : 26
             font.weight: AuroraTheme.headingWeight
             Accessible.role: Accessible.Heading
@@ -317,7 +313,6 @@ Item {
         AuroraRefreshButton {
             id: refresh
             objectName: "refreshHost"
-            visible: !page.advanced
             anchors.right: parent.right
             available: page.hostState.refreshAvailable === true && !page.busy
             refreshing: page.hostState.refreshing === true
@@ -331,7 +326,6 @@ Item {
 
     AuroraRefreshFeedback {
         id: feedbackSlot
-        visible: !page.advanced
         anchors.top: heading.bottom
         anchors.topMargin: 15
         anchors.left: heading.left
@@ -343,34 +337,8 @@ Item {
         reduceMotion: page.reduceMotion
     }
 
-    SunshineLink {
-        objectName: "sunshineBack"
-        visible: page.advanced
-        anchors.right: heading.right
-        anchors.rightMargin: advancedOptions.scrollGutter
-        anchors.verticalCenter: heading.verticalCenter
-        text: qsTr("本机被控")
-        icon.source: AuroraTheme.icon("arrow-left")
-        leadingIcon: true
-        onClicked: sunshineEditor.finish(function() { page.advanced = false }, true)
-    }
-
-    SunshineAdvanced {
-        id: advancedOptions
-        anchors.top: heading.bottom
-        anchors.topMargin: 6
-        anchors.left: heading.left
-        anchors.right: heading.right
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 8
-        visible: page.advanced
-        inset: page.panelInset
-        editor: sunshineEditor
-    }
-
     Flickable {
         id: scroll
-        visible: !page.advanced
         anchors.top: feedbackSlot.bottom
         anchors.left: parent.left
         anchors.right: parent.right
@@ -876,10 +844,9 @@ Item {
             SunshineSettings {
                 width: parent.width
                 visible: !!sunshineEditor.state.status
-                active: page.visible && !page.advanced
+                active: page.visible
                 inset: page.panelInset
                 editor: sunshineEditor
-                onAdvancedRequested: page.advanced = true
                 showRestart: page.restartInCommonSettings
                 onRestartRequested: page.confirmServiceRestart()
             }
