@@ -22,6 +22,8 @@ Item {
     signal refreshRequested()
     signal connectRequested(string deviceId)
     signal toolRequested(string deviceId, string action)
+    signal saveAutoUnlockRequested(string deviceId, bool autoUnlockEnabled, string passwordText)
+    signal clearUnlockPasswordRequested(string deviceId)
     signal powerConfirmationRequested(DeviceCard device, bool restart, int epoch, Item source)
     signal accountRequested()
 
@@ -109,7 +111,7 @@ Item {
             bottomPadding: 2
             policy: gallery.contentHeight > gallery.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
             background: null
-            contentItem: Rectangle { color: "#A1AEC2"; radius: 3 }
+            contentItem: Rectangle { color: AuroraTheme.scrollThumb; radius: 3 }
         }
 
         Grid {
@@ -130,6 +132,8 @@ Item {
                     required property var model
                     deviceEpoch: page.deviceEpoch
                     supportsPower: model.supportsPower === true
+                    autoUnlockEnabled: model.autoUnlockEnabled === true
+                    hasSavedPassword: model.hasSavedPassword === true
                     objectName: "device-" + deviceId
                     width: Math.floor((page.contentWidth - (page.columns - 1) * cards.columnSpacing) / page.columns)
                     defaultWallpaper: index < 0 ? "" : AuroraTheme.desktopAsset("Wallpapers/" +
@@ -139,6 +143,9 @@ Item {
                     reduceMotion: page.reduceMotion
                     onConnectRequested: function(deviceId) { page.connectRequested(deviceId) }
                     onToolRequested: function(deviceId, action) { page.toolRequested(deviceId, action) }
+                    onAutoUnlockRequested: function(deviceId, displayName, autoUnlockEnabled, hasSavedPassword) {
+                        unlockDialog.openFor(deviceId, displayName, autoUnlockEnabled, hasSavedPassword)
+                    }
                     onPowerConfirmationRequested: function(restart, epoch, source) {
                         page.powerConfirmationRequested(deviceCard, restart, epoch, source)
                     }
@@ -169,7 +176,7 @@ Item {
             height: placeholderContent.implicitHeight + 52
             visible: !cards.visible
             radius: 11
-            color: "white"
+            color: AuroraTheme.surface
             border.color: AuroraTheme.panelLine
             readonly property bool signedOut: page.accessState === "signedOut"
 
@@ -201,13 +208,13 @@ Item {
                         color: AuroraTheme.ink
                         font.family: AuroraTheme.font
                         font.pixelSize: 15
-                        font.weight: Font.DemiBold
+                        font.weight: AuroraTheme.headingWeight
                     }
                     Text {
                         width: parent.width
                         visible: page.ready || placeholder.signedOut
                         text: placeholder.signedOut ? qsTr("登录 Tailscale 验证身份，即可连接局域网和异地设备。")
-                            : qsTr("在另一台设备上打开极光，然后刷新设备列表。")
+                            : qsTr("在另一台设备上打开 Aurora，然后刷新设备列表。")
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                         color: AuroraTheme.muted
@@ -226,6 +233,18 @@ Item {
                 }
             }
         }
+    }
+
+    onDeviceEpochChanged: if (unlockDialog.visible) unlockDialog.close()
+    onVisibleChanged: if (!visible && unlockDialog.visible) unlockDialog.close()
+    onReadyChanged: if (!ready && unlockDialog.visible) unlockDialog.close()
+
+    AutoUnlockDialog {
+        id: unlockDialog
+        onSaveRequested: function(deviceId, autoUnlockEnabled, passwordText) {
+            page.saveAutoUnlockRequested(deviceId, autoUnlockEnabled, passwordText)
+        }
+        onClearPasswordRequested: function(deviceId) { page.clearUnlockPasswordRequested(deviceId) }
     }
 
     TextEdit {

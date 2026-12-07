@@ -109,8 +109,8 @@ FocusScope {
                 height: 32
                 text: modelData.label
                 hint: text
-                hoverFill: index === 2 ? "#C42B1C" : Aurora.AuroraTheme.hover
-                foreground: index === 2 && (hovered || down) ? "white" : Aurora.AuroraTheme.ink
+                hoverFill: index === 2 ? Aurora.AuroraTheme.closeButtonHover : Aurora.AuroraTheme.hover
+                foreground: index === 2 && (hovered || down) ? Aurora.AuroraTheme.onAccent : Aurora.AuroraTheme.ink
                 contentItem: Text {
                     text: modelData.glyph
                     font.family: "Segoe MDL2 Assets"
@@ -149,9 +149,9 @@ FocusScope {
             text: qsTr("取消")
             showLabel: !bar.session.tight
             hint: bar.session.tight ? text : ""
-            hoverFill: "#F6E4E7"
+            hoverFill: Aurora.AuroraTheme.dangerHover
             foreground: !enabled ? Aurora.AuroraTheme.disabled
-                : hovered || down ? "#9A3241" : Aurora.AuroraTheme.ink
+                : hovered || down ? Aurora.AuroraTheme.danger : Aurora.AuroraTheme.ink
             icon.source: Aurora.AuroraTheme.icon("x")
             onClicked: bar.session.cancelRequested()
         }
@@ -214,7 +214,7 @@ FocusScope {
                                        bar.session.compact ? context.width : Math.max(58, Math.min(140, bar.width - 680))))
             text: bar.session.deviceName
             font.pixelSize: 14
-            font.weight: Font.DemiBold
+            font.weight: Aurora.AuroraTheme.emphasisWeight
             elide: Text.ElideRight
 
             HoverHandler { id: nameHover }

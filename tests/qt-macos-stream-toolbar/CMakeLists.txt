@@ -27,7 +27,8 @@ find_library(metal Metal REQUIRED)
 # Mirror the source layout assembled by Build-Mac-Streamer.
 set(engine "${CMAKE_CURRENT_BINARY_DIR}/engine")
 foreach(name aurora-session-toolbar.mm aurora-session-toolbar.h aurora-session-toolbar-layout.h
-             aurora-session-privacy.h aurora-connection-details.h)
+             aurora-session-privacy.h aurora-connection-details.h aurora-display-barrier.h
+             aurora-mac-session-transport.h)
     configure_file("${moonlight}/app/streaming/${name}" "${engine}/streaming/${name}" COPYONLY)
 endforeach()
 foreach(name aurora-mac-window.h aurora-mac-window.mm)
@@ -41,10 +42,20 @@ configure_file("${desktop}/protocol/bitrate/ClientProtocol.h" "${engine}/backend
 configure_file("${desktop}/runtime/stream/AuroraStreamSessionProtocol.h" "${engine}/AuroraStreamSessionProtocol.h" COPYONLY)
 configure_file("${desktop}/runtime/stream/AuroraStreamSessionSafety.h" "${engine}/AuroraStreamSessionSafety.h" COPYONLY)
 
+set(session_control "${desktop}/runtime/stream/session-control")
+file(GLOB control_sources CONFIGURE_DEPENDS RELATIVE "${session_control}"
+    "${session_control}/*.h" "${session_control}/*.cpp")
+set(control_mirror)
+foreach(name IN LISTS control_sources)
+    configure_file("${session_control}/${name}" "${engine}/session-control/${name}" COPYONLY)
+    list(APPEND control_mirror "${engine}/session-control/${name}")
+endforeach()
+
 add_executable(AuroraMacStreamToolbar MACOSX_BUNDLE main.mm
     "${desktop}/app/src/platform/MacTitleBar.mm"
     "${engine}/cli/aurora-mac-window.mm"
     "${engine}/streaming/aurora-session-toolbar.mm"
+    ${control_mirror}
     "${engine}/qt-session/AuroraConnectionView.h"
     "${engine}/qt-session/AuroraMacTitleBarView.h"
     "${engine}/qt-session/AuroraMacControlsView.h"

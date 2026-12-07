@@ -50,6 +50,7 @@ def windows_inputs(root):
     main = put(root, "launcher.exe", pe(windowed=True))
     put(streamer, "AuroraStream.exe", pe())
     put(streamer, "AuroraQtShell.exe", b"obsolete companion")
+    put(streamer, "AuroraAgent.exe", b"retired sidecar")
     put(streamer, "portable.dat")
     put(streamer, "ui/stale.txt")
     for module in ("Core", "Gui", "Network", "Qml", "Quick", "QuickControls2", "Widgets"):
@@ -87,6 +88,8 @@ class AssemblyTest(unittest.TestCase):
         self.assertFalse((output / "ui/stale.txt").exists())
         streamer = output / "Components/Stream"
         self.assertFalse((streamer / "AuroraQtShell.exe").exists())
+        self.assertFalse(list(output.rglob("AuroraAgent.exe")))
+        self.assertFalse((output / "Components/Agent").exists())
         self.assertFalse((streamer / "portable.dat").exists())
         self.assertTrue(os.path.samefile(output / "Qt5Core.dll", streamer / "Qt5Core.dll"))
         self.assertIn("Prefix = Components/Stream", (output / "qt.conf").read_text())
@@ -130,6 +133,7 @@ class AssemblyTest(unittest.TestCase):
         contents = donor / "Contents"
         launcher = put(contents, "MacOS/AuroraQtShell", macho())
         put(contents, "MacOS/Aurora", b"obsolete managed launcher")
+        put(contents, "MacOS/AuroraAgent", macho())
         for path in ("MacOS/AuroraStream", "MacOS/AuroraTailnet", "Helpers/AuroraHost.app/Contents/MacOS/AuroraHost"):
             put(contents, path, macho())
         put(contents, "Frameworks/QtCore.framework/Versions/A/QtCore")
@@ -163,6 +167,7 @@ class AssemblyTest(unittest.TestCase):
         self.assertTrue((resources / "ui/desktop/Assets/icons/lucide/monitor.svg").is_file())
         self.assertFalse((resources / "ui/docs").exists())
         self.assertFalse((host_assets / "web").exists())
+        self.assertFalse((result / "MacOS/AuroraAgent").exists())
         self.assertFalse((result / "MacOS/AuroraQtShell").exists())
         self.assertEqual((contents / "MacOS/Aurora").read_bytes(), b"obsolete managed launcher")
         if os.name != "nt":

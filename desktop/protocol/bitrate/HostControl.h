@@ -154,7 +154,9 @@ namespace aurora::video_bitrate {
       }
       if (encoder_kbps <= 0) {
         encoder_ = encoder_state::unsupported;
-      } else if (!encoder_kbps_ || encoder_kbps_ == encoder_kbps) {
+      } else {
+        // A rebuilt encoder may report a different confirmed target. Keep the
+        // client's requested budget and publish the encoder's actual rate.
         encoder_kbps_ = encoder_kbps;
         encoder_ = encoder_state::ready;
       }

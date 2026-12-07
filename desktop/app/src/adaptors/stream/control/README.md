@@ -14,13 +14,19 @@ The adapter compares the host UUID, literal address, port, and provider and
 requires the fresh capability for the requested operation. The bundled
 Moonlight worker enforces the saved pairing certificate and paired HTTPS.
 
-`Adapter::start()` accepts one request at a time. A successful submission
-emits `finished(token, result)` asynchronously after the worker has exited.
-Use a read-only `stillCurrent(token)` predicate for account, route, or session
-revocation and call `cancel(token)` to revoke immediately. The adapter holds
-its reference to the relay until it reaps the child. The caller continues to
-own its original reference. Cancellation can kill a worker that has already
-transmitted a request.
+`Adapter::start()` accepts one request at a time and completes asynchronously
+through `finished(token, result)`. An active Windows playback worker can
+advertise its private control channel, which carries bounded requests for
+displays, privacy mode, video bitrate, session safety, and capture gain.
+Each reply is matched to its request token and the current playback worker.
+The rest of the caller's authorization and lease checks still apply.
+Standalone commands for device power, artwork, or an older playback worker
+complete after the command process exits. Appearance reads prefer a bounded
+binary PNG reply and accept the legacy Base64 format from older runtimes.
+
+Use `stillCurrent(token)` and `cancel(token)` to revoke a request. The adapter
+keeps the relay alive while it uses it. A canceled request can already have
+reached the host, so cancellation does not imply that a remote write rolled back.
 
 Power returns `Accepted` for exit 0 with `accepted`, and `PairingRequired` for
 exit 3. Privacy returns `PrivacyReported` with `Off`, `On`, or `Unavailable`

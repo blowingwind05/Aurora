@@ -68,7 +68,7 @@ Item {
             showLabel: false
             hint: text
             cornerRadius: 13
-            idleFill: "#F7F9FD"
+            idleFill: Aurora.AuroraTheme.floatingControlSurface
             selected: overlays.session.floatingPanel
             icon.source: Aurora.AuroraTheme.iconAsset("aurora/stream-control-center.svg")
             onClicked: overlays.session.togglePanel("controls", floating)

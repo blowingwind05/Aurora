@@ -72,6 +72,8 @@ Window {
     signal refreshRequested()
     signal connectRequested(string deviceId)
     signal deviceToolRequested(string deviceId, string action)
+    signal saveAutoUnlockRequested(string deviceId, bool enabled, string password)
+    signal clearUnlockPasswordRequested(string deviceId)
     signal devicePowerRequested(string deviceId, bool restart, int epoch)
 
     property int nextPowerConfirmationId: 0
@@ -242,7 +244,7 @@ Window {
                     text: qsTr("远程桌面")
                     font.family: AuroraTheme.font
                     font.pixelSize: 14
-                    font.weight: Font.DemiBold
+                    font.weight: AuroraTheme.emphasisWeight
                     color: AuroraTheme.ink
                 }
             }
@@ -287,8 +289,8 @@ Window {
             CaptionButton {
                 text: qsTr("关闭")
                 glyph: "\uE8BB"
-                hoverFill: "#C42B1C"
-                foreground: hovered || down ? "white" : AuroraTheme.ink
+                hoverFill: AuroraTheme.closeButtonHover
+                foreground: hovered || down ? AuroraTheme.onAccent : AuroraTheme.ink
                 onClicked: window.close()
             }
         }
@@ -354,6 +356,10 @@ Window {
             connectionPending: window.connectionPending
             enabledDeviceTools: window.enabledDeviceTools
             onRefreshRequested: window.refreshRequested()
+            onSaveAutoUnlockRequested: function(deviceId, enabled, password) {
+                window.saveAutoUnlockRequested(deviceId, enabled, password)
+            }
+            onClearUnlockPasswordRequested: function(deviceId) { window.clearUnlockPasswordRequested(deviceId) }
             onConnectRequested: function(deviceId) { window.connectRequested(deviceId) }
             onToolRequested: function(deviceId, action) { window.deviceToolRequested(deviceId, action) }
             onPowerConfirmationRequested: function(device, restart, epoch, source) {
@@ -405,7 +411,7 @@ Window {
         width: Math.min(window.width - 32, message.implicitWidth + 32 + iconReserve)
         height: message.implicitHeight + 22
         radius: 10
-        color: "white"
+        color: AuroraTheme.surface
         border.color: AuroraTheme.panelLine
         opacity: visibleWhileTimed ? 1 : 0
         visible: opacity > 0

@@ -134,7 +134,7 @@ QtObject {
                     width: tip.panelWidth + spread * 2
                     height: tip.panelHeight + spread * 2
                     radius: 6 + spread
-                    color: Qt.rgba(0, 0, 0, 0.027)
+                    color: AuroraTheme.tooltipShadow
                     Accessible.ignored: true
                 }
             }
@@ -147,7 +147,7 @@ QtObject {
                 width: tip.panelWidth
                 height: tip.panelHeight
                 radius: 6
-                color: tip.systemColors ? manager.colors.background : "#202631"
+                color: tip.systemColors ? manager.colors.background : AuroraTheme.tooltipSurface
                 border.width: tip.systemColors ? 1 : 0
                 border.color: tip.systemColors ? manager.colors.outline : "transparent"
 
@@ -169,7 +169,7 @@ QtObject {
                     font.weight: Font.Normal
                     lineHeightMode: Text.FixedHeight
                     lineHeight: 18
-                    color: tip.systemColors ? manager.colors.text : "#F8FAFC"
+                    color: tip.systemColors ? manager.colors.text : AuroraTheme.tooltipInk
                 }
             }
         }

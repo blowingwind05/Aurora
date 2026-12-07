@@ -15,7 +15,7 @@ MenuItem {
     font.pixelSize: 13
     icon.width: 16
     icon.height: 16
-    icon.color: enabled ? AuroraTheme.ink : "#8390A1"
+    icon.color: enabled ? AuroraTheme.ink : AuroraTheme.disabled
     palette.text: icon.color
     palette.buttonText: icon.color
     palette.highlightedText: icon.color

@@ -136,9 +136,9 @@ Column {
             enabled: center.session.canDisconnect
             text: qsTr("断开远控")
             icon.source: Aurora.AuroraTheme.icon("log-out")
-            hoverFill: "#F6E4E7"
+            hoverFill: Aurora.AuroraTheme.dangerHover
             foreground: !enabled ? Aurora.AuroraTheme.disabled
-                : hovered || down ? "#9A3241" : Aurora.AuroraTheme.ink
+                : hovered || down ? Aurora.AuroraTheme.danger : Aurora.AuroraTheme.ink
             onClicked: {
                 center.session.closePanel(false)
                 center.session.disconnectRequested()
@@ -169,7 +169,7 @@ Column {
         StreamText {
             x: 34
             height: back.height
-            font.weight: Font.DemiBold
+            font.weight: Aurora.AuroraTheme.headingWeight
             text: {
                 for (var i = 0; i < center.groups.length; ++i) {
                     if (center.groups[i].id === center.page)
@@ -314,7 +314,7 @@ Column {
                 visible: text.length > 0
                 text: audio.gain.message || ""
                 wrapMode: Text.Wrap
-                color: audio.gain.pending === true ? Aurora.AuroraTheme.muted : "#A82539"
+                color: audio.gain.pending === true ? Aurora.AuroraTheme.muted : Aurora.AuroraTheme.danger
                 font.pixelSize: 11
             }
 
@@ -360,6 +360,19 @@ Column {
                 wrapMode: Text.Wrap
                 font.pixelSize: 11
                 color: Aurora.AuroraTheme.muted
+            }
+            StreamToggle {
+                width: parent.width
+                objectName: "clipboardSync"
+                text: qsTr("同步剪贴板")
+                setting: center.session.clipboardSync || center.session.preferences.clipboardSync || null
+                enabled: setting !== null && setting.writable === true && typeof setting.value === "boolean"
+                    && typeof center.session.clipboardSyncRequested === "function"
+                onChangeRequested: function(enabled) { center.session.clipboardSyncRequested(enabled) }
+            }
+            SafetyNote {
+                objectName: "clipboardSyncNote"
+                text: center.session.clipboardSyncMessage || ""
             }
             StreamText {
                 visible: !center.session.inputSettingsApplyDuringSession
@@ -469,7 +482,7 @@ Column {
             SafetyNote {
                 objectName: "sessionSafetyMessage"
                 text: (safety.snapshot && safety.snapshot.message) || ""
-                color: "#A82539"
+                color: Aurora.AuroraTheme.danger
             }
             SafetyNote {
                 objectName: "sessionSafetyStatus"
@@ -519,6 +532,35 @@ Column {
                 wrapMode: Text.Wrap
                 color: Aurora.AuroraTheme.muted
                 font.pixelSize: 11
+            }
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: Aurora.AuroraTheme.divider
+            }
+            StreamToggle {
+                objectName: "autoUnlock"
+                width: parent.width
+                text: qsTr("锁屏时自动解锁")
+                setting: center.session.preferences.autoUnlock || null
+                enabled: setting !== null && setting.writable === true && typeof setting.value === "boolean"
+                    && typeof center.session.autoUnlockRequested === "function"
+                onChangeRequested: function(enabled) { center.session.autoUnlockRequested(enabled) }
+            }
+            StreamButton {
+                objectName: "manageUnlockPassword"
+                width: parent.width
+                height: 32
+                rowStyle: true
+                text: center.session.hasUnlockPassword === true ? qsTr("更新解锁密码") : qsTr("设置解锁密码")
+                enabled: typeof center.session.manageUnlockPasswordRequested === "function"
+                icon.source: Aurora.AuroraTheme.icon("settings")
+                trailingIcon: Aurora.AuroraTheme.icon("chevron-right")
+                onClicked: center.session.manageUnlockPasswordRequested()
+            }
+            SafetyNote {
+                objectName: "autoUnlockMessage"
+                text: center.session.autoUnlockMessage || ""
             }
         }
     }

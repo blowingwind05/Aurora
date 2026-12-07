@@ -32,6 +32,7 @@ QString StreamSessionWindow::prepare(const QUuid &attempt, const QString &device
 
     QVariantMap properties{
         {QStringLiteral("session"), QVariant::fromValue(static_cast<QObject *>(&session))},
+        {QStringLiteral("desktopControls"), QVariant::fromValue(static_cast<QObject *>(this))},
         {QStringLiteral("deviceName"), deviceName}
     };
 #ifdef Q_OS_WIN
@@ -50,6 +51,9 @@ QString StreamSessionWindow::prepare(const QUuid &attempt, const QString &device
     }
 #endif
 
+    connect(window, &QWindow::activeChanged, this, [this, window] {
+        if (window_.get() == window && window->isActive()) emit activated();
+    });
     object.release();
     window_.reset(window);
     attempt_ = attempt;
@@ -57,6 +61,54 @@ QString StreamSessionWindow::prepare(const QUuid &attempt, const QString &device
     view.owner = window;
     view.viewport = QRect(0, top, window->width(), qMax(0, window->height() - top));
     return {};
+}
+
+void StreamSessionWindow::setCompanionState(const QVariantMap &state)
+{
+    if (companionState_ != state) {
+        companionState_ = state;
+        emit companionStateChanged();
+    }
+}
+
+#ifdef Q_OS_MACOS
+void configureMacSessionDialog(QWindow &window);
+#endif
+
+void StreamSessionWindow::openUnlockDialog(const QUuid &attempt, const QString &deviceName)
+{
+    if (attempt.isNull() || (window_ && attempt != attempt_)) return;
+    if (!unlockDialog_) {
+        QQmlComponent component(&engine_, source_.resolved(QUrl(QStringLiteral("UnlockPasswordWindow.qml"))));
+        std::unique_ptr<QObject> object(component.createWithInitialProperties({
+            {"desktopControls", QVariant::fromValue(static_cast<QObject *>(this))}, {"deviceName", deviceName}
+        }));
+        auto *dialog = qobject_cast<QWindow *>(object.get());
+        if (!dialog) {
+            qWarning().noquote() << component.errorString();
+            return;
+        }
+        object.release();
+        unlockDialog_.reset(dialog);
+        dialog->setTransientParent(window_.get());
+        if (window_) {
+            dialog->setModality(Qt::WindowModal);
+            dialog->setPosition(window_->x() + (window_->width() - dialog->width()) / 2,
+                                window_->y() + (window_->height() - dialog->height()) / 2);
+        }
+#ifdef Q_OS_MACOS
+        configureMacSessionDialog(*dialog);
+#endif
+    }
+    QMetaObject::invokeMethod(unlockDialog_.get(), "openEditor");
+}
+
+void StreamSessionWindow::closeUnlockDialog()
+{
+    if (auto *dialog = unlockDialog_.release()) {
+        dialog->close();
+        dialog->deleteLater();
+    }
 }
 
 void StreamSessionWindow::show()

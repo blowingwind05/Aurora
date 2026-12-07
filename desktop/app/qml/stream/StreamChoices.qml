@@ -52,7 +52,7 @@ Column {
                     font: option.font
                 }
                 foreground: !enabled ? Aurora.AuroraTheme.disabled
-                          : selected ? "#173D83" : Aurora.AuroraTheme.ink
+                          : selected ? Aurora.AuroraTheme.selectedChoiceInk : Aurora.AuroraTheme.ink
                 onClicked: if (!selected) group.requested(modelData.value)
             }
         }

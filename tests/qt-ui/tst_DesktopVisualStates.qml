@@ -4,6 +4,7 @@ import QtTest 1.2
 import "../../desktop/app/qml/common" as Aurora
 import "../../desktop/app/qml/pages/devices" as Devices
 import "../../desktop/app/qml/pages/host" as Host
+import "../../desktop/app/qml/pages/tailscale" as Tailscale
 import "../../desktop/app/qml/shell" as Shell
 
 Item {
@@ -43,6 +44,14 @@ Item {
         defaultWallpaper: Aurora.AuroraTheme.desktopAsset("Wallpapers/mountain-valley.webp")
     }
 
+    Component {
+        id: tailscaleAccount
+        Tailscale.TailscaleAccountPage {
+            width: 520
+            height: 420
+        }
+    }
+
     TestCase {
         name: "DesktopVisualStates"
         when: windowShown
@@ -72,6 +81,23 @@ Item {
             tryCompare(title, "truncated", true)
             compare(account.hint, sidebar.accountName + " · GitHub")
             sidebar.accountName = "Chengjin Zhou"
+        }
+
+        function test_deviceNameUsesThemeTypography() {
+            const name = findChild(card, "deviceName-fixture")
+            verify(name !== null)
+            compare(name.font.family, Aurora.AuroraTheme.font)
+            compare(name.font.weight, Aurora.AuroraTheme.emphasisWeight)
+        }
+
+        function test_tailscaleAccountOmitsConnectionHelp() {
+            const page = createTemporaryObject(tailscaleAccount, scene, {
+                account: { state: "Connected", mode: "embedded", supportsEmbedded: true }
+            })
+            verify(page !== null)
+            verify(findChild(page, "tailscaleRuntimeCard") !== null)
+            verify(findChild(page, "tailscaleIdentityCard") !== null)
+            compare(findChild(page, "tailscaleHelp"), null)
         }
 
         function test_wallpaperFallbackAndHover() {

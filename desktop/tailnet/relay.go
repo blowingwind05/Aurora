@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -42,6 +43,7 @@ type gameStreamNode interface {
 // A host relay lives for as long as Aurora's bundled Sunshine is accepting connections.
 type gameStreamRelay struct {
 	BasePort    int
+	AgentPort   int
 	ctx         context.Context
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -105,11 +107,15 @@ func (r *gameStreamRelay) pairSource(port uint16) *gameStreamPairSource {
 }
 
 type gameStreamBindings struct {
-	tcp []net.Listener
-	udp []net.PacketConn
+	agent net.Listener
+	tcp   []net.Listener
+	udp   []net.PacketConn
 }
 
 func (b *gameStreamBindings) close() {
+	if b.agent != nil {
+		b.agent.Close()
+	}
 	for _, listener := range b.tcp {
 		listener.Close()
 	}
@@ -145,25 +151,27 @@ func startHostRelay(ctx context.Context, node gameStreamNode, basePort int,
 	return runGameStream(ctx, bindings, basePort, gameStreamLoopback, basePort, dialer.DialContext, allowPeer, sources)
 }
 
+// WhoIs authorizes the source node. Forward the untouched TLS stream to the
+// companion in the Aurora host, which verifies the paired client on loopback too.
 func startAgentHostRelay(parent context.Context, node gameStreamNode, port int,
 	identifyPeer func(netip.Addr) tailcfg.StableNodeID,
 ) (*gameStreamRelay, error) {
 	if identifyPeer == nil {
-		return nil, errors.New("AuroraAgent host requires a peer authorization callback")
+		return nil, errors.New("companion host requires a peer authorization callback")
 	}
 	localIP, _ := node.TailscaleIPs()
 	if !gameStreamTailnet.Contains(localIP) {
-		return nil, errors.New("AuroraAgent host requires a ready tsnet IPv4 address")
+		return nil, errors.New("companion host requires a ready tsnet IPv4 address")
 	}
 	if port <= 0 || port > 65535 {
-		return nil, fmt.Errorf("invalid AuroraAgent port %d", port)
+		return nil, fmt.Errorf("invalid companion port %d", port)
 	}
 	if err := parent.Err(); err != nil {
 		return nil, err
 	}
 	ln, err := node.Listen("tcp4", gameStreamAddress(localIP, port))
 	if err != nil {
-		return nil, fmt.Errorf("bind AuroraAgent TCP %d: %w", port, err)
+		return nil, fmt.Errorf("bind companion TCP %d: %w", port, err)
 	}
 	ctx, cancel := context.WithCancel(parent)
 	relay := &gameStreamRelay{BasePort: port, ctx: ctx, cancel: cancel, done: make(chan struct{})}
@@ -198,6 +206,8 @@ func startControllerRelay(ctx context.Context, node gameStreamNode, peer netip.A
 	if err != nil {
 		return nil, err
 	}
+	// Optional for older hosts and when no additional local port is available.
+	bindings.agent, _ = net.Listen("tcp4", gameStreamAddress(gameStreamLoopback, 0))
 	return runGameStream(ctx, bindings, localBase, peer, basePort, node.Dial, func(ip netip.Addr) bool {
 		return ip == gameStreamLoopback
 	}, nil)
@@ -268,6 +278,12 @@ func runGameStream(parent context.Context, bindings *gameStreamBindings, localBa
 	ctx, cancel := context.WithCancel(parent)
 	relay := &gameStreamRelay{BasePort: localBase, ctx: ctx, cancel: cancel, done: make(chan struct{}), pairSources: pairSources}
 	var workers sync.WaitGroup
+	if bindings.agent != nil {
+		relay.AgentPort = bindings.agent.Addr().(*net.TCPAddr).Port
+		workers.Go(func() {
+			forwardGameStreamTCP(ctx, bindings.agent, gameStreamAddress(target, agentSidecarPort), dial, allowPeer, nil)
+		})
+	}
 	for i, listener := range bindings.tcp {
 		offset := gameStreamTCP[i]
 		address := gameStreamAddress(target, targetBase+offset)
@@ -379,17 +395,73 @@ func spliceGameStreamTCP(ctx context.Context, client, server net.Conn) {
 func forwardGameStreamUDP(ctx context.Context, socket net.PacketConn, target string, dial relayDial,
 	allowPeer func(netip.Addr) bool,
 ) {
+	const connectingQueueLimit = 4
+	type peerState struct {
+		conn   net.Conn
+		queued [][]byte
+	}
+
+	ctx, cancelAll := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	var mu sync.Mutex
-	peers := make(map[netip.AddrPort]net.Conn)
+	peers := make(map[netip.AddrPort]*peerState)
 	defer func() {
-		mu.Lock()
-		for _, conn := range peers {
-			conn.Close()
-		}
-		mu.Unlock()
+		cancelAll()
 		workers.Wait()
 	}()
+	forward := func(conn net.Conn, packet []byte) {
+		conn.SetReadDeadline(time.Now().Add(gameStreamUDPIdle))
+		conn.SetWriteDeadline(time.Now().Add(gameStreamDialTimeout))
+		conn.Write(packet)
+	}
+	connectPeer := func(key netip.AddrPort, peer *peerState) {
+		defer func() {
+			mu.Lock()
+			delete(peers, key)
+			mu.Unlock()
+		}()
+		dialContext, cancel := context.WithTimeout(ctx, gameStreamDialTimeout)
+		conn, err := dial(dialContext, "udp4", target)
+		cancel()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		stop := context.AfterFunc(ctx, func() { conn.Close() })
+		defer stop()
+
+		// Preserve the first probe and keep later datagrams from overtaking it.
+		for {
+			mu.Lock()
+			queued := peer.queued
+			peer.queued = nil
+			if len(queued) == 0 {
+				peer.conn = conn
+				mu.Unlock()
+				break
+			}
+			mu.Unlock()
+			if ctx.Err() != nil || !allowPeer(key.Addr().Unmap()) {
+				return
+			}
+			for _, packet := range queued {
+				forward(conn, packet)
+			}
+		}
+
+		udp := net.UDPAddrFromAddrPort(key)
+		reply := make([]byte, 65535)
+		for {
+			conn.SetReadDeadline(time.Now().Add(gameStreamUDPIdle))
+			count, err := conn.Read(reply)
+			if err != nil || !allowPeer(key.Addr().Unmap()) {
+				return
+			}
+			if _, err := socket.WriteTo(reply[:count], udp); err != nil && ctx.Err() != nil {
+				return
+			}
+		}
+	}
 
 	buffer := make([]byte, 65535)
 	for {
@@ -403,47 +475,23 @@ func forwardGameStreamUDP(ctx context.Context, socket net.PacketConn, target str
 		}
 		key := udp.AddrPort()
 		mu.Lock()
-		conn := peers[key]
-		canAdd := len(peers) < gameStreamPeerLimit
-		mu.Unlock()
-		if conn == nil {
-			if !canAdd {
+		peer := peers[key]
+		if peer == nil {
+			if len(peers) == gameStreamPeerLimit {
+				mu.Unlock()
 				continue
 			}
-			dialContext, cancel := context.WithTimeout(ctx, gameStreamDialTimeout)
-			conn, err = dial(dialContext, "udp4", target)
-			cancel()
-			if err != nil {
-				continue
-			}
-			mu.Lock()
-			peers[key] = conn
-			mu.Unlock()
-			workers.Go(func() {
-				defer func() {
-					conn.Close()
-					mu.Lock()
-					delete(peers, key)
-					mu.Unlock()
-				}()
-				reply := make([]byte, 65535)
-				for {
-					conn.SetReadDeadline(time.Now().Add(gameStreamUDPIdle))
-					count, err := conn.Read(reply)
-					if err != nil {
-						return
-					}
-					if !allowPeer(key.Addr().Unmap()) {
-						return
-					}
-					if _, err := socket.WriteTo(reply[:count], udp); err != nil && ctx.Err() != nil {
-						return
-					}
-				}
-			})
+			peer = &peerState{}
+			peers[key] = peer
+			workers.Go(func() { connectPeer(key, peer) })
 		}
-		conn.SetReadDeadline(time.Now().Add(gameStreamUDPIdle))
-		conn.SetWriteDeadline(time.Now().Add(gameStreamDialTimeout))
-		conn.Write(buffer[:size])
+		conn := peer.conn
+		if conn == nil && len(peer.queued) < connectingQueueLimit {
+			peer.queued = append(peer.queued, bytes.Clone(buffer[:size]))
+		}
+		mu.Unlock()
+		if conn != nil {
+			forward(conn, buffer[:size])
+		}
 	}
 }

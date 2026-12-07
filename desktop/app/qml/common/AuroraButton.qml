@@ -10,7 +10,7 @@ Button {
     property string hint: ""
     property color hoverFill: AuroraTheme.hover
     property int focusOffset: 0
-    property color foreground: !enabled ? AuroraTheme.disabled : primary ? "white"
+    property color foreground: !enabled ? AuroraTheme.disabled : primary ? AuroraTheme.onAccent
         : selected || (quiet && (hovered || visualFocus)) ? AuroraTheme.blue
         : quiet ? AuroraTheme.muted : hovered ? AuroraTheme.hoverInk : AuroraTheme.ink
 
@@ -26,7 +26,7 @@ Button {
     spacing: 5
     font.family: AuroraTheme.font
     font.pixelSize: 13
-    font.weight: primary ? Font.DemiBold : Font.Normal
+    font.weight: primary ? AuroraTheme.emphasisWeight : Font.Normal
     palette.buttonText: foreground
     icon.color: foreground
     icon.width: 16
@@ -48,7 +48,7 @@ Button {
 
     background: Rectangle {
         radius: 7
-        color: control.primary ? (control.hovered || control.down ? "#076DDA" : AuroraTheme.blue)
+        color: control.primary ? (control.hovered || control.down ? AuroraTheme.blueHover : AuroraTheme.blue)
             : control.selected ? AuroraTheme.selected
             : control.enabled && (control.hovered || control.down) ? control.hoverFill : "transparent"
         border.width: control.visualFocus && control.focusOffset === 0 ? 2 : 0

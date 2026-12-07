@@ -2,7 +2,7 @@
 
 ## 色彩
 
-本版为浅色方案。按用途复用原型中的颜色。
+本版为浅色方案。按用途复用原型中的颜色。新增界面色先在视觉原型和本节确定用途，再在 [AuroraTheme.qml](../../desktop/app/qml/common/AuroraTheme.qml) 定义颜色 token 后供 QML 引用。见 [QML 色板约定](../../CONTRIBUTING.md#qml-色板约定)。
 
 | 用途 | 色值 | 使用场景 |
 | --- | --- | --- |
@@ -19,6 +19,12 @@
 | 侧栏选中底色 | #E2E7EF | 当前主导航项目 |
 | 导航和设备工具悬停 | #E8EDF4 | 共享浅蓝灰悬停底色 |
 | 导航和设备工具悬停图标 | #252A31 | 悬停时图标加深 |
+| 主按钮悬停 / 按下 | #076DDA / #175CB7 | 悬停态及需要区分的按下态 |
+| 危险文字 | #A82539 | 错误状态、危险操作和失败提示 |
+| 危险操作底色 / 悬停 | #FCEAEA / #F6E4E7 | 危险按钮的浅红底 |
+| 警告色 | #A56814 | 待处理、能力受限及网络较差状态 |
+| 浅灰控件底 | #F3F5F8 | 关闭开关、滚动条轨道、禁用输入和中性标签 |
+| 模态遮罩 | #5919283F | 确认弹窗后的半透明覆盖层 |
 
 ## 字体与文案
 
@@ -126,9 +132,9 @@ Windows 原装的 Microsoft YaHei UI 提供 Light、Regular 和 Bold 字面。�
 
 ### 次级文字操作
 
-「连接帮助」「恢复默认设置」及本机被控页的次级操作沿用 `.quiet-button`。文字和图标常态为 **#526176**，悬停和键盘聚焦时为 **#087CF5**，底色始终透明。只有键盘焦点显示蓝色焦点框。
+「恢复默认设置」及本机被控页的次级操作沿用 `.quiet-button`。文字和图标常态为 **#526176**，悬停和键盘聚焦时为 **#087CF5**，底色始终透明。只有键盘焦点显示蓝色焦点框。
 
-[连接帮助悬停](screenshots/components/quiet-action-hover.png) · [全部配置项悬停](screenshots/components/configuration-entry-hover.png) · [返回本机被控悬停](screenshots/components/configuration-back-hover.png)
+[全部配置项悬停](screenshots/components/configuration-entry-hover.png) · [返回本机被控悬停](screenshots/components/configuration-back-hover.png)
 
 #### 蓝字按钮悬停
 

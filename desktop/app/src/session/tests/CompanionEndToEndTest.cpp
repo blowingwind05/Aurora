@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "CompanionSession.h"
+#include "HostCompanionServer.h"
+#include "StreamIdentity.h"
+#include "SessionSupervisor.h"
+#include <QWindow>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace Aurora;
+using namespace Aurora::Host;
+using namespace Aurora::Session;
+
+class CompanionEndToEndTest : public QObject {
+    Q_OBJECT
+private slots:
+    void pairedPlayback() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QDir fixtures(QStringLiteral(TLS_FIXTURES));
+        auto pem = [&](const QString &name) {
+            QFile file(fixtures.filePath(name));
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+        };
+        const auto layout = HostLayout::forDirectories(HostPlatform::Windows, dir.path(), dir.path());
+        QVERIFY(layout);
+        QVERIFY(QDir().mkpath(QFileInfo(layout->certificateFile()).absolutePath()));
+        QVERIFY(QFile::copy(fixtures.filePath("pinned-cert.pem"), layout->certificateFile()));
+        QVERIFY(QFile::copy(fixtures.filePath("pinned-key.pem"), layout->privateKeyFile()));
+        const auto pin = QSslCertificate(pem("pinned-cert.pem")).digest(QCryptographicHash::Sha256);
+        const auto cert = pem("other-cert.pem");
+        const QJsonObject paired{{"cert", QString::fromLatin1(cert)}};
+        QFile state(layout->stateFile());
+        QVERIFY(state.open(QIODevice::WriteOnly));
+        QVERIFY(state.write(QJsonDocument(QJsonObject{{"root", QJsonObject{{"named_devices", QJsonArray{paired}}}}}).toJson()) > 0);
+        state.close();
+
+        QFile portable(dir.filePath("portable.dat"));
+        QVERIFY(portable.open(QIODevice::WriteOnly));
+        portable.close();
+        QSettings settings(dir.filePath("Moonlight Game Streaming Project/Moonlight.ini"), QSettings::IniFormat);
+        settings.setValue("certificate", cert);
+        settings.setValue("key", pem("other-key.pem"));
+        settings.sync();
+        const auto identity = Stream::readControllerIdentity(dir.filePath("AuroraStream.exe"));
+        QVERIFY(identity);
+        QString hostText = "initial remote", localText;
+        const auto receipt = dir.filePath("worker-received-input");
+        bool relocked = false;
+        int reads = 0, writes = 0, lockQueries = 0;
+        HostCompanionServer server(*layout, dir.path(), {
+            [&](QString &text) { ++reads; text = hostText; return QString{}; },
+            [&](const QString &text) { ++writes; hostText = text; return QString{}; }, {},
+            [&](bool &value, bool &supported) { ++lockQueries; value = relocked || !QFileInfo::exists(receipt); supported = true; return QString{}; }
+        });
+        QString error;
+        QVERIFY2(server.start(error, QHostAddress::LocalHost, 0, pin), qPrintable(error));
+        CompanionClient probe("127.0.0.1", server.serverPort(), pin, *identity);
+        probe.start();
+        QTRY_VERIFY(probe.isReady());
+        QJsonArray features;
+        probe.capabilities([&](QJsonObject caps, QString err) {
+            QVERIFY(err.isEmpty());
+            features = caps.value("features").toArray();
+        });
+        QTRY_VERIFY(features.contains("clipboard") && features.contains("lockState"));
+        probe.stop();
+
+        auto store = createNativeSecretStore(dir.path());
+        const DeviceSecretKey key{"tailnet", 42, "peer"};
+        const auto password = QUuid::createUuid().toRfc4122().toHex();
+        QVERIFY(store && store->savePassword(key, password));
+        const auto worker = dir.filePath("AuroraStream.exe");
+        QVERIFY(QFile::copy(QStringLiteral(SESSION_FAKE_CHILD), worker));
+        qputenv("AURORA_TEST_STREAM_ENDPOINT", "127.0.0.1:48989");
+        qputenv("AURORA_TEST_STREAM_LAUNCHED", QFile::encodeName(dir.filePath("started")));
+        qputenv("AURORA_TEST_STREAM_MODE", "companion");
+        qputenv("AURORA_TEST_UNLOCK_RECEIPT", QFile::encodeName(receipt));
+        qputenv("AURORA_TEST_UNLOCK_DIGEST", QCryptographicHash::hash(password, QCryptographicHash::Sha256).toHex());
+
+        QWindow window;
+        window.resize(480, 320);
+        window.show();
+        SessionSupervisor playback(worker);
+        QSignalSpy prepared(&playback, &SessionSupervisor::prepared);
+        const auto attempt = playback.prepare({1, QStringLiteral("f43a3fe0-27f6-46b3-8c38-758349e23db1"),
+            "Companion test", DirectRoute{QHostAddress::LocalHost, 48989}});
+        QTRY_COMPARE(prepared.size(), 1);
+        QVERIFY(!playback.sendUnlockInput(password));
+        SessionView view;
+        view.owner = &window;
+        view.viewport = QRect(0, 0, 480, 320);
+        QVERIFY(playback.start({attempt, 1, {}, pin}, view));
+        QTRY_COMPARE(playback.phase(), SessionSupervisor::Phase::Streaming);
+        QCOMPARE(playback.companionPort(), quint16(43827));
+
+        int handoffs = 0;
+        bool matches = false;
+        CompanionSession session("127.0.0.1", server.serverPort(), pin, *identity, {
+            [&](QString &out, bool &hidden) { out = localText; hidden = false; return QString{}; },
+            [&](const QString &in) {
+                localText = in;
+                session.clipboard().notifyLocalClipboardChanged();
+                return QString{};
+            }
+        }, *store, key, [&](const QByteArray &secret) {
+            ++handoffs;
+            matches = secret == password;
+            return playback.sendUnlockInput(secret);
+        });
+        session.start(true, true);
+        QTRY_COMPARE(localText, hostText);
+        QCOMPARE(writes, 0);
+        QTRY_COMPARE(handoffs, 1);
+        QVERIFY(matches);
+        localText = "from controller";
+        session.clipboard().notifyLocalClipboardChanged();
+        QTRY_COMPARE(hostText, localText);
+        QCOMPARE(writes, 1);
+        hostText = "from host";
+        session.clipboard().syncNow();
+        QTRY_COMPARE(localText, hostText);
+        QTRY_COMPARE(session.unlockMessage(), QStringLiteral("已自动解锁远端桌面"));
+        QCOMPARE(lockQueries, 2);
+        QCOMPARE(QFileInfo(receipt).size(), qint64(1));
+        relocked = true;
+        session.setPreferences(true, true);
+        server.clearGrants(); // Reconnect and re-negotiate both capabilities on the same session.
+        const auto prior = reads;
+        QTRY_VERIFY(reads > prior && session.clipboard().available());
+        QCOMPARE(lockQueries, 2);
+        QCOMPARE(handoffs, 1);
+        QCOMPARE(writes, 1);
+        playback.requestStop();
+        QTRY_COMPARE(playback.phase(), SessionSupervisor::Phase::Idle);
+        QVERIFY(!playback.sendUnlockInput(password));
+    }
+};
+QTEST_MAIN(CompanionEndToEndTest)
+#include "CompanionEndToEndTest.moc"

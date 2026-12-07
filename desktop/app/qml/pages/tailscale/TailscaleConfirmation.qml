@@ -41,10 +41,10 @@ Popup {
         priorFocus = null
     }
 
-    Overlay.modal: Rectangle { color: "#520F1B2D" }
+    Overlay.modal: Rectangle { color: AuroraTheme.scrim }
     background: Rectangle {
         radius: 12
-        color: "white"
+        color: AuroraTheme.surface
         border.color: AuroraTheme.panelLine
     }
 
@@ -60,7 +60,7 @@ Popup {
             color: AuroraTheme.ink
             font.family: AuroraTheme.font
             font.pixelSize: 18
-            font.weight: Font.DemiBold
+            font.weight: AuroraTheme.headingWeight
             Accessible.role: Accessible.Heading
         }
 
@@ -95,7 +95,7 @@ Popup {
                 text: dialog.confirmation ? dialog.confirmation.label : ""
                 primary: !destructive
                 width: Math.max(76, implicitWidth)
-                foreground: destructive ? "#A13F39" : "white"
+                foreground: destructive ? AuroraTheme.danger : AuroraTheme.onAccent
                 enabled: !dialog.waiting
                 KeyNavigation.tab: cancel
                 KeyNavigation.backtab: cancel
@@ -103,7 +103,7 @@ Popup {
 
                 background: Rectangle {
                     radius: 7
-                    color: approve.destructive ? (approve.hovered ? "#F9DEDE" : "#FCEAEA") : AuroraTheme.blue
+                    color: approve.destructive ? (approve.hovered ? AuroraTheme.dangerHover : AuroraTheme.dangerFill) : AuroraTheme.blue
                     border.color: AuroraTheme.blue
                     border.width: approve.visualFocus ? 2 : 0
                 }

@@ -47,9 +47,9 @@ T.ComboBox {
 
     background: Rectangle {
         radius: 6
-        color: field.enabled ? "white" : "#F3F5F8"
+        color: field.enabled ? AuroraTheme.surface : AuroraTheme.subtleSurface
         border.color: field.popup.visible ? AuroraTheme.blue
-            : field.enabled && field.hovered ? "#A8B8CE" : "#CDD7E6"
+            : field.enabled && field.hovered ? AuroraTheme.fieldHoverLine : AuroraTheme.fieldLine
 
         Rectangle {
             anchors.fill: parent
@@ -82,7 +82,7 @@ T.ComboBox {
             textFormat: Text.PlainText
             elide: Text.ElideRight
             font: field.font
-            color: !option.enabled ? AuroraTheme.disabled : option.selected ? "#2350B4" : AuroraTheme.ink
+            color: !option.enabled ? AuroraTheme.disabled : option.selected ? AuroraTheme.actionBlue : AuroraTheme.ink
             verticalAlignment: Text.AlignVCenter
         }
 
@@ -94,7 +94,7 @@ T.ComboBox {
             height: 16
             visible: option.selected
             icon.source: AuroraTheme.iconAsset("phosphor/check-bold.svg")
-            icon.color: "#2350B4"
+            icon.color: AuroraTheme.actionBlue
         }
 
         background: Rectangle {
@@ -131,7 +131,7 @@ T.ComboBox {
 
         background: Rectangle {
             radius: 8
-            color: "white"
+            color: AuroraTheme.surface
             border.color: AuroraTheme.panelLine
         }
     }

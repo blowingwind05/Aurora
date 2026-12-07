@@ -3,6 +3,7 @@
 #include "AuroraStreamSessionProtocol.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QSize>
 #include <QTimer>
@@ -285,40 +286,77 @@ int fakePrivacy(int argc, char **argv)
     return app.exec();
 }
 
-int fakeVideoFormat(int argc, char **argv)
+struct FakePlaybackReply
 {
-    if (qgetenv("AURORA_TEST_STREAM_MODE") != "video-format" || !matchesControlRoute(argv))
-        return 24;
+    int exitCode;
+    QByteArray body;
+};
+
+FakePlaybackReply videoFormatReply(const QList<QByteArray> &args)
+{
+    if (args.size() < 4 || args[0] != "display-control")
+        return {24, {}};
     const auto gate = qEnvironmentVariable("AURORA_TEST_VIDEO_READY");
     QFile configured(gate + QStringLiteral(".configured"));
-    const auto operation = QByteArray(argv[4]);
-    if (operation == "configure") {
-        if (argc != 9 || QByteArray(argv[5]) != "10" || QByteArray(argv[6]) != "2560" ||
-            QByteArray(argv[7]) != "1440" || QByteArray(argv[8]) != "144" ||
-            !configured.open(QIODevice::WriteOnly | QIODevice::NewOnly))
-            return 25;
-        // The host accepted the request, but the original HTTP reply was lost.
-        return 4;
-    }
-    if (argc != 5 || operation != "list")
-        return 24;
+    const auto operation = args[3];
     const QByteArray inventory = R"("activeDisplayId":10,"canCreate":false,"canConfigure":true,"displays":[
         {"id":10,"kind":"physical","name":"Fixture","ready":true,"removable":false}])";
-    QByteArray state = R"("status":"ok","videoWidth":1920,"videoHeight":1080,"videoFps":30)";
-    if (configured.exists()) {
-        QFile commit(gate);
-        if (QFile::exists(gate + QStringLiteral(".presented")) && commit.open(QIODevice::ReadOnly)) {
-            state = commit.readAll() == "wrong-fps" ?
-                QByteArray(R"("status":"ok","videoWidth":2560,"videoHeight":1440,"videoFps":120)") :
-                QByteArray(R"("status":"ok","videoWidth":2560,"videoHeight":1440,"videoFps":144)");
-        } else {
-            state = R"("status":"pending","pendingDisplayId":10,"switchGeneration":7,"firstFrame":49)";
-        }
+    const QByteArray current = R"("status":"ok","videoWidth":2560,"videoHeight":1440,"videoFps":144)";
+    QFile commit(gate);
+    const auto replyMode = commit.open(QIODevice::ReadOnly) ? commit.readAll() : QByteArray();
+    const auto reportState = [&](const QByteArray &state) {
+        auto response = '{' + state + ',' + inventory + '}';
+        response.replace('\n', ' ');
+        return FakePlaybackReply{0, response};
+    };
+    if (operation == "configure") {
+        if (args.size() != 8 || args[4] != "10" || args[5] != "2560" || args[6] != "1440" || args[7] != "144" ||
+            !configured.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+            return {25, {}};
+        if (replyMode == "already-current")
+            return reportState(current + R"(,"displayId":10)");
+        // An actual format change is pending, but the configure reply was lost.
+        return {4, {}};
     }
-    auto response = '{' + state + ',' + inventory + '}';
-    response.replace('\n', ' ');
-    report(response.constData());
-    return 0;
+    if (args.size() != 4 || operation != "list")
+        return {24, {}};
+    if (!configured.exists())
+        return reportState(R"("status":"ok","videoWidth":1920,"videoHeight":1080,"videoFps":30)");
+    if (replyMode == "already-current")
+        return reportState(current);
+    if (!commit.isOpen() || !QFile::exists(gate + QStringLiteral(".presented")))
+        return reportState(R"("status":"pending","pendingDisplayId":10,"switchGeneration":7,"firstFrame":49)");
+    return reportState(replyMode == "wrong-fps" ?
+        QByteArray(R"("status":"ok","videoWidth":2560,"videoHeight":1440,"videoFps":120)") : current);
+}
+
+FakePlaybackReply inPlaybackReply(const QList<QByteArray> &args)
+{
+    if (args.size() == 4 && args[0] == "privacy" && args[3] == "status")
+        return {0, "off"};
+    if (args.size() == 4 && args[0] == "bitrate" && args[3] == "status")
+        return {0, "status " + QByteArray(32, 'a') + " 20000 16000 25000 7"};
+    if (args.size() == 5 && args[0] == "session-safety") {
+        if (args[4] == "gain-status")
+            return {0, "gain 100"};
+        if (args[4] == "status" || args[4] == "finish")
+            return {0, "ok 0 1 0 1 1 1"};
+    }
+    return videoFormatReply(args);
+}
+
+int fakeVideoFormat(int argc, char **argv)
+{
+    if (qgetenv("AURORA_TEST_STREAM_MODE") != "video-format" || !matchesControlRoute(argv) ||
+        qEnvironmentVariableIsSet("AURORA_TEST_PAIRED_PLAYBACK_CONTROL"))
+        return 24;
+    QList<QByteArray> args;
+    for (int index = 1; index < argc; ++index)
+        args.append(argv[index]);
+    const auto reply = videoFormatReply(args);
+    if (!reply.body.isEmpty())
+        report(reply.body.constData());
+    return reply.exitCode;
 }
 
 LPCWSTR wide(const QString &text)
@@ -416,6 +454,7 @@ int main(int argc, char **argv)
 #endif
 #ifdef Q_OS_WIN
     const bool formatPlayback = mode == "video-format";
+    const bool usePairedPlaybackControl = formatPlayback && qEnvironmentVariableIsSet("AURORA_TEST_PAIRED_PLAYBACK_CONTROL");
     const bool recordPlayback = mode == "video" || mode == "video-ignore-stop" || formatPlayback;
     QByteArray fps;
     if (recordPlayback) {
@@ -467,6 +506,8 @@ int main(int argc, char **argv)
     report("aurora-connection-stage/1,qt");
     if (qEnvironmentVariableIsSet("AURORA_TEST_PINNED_CONTROL"))
         report(Aurora::StreamSession::PinnedControlAvailable);
+    if (usePairedPlaybackControl)
+        report(Aurora::StreamSession::PairedControlAvailable);
 
     HWND video = nullptr;
     QSize lastSize;
@@ -488,13 +529,19 @@ int main(int argc, char **argv)
     if (supervisor) {
         if (!deferReady)
             QTimer::singleShot(40, &app, showVideo);
-        QTimer::singleShot(75, &app, [] {
+        QTimer::singleShot(75, &app, [usePairedPlaybackControl] {
             const QByteArray noise(800, 'x');
             report(noise.constData());
-            std::fputs("aurora-connection/1,1920,1080,2,", stdout);
-            std::fflush(stdout);
+            // Replies from the paired worker share stdout with complete telemetry records.
+            if (!usePairedPlaybackControl) {
+                std::fputs("aurora-connection/1,1920,1080,2,", stdout);
+                std::fflush(stdout);
+            }
         });
-        QTimer::singleShot(105, &app, [] { report("5994,18000,100,4200,30,1"); });
+        QTimer::singleShot(105, &app, [usePairedPlaybackControl] {
+            report(usePairedPlaybackControl ? "aurora-connection/1,1920,1080,2,5994,18000,100,4200,30,1"
+                                            : "5994,18000,100,4200,30,1");
+        });
         if (mode == "fullscreen")
             QTimer::singleShot(220, &app, [fullscreen] { SetEvent(fullscreen); });
     }
@@ -547,7 +594,15 @@ int main(int argc, char **argv)
             const auto newline = pending.indexOf('\n');
             const auto command = pending.left(newline).trimmed();
             pending.remove(0, newline + 1);
-            if (command == "ready" && !video) {
+            if (mode == "companion" && command.startsWith(Aurora::StreamSession::UnlockInputPrefix)) {
+                const auto encoded = command.mid(sizeof(Aurora::StreamSession::UnlockInputPrefix) - 1);
+                auto plain = QByteArray::fromBase64(encoded, QByteArray::AbortOnBase64DecodingErrors);
+                const bool matches = !plain.isEmpty() && QCryptographicHash::hash(plain, QCryptographicHash::Sha256)
+                    .toHex() == qgetenv("AURORA_TEST_UNLOCK_DIGEST");
+                SecureZeroMemory(plain.data(), plain.size());
+                QFile receipt(qEnvironmentVariable("AURORA_TEST_UNLOCK_RECEIPT"));
+                if (matches && receipt.open(QIODevice::Append)) receipt.write("1");
+            } else if (command == "ready" && !video) {
                 showVideo();
             } else if (command == "fullscreen") {
                 SetEvent(fullscreen);
@@ -556,7 +611,14 @@ int main(int argc, char **argv)
                 return;
             } else if (formatPlayback) {
                 using namespace Aurora::StreamSession;
-                if (command == QByteArray(DisplayPause).trimmed()) {
+                if (usePairedPlaybackControl && command.startsWith(PairedControlRequest)) {
+                    auto args = command.mid(sizeof(PairedControlRequest) - 1).split('\t');
+                    const auto id = args.takeFirst();
+                    const auto reply = inPlaybackReply(args);
+                    const auto line = QByteArray(PairedControlResponse) + id + '\t' +
+                        QByteArray::number(reply.exitCode) + '\t' + reply.body.toBase64();
+                    report(line.constData());
+                } else if (command == QByteArray(DisplayPause).trimmed()) {
                     recordVideo("pause", fps);
                     report(DisplayPaused);
                 } else if (command == QByteArray(VideoFormatPrepare) + "2560,1440,144") {
@@ -568,6 +630,9 @@ int main(int argc, char **argv)
                     presented.open(QIODevice::WriteOnly | QIODevice::NewOnly);
                 } else if (command == QByteArray(DisplayRelease).trimmed()) {
                     recordVideo("release", fps);
+                    const auto releaseMode = qgetenv("AURORA_TEST_DISPLAY_RELEASE");
+                    if (releaseMode != "timeout")
+                        report(releaseMode == "deny" ? DisplayReleaseDenied : DisplayReleased);
                 }
             }
         }

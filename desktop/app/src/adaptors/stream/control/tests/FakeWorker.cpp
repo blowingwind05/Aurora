@@ -8,6 +8,11 @@
 
 #include <cstdio>
 
+#ifdef Q_OS_WIN
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -49,6 +54,23 @@ int main(int argc, char **argv)
             return 71;
         }
         return 0;
+    }
+    if (args.size() == 5 && args.first() == "--aurora-runtime" &&
+        args.at(1) == "privacy-appearance" && args.last() == "read") {
+        const QByteArray image("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQIHWP4DwQACfsD/cfOrC8AAAAASUVORK5CYII=");
+        if (mode == "appearance-legacy") {
+            std::puts(("image=" + image).constData());
+            return 0;
+        }
+        if (qEnvironmentVariableIntValue("AURORA_PRIVACY_APPEARANCE_BINARY") != 1)
+            return 71;
+#ifdef Q_OS_WIN
+        if (_setmode(_fileno(stdout), _O_BINARY) == -1)
+            return 71;
+#endif
+        const QByteArray reply = "png\n" + (mode == "appearance-binary-invalid" ? QByteArray("bad")
+            : QByteArray::fromBase64(image));
+        return std::fwrite(reply.constData(), 1, reply.size(), stdout) == static_cast<std::size_t>(reply.size()) ? 0 : 71;
     }
     if (args.size() == 5 && args.first() == "--aurora-runtime" &&
         args.at(1) == "privacy-appearance" && args.last() == "reset") {

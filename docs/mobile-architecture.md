@@ -2,7 +2,7 @@
 
 > **版本**：v0.8.0（移动端 Alpha 开发阶段，与桌面端基线对齐） · **定位**：全场景主控端（Android 8.0+ / iOS 16.0+） · **架构范式**：超薄媒体面 (`moonlight-common-c` + `Sunshine`) × 独立控制生产力面 (`AuroraAgent`) × 零权限组网 (`Tailscale tsnet`)
 
-[Sunshine 极薄补丁演进与迁移指南](sunshine-thin-patch-migration.md) · [`AuroraAgent` 协议契约 (`AURORA/AGENT/1`)](../agent/SPEC.md) · [手机端基础视觉规范](visual-design/mobile.md) · [连接与会话授权协议](protocol-design/connection.md)
+[Sunshine 极薄补丁演进与迁移指南](sunshine-thin-patch-migration.md) · [宿主机伴生协议契约 (`AURORA/AGENT/1`)](protocol-design/companion.md) · [手机端基础视觉规范](visual-design/mobile.md) · [连接与会话授权协议](protocol-design/connection.md)
 
 ---
 
@@ -12,7 +12,7 @@
 
 1. **媒体面与控制面彻底解耦**：
    - **媒体面（Media Plane）** 100% 复用上游 **`moonlight-common-c`**（仅保留 `+91/-6` 行极薄补丁）与 **Sunshine 硬件编码管线**，零成本继承开源社区持续演进的 **AV1 10-bit**、**YUV 4:4:4 原生桌面真彩**、**HDR10**、**60~144Hz ProMotion 高刷**、**Opus 多声道低延迟音频**、**10 点原生多点触控 (`LiSendTouchEvent`)** 与 **压感倾斜手写笔 (`LiSendPenEvent`)**。
-   - **控制与生产力面（Control & Productivity Plane）** 剥离为独立跨平台守护进程 **`AuroraAgent` (`agent/` · TCP `43827` · `AURORA/AGENT/1` JSON-RPC 2.0)**，原生承载**持久远程终端（断线重连保留上下文，对标 UU 远程 macOS `tmux`）**、**沙盒文件直传（SHA-256 校验）**、**跨端双向剪贴板**与**电源/显示器管理**，使 Sunshine 补丁收敛在 `< 300` 行以内。
+   - **控制与生产力面（Control & Productivity Plane）** 统一对接宿主机伴生服务 **`HostCompanionServer`（TCP `43827` · `AURORA/AGENT/1` JSON-RPC 2.0 over mTLS，见 [companion.md](protocol-design/companion.md)）**，承载沙盒文件直传、跨端双向剪贴板、锁屏状态查询与电源控制（早期独立 Go 进程 `agent/` 已退役）。
 2. **双端纯原生 UI + 跨平台下沉 C17/Go 双核**：
    - 摒弃跨平台自绘 UI 带来的额外纹理拷贝与滚动阻尼违和感，Android 采用 **Kotlin + Jetpack Compose + `SurfaceView` HWC 硬件叠加层**，iOS 采用 **Swift + SwiftUI + `VideoToolbox` `AVSampleBufferDisplayLayer`**。
    - 底层共享 **C17 核心 (`mobile/core`: `moonlight-common-c` + `enet` + 自包含 NIST AES-128-GCM/CBC + 弹道触控与 `vkplan` 轮盘引擎)** 与 **Go 核心 (`mobile/tailnet` 进程内用户态 WireGuard 组网 + 本地 `127.0.0.1` 端口映射引擎)**，**零 `VpnService` / `NEPacketTunnelProvider` 系统权限**，零 OpenSSL 15MB 包体膨胀。
@@ -47,7 +47,7 @@ flowchart TB
     subgraph HostSide["L4 · 被控端解耦双服务 (Windows / macOS / Linux)"]
         direction LR
         SunshineHost["Upstream Sunshine + 极薄补丁 (<300 LOC)<br/>GPU 零拷贝采集 · NVENC/AMF/QSV/VT 硬编码<br/>AURORA_DISPLAY_BARRIER 无撕裂切屏 · 实时调码率"]
-        AgentDaemon["AuroraAgent 伴生守护进程 (agent/ · Go · TCP 43827)<br/>AURORA/AGENT/1 JSON-RPC 2.0<br/>持久远程终端 · 沙盒文件直传 · 双向剪贴板 · 电源控制"]
+        AgentDaemon["宿主机伴生服务 (HostCompanionServer · TCP 43827)<br/>AURORA/AGENT/1 JSON-RPC 2.0 over mTLS<br/>双向剪贴板 · 锁屏查询 · 沙盒文件直传 · 电源控制"]
     end
 
     AndroidApp --> AndroidMedia
@@ -68,7 +68,7 @@ flowchart TB
 - 直接链接 `desktop/upstream/moonlight-aurora/moonlight-common-c/moonlight-common-c` 与 `enet`，无需在 Kotlin/Swift 重写复杂的 RTP FEC Reed-Solomon 纠错、RTSP SDP 协商与 ENet 可靠控制流。
 - 在 [`aurora_platform_crypto.c`](../mobile/core/src/aurora_platform_crypto.c) 中实现符合 NIST SP 800-38A / SP 800-38D 标准测试向量的自包含 **AES-128-GCM（同时支持 RTSP/Video/Control 的 12 字节 IV 与 InputStream 的 16 字节 IV）**、**AES-128-CBC (PKCS#7)** 与系统级 CSPRNG（`BCryptGenRandom` / `arc4random_buf` / `/dev/urandom`），为移动端省去约 15MB 的 OpenSSL 动态库体积。
 
-### 3.2 `AuroraAgent` 伴生生产力守护进程 (`agent/`)
+### 3.2 宿主机伴生服务协议（`AURORA/AGENT/1`）
 - **持久终端 (`terminal.*`)**：维护独立于视频流的后台 Shell 会话（PowerShell / cmd / zsh / bash）与 **256KB 环形重连输出缓冲 (`offset` 增量拉取)**，手机切后台或网络切换重连后完整恢复上下文。
 - **零公网暴露端口映射 (`mobile/tailnet/port_forward.go`)**：将远端主机的内网开发端口（如 `:5173` Vite、`:8888` JupyterLab、`:3000` Ollama WebUI、`:22` SSH）通过用户态 `tsnet` 安全映射至手机本地 `127.0.0.1:<localPort>`，同一公共 Wi-Fi 下的第三方设备无法扫描或访问。
 - **沙盒文件快传与双向剪贴板 (`fs.*` & `clipboard.*`)**：默认锚定 `~/Downloads/AuroraShare`，严格校验规范化路径，拒绝 `..` 目录穿越、符号链接逃逸与 Windows NTFS ADS 备用数据流，并对传输块执行 SHA-256 完整性校验。
@@ -83,16 +83,10 @@ flowchart TB
 
 ```text
 Aurora/
-├── agent/                                  # 跨平台 AuroraAgent 伴生控制与生产力守护进程 (Go)
-│   ├── SPEC.md                             # AURORA/AGENT/1 JSON-RPC 2.0 协议契约
-│   ├── server.go / protocol.go             # TCP 43827 帧解析、Token/证书指纹鉴权与并发分发
-│   ├── terminal.go / process_*.go          # 持久终端会话管理与 256KB 环形重连缓冲
-│   ├── files.go / clipboard.go / system.go # 沙盒文件传输、跨平台剪贴板与电源控制
-│   ├── agent_test.go                       # 鉴权、终端重连、防路径穿越与并发回归单测
-│   └── cmd/aurora-agent/main.go            # 独立守护进程 CLI 入口
 ├── docs/
+│   ├── protocol-design/companion.md        # AURORA/AGENT/1 JSON-RPC 2.0 over mTLS 协议契约
 │   ├── mobile-architecture.md              # 移动端全栈架构说明书 (本文档)
-│   └── sunshine-thin-patch-migration.md    # Sunshine <300 行极薄补丁边界与解耦迁移映射
+│   └── sunshine-thin-patch-migration.md    # 媒体引擎定位与非媒体能力边界
 └── mobile/
     ├── core/                               # 跨端共享纯 C17 核心 (moonlight-common-c + enet + aurora_core)
     │   ├── include/aurora_core.h           # 统一 C ABI (JNI 与 Swift Clang Module 共用)

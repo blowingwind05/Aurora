@@ -110,7 +110,9 @@ int runRpcFixture(const QString &scenario)
             const auto lease = QString::number(++nextLease, 16).rightJustified(32, QLatin1Char('0'));
             leases.insert(lease);
             const int port = scenario == "rpc-bad-open" ? 65515 : 55010 + nextLease;
-            const auto response = reply(id, QJsonObject{{"lease", lease}, {"port", port}});
+            QJsonObject opened{{"lease", lease}, {"port", port}};
+            if (nextLease == 1 && scenario == "rpc-session") opened.insert("agentPort", 55432);
+            const auto response = reply(id, opened);
             if (cancelScenario) {
                 if (probes.size() != 1)
                     return 18;

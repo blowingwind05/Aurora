@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "BundledAgent.h"
 #include "BundledHost.h"
 
 #include <QCoreApplication>
@@ -119,21 +118,9 @@ void testProfile(const QDir &workspace)
             mac.payloadDirectory() == QDir(macHost).filePath(QStringLiteral("Resources")),
             QStringLiteral("Incorrect macOS helper layout."));
     const QDir profile(win.profileDirectory());
-    require(win.agentExecutable() == workspace.filePath(QStringLiteral("Windows Layout/Aurora App/Components/Agent/AuroraAgent.exe")) &&
-            mac.agentExecutable() == workspace.filePath(QStringLiteral("Mac Layout/Aurora.app/Contents/MacOS/AuroraAgent")),
-            QStringLiteral("Incorrect bundled AuroraAgent executable path."));
     require(win.stateFile() == profile.filePath(QStringLiteral("sunshine_state.json")) &&
-            !win.hasAgentPayload() && !mac.hasAgentPayload(),
-            QStringLiteral("Unexpected initial AuroraAgent payload or state path."));
-    {
-        BundledAgent missingAgent(mac);
-        QString agentErr;
-        require(!missingAgent.start(agentErr) && agentErr.isEmpty() && !missingAgent.running(),
-                QStringLiteral("Missing AuroraAgent payload should skip cleanly without error."));
-    }
-    file(win.agentExecutable());
-    require(win.hasAgentPayload(), QStringLiteral("Synthetic AuroraAgent executable was not recognized."));
-    require(win.certificateFile() == profile.filePath(QStringLiteral("credentials/cacert.pem")) &&
+            win.privateKeyFile() == profile.filePath(QStringLiteral("credentials/cakey.pem")) &&
+            win.certificateFile() == profile.filePath(QStringLiteral("credentials/cacert.pem")) &&
             win.logFile() == profile.filePath(QStringLiteral("sunshine.log")),
             QStringLiteral("Unexpected managed certificate or log path."));
     require(!HostLayout::forDirectories(HostPlatform::Windows, QStringLiteral("relative"), win.profileDirectory()) &&

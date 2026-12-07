@@ -42,7 +42,7 @@ Item {
     }
 
     component Panel: Rectangle {
-        color: "white"
+        color: AuroraTheme.surface
         border.color: AuroraTheme.panelLine
         radius: 11
     }
@@ -65,7 +65,7 @@ Item {
 
         background: Rectangle {
             radius: link.card ? 11 : 6
-            color: link.hovered || link.down ? AuroraTheme.hover : link.card ? "white" : "transparent"
+            color: link.hovered || link.down ? AuroraTheme.hover : link.card ? AuroraTheme.surface : "transparent"
             border.width: link.visualFocus ? 2 : link.card ? 1 : 0
             border.color: link.visualFocus ? AuroraTheme.blue : AuroraTheme.panelLine
         }
@@ -99,7 +99,7 @@ Item {
                     color: link.foreground
                     font.family: AuroraTheme.font
                     font.pixelSize: 13
-                    font.weight: link.card ? Font.DemiBold : AuroraTheme.headingWeight
+                    font.weight: AuroraTheme.emphasisWeight
                     wrapMode: Text.Wrap
                     Layout.preferredWidth: link.card || link.stacked ? -1 : 120
                     Layout.fillWidth: link.card || link.stacked
@@ -266,7 +266,7 @@ Item {
                     }
                     Detail {
                         width: parent.width
-                        text: qsTr("极光是开源远程桌面应用，可通过局域网或 Tailscale 连接自己的电脑并串流桌面。")
+                        text: qsTr("Aurora 是开源远程桌面应用，可通过局域网或 Tailscale 连接自己的电脑并串流桌面。")
                     }
                 }
             }

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "PrivacyArtwork.h"
+#include "CoverageGrace.h"
 
 #include <dwmapi.h>
 #include <shellapi.h>
 
 #include <cwchar>
+#include <list>
 #include <type_traits>
 
 #if !defined(_M_X64) || defined(_M_ARM64EC)
@@ -27,6 +29,8 @@ constexpr int compositionFailed = 11;
 constexpr int readySignalFailed = 12;
 constexpr wchar_t windowClass[] = L"AuroraPrivacyCurtain";
 constexpr int emergencyHotkey = 1;
+constexpr auto coveragePollInterval = std::chrono::milliseconds(400);
+constexpr auto displayChangeDebounce = std::chrono::milliseconds(150);
 
 bool supportsCaptureExclusion() noexcept
 {
@@ -181,9 +185,14 @@ struct DestroyWindowOnExit {
     void operator()(HWND window) const noexcept { DestroyWindow(window); }
 };
 struct Cover {
-    const Artwork *artwork = nullptr;
+    Monitor monitor;
+    CoverageGrace::Clock::time_point &displayChangeDue;
     bool painted = false;
+    bool repaint = false;
     std::unique_ptr<std::remove_pointer_t<HWND>, DestroyWindowOnExit> window;
+
+    Cover(const Monitor &monitor, CoverageGrace::Clock::time_point &displayChangeDue)
+        : monitor(monitor), displayChangeDue(displayChangeDue) {}
 };
 
 LRESULT CALLBACK curtainProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) noexcept
@@ -199,11 +208,14 @@ LRESULT CALLBACK curtainProc(HWND window, UINT message, WPARAM wParam, LPARAM lP
         return MA_NOACTIVATE;
     case WM_ERASEBKGND:
         return 1;
+    case WM_DISPLAYCHANGE:
     case WM_DPICHANGED: {
-        // The window follows the monitor's physical rectangle. Only text units
-        // change with DPI, so the usual suggested window resize does not apply.
         auto *cover = reinterpret_cast<Cover *>(GetWindowLongPtrW(window, GWLP_USERDATA));
-        if (cover && cover->painted) cover->painted = composeCover(window, *cover->artwork);
+        if (cover) {
+            cover->displayChangeDue = CoverageGrace::Clock::now() + displayChangeDebounce;
+            // Cover the monitor's physical rectangle and redraw text at the new DPI.
+            if (message == WM_DPICHANGED) cover->repaint = true;
+        }
         return 0;
     }
     case WM_CLOSE:
@@ -240,43 +252,169 @@ bool captureExcluded(HWND window) noexcept
     return GetWindowDisplayAffinity(window, &affinity) && affinity == WDA_EXCLUDEFROMCAPTURE;
 }
 
-int coverageFailure(const std::vector<Monitor> &monitors, const std::vector<Cover> &covers)
+bool excludeCapture(HWND window) noexcept
 {
-    if (!onInputDesktop()) return wrongDesktop;
-    const auto current = desktopMonitors();
-    if (!std::is_permutation(monitors.begin(), monitors.end(), current.begin(), current.end())) return topologyChanged;
-    for (std::size_t i = 0; i < covers.size(); ++i) {
-        const auto &cover = covers[i];
+    return SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) && captureExcluded(window);
+}
+
+bool matchesBounds(HWND window, const RECT &bounds) noexcept
+{
+    RECT actual{};
+    return GetWindowRect(window, &actual) && EqualRect(&actual, &bounds);
+}
+
+bool visibleTopmost(HWND window) noexcept
+{
+    DWORD cloaked = 0;
+    return IsWindowVisible(window) && (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) &&
+        SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && !cloaked;
+}
+
+bool sameDisplay(const Monitor &left, const Monitor &right) noexcept
+{
+    return std::wcscmp(left.info.szDevice, right.info.szDevice) == 0;
+}
+
+int coverageFailure(const std::vector<Monitor> &current, const std::list<Cover> &covers)
+{
+    // A visible curtain with lost capture exclusion takes priority over every other failure.
+    for (const auto &cover : covers) {
         const HWND window = cover.window.get();
-        RECT rect{};
-        DWORD cloaked = 0;
-        if (!cover.painted) return coverPaintFailed;
-        if (!GetWindowRect(window, &rect) || !EqualRect(&rect, &monitors[i].info.rcMonitor)) return coverGeometryFailed;
-        if (!IsWindowVisible(window) || !(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) ||
-            FAILED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) || cloaked) {
-            return coverVisibilityFailed;
+        if (IsWindow(window) && !captureExcluded(window)) return coverAffinityFailed;
+    }
+    if (!onInputDesktop()) return wrongDesktop;
+    if (current.empty() || current.size() != covers.size()) return topologyChanged;
+    for (const auto &cover : covers) {
+        if (std::find(current.begin(), current.end(), cover.monitor) == current.end()) return topologyChanged;
+        const HWND window = cover.window.get();
+        if (!cover.painted || cover.repaint) return coverPaintFailed;
+        if (!matchesBounds(window, cover.monitor.info.rcMonitor)) return coverGeometryFailed;
+        if (!visibleTopmost(window)) return coverVisibilityFailed;
+    }
+    return 0;
+}
+
+int createCover(HINSTANCE instance, const Artwork &artwork, Cover &cover)
+{
+    constexpr DWORD styles = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
+        WS_EX_LAYERED | WS_EX_TRANSPARENT;
+    const auto &bounds = cover.monitor.info.rcMonitor;
+    cover.window.reset(CreateWindowExW(styles, windowClass, L"Aurora Privacy", WS_POPUP,
+        bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top,
+        nullptr, nullptr, instance, &cover));
+    const HWND window = cover.window.get();
+    if (!window) return unavailable;
+    cover.repaint = false;
+    cover.painted = composeCover(window, artwork);
+    if (!cover.painted) return coverPaintFailed;
+    return excludeCapture(window) ? 0 : coverAffinityFailed;
+}
+
+bool showCover(HWND window) noexcept
+{
+    return SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
+                        SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOMOVE) != FALSE;
+}
+
+bool restoreCaptureExclusion(const std::list<Cover> &covers) noexcept
+{
+    for (const auto &cover : covers) {
+        const HWND window = cover.window.get();
+        if (IsWindow(window) && !captureExcluded(window) && !excludeCapture(window)) return false;
+    }
+    return true;
+}
+
+int repairCovers(HINSTANCE instance, const Artwork &artwork, const std::vector<Monitor> &current,
+                 std::list<Cover> &covers, CoverageGrace::Clock::time_point &displayChangeDue)
+{
+    if (!restoreCaptureExclusion(covers)) return coverAffinityFailed;
+    if (current.empty() || !onInputDesktop()) return 0;
+
+    covers.remove_if([&](const Cover &cover) {
+        return !IsWindow(cover.window.get()) || std::none_of(current.begin(), current.end(),
+            [&](const Monitor &monitor) { return sameDisplay(cover.monitor, monitor); });
+    });
+    for (const auto &monitor : current) {
+        const auto found = std::find_if(covers.begin(), covers.end(),
+            [&](const Cover &cover) { return sameDisplay(cover.monitor, monitor); });
+        if (found == covers.end()) {
+            auto &cover = covers.emplace_back(monitor, displayChangeDue);
+            const int failure = createCover(instance, artwork, cover);
+            if (failure) {
+                covers.pop_back();
+                if (failure == coverAffinityFailed) return failure;
+            } else {
+                showCover(cover.window.get());
+            }
+            continue;
         }
-        if (!captureExcluded(window)) return coverAffinityFailed;
+
+        auto &cover = *found;
+        const HWND window = cover.window.get();
+        const auto &bounds = monitor.info.rcMonitor;
+        if (!matchesBounds(window, bounds)) {
+            if (!SetWindowPos(window, HWND_TOPMOST, bounds.left, bounds.top, bounds.right - bounds.left,
+                              bounds.bottom - bounds.top, SWP_NOACTIVATE)) continue;
+            cover.repaint = true;
+        }
+        cover.monitor = monitor;
+        if (cover.repaint || !cover.painted) {
+            cover.repaint = false;
+            cover.painted = composeCover(window, artwork);
+        }
+        if (!captureExcluded(window) && !excludeCapture(window)) return coverAffinityFailed;
+        if (cover.painted && !visibleTopmost(window)) showCover(window);
     }
     return 0;
 }
 
 /** @brief Keep the curtain open until the host, lease, or local emergency shortcut stops it. */
-int runLoop(Lease &lease)
+int runLoop(HINSTANCE instance, Lease &lease, const Artwork &artwork, std::list<Cover> &covers,
+            CoverageGrace::Clock::time_point &displayChangeDue)
 {
+    using Clock = CoverageGrace::Clock;
+    using Coverage = CoverageGrace::Coverage;
+    CoverageGrace grace;
+    auto nextPoll = Clock::now() + coveragePollInterval;
     const auto stop = lease.stopHandles();
     for (;;) {
+        const auto now = Clock::now();
+        const auto due = std::min({nextPoll, displayChangeDue, grace.deadline().value_or(Clock::time_point::max())});
+        const auto wait = now < due ? std::chrono::ceil<std::chrono::milliseconds>(due - now).count() : 0;
         const auto result = MsgWaitForMultipleObjectsEx(static_cast<DWORD>(stop.size()), stop.data(),
-            INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            static_cast<DWORD>(wait), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (result == WAIT_OBJECT_0 || result == WAIT_OBJECT_0 + 1) return 0;
         if (result == WAIT_FAILED) return unavailable;
 
         MSG message{};
-        if (!PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) continue;
-        if (message.message == WM_HOTKEY && !message.hwnd && message.wParam == emergencyHotkey) return 0;
-        if (message.message == WM_QUIT) return static_cast<int>(message.wParam);
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
+        if (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            if (message.message == WM_HOTKEY && !message.hwnd && message.wParam == emergencyHotkey) return 0;
+            if (message.message == WM_QUIT) return static_cast<int>(message.wParam);
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+
+        const auto checkedAt = Clock::now();
+        if (checkedAt < nextPoll && checkedAt < displayChangeDue &&
+            checkedAt < grace.deadline().value_or(Clock::time_point::max())) continue;
+        if (checkedAt >= displayChangeDue) displayChangeDue = Clock::time_point::max();
+        nextPoll = checkedAt + coveragePollInterval;
+        const auto current = desktopMonitors();
+        int failure = coverageFailure(current, covers);
+        if (failure) {
+            failure = repairCovers(instance, artwork, current, covers, displayChangeDue);
+            if (!failure) {
+                const auto repairedMonitors = desktopMonitors();
+                failure = coverageFailure(repairedMonitors, covers);
+                // The affinity can change during repair. Retry it once before falling back.
+                if (failure == coverAffinityFailed && restoreCaptureExclusion(covers))
+                    failure = coverageFailure(repairedMonitors, covers);
+            }
+        }
+        const auto coverage = failure == coverAffinityFailed ? Coverage::CaptureExclusionLost :
+            (failure ? Coverage::RepairFailed : Coverage::Healthy);
+        if (grace.shouldExit(checkedAt, coverage)) return failure;
     }
 }
 
@@ -300,35 +438,24 @@ int runCurtain(HINSTANCE instance, Lease &lease, const std::wstring &prefix)
     EmergencyKey key;
     if (!key.registerKey()) return unavailable;
 
-    std::vector<Cover> covers(monitors.size());
-    constexpr DWORD styles = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
-        WS_EX_LAYERED | WS_EX_TRANSPARENT;
-    for (std::size_t i = 0; i < covers.size(); ++i) {
-        const auto &bounds = monitors[i].info.rcMonitor;
-        auto &cover = covers[i];
-        cover.artwork = &artwork;
-        cover.window.reset(CreateWindowExW(styles, windowClass, L"Aurora Privacy", WS_POPUP,
-            bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top,
-            nullptr, nullptr, instance, &cover));
-        const HWND window = cover.window.get();
-        if (!lease.running() || !window) return unavailable;
-        cover.painted = composeCover(window, artwork);
-        if (!cover.painted) return coverPaintFailed;
-        if (!SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) || !captureExcluded(window)) {
-            return coverAffinityFailed;
-        }
+    auto displayChangeDue = CoverageGrace::Clock::time_point::max();
+    std::list<Cover> covers;
+    for (const auto &monitor : monitors) {
+        if (!lease.running()) return unavailable;
+        if (const int failure = createCover(instance, artwork, covers.emplace_back(monitor, displayChangeDue)))
+            return failure;
     }
     for (const auto &cover : covers) {
         const HWND window = cover.window.get();
-        if (!lease.running() ||
-            !SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOMOVE)) {
+        if (!lease.running() || !captureExcluded(window) || !showCover(window)) {
             return coverShowFailed;
         }
     }
     if (FAILED(DwmFlush())) return compositionFailed;
-    if (const int failure = coverageFailure(monitors, covers)) return failure;
+    if (const int failure = coverageFailure(desktopMonitors(), covers)) return failure;
     if (!lease.reportReady()) return readySignalFailed;
-    const int result = runLoop(lease);
+    const int result = runLoop(instance, lease, artwork, covers, displayChangeDue);
+    covers.clear();
     lease.reportLost();
     return result;
 }

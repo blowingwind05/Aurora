@@ -48,7 +48,7 @@ Item {
         width: parent.width
         height: body.implicitHeight + 4
         radius: 11
-        color: "white"
+        color: AuroraTheme.surface
         border.color: AuroraTheme.panelLine
 
         Column {
@@ -102,8 +102,8 @@ Item {
             radius: height / 2
             y: (control.height - height) / 2
             opacity: control.enabled ? 1 : 0.55
-            color: control.checked ? AuroraTheme.blue : "#F0F3F7"
-            border.color: control.checked ? AuroraTheme.blue : "#8E9BB0"
+            color: control.checked ? AuroraTheme.blue : AuroraTheme.subtleSurface
+            border.color: control.checked ? AuroraTheme.blue : AuroraTheme.switchOffLine
 
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
@@ -111,7 +111,7 @@ Item {
                 width: 12
                 height: 12
                 radius: 6
-                color: control.checked ? "white" : "#6D7C92"
+                color: control.checked ? AuroraTheme.onAccent : AuroraTheme.switchOffThumb
             }
         }
 
@@ -204,8 +204,8 @@ Item {
             width: 7
             padding: 1
             policy: settingsScroll.contentHeight > settingsScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-            background: Rectangle { color: "#F2F5F9"; radius: 3 }
-            contentItem: Rectangle { color: "#A1AEC2"; radius: 3 }
+            background: Rectangle { color: AuroraTheme.subtleSurface; radius: 3 }
+            contentItem: Rectangle { color: AuroraTheme.scrollThumb; radius: 3 }
         }
 
         Column {

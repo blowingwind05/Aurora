@@ -66,7 +66,7 @@ Column {
         textFormat: Text.PlainText
         Accessible.name: text
         wrapMode: Text.Wrap
-        color: "#9C2B2B"
+        color: AuroraTheme.danger
         font.family: AuroraTheme.font
         font.pixelSize: 12
     }
@@ -117,8 +117,8 @@ Column {
                     width: 32
                     height: 18
                     radius: 9
-                    color: row.checked ? AuroraTheme.blue : "#F0F3F7"
-                    border.color: row.checked ? AuroraTheme.blue : "#8E9BB0"
+                    color: row.checked ? AuroraTheme.blue : AuroraTheme.subtleSurface
+                    border.color: row.checked ? AuroraTheme.blue : AuroraTheme.switchOffLine
                     opacity: control.enabled ? 1 : 0.55
                     Rectangle {
                         x: row.checked ? 17 : 3
@@ -126,7 +126,7 @@ Column {
                         width: 12
                         height: 12
                         radius: 6
-                        color: row.checked ? "white" : "#6D7C92"
+                        color: row.checked ? AuroraTheme.onAccent : AuroraTheme.switchOffThumb
                     }
                     Rectangle {
                         anchors.fill: parent

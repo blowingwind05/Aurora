@@ -158,13 +158,16 @@ inline QVariantMap snapshot(const QByteArray& response)
     const auto generation = frameNumber(object.value(QStringLiteral("switchGeneration")));
     if (generation && *generation)
         result.insert(QStringLiteral("switchGeneration"), *generation);
+    const auto affected = displayId(object.value(QStringLiteral("displayId")));
+    if (!affected.isEmpty())
+        result.insert(QStringLiteral("displayId"), affected);
     const auto failed = displayId(object.value(QStringLiteral("failedDisplayId")));
     if (!failed.isEmpty())
         result.insert(QStringLiteral("failedDisplayId"), failed);
     const auto pending = object.value(QStringLiteral("pendingDisplayId"));
     if (!pending.isUndefined() && !pending.isNull()) {
         const auto pendingId = displayId(pending);
-        if ((pendingId == selected && !object.value(QStringLiteral("canConfigure")).isBool()) ||
+        if ((pendingId == selected && !object.value(QStringLiteral("canConfigure")).toBool()) ||
             !seen.contains(pendingId) || !generation || !*generation)
             return {};
         result.insert(QStringLiteral("pendingDisplayId"), pendingId);
@@ -259,7 +262,7 @@ public:
     quint32 firstFrame() const { return firstFrame_; }
     void presentationRequested() { presentationRequested_ = true; }
 
-    SwitchProgress observe(const QVariantMap& state)
+    SwitchProgress observe(const QVariantMap& state, bool configureReply = false)
     {
         if (state.isEmpty())
             return SwitchProgress::Poll;
@@ -270,6 +273,12 @@ public:
             if (state.value(QStringLiteral("activeDisplayId")).toString() != target_)
                 return SwitchProgress::Uncertain;
             if (pending.isEmpty()) {
+                // A matching configure acknowledgment without a generation confirms
+                // the host was already using the mode. There is no new frame
+                // boundary for the prepared client, so resume through the normal path.
+                if (configureReply && !generation_ && !generation && status == QLatin1String("ok") &&
+                    state.value(QStringLiteral("displayId")).toString() == target_ && videoFormat(state) == format_)
+                    return SwitchProgress::Unsupported;
                 if (!generation_ && (status == QLatin1String("unsupported") ||
                     status == QLatin1String("mode-unavailable") || status == QLatin1String("switch-unavailable") ||
                     status == QLatin1String("incompatible-aspect")))

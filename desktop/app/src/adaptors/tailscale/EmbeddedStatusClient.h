@@ -24,17 +24,19 @@ public:
     ~StreamLease();
     QHostAddress address() const { return QHostAddress::LocalHost; }
     quint16 port() const { return relayPort; }
+    quint16 agentPort() const { return companionPort; }
     bool isValid() const;
     bool close();
 
 private:
     friend class EmbeddedStatusClient;
-    StreamLease(EmbeddedStatusClient *client, quint64 token, quint16 port);
+    StreamLease(EmbeddedStatusClient *client, quint64 token, quint16 port, quint16 agentPort);
     Q_DISABLE_COPY(StreamLease)
 
     const QPointer<EmbeddedStatusClient> client;
     const quint64 token;
     const quint16 relayPort;
+    const quint16 companionPort;
 };
 
 // A host lease has no returned port. A dial lease listens only on IPv4 loopback.

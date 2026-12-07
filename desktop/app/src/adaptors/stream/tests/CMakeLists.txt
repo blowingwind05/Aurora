@@ -2,7 +2,9 @@
 cmake_minimum_required(VERSION 3.16)
 project(AuroraNativeStreamTests LANGUAGES CXX)
 
-add_subdirectory(.. stream)
+if(NOT TARGET aurora_native_stream)
+    add_subdirectory(.. stream)
+endif()
 enable_testing()
 
 set(stream_entry "${CMAKE_CURRENT_LIST_DIR}/../../../../../runtime/stream")

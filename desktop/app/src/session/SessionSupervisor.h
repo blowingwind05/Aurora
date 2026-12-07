@@ -6,7 +6,7 @@
 #include "ServerInfoClient.h"
 #include "StreamSurface.h"
 #include "EmbeddedStatusClient.h"
-#include "../../../runtime/stream/qt-session/AuroraDisplayControls.h"
+#include "SessionControlCore.h"
 
 #include <QQueue>
 #include <QElapsedTimer>
@@ -14,6 +14,8 @@
 #include <QUrl>
 #include <QVariantMap>
 
+#include <array>
+#include <cstddef>
 #include <variant>
 
 namespace Aurora::Stream { class StreamProcess; }
@@ -101,7 +103,7 @@ struct SessionResult
 };
 
 // One attempt at a time, on the GUI thread shared with the tailnet client.
-class SessionSupervisor final : public QObject
+class SessionSupervisor final : public QObject, private SessionControl::SessionControlTransport
 {
     Q_OBJECT
     Q_PROPERTY(Phase phase READ phase NOTIFY phaseChanged)
@@ -135,6 +137,10 @@ public:
     // A grant is accepted once, and only for the current prepared attempt.
     bool start(const SessionAuthorization &authorization, SessionView view = {});
     bool cancel(const QUuid &attempt);
+    bool sendUnlockInput(const QByteArray &passwordUtf8);
+    quint16 companionPort() const;
+    void publishCompanionState(const QVariantMap &state);
+    const Stream::Route &activeRoute() const { return resolved_; }
     bool canChangeRoute() const;
     bool requestRouteSwitch(const QUuid &attempt);
 
@@ -153,7 +159,7 @@ public:
     }
     QVariant privacyScreen() const;
     QString privacyScreenMessage() const;
-    QVariantMap privacyAppearance() const { return privacyAppearance_; }
+    QVariantMap privacyAppearance() const;
     QVariantMap sessionSafety() const;
     QVariantMap audioGain() const;
     QVariantMap displayState() const;
@@ -185,6 +191,9 @@ signals:
     void finished(const QUuid &attempt, quint64 generation, const Aurora::Session::SessionResult &result);
     void routeSwitchDenied(const QUuid &attempt);
     void phaseChanged();
+    void companionUiReady();
+    void manageUnlockPasswordRequested();
+    void playbackActivated();
     void fullScreenChanged();
     void connectionChanged();
     void clientPixelSizeChanged(const QSize &size);
@@ -232,6 +241,8 @@ private:
     static SessionPlaybackSettings freezePlayback(SessionPlaybackSettings settings);
     static bool quitsRemoteApp(const QStringList &arguments);
     void launchWorker(const Stream::Command &command, bool probing, bool bindSurface);
+    Stream::Control::Adapter::PlaybackDispatch sendPairedPlaybackControl(const QUuid &token, const QStringList &arguments);
+    bool handlePairedPlaybackControlLine(const QByteArray &line);
     void drainOutput();
     void handleLine(QByteArray line);
     void workerFinished(int code, QProcess::ExitStatus status);
@@ -243,43 +254,16 @@ private:
     bool matchesControlRoute(const SessionControlRoute &route) const;
     bool canUseSessionControls() const;
     bool canQueryPrivacy() const;
-    bool privacyModeConfirmed() const;
     bool canTurnOffPrivacyDisplay() const;
-    bool canUseSafetyControls() const;
-    bool canReadSafetyControls() const;
-    bool canUseActiveSafetyControls() const;
-    bool startSessionSafety(Stream::SessionSafetyAction action);
-    void retryUnconfirmedSessionSafety();
-    bool sendPendingSafetyChange();
-    bool startSafetyCommand(Stream::Control::Adapter &adapter, QUuid &request, Stream::SessionSafetyAction action,
-                            std::optional<int> gain = {});
-    void refreshAudioGain();
-    void restoreAudioGain();
-    bool startAudioGain(std::optional<int> gain = {});
-    void sendQueuedAudioGain();
-    void audioGainFinished(const QUuid &token, const Stream::Control::Result &result);
-    void revokeAudioGain();
-    void sessionSafetyFinished(const QUuid &token, const Stream::Control::Result &result);
-    void revokeSessionSafety();
-    bool privacyAllowsPlaybackReplacement() const;
-    bool startPrivacy(Stream::Control::Operation operation, const QString &appearanceFile = {});
-    bool applyPrivacyMode(const QString &mode);
-    void privacyFinished(const QUuid &token, const Stream::Control::Result &result);
-    bool startVideoBitrate(Stream::Control::Operation operation, std::optional<Stream::BitrateChange> change = {});
-    void videoBitrateFinished(const QUuid &token, const Stream::Control::Result &result);
-    void resetVideoBitrate();
     bool sessionControlBusy() const;
-    void schedulePrivacyStatusRead();
-    void revokePrivacy();
-    void displayFinished(const QUuid &token, const Stream::Control::Result &result);
-    void resetDisplays();
-    void beginPausedDisplaySwitch(bool paused);
-    bool beginDisplaySwitch(const QString &id, AuroraDisplayControls::VideoFormat format = {});
-    void beginPreparedVideoFormat(bool prepared);
-    bool startDisplayOperation(const QString &operation, const QString &id = {});
-    bool sendDisplayCommand(const QByteArray &command);
-    void finishDisplaySwitch(const QString &message, bool uncertain = false, bool applied = false, bool fallback = false);
-    void refreshPrivacyDisplay();
+    void initializeControlTransport();
+    SessionControl::Context context() const override;
+    const QJsonObject &preferences() const override { return view_.sessionPreferences; }
+    bool startRequest(SessionControl::Channel channel, const SessionControl::Request &request) override;
+    void cancelRequest(SessionControl::Channel channel, const QUuid &token) override;
+    bool sendDisplayCommand(const QByteArray &command) override;
+    bool displayReleaseNeedsReply() const override { return true; }
+    void finishVideoBitrateChange(bool applied, const QString &message);
 
     const QString executable_;
     const Stream::RuntimePlatform platform_;
@@ -292,6 +276,7 @@ private:
     Stream::Probe currentProbe_ = Stream::Probe::Runtime;
     QByteArray output_;
     bool probing_ = false;
+    bool companionUiReady_ = false;
     bool verifiesHostIdentity_ = false;
     bool resumeOnly_ = false;
     bool resumeAfterRelayStop_ = false;
@@ -307,59 +292,13 @@ private:
     Stream::Route resolved_;
     quint64 pendingOpen_ = 0;
     std::shared_ptr<aurora::tailscale::StreamLease> lease_;
-    std::unique_ptr<Stream::Control::Adapter> privacyControl_;
     std::optional<SessionControlRoute> controlRoute_;
     bool pinnedControlAvailable_ = false;
-    std::optional<Stream::Control::PrivacyState> privacyState_;
-    QTimer privacyStatusPoll_{this};
-    StreamSession::SafetyReadBackoff privacyStatusBackoff_;
-    QUuid privacyRequest_;
-    std::optional<Stream::Control::PrivacyState> privacyTarget_;
-    bool privacyPreferencePending_ = false;
-    bool privacyDisplayOffConfirmed_ = false;
-    QString privacyFeedback_;
-    QVariantMap privacyAppearance_;
-    std::optional<Stream::Control::Operation> appearanceRequest_;
-    std::unique_ptr<Stream::Control::Adapter> displayControl_;
-    QUuid displayRequest_;
-    bool displayPausePending_ = false;
-    bool formatPreparationPending_ = false;
-    quint64 displaySwitchSequence_ = 0;
-    bool recheckingDisplays_ = false;
-    AuroraDisplayControls::DisplaySwitch displaySwitch_;
-    AuroraDisplayControls::PrivacyDisplayRefresh privacyDisplayRefresh_;
-    QTimer privacyDisplayPoll_{this};
-    QVariantMap displaySnapshot_;
-    QString displayOperation_;
-    QString displayMessage_;
+    bool pairedPlaybackControlAvailable_ = false;
     QString safetySessionId_;
-    std::unique_ptr<Stream::Control::Adapter> safetyControl_;
-    QUuid safetyRequest_;
-    Stream::SessionSafetyAction safetyAction_ = Stream::SessionSafetyAction::Status;
-    std::optional<Stream::Control::SessionSafetyState> safetyState_;
-    bool safetyUnsupported_ = false;
-    QTimer safetyRefresh_{this};
-    StreamSession::SafetyReadBackoff safetyReadBackoff_;
-    QTimer audioGainRefresh_{this};
-    StreamSession::SafetyReadBackoff audioGainReadBackoff_;
-    bool safetyConfirmed_ = false;
-    QMap<QString, StreamSession::SafetyChange> safetyChanges_;
-    QString safetyMessage_;
     bool finishSafetyOnStop_ = false;
-    std::unique_ptr<Stream::Control::Adapter> audioGainControl_;
-    QUuid audioGainRequest_;
-    bool audioGainProbed_ = false;
-    bool audioGainPreferencePending_ = false;
-    std::optional<int> confirmedAudioGain_;
-    std::optional<int> writingAudioGain_;
-    std::optional<int> queuedAudioGain_;
-    QString audioGainMessage_;
-    std::unique_ptr<Stream::Control::Adapter> bitrateControl_;
-    std::optional<Stream::Control::VideoBitrate> liveBitrate_;
-    bool bitrateCapabilityReported_ = false;
-    QTimer bitrateStatusPoll_{this};
-    StreamSession::SafetyReadBackoff bitrateStatusBackoff_;
-    QUuid bitrateRequest_;
+    std::array<std::unique_ptr<Stream::Control::Adapter>, static_cast<std::size_t>(SessionControl::Channel::Count)> controlAdapters_;
+    SessionControl::SessionControlCore controls_{*this, [this] { return restoreVideoFormat(); }, this};
     std::optional<SessionResult> pendingFinish_;
     SessionView view_;
     std::optional<VideoChange> videoChange_;

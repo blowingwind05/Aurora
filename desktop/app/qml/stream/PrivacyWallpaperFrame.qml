@@ -7,7 +7,7 @@ Item {
     property alias source: picture.source
     property int radius
     property int decodeWidth: 2048
-    property color backdrop: "white"
+    property color backdrop: Aurora.AuroraTheme.surface
     property string placeholder
     property bool showBorder: false
     readonly property bool ready: picture.status === Image.Ready

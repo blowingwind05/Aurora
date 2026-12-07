@@ -23,6 +23,7 @@ const auto pairedHostKey = QStringLiteral("AURORA_GAMESTREAM_PAIRED_HOST_UUID");
 const auto hostCertificateKey = QStringLiteral("AURORA_GAMESTREAM_HOST_CERTIFICATE_SHA256");
 const auto resumeOnlyKey = QStringLiteral("AURORA_STREAM_RESUME_ONLY");
 const auto safetySessionKey = QStringLiteral("AURORA_STREAM_SAFETY_SESSION");
+const auto appearanceBinaryKey = QStringLiteral("AURORA_PRIVACY_APPEARANCE_BINARY");
 const auto runtimeFlag = QStringLiteral("--aurora-runtime");
 
 bool absoluteFilesystemPath(const QString &path)
@@ -79,7 +80,7 @@ bool validHostId(const QString &id)
 
 Command baseCommand(const QString &program, QProcessEnvironment environment)
 {
-    for (const auto &key : {embeddedKey, deviceNameKey, preferencesKey, detailsKey, relayBaseKey, relayHostKey, pairedHostKey, hostCertificateKey, resumeOnlyKey, safetySessionKey})
+    for (const auto &key : {embeddedKey, deviceNameKey, preferencesKey, detailsKey, relayBaseKey, relayHostKey, pairedHostKey, hostCertificateKey, resumeOnlyKey, safetySessionKey, appearanceBinaryKey})
         environment.remove(key);
     return {program, QFileInfo(program).absolutePath(), {}, std::move(environment), true};
 }
@@ -388,6 +389,8 @@ CommandResult makeCommand(const QString &program, const Request &request, Runtim
         return failure(CommandError::InvalidArguments);
     if (bundled)
         command.arguments.prepend(runtimeFlag);
+    if (request.operation == Operation::AppearanceRead)
+        command.environment.insert(appearanceBinaryKey, QStringLiteral("1"));
 
     if (playback) {
         if (!request.safetySessionId.isEmpty()) {

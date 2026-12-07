@@ -1,69 +1,108 @@
-# 开发 Aurora
+# 贡献指南
 
-[项目首页](README.md) · [开发交接](docs/handoff.md) · [视觉与交互规范](docs/visual-design/README.md) · [串流运行时](docs/streaming.md)
+[项目首页](README.md) · [开发交接](docs/handoff.md) · [串流运行时](docs/streaming.md) · [视觉与交互规范](docs/visual-design/README.md)
 
 ## 开发环境
 
-- 桌面应用使用 C++17、Qt Quick 和 CMake。构建脚本需要 PowerShell 7.3 与 Python 3.10 或更新版本。
-- Windows x64 的 Aurora 和 Moonlight 使用 Visual Studio x64 开发者环境及 Qt 6.6.3 MSVC x64 SDK，需包含 `qmake` 和 `windeployqt`。Sunshine 单独使用 MSYS2 UCRT64 的 GCC 14 或更新版本、CMake 和 Ninja。安装器使用 Inno Setup 6。
-- macOS 使用 Xcode 工具和 Qt 6.6.3，安装 `qtimageformats` 以部署 WebP 插件。两平台的 Sunshine 依赖见[宿主构建说明](desktop/packaging/Sunshine.md)。
-- 内置 Tailscale 使用 Go 1.27.4。Windows 还需要 GNU `windres` 和预处理器。[节点构建说明](desktop/tailnet/README.md)
+- **通用要求**：C++17、Qt Quick、CMake、PowerShell 7.3+、Python 3.10+、Go 1.27.4（用于构建内置 Tailscale 节点，见[节点构建说明](desktop/tailnet/README.md)）。
+- **Windows x64**：
+  - Aurora 主程序与 Moonlight 引擎：Visual Studio x64 开发者环境 + Qt 6.6.3 MSVC x64 SDK（含 `qmake`、`windeployqt`）。
+  - Sunshine 宿主引擎：MSYS2 UCRT64（GCC 14+、CMake、Ninja、GNU `windres` 及预处理器）。
+  - 安装器：Inno Setup 6。
+- **macOS（Apple Silicon / Intel）**：
+  - Xcode 命令行工具、Qt 6.6.3（需包含 `qtimageformats` 以部署 WebP 插件）及 Homebrew 构建依赖（`cmake`、`pkgconf`、`icu4c@78`、`openssl@3`、`opus`、Python Jinja2）。两平台宿主依赖详见[宿主构建说明](desktop/packaging/Sunshine.md)。
 
 ## 检出源码
 
-默认从[交接基线](docs/handoff.md#默认基线)开工。在 Aurora 主仓根目录按 `.gitmodules` 和该提交的 gitlink 初始化 Moonlight、Sunshine。发布构建从主仓索引读取锁定提交，再按平台准备嵌套依赖。[子模块与构建副本](desktop/upstream/README.md)
+默认从最新主分支与[默认基线](docs/handoff.md#默认基线)开工。克隆主仓后，初始化两个媒体引擎子模块：
 
-## 构建发布包
+```sh
+git submodule update --init -- desktop/upstream/moonlight-aurora desktop/upstream/sunshine-aurora
+```
+
+发布构建从主仓索引读取锁定的子模块提交，并按平台拉取嵌套依赖。源码副本位置与排错方式见[子模块与构建副本](desktop/upstream/README.md)。
+
+## 本地构建
 
 ### Windows
 
-在 Visual Studio x64 开发者 PowerShell 中运行。按本机安装位置设置 `$qmake` 和 `$msys2`，并将前两个构建脚本输出的部署目录填入 `$streamer` 和 `$sunshine`。
+在 Visual Studio x64 开发者 PowerShell 中执行。按本机路径修改 `$qmake` 和 `$msys2`，再把前两步产出的部署目录填入 `$streamer` 和 `$sunshine`：
 
 ```powershell
 $qmake = 'C:\Qt\6.6.3\msvc2019_64\bin\qmake.exe'
 $msys2 = 'C:\msys64'
+
 pwsh -File ./desktop/packaging/Build-Windows-Streamer.ps1 -Qmake $qmake
 pwsh -File ./desktop/packaging/Build-Windows-Sunshine.ps1 -Msys2Root $msys2
 pwsh -File ./desktop/tailnet/Build-Tailnet.ps1 -Runtime win-x64 -OutputDirectory ./desktop/obj/tailnet-win -RunTests -Windres (Join-Path $msys2 'ucrt64/bin/windres.exe')
+
 $streamer = 'C:\build\aurora\Streamer'
 $sunshine = 'C:\build\aurora\Sunshine'
 pwsh -File ./desktop/packaging/Build-Windows.ps1 -StreamerDirectory $streamer -SunshineDirectory $sunshine -TailscaleDirectory ./desktop/obj/tailnet-win -Qmake $qmake -Setup
 ```
 
-`Build-Windows.ps1` 用与 Moonlight 相同的 Qt 编译主程序并组装便携包及校验文件。`-Setup` 同时生成安装器。
+`Build-Windows.ps1` 会使用同一套 Qt 编译桌面主程序并组装便携包与校验文件；加上 `-Setup` 同时产出安装器。
 
 ### macOS
 
-以下以 Apple 芯片的原生环境为例。Intel 原生环境将 `arm64` 和 `osx-arm64` 分别换成 `x64` 和 `osx-x64`。让 `qmake` 指向上述 Qt 6 SDK，也可通过 `-Qmake` 指定完整路径。
+以下以 Apple Silicon（`arm64`）原生构建为例；Intel 环境把 `arm64` 和 `osx-arm64` 换成 `x64` 和 `osx-x64`。如果 `qmake` 不在 `PATH` 中，传 `-Qmake` 指定完整路径：
 
 ```powershell
 pwsh -File ./desktop/tailnet/Build-Tailnet.ps1 -Runtime osx-arm64 -OutputDirectory ./desktop/obj/tailnet-mac -RunTests
 pwsh -File ./desktop/packaging/Build-Mac.ps1 -Architecture arm64 -TailscaleDirectory ./desktop/obj/tailnet-mac
 ```
 
-应用脚本从源码编译 Aurora、Moonlight 和 Sunshine，再将节点、Qt 框架及许可文件装入 `Aurora.app`。GitHub Actions 提供双平台构建。编译缓存和发布包分别放在 `desktop/obj/` 和 `dist/`。
+构建脚本会从源码编译 Aurora、Moonlight 和 Sunshine，并把节点、Qt 框架与许可材料封装进 `Aurora.app`。中间产物默认写入 `desktop/obj/`，最终发布包输出到 `dist/`。
 
-## 代码目录
+## 代码结构
 
-| 目录 | 职责 |
+| 路径 | 职责 |
 | --- | --- |
-| [desktop/app/src/main.cpp](desktop/app/src/main.cpp) | Qt 进程入口和应用组装 |
-| [desktop/app/qml](desktop/app/qml) | `Main.qml`、界面、主题和会话控件 |
-| [desktop/app/src/ui](desktop/app/src/ui) | QML 状态桥接和串流窗口适配 |
-| [desktop/app/src/desktop](desktop/app/src/desktop) | 账号、设备、会话和被控功能的协调 |
-| [desktop/app/src/platform](desktop/app/src/platform) | 进程单实例、托盘、开机启动和系统适配 |
-| [desktop/app/src](desktop/app/src) | 串流、Sunshine、Tailscale、配对和壁纸模块 |
-| [desktop/packaging](desktop/packaging) | Windows 和 macOS 发布包、安装器和校验 |
-| [desktop/upstream](desktop/upstream) | Moonlight 和 Sunshine 子模块、版本锁定和构建源码准备 |
-| [desktop/CMakeLists.txt](desktop/CMakeLists.txt) | 桌面程序的统一 CMake 构建入口 |
-| [tests/qt-ui](tests/qt-ui) | Qt 界面回归和模拟预览 |
+| [desktop/app/src/main.cpp](desktop/app/src/main.cpp) | Qt 进程入口与应用组装 |
+| [desktop/app/qml](desktop/app/qml) | `Main.qml`、页面、主题与串流会话控件 |
+| [desktop/app/src/ui](desktop/app/src/ui) | QML 状态桥接与串流窗口适配 |
+| [desktop/app/src/desktop](desktop/app/src/desktop) | 账号、设备、会话与被控流程编排 |
+| [desktop/app/src/adaptors](desktop/app/src/adaptors) | `host/`、`stream/`、`tailscale/` 子进程与协议适配层 |
+| [desktop/app/src/platform](desktop/app/src/platform) | 单实例、系统托盘、开机自启与平台窗口适配 |
+| [desktop/app/src](desktop/app/src) | 会话管理、配对、设备发现、偏好设置与壁纸缓存 |
+| [desktop/runtime/stream/session-control](desktop/runtime/stream/session-control) | Windows 与 macOS 共用的 `SessionControlCore` 会话控制状态机 |
+| [desktop/runtime](desktop/runtime) | `AuroraStream` / `AuroraHost` 第一方入口与 Windows UIAccess 隐私遮罩 |
+| [desktop/packaging](desktop/packaging) | Windows / macOS 构建、打包、安装器与校验脚本 |
+| [desktop/upstream](desktop/upstream) | `moonlight-aurora`、`sunshine-aurora` 子模块与构建源码准备 |
+| [desktop/CMakeLists.txt](desktop/CMakeLists.txt) | 桌面主程序统一 CMake 入口 |
+| [tests/qt-ui](tests/qt-ui) | Qt Quick 页面与交互回归测试 |
 
-## 验证改动
+## QML 色板约定
+
+新增或调整界面颜色时，先在 [AuroraTheme.qml](desktop/app/qml/common/AuroraTheme.qml) 中按用途查找现有 token，不要在组件里硬编码散落的色值。
+
+确需引入新产品色时，按顺序完成两步：
+1. 先同步更新[视觉原型与色彩规范](docs/visual-design/visual-guidelines.md#色彩)。
+2. 再在 `AuroraTheme.qml` 中新增按用途命名的 `readonly property color`，供页面和组件统一引用（背景、描边、文字、渐变停靠点、悬停/按下等交互态都走同一约定）。
+
+[ConnectionStage.qml](desktop/app/qml/stream/ConnectionStage.qml) 通过[独立资源入口](desktop/runtime/stream/qt-session/connection-stage.qrc)随串流组件独立打包。这里用到的新产品色同样先合入 `AuroraTheme.qml`，再以相同色值集中在 `ConnectionStage.qml` 顶部声明 `readonly property color`，保证独立加载不依赖主程序资源树。
+
+## 验证与提交 PR
+
+提交改动前，按涉及范围运行对应的自动化校验：
 
 ```powershell
+# QML 界面回归
 pwsh -NoProfile -File ./tests/qt-ui/Replay.ps1
+
+# 桌面端组装与发布包结构校验
 python ./tests/Test-NativeDesktopAssembly.py
 python ./tests/Check-NativeDesktopPackage.py ./dist/Aurora-0.8-source-integrated
 ```
 
-串流、配对、账号、宿主和设备发现模块各自的 `README.md` 记录可独立运行的 CTest。`Aurora --check-native` 验证 QML 加载、进程内设置请求和退出路径。真机验收覆盖首次配对、重连、局域网与跨网选路、被控权限以及重开后的设置。上游更新时一并核对固定版本和随包许可证。
+按模块细测时，可直接跑对应子目录的 CTest：
+- 跨平台会话控制核心：`desktop/runtime/stream/session-control`
+- 会话编排与控制通道：`desktop/app/src/session`、`desktop/app/src/adaptors/stream`、`desktop/app/src/adaptors/stream/control`
+- Windows 隐私素材与宽限策略：`tests/windows-privacy-image`、`desktop/runtime/host/privacy-overlay`
+- macOS 原生 Cocoa 窗口与控制栏：`tests/qt-macos-stream-toolbar`（CI 自动执行 6 项原生测试）
+- 打包后冒烟探针：运行 `Aurora --check-native` 验证 QML 加载、进程内请求和退出路径
+
+提交 PR 前请确认：
+- **子模块更新顺序正确**：改了嵌套依赖或引擎 fork 时，先提交并推送最深层依赖，再推引擎 fork，最后更新主仓子模块指针，并核对随包许可证与 `EngineSources.json`。
+- **关键链路实测通过**：涉及建连、选路、切屏、画质热调或隐私屏保的改动，在两台真机上走完首次配对、重连、局域网/Tailscale 选路和重启恢复。
+- **改动聚焦**：保持 PR 范围清晰，附带简短的测试记录或截图说明。

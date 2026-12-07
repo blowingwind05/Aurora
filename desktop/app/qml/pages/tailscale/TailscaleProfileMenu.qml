@@ -39,7 +39,7 @@ Popup {
 
     background: Rectangle {
         radius: 7
-        color: "white"
+        color: AuroraTheme.surface
         border.color: AuroraTheme.panelLine
     }
 
@@ -77,7 +77,7 @@ Popup {
                     wrapMode: Text.Wrap
                     font.family: AuroraTheme.font
                     font.pixelSize: 13
-                    font.weight: Font.DemiBold
+                    font.weight: AuroraTheme.emphasisWeight
                     color: AuroraTheme.ink
                 }
                 Text {
