@@ -152,6 +152,26 @@ func TestGameStreamRelayRoundTrip(t *testing.T) {
 		})
 	}
 
+	t.Run("companion TLS through controller lease", func(t *testing.T) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, "companion")
+		}))
+		defer server.Close()
+		node.exposed["tcp4 "+gameStreamAddress(relayTestPeer, agentSidecarPort)] = server.Listener.Addr().String()
+		if controller.AgentPort == 0 {
+			t.Fatal("missing companion endpoint")
+		}
+		response, err := server.Client().Get("https://" + gameStreamAddress(gameStreamLoopback, controller.AgentPort))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		if err != nil || string(body) != "companion" {
+			t.Fatalf("unexpected companion response: %q, %v", body, err)
+		}
+	})
+
 	t.Run("HTTPS certificate survives both relays", func(t *testing.T) {
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			io.WriteString(w, "paired GameStream host")

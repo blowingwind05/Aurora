@@ -10,6 +10,7 @@
 #include "platform/HostSleepPrevention.h"
 #include "platform/StartupRegistration.h"
 #include "session/SessionSupervisor.h"
+#include "session/CompanionSession.h"
 #include "adaptors/host/lifecycle/LifecycleController.h"
 #include "adaptors/stream/StreamProcess.h"
 #include "adaptors/tailscale/EmbeddedStatusClient.h"
@@ -44,6 +45,8 @@ public:
     void start(bool packaged);
     void activate(const QString &page = {});
     void requestExit();
+    void saveAutoUnlock(const QString &deviceId, int epoch, bool enabled, const QString &password);
+    void clearUnlockPassword(const QString &deviceId, int epoch);
     void handleRequest(const QJsonObject &request);
 
 signals:
@@ -137,6 +140,14 @@ private:
     void refreshAccountAvatar(const aurora::tailscale::Status &status);
     void updateDeviceCatalog(const aurora::tailscale::Status &status);
     void refreshPreferences(const QJsonObject &request);
+    void initializeCompanion();
+    void attachCompanion();
+    void refreshCompanionPreferences();
+    void publishCompanionState();
+    void finishLogoutSecrets(bool success);
+    bool catalogContains(const QString &deviceId, int epoch) const;
+    void updateUnlockPassword(const QString &deviceId, bool enabled, const QString &password, bool clear);
+    void changeClipboardSync(bool enabled);
     void initializeStreamSessions(const QString &applicationDirectory);
     void initializeDevicePower(const QString &runtime);
     bool handleDevicePower(const QString &action, const QJsonObject &request);
@@ -199,6 +210,7 @@ private:
         bool waitingForEncoder = false;
         bool launched = false;
         bool streamingConfirmed = false;
+        bool unlockHandedOff = false;
         bool retryRoute = false;
         bool pairingAttempted = false;
         bool clientGrantRequired = false;
@@ -230,6 +242,8 @@ private:
 
     const QString directory;
     StreamSessionWindow &sessionWindow;
+    std::unique_ptr<Aurora::LocalSecretStore> secretStore_;
+    std::optional<aurora::tailscale::AccountIdentity> signingOutAccount_;
     Aurora::Preferences::GeneralPreferences preferences;
     Aurora::Preferences::StreamPreferences streamPreferences;
     Aurora::Platform::HostSleepPrevention sleepPrevention;
@@ -330,6 +344,9 @@ private:
     bool refreshAfterRetirement = false;
     std::unique_ptr<Aurora::Session::SessionSupervisor> sessionSupervisor;
     std::optional<Connection> connection;
+    std::unique_ptr<Aurora::Session::CompanionSession> companion_;
+    bool clipboardEnabled_ = true, autoUnlockEnabled_ = false, hasUnlockPassword_ = false;
+    QString companionUnavailable_, clipboardSaveError_, unlockSaveError_;
 
     enum class RouteCheckMode { Playing, Recovery };
 

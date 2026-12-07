@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "CompanionClient.h"
+#include "HostCompanionServer.h"
+#include <QCryptographicHash>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSslKey>
+#include <QSslSocket>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace Aurora;
+using namespace Aurora::Host;
+namespace {
+QByteArray fixture(QString name)
+{
+    QFile file(QDir(QStringLiteral(TLS_FIXTURES)).filePath(name));
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+}
+bool write(const QString &name, const QByteArray &data)
+{
+    QFile file(name);
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+}
+}
+class CompanionClientTests : public QObject {
+    Q_OBJECT
+    QTemporaryDir dir;
+    HostLayout layout = *HostLayout::forDirectories(HostPlatform::Windows, dir.path(), dir.path());
+    QByteArray pin;
+    QSslConfiguration identity;
+    QString clipboard;
+    HostCompanionServer server{layout, dir.path(), {
+        [this](QString &out){ out = clipboard; return QString{}; },
+        [this](const QString &in){ clipboard = in; return QString{}; }, {},
+        [](bool &locked, bool &supported){ locked = supported = true; return QString{}; }
+    }};
+private slots:
+    void initTestCase() {
+        identity = QSslConfiguration::defaultConfiguration();
+        pin = QSslCertificate(fixture("pinned-cert.pem")).digest(QCryptographicHash::Sha256);
+        QVERIFY(QDir().mkpath(QFileInfo(layout.certificateFile()).absolutePath()));
+        QVERIFY(write(layout.certificateFile(), fixture("pinned-cert.pem")));
+        QVERIFY(write(layout.privateKeyFile(), fixture("pinned-key.pem")));
+        const QJsonObject paired{{"cert",QString::fromLatin1(fixture("other-cert.pem"))}};
+        QVERIFY(write(layout.stateFile(), QJsonDocument(QJsonObject{{"root",QJsonObject{{"named_devices",QJsonArray{paired}}}}}).toJson()));
+        identity.setLocalCertificate(QSslCertificate(fixture("other-cert.pem")));
+        identity.setPrivateKey(QSslKey(fixture("other-key.pem"), QSsl::Rsa));
+        QString error;
+        QVERIFY2(server.start(error, QHostAddress::LocalHost, 0, pin), qPrintable(error));
+    }
+    void roundTripsAndReconnect() {
+        CompanionClient client("127.0.0.1", server.serverPort(), pin, identity);
+        client.start();
+        QTRY_VERIFY(client.isReady());
+        int replies = 0;
+        client.ping([&](QString protocol, QString error){
+            QVERIFY(error.isEmpty()); QCOMPARE(protocol, QStringLiteral("AURORA/AGENT/1")); ++replies;
+        });
+        client.capabilities([&](QJsonObject caps, QString error){
+            QVERIFY(error.isEmpty()); QVERIFY(caps["features"].toArray().contains("lockState")); ++replies;
+        });
+        client.lockState([&](CompanionClient::LockState state, QString error){
+            QVERIFY(error.isEmpty()); QVERIFY(state.supported && state.locked); ++replies;
+        });
+        client.writeClipboard("test", [&](bool ok, QString error){ QVERIFY(error.isEmpty() && ok); ++replies; });
+        client.readClipboard([&](QString value, QString error){
+            QVERIFY(error.isEmpty()); QCOMPARE(value, QStringLiteral("test")); ++replies;
+        });
+        QTRY_COMPARE(replies, 5);
+        QSignalSpy reconnect(&client, &CompanionClient::connected);
+        server.clearGrants();
+        QTRY_COMPARE(reconnect.count(), 1);
+        client.stop();
+        QVERIFY(!client.isReady());
+    }
+    void requestDeadline() {
+        CompanionClient client("127.0.0.1", server.serverPort(), pin, identity, nullptr, 500);
+        client.start();
+        QTRY_VERIFY(client.isReady());
+        int replies = 0;
+        client.ping([&](QString, QString error){ QVERIFY(error.isEmpty()); ++replies; });
+        QTRY_COMPARE(replies, 1);
+        for (auto *socket : server.findChildren<QSslSocket *>())
+            if (socket->state() == QAbstractSocket::ConnectedState) socket->blockSignals(true);
+        client.ping([&](QString, QString error){ QVERIFY(error.contains("timed out")); ++replies; });
+        QTRY_COMPARE(replies, 2);
+        client.stop();
+        for (auto *socket : server.findChildren<QSslSocket *>()) socket->blockSignals(false);
+    }
+    void reject_data() {
+        QTest::addColumn<QString>("failure");
+        for (auto failure : {"wrongPin","missingPin","unpaired"}) QTest::newRow(failure) << QString::fromLatin1(failure);
+    }
+    void reject() {
+        QFETCH(QString, failure);
+        auto config = identity;
+        auto digest = pin;
+        if (failure == "missingPin") digest.clear();
+        if (failure == "wrongPin") digest[0] = char(digest[0] ^ 1);
+        if (failure == "unpaired") {
+            config.setLocalCertificate(QSslCertificate(fixture("pinned-cert.pem")));
+            config.setPrivateKey(QSslKey(fixture("pinned-key.pem"), QSsl::Rsa));
+        }
+        CompanionClient client("127.0.0.1", server.serverPort(), digest, config);
+        QSignalSpy errors(&client, &CompanionClient::connectionError);
+        QSignalSpy connections(&client, &CompanionClient::connected);
+        bool authenticated = false;
+        connect(&client, &CompanionClient::connected, this, [&]{
+            client.ping([&](QString, QString error){ authenticated |= error.isEmpty(); });
+        });
+        client.start();
+        QTRY_VERIFY(errors.count() > 0);
+        QVERIFY(!client.isReady());
+        QVERIFY(!authenticated);
+        if (failure != "unpaired") QCOMPARE(connections.count(), 0);
+        client.stop();
+    }
+};
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+#if QT_VERSION >= QT_VERSION_CHECK(6,1,0)
+    if (qEnvironmentVariableIsSet("AURORA_TEST_TLS") &&
+        !QSslSocket::setActiveBackend(qEnvironmentVariable("AURORA_TEST_TLS"))) return 1;
+#endif
+    CompanionClientTests tests;
+    return QTest::qExec(&tests, argc, argv);
+}
+#include "CompanionClientTests.moc"

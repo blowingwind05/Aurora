@@ -4,7 +4,6 @@ param(
     [Parameter(Mandatory)][string] $StreamerDirectory,
     [Parameter(Mandatory)][string] $SunshineDirectory,
     [Parameter(Mandatory)][string] $TailscaleDirectory,
-    [string] $AgentDirectory,
     [string] $Qmake = 'qmake',
     [string] $GamepadInstaller,
     [string] $VirtualDisplayDriverDirectory,
@@ -128,13 +127,6 @@ if ($ninja) {
 if ($LASTEXITCODE -ne 0) { throw 'Building the native Aurora launcher failed.' }
 
 $assembler = Join-Path $PSScriptRoot 'Build-NativeDesktop.py'
-if ($AgentDirectory) {
-    $AgentDirectory = (Resolve-Path -LiteralPath $AgentDirectory).Path
-} elseif (Get-Command go -CommandType Application -ErrorAction SilentlyContinue) {
-    $autoAgentOut = Join-Path $desktop ('obj/aurora-agent/staged-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-    & (Join-Path $repository 'agent/Build-Agent.ps1') -Runtime win-x64 -OutputDirectory $autoAgentOut | Out-Null
-    $AgentDirectory = $autoAgentOut
-}
 $assembleArgs = @(
     'windows', '--launcher', (Join-Path $build 'bin/Aurora.exe'),
     '--streamer-directory', $StreamerDirectory,
@@ -142,9 +134,6 @@ $assembleArgs = @(
     '--tailscale-directory', $TailscaleDirectory,
     '--output', $output
 )
-if ($AgentDirectory) {
-    $assembleArgs += @('--agent-directory', $AgentDirectory)
-}
 & $python $assembler @assembleArgs
 if ($LASTEXITCODE -ne 0) { throw 'Assembling the native Aurora package failed.' }
 

@@ -21,7 +21,7 @@ if(MSVC)
     target_compile_options(aurora_host_config PRIVATE /utf-8)
 endif()
 
-if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND BUILD_TESTING)
+if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR))
     add_executable(aurora_host_config_test tests/Equivalence.cpp)
     target_link_libraries(aurora_host_config_test PRIVATE Aurora::HostConfig)
     if(MSVC)

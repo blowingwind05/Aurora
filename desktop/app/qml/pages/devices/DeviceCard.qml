@@ -19,10 +19,13 @@ FocusScope {
     property bool connectionPending: false
     property bool reduceMotion: false
     property bool supportsPower: false
+    property bool autoUnlockEnabled: false
+    property bool hasSavedPassword: false
     property int deviceEpoch: -1
     signal connectRequested(string deviceId)
     signal toolRequested(string deviceId, string action)
     signal copyRequested(string address)
+    signal autoUnlockRequested(string deviceId, string displayName, bool autoUnlockEnabled, bool hasSavedPassword)
     signal powerConfirmationRequested(bool restart, int epoch, Item source)
 
     onDeviceEpochChanged: if (toolsMenu.visible) toolsMenu.close()
@@ -343,7 +346,7 @@ FocusScope {
                     x: more.width - width
                     property real anchorTop: 0
                     y: anchorTop >= height + 8 ? -height - 3 : more.height + 3
-                    property var powerChoice: null
+                    property var pendingChoice: null
                     readonly property string powerUnavailable: {
                         if (card.powerAvailable)
                             return ""
@@ -356,11 +359,9 @@ FocusScope {
                         return qsTr("被控端未声明支持远程电源操作。")
                     }
 
-                    function choosePower(restart) {
-                        if (!card.powerAvailable)
-                            return
-                        powerChoice = {
-                            restart: restart,
+                    function choose(action) {
+                        pendingChoice = {
+                            action: action,
                             deviceId: card.deviceId,
                             displayName: card.displayName,
                             epoch: card.deviceEpoch
@@ -369,15 +370,19 @@ FocusScope {
                     }
 
                     onAboutToShow: {
-                        powerChoice = null
+                        pendingChoice = null
                         anchorTop = more.mapToItem(null, 0, 0).y
                     }
                     onClosed: {
-                        const choice = powerChoice
-                        powerChoice = null
-                        if (choice && card.powerAvailable && choice.deviceId === card.deviceId &&
-                                choice.displayName === card.displayName && choice.epoch === card.deviceEpoch)
-                            card.powerConfirmationRequested(choice.restart, choice.epoch, more)
+                        const choice = pendingChoice
+                        pendingChoice = null
+                        if (!choice || choice.deviceId !== card.deviceId || choice.displayName !== card.displayName
+                                || choice.epoch !== card.deviceEpoch)
+                            return
+                        if (choice.action === "autoUnlock")
+                            card.autoUnlockRequested(card.deviceId, card.displayName, card.autoUnlockEnabled, card.hasSavedPassword)
+                        else if (card.powerAvailable)
+                            card.powerConfirmationRequested(choice.action === "restart", choice.epoch, more)
                     }
 
                     DeviceMenuItem {
@@ -402,12 +407,19 @@ FocusScope {
                         contentItem: Item {}
                     }
                     DeviceMenuItem {
+                        objectName: "autoUnlock-" + card.deviceId
+                        text: qsTr("自动解锁…")
+                        icon.source: AuroraTheme.icon("settings")
+                        enabled: card.deviceId !== ""
+                        onTriggered: toolsMenu.choose("autoUnlock")
+                    }
+                    DeviceMenuItem {
                         objectName: "restart-" + card.deviceId
                         enabled: card.powerAvailable
                         text: qsTr("重启")
                         icon.source: AuroraTheme.icon("rotate-ccw")
                         Accessible.description: enabled ? "" : toolsMenu.powerUnavailable
-                        onTriggered: toolsMenu.choosePower(true)
+                        onTriggered: toolsMenu.choose("restart")
                     }
                     DeviceMenuItem {
                         objectName: "shutdown-" + card.deviceId
@@ -415,7 +427,7 @@ FocusScope {
                         text: qsTr("关机")
                         icon.source: AuroraTheme.icon("power")
                         Accessible.description: enabled ? "" : toolsMenu.powerUnavailable
-                        onTriggered: toolsMenu.choosePower(false)
+                        onTriggered: toolsMenu.choose("shutdown")
                     }
                     AuroraMenuItem {
                         objectName: "powerUnavailable-" + card.deviceId

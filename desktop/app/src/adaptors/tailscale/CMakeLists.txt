@@ -16,6 +16,6 @@ target_compile_features(AuroraNativeTailscale PUBLIC cxx_std_17)
 target_include_directories(AuroraNativeTailscale PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(AuroraNativeTailscale PUBLIC Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Network)
 
-if(BUILD_TESTING AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR))
     add_subdirectory(tests)
 endif()

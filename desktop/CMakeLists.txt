@@ -2,6 +2,10 @@
 cmake_minimum_required(VERSION 3.16)
 project(Aurora VERSION 0.8.0 LANGUAGES CXX)
 
+option(AURORA_BUILD_DESKTOP_TESTS "Build the desktop regression suites together" OFF)
+if(AURORA_BUILD_DESKTOP_TESTS)
+    include(CTest)
+endif()
 add_subdirectory(app)
 
 option(AURORA_BUILD_VIRTUAL_DISPLAY_SETUP "Build the Windows virtual display driver installer" OFF)

@@ -30,7 +30,7 @@ if(MSVC)
     target_compile_options(aurora_native_pairing_host PRIVATE /utf-8)
 endif()
 
-if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND BUILD_TESTING)
+if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR))
     add_executable(aurora_pair_host_fixture tests/PairHostFixture.cpp)
     target_compile_features(aurora_pair_host_fixture PRIVATE cxx_std_17)
     target_link_libraries(aurora_pair_host_fixture PRIVATE Qt${QT_VERSION_MAJOR}::Core)

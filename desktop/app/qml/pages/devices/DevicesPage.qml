@@ -22,6 +22,8 @@ Item {
     signal refreshRequested()
     signal connectRequested(string deviceId)
     signal toolRequested(string deviceId, string action)
+    signal saveAutoUnlockRequested(string deviceId, bool autoUnlockEnabled, string passwordText)
+    signal clearUnlockPasswordRequested(string deviceId)
     signal powerConfirmationRequested(DeviceCard device, bool restart, int epoch, Item source)
     signal accountRequested()
 
@@ -130,6 +132,8 @@ Item {
                     required property var model
                     deviceEpoch: page.deviceEpoch
                     supportsPower: model.supportsPower === true
+                    autoUnlockEnabled: model.autoUnlockEnabled === true
+                    hasSavedPassword: model.hasSavedPassword === true
                     objectName: "device-" + deviceId
                     width: Math.floor((page.contentWidth - (page.columns - 1) * cards.columnSpacing) / page.columns)
                     defaultWallpaper: index < 0 ? "" : AuroraTheme.desktopAsset("Wallpapers/" +
@@ -139,6 +143,9 @@ Item {
                     reduceMotion: page.reduceMotion
                     onConnectRequested: function(deviceId) { page.connectRequested(deviceId) }
                     onToolRequested: function(deviceId, action) { page.toolRequested(deviceId, action) }
+                    onAutoUnlockRequested: function(deviceId, displayName, autoUnlockEnabled, hasSavedPassword) {
+                        unlockDialog.openFor(deviceId, displayName, autoUnlockEnabled, hasSavedPassword)
+                    }
                     onPowerConfirmationRequested: function(restart, epoch, source) {
                         page.powerConfirmationRequested(deviceCard, restart, epoch, source)
                     }
@@ -226,6 +233,18 @@ Item {
                 }
             }
         }
+    }
+
+    onDeviceEpochChanged: if (unlockDialog.visible) unlockDialog.close()
+    onVisibleChanged: if (!visible && unlockDialog.visible) unlockDialog.close()
+    onReadyChanged: if (!ready && unlockDialog.visible) unlockDialog.close()
+
+    AutoUnlockDialog {
+        id: unlockDialog
+        onSaveRequested: function(deviceId, autoUnlockEnabled, passwordText) {
+            page.saveAutoUnlockRequested(deviceId, autoUnlockEnabled, passwordText)
+        }
+        onClearPasswordRequested: function(deviceId) { page.clearUnlockPasswordRequested(deviceId) }
     }
 
     TextEdit {

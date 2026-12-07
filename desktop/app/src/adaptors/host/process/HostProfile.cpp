@@ -147,9 +147,9 @@ struct PreparedProfile::Lock
 #endif
 };
 
-HostLayout::HostLayout(HostPlatform platform, QString payload, QString executable, QString agentExecutable, QString profile)
+HostLayout::HostLayout(HostPlatform platform, QString payload, QString executable, QString profile)
     : platform_(platform), payload_(std::move(payload)), executable_(std::move(executable)),
-      agentExecutable_(std::move(agentExecutable)), profile_(std::move(profile))
+      profile_(std::move(profile))
 {
 }
 
@@ -189,14 +189,12 @@ std::optional<HostLayout> HostLayout::forDirectories(HostPlatform platform, cons
                 payload = QFileInfo(previous).absolutePath();
             }
         }
-        const auto agentExe = app.absoluteFilePath(QStringLiteral("Components/Agent/AuroraAgent.exe"));
-        return HostLayout(platform, payload, executable, agentExe, profile);
+        return HostLayout(platform, payload, executable, profile);
     }
 
     const QDir contents(QDir::cleanPath(app.absoluteFilePath(QStringLiteral("../Helpers/AuroraHost.app/Contents"))));
-    const auto agentExe = app.absoluteFilePath(QStringLiteral("AuroraAgent"));
     return HostLayout(platform, contents.absoluteFilePath(QStringLiteral("Resources")),
-                      contents.absoluteFilePath(QStringLiteral("MacOS/AuroraHost")), agentExe, profile);
+                      contents.absoluteFilePath(QStringLiteral("MacOS/AuroraHost")), profile);
 }
 
 QString HostLayout::configFile() const
@@ -215,6 +213,11 @@ QString HostLayout::certificateFile() const
     return QDir(profile_).filePath(managedOptions().value(QStringLiteral("cert")));
 }
 
+QString HostLayout::privateKeyFile() const
+{
+    return QDir(profile_).filePath(managedOptions().value(QStringLiteral("pkey")));
+}
+
 QString HostLayout::logFile() const
 {
     return QDir(profile_).filePath(managedOptions().value(QStringLiteral("log_path")));
@@ -227,11 +230,6 @@ bool HostLayout::hasPayload() const
         (platform_ != HostPlatform::Windows || QFileInfo(payload.filePath(QStringLiteral("zlib1.dll"))).isFile()) &&
         QFileInfo(payload.filePath(QStringLiteral("assets/apps.json"))).isFile() &&
         QFileInfo(payload.filePath(QStringLiteral("assets/box.png"))).isFile();
-}
-
-bool HostLayout::hasAgentPayload() const
-{
-    return !agentExecutable_.isEmpty() && QFileInfo(agentExecutable_).isFile();
 }
 
 PreparedProfile::PreparedProfile(std::unique_ptr<Lock> lock) : lock_(std::move(lock)) {}

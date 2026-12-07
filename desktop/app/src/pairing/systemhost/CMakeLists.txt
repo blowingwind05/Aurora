@@ -42,7 +42,7 @@ if(MSVC)
     target_compile_options(aurora_system_pairing_coordinator PRIVATE /utf-8)
 endif()
 
-if(BUILD_TESTING AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR))
     add_executable(AuroraSystemPairingHostFixture tests/FakeCli.cpp)
     target_compile_features(AuroraSystemPairingHostFixture PRIVATE cxx_std_17)
     add_executable(AuroraSystemPairingHostTests tests/HostTests.cpp)

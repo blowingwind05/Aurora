@@ -29,7 +29,7 @@ target_include_directories(aurora_native_stream_control PUBLIC "${CMAKE_CURRENT_
     PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../protocol/bitrate")
 target_link_libraries(aurora_native_stream_control PUBLIC aurora_native_stream aurora_native_serverinfo AuroraNativeTailscale)
 
-if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND BUILD_TESTING)
+if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR))
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Test)
     add_executable(aurora_control_fake_worker tests/FakeWorker.cpp)
     set_target_properties(aurora_control_fake_worker PROPERTIES OUTPUT_NAME AuroraStream)

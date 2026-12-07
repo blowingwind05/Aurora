@@ -65,7 +65,8 @@ QString hostAddress(const QHostAddress &address)
 }
 
 NativeDesktop::NativeDesktop(const QString &version, const QString &dataDirectory, StreamSessionWindow &streamWindow)
-    : directory(dataDirectory), sessionWindow(streamWindow), preferences(directory), streamPreferences(directory),
+    : directory(dataDirectory), sessionWindow(streamWindow),
+      secretStore_(Aurora::createNativeSecretStore(directory)), preferences(directory), streamPreferences(directory),
       sleepPrevention(Aurora::Platform::parseHostSleepMode(sleepModeName(preferences.sleepMode()))
                           .value_or(HostSleepMode::System)),
       snapshot{{QStringLiteral("applicationVersion"), version},
@@ -144,6 +145,7 @@ void NativeDesktop::start(bool packaged)
                         return;
                     tailnetBusy = false;
                     tailnetRefreshing = false;
+                    finishLogoutSecrets(error == StatusError::None);
                     if (error != StatusError::None)
                         tailnetFeedback = tr("无法退出 Tailscale，请刷新状态后重试。");
                     readTailnet();
@@ -1018,6 +1020,7 @@ bool NativeDesktop::beginVerifiedTailnetChange(const TailnetIntent &intent)
 #endif
         if (!sent)
             return false;
+        signingOutAccount_ = intent.account;
         tailnetGeneration = next;
     } else {
 #ifdef Q_OS_WIN
@@ -1104,6 +1107,8 @@ void NativeDesktop::receiveSystemAction(quint64 generation, const aurora::tailsc
     if (embeddedSelected || !systemAction || *systemAction != generation)
         return;
     systemAction.reset();
+    if (result.action == aurora::tailscale::system::Action::Logout)
+        finishLogoutSecrets(result.error == StatusError::None);
     tailnetBusy = false;
     tailnetRefreshing = false;
     if (result.error != StatusError::None) {
@@ -1405,8 +1410,15 @@ void NativeDesktop::updateDeviceCatalog(const aurora::tailscale::Status &status)
     if (account && localPresence) {
         const auto devices = Aurora::Discovery::visibleDevices(&localPresence->network(), &localPresence->lan(),
                                                                &localPresence->tailnet());
-        for (const auto &device : devices)
-            rows.append(Aurora::Discovery::qtDeviceRow(device, cachedDeviceWallpaper(device)).toVariantMap());
+        for (const auto &device : devices) {
+            auto row = Aurora::Discovery::qtDeviceRow(device, cachedDeviceWallpaper(device)).toVariantMap();
+            const Aurora::DeviceSecretKey key{account->tailnetId, account->ownerId, device.id};
+            const auto settings = Aurora::Preferences::StreamPreferences::forDevice(directory, key.tailnetId,
+                                                                                    key.ownerId, key.hostId);
+            row.insert("autoUnlockEnabled", settings.read().value("auto-unlock") == QLatin1String("on"));
+            row.insert("hasSavedPassword", secretStore_ && secretStore_->hasPassword(key));
+            rows.append(row);
+        }
     }
     const bool signedOut = !tailnetSwitch &&
         (status.state == BackendState::NeedsLogin || status.state == BackendState::Stopped);

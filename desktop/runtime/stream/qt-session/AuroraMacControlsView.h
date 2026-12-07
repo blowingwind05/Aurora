@@ -45,6 +45,7 @@ public:
             connect(menu, SIGNAL(audioGainRequested(int)), this, SLOT(requestAudioGain(int)));
             connect(menu, SIGNAL(safetyRequested(QString,bool)), this, SLOT(requestSafety(QString,bool)));
             connect(menu, SIGNAL(privacyRequested(QString)), this, SLOT(requestPrivacy(QString)));
+            connect(menu, SIGNAL(manageUnlockPasswordRequested()), this, SLOT(manageUnlockPassword()));
             connect(menu, SIGNAL(privacyAppearanceRequested()), this, SLOT(openPrivacyAppearance()));
             connect(menu, SIGNAL(releaseMouseRequested()), this, SLOT(releaseMouse()));
             connect(menu, &QQuickItem::heightChanged, this, [this] {
@@ -84,6 +85,7 @@ public:
     std::function<void(int)> onAudioGain;
     std::function<void(const QString&, bool)> onSafety;
     std::function<void(const QString&)> onPrivacy;
+    std::function<void()> onManageUnlockPassword;
     std::function<void()> onPrivacyAppearance;
     std::function<void()> onReleaseMouse;
 
@@ -111,6 +113,7 @@ private slots:
     void requestAudioGain(int gain) { if (onAudioGain) onAudioGain(gain); }
     void requestSafety(const QString& name, bool enabled) { if (onSafety) onSafety(name, enabled); }
     void requestPrivacy(const QString& mode) { if (onPrivacy) onPrivacy(mode); }
+    void manageUnlockPassword() { if (onManageUnlockPassword) onManageUnlockPassword(); }
     void openPrivacyAppearance() { if (onPrivacyAppearance) onPrivacyAppearance(); }
     void releaseMouse() { if (onReleaseMouse) onReleaseMouse(); }
 };

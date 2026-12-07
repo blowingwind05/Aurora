@@ -7,6 +7,8 @@ Window {
     id: window
 
     property var session
+    property var desktopControls
+    readonly property var companion: desktopControls ? desktopControls.companionState : ({})
     property string deviceName
     property bool finished: false
     readonly property bool switchingPicture: !!session && session.videoSettingsPending === true
@@ -31,7 +33,10 @@ Window {
 
     StreamControlPreferences {
         id: controlPreferences
-        values: session ? session.videoSettings || ({}) : ({})
+        values: Object.assign({}, session ? session.videoSettings : {}, window.desktopControls ? {
+            "auto-unlock": window.companion.autoUnlockEnabled ? "on" : "off",
+            "clipboard-sync": window.companion.clipboardEnabled ? "on" : "off"
+        } : {})
         writable: chrome.connected && !switchingPicture && !window.finished
     }
 
@@ -226,6 +231,20 @@ Window {
         onAudioGainRequested: function(gain) {
             if (session && !window.finished)
                 session.requestAudioGain(gain)
+        }
+        hasUnlockPassword: window.companion.hasUnlockPassword === true
+        autoUnlockMessage: window.companion.autoUnlockMessage || ""
+        clipboardSyncMessage: window.companion.clipboardSyncMessage || ""
+        onClipboardSyncRequested: function(enabled) {
+            if (!window.finished && window.desktopControls) window.desktopControls.clipboardSyncRequested(enabled)
+        }
+        onAutoUnlockRequested: function(enabled) {
+            if (!window.finished && window.desktopControls) window.desktopControls.autoUnlockRequested(enabled)
+        }
+        onManageUnlockPasswordRequested: {
+            if (window.finished || !window.desktopControls) return
+            chrome.closePanel(false)
+            window.desktopControls.manageUnlockPasswordRequested()
         }
         onSessionSafetyRequested: function(option, enabled) {
             if (session && !window.finished)

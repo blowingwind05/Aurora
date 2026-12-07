@@ -3,9 +3,12 @@
 
 #include "StreamCommand.h"
 
+#include <QSslConfiguration>
+
 namespace Aurora::Stream {
 
+std::optional<QSslConfiguration> readControllerIdentity(const QString &executable);
 QByteArray readPin(const Command &command, const QString &hostId);
 QByteArray readClientFingerprint(const QString &executable);
 
-} // namespace Aurora::Pairing::Client::Detail
+} // namespace Aurora::Stream

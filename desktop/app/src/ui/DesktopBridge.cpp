@@ -95,3 +95,13 @@ void DesktopBridge::sendSunshine(const QString &action, const QVariantMap &data)
 {
     desktop_.handleRequest({{"action", action}, {"sunshine", QJsonObject::fromVariantMap(data)}});
 }
+
+void DesktopBridge::saveAutoUnlock(const QString &deviceId, int epoch, bool enabled, const QString &password)
+{
+    desktop_.saveAutoUnlock(deviceId, epoch, enabled, password);
+}
+
+void DesktopBridge::clearUnlockPassword(const QString &deviceId, int epoch)
+{
+    desktop_.clearUnlockPassword(deviceId, epoch);
+}

@@ -224,6 +224,7 @@ private slots:
         QVERIFY(opened.lease && opened.lease->isValid());
         QCOMPARE(opened.lease->address(), QHostAddress(QHostAddress::LocalHost));
         QCOMPARE(opened.lease->port(), quint16(55011));
+        QCOMPARE(opened.lease->agentPort(), quint16(55432));
         QVERIFY(!other.client.requestClose(*opened.lease));
         QVERIFY(opened.lease->close());
         QVERIFY(!opened.lease->isValid());
@@ -237,6 +238,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(session.opens.size(), 1, 2000);
         opened = session.takeOpen();
         QVERIFY(opened.lease->isValid());
+        QCOMPARE(opened.lease->agentPort(), quint16(0)); // Legacy helper, playback still available.
         opened.lease.reset();
         QTRY_COMPARE_WITH_TIMEOUT(session.closes.size(), 2, 2000);
         QCOMPARE(session.closes.last().at(1).toULongLong(), owned);

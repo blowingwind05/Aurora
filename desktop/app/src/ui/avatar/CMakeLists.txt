@@ -15,7 +15,7 @@ target_include_directories(AuroraAvatarLoader PUBLIC "${CMAKE_CURRENT_SOURCE_DIR
 target_link_libraries(AuroraAvatarLoader PUBLIC
     Qt${QT_VERSION_MAJOR}::Gui Qt${QT_VERSION_MAJOR}::Network)
 
-if(BUILD_TESTING AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR))
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Test)
     add_executable(AuroraAvatarLoaderTests AvatarLoaderTests.cpp)
     set_target_properties(AuroraAvatarLoaderTests PROPERTIES AUTOMOC ON)
