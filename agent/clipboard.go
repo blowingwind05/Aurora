@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os/exec"
 	"runtime"
-	"strings"
 	"sync"
 )
 
@@ -46,48 +44,6 @@ func NewDefaultClipboardProvider() ClipboardProvider {
 		return OSClipboard{}
 	}
 	return &MemoryClipboard{}
-}
-
-type boundedOutput struct{ data []byte }
-
-func (output *boundedOutput) Write(data []byte) (int, error) {
-	if len(output.data)+len(data) > MaxChunkBytes {
-		return 0, errors.New("clipboard exceeds size limit")
-	}
-	output.data = append(output.data, data...)
-	return len(data), nil
-}
-
-func (OSClipboard) Get(ctx context.Context) (string, error) {
-	var command *exec.Cmd
-	switch runtime.GOOS {
-	case "windows":
-		command = exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false); $text=Get-Clipboard -Raw; if ($null -ne $text) { [Console]::Write($text) }")
-	case "darwin":
-		command = exec.CommandContext(ctx, "/usr/bin/pbpaste")
-	default:
-		return "", errors.New("OS clipboard unsupported")
-	}
-	var output boundedOutput
-	command.Stdout = &output
-	if err := command.Run(); err != nil {
-		return "", err
-	}
-	return string(output.data), nil
-}
-
-func (OSClipboard) Set(ctx context.Context, text string) error {
-	var command *exec.Cmd
-	switch runtime.GOOS {
-	case "windows":
-		command = exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; [Console]::InputEncoding=New-Object System.Text.UTF8Encoding($false); $text=[Console]::In.ReadToEnd(); Set-Clipboard -Value $text")
-	case "darwin":
-		command = exec.CommandContext(ctx, "/usr/bin/pbcopy")
-	default:
-		return errors.New("OS clipboard unsupported")
-	}
-	command.Stdin = strings.NewReader(text)
-	return command.Run()
 }
 
 func (server *Server) clipboard(ctx context.Context, method string, params json.RawMessage) (any, error) {

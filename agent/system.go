@@ -27,7 +27,7 @@ type DisplayProvider interface {
 type DefaultDisplayProvider struct{}
 
 func (DefaultDisplayProvider) Displays(context.Context) ([]Display, error) {
-	return []Display{{ID: "1", Name: "Primary Display", Width: 1920, Height: 1080, RefreshRate: 60, Primary: true, Estimated: true}}, nil
+	return []Display{}, nil
 }
 
 type PowerExecutor interface {
@@ -108,10 +108,11 @@ func (server *Server) capabilities(ctx context.Context, params json.RawMessage) 
 	if err != nil {
 		return nil, err
 	}
-	if len(displays) == 0 {
-		displays, _ = (DefaultDisplayProvider{}).Displays(ctx)
+	features := []string{"terminal", "files", "clipboard", "power"}
+	if len(displays) != 0 {
+		features = append(features, "displays")
 	}
-	return map[string]any{"protocol": Protocol, "hostname": hostname, "os": runtime.GOOS, "arch": runtime.GOARCH, "agentVersion": Version, "features": []string{"terminal", "files", "clipboard", "power", "displays", "wallpaper"}, "displays": displays}, nil
+	return map[string]any{"protocol": Protocol, "hostname": hostname, "os": runtime.GOOS, "arch": runtime.GOARCH, "agentVersion": Version, "features": features, "displays": displays}, nil
 }
 
 func (server *Server) power(ctx context.Context, params json.RawMessage) (any, error) {

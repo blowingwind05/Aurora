@@ -4,14 +4,11 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 )
@@ -21,9 +18,6 @@ var ErrServerClosed = errors.New("agent server closed")
 type Config struct {
 	ListenAddr          string
 	AuthToken           string
-	AllowedCertHashes   []string
-	SunshineStateFile   string
-	TrustLoopback       bool
 	ShareRootDir        string
 	DisplayProvider     DisplayProvider
 	PowerExecutor       PowerExecutor
@@ -36,7 +30,7 @@ type Config struct {
 
 type Server struct {
 	config      Config
-	credentials [][sha256.Size]byte
+	tokenDigest [sha256.Size]byte
 	root        *os.Root
 	rootPath    string
 	fileMu      sync.Mutex
@@ -71,17 +65,6 @@ func NewServer(config Config) (*Server, error) {
 	if config.MaxConnections < 1 || config.MaxTerminalSessions < 1 || config.RequestTimeout < 0 || config.IdleTimeout < 0 {
 		return nil, errors.New("invalid server limits")
 	}
-	var credentials [][sha256.Size]byte
-	if config.AuthToken != "" {
-		credentials = append(credentials, sha256.Sum256([]byte(config.AuthToken)))
-	}
-	for _, hash := range config.AllowedCertHashes {
-		decoded, err := hex.DecodeString(hash)
-		if err != nil || len(decoded) != sha256.Size {
-			return nil, errors.New("certificate hashes must be 64 hexadecimal characters")
-		}
-		credentials = append(credentials, sha256.Sum256([]byte(hash)))
-	}
 	if config.ShareRootDir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -114,12 +97,18 @@ func NewServer(config Config) (*Server, error) {
 		config.ClipboardProvider = NewDefaultClipboardProvider()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	server := &Server{config: config, credentials: credentials, root: root, rootPath: path, ctx: ctx, cancel: cancel, connections: make(map[net.Conn]struct{}), done: make(chan struct{})}
+	server := &Server{config: config, tokenDigest: sha256.Sum256([]byte(config.AuthToken)), root: root, rootPath: path, ctx: ctx, cancel: cancel, connections: make(map[net.Conn]struct{}), done: make(chan struct{})}
 	server.terminals = newTerminalManager(config.MaxTerminalSessions)
 	return server, nil
 }
 
 func (server *Server) attach(listener net.Listener) error {
+	// The standalone compatibility service has no TLS identity. Its bearer
+	// token is suitable only for a private, local transport.
+	addr, ok := listener.Addr().(*net.TCPAddr)
+	if !ok || !addr.IP.IsLoopback() {
+		return errors.New("standalone agent requires a loopback TCP listener")
+	}
 	server.mu.Lock()
 	defer server.mu.Unlock()
 	if server.closed {
@@ -213,14 +202,13 @@ func (server *Server) handleConnection(connection net.Conn) {
 	scanner.Buffer(make([]byte, 4096), MaxLineBytes+2)
 	scanner.Split(splitLines)
 	encoder := json.NewEncoder(connection)
-	fromLoopback := isLoopbackConn(connection)
 	for {
 		_ = connection.SetReadDeadline(time.Now().Add(server.config.IdleTimeout))
 		if !scanner.Scan() {
 			return
 		}
 		ctx, cancel := context.WithTimeout(server.ctx, server.config.RequestTimeout)
-		response := server.handleFrom(ctx, scanner.Bytes(), fromLoopback)
+		response := server.handle(ctx, scanner.Bytes())
 		cancel()
 		if response == nil {
 			continue
@@ -229,64 +217,13 @@ func (server *Server) handleConnection(connection net.Conn) {
 		if err := encoder.Encode(response); err != nil {
 			return
 		}
-	}
-}
-
-func isLoopbackConn(conn net.Conn) bool {
-	tcp, ok := conn.RemoteAddr().(*net.TCPAddr)
-	return ok && tcp.IP != nil && tcp.IP.IsLoopback()
-}
-
-func (server *Server) pairedSunshineCertDigests() [][sha256.Size]byte {
-	if server.config.SunshineStateFile == "" {
-		return nil
-	}
-	raw, err := os.ReadFile(server.config.SunshineStateFile)
-	if err != nil || len(raw) == 0 {
-		return nil
-	}
-	var doc any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil
-	}
-	var digests [][sha256.Size]byte
-	var walk func(any)
-	walk = func(v any) {
-		switch node := v.(type) {
-		case map[string]any:
-			for k, child := range node {
-				if strings.EqualFold(k, "certificate") || strings.EqualFold(k, "cert") {
-					if pemStr, ok := child.(string); ok {
-						rest := []byte(pemStr)
-						for len(rest) > 0 {
-							var block *pem.Block
-							block, rest = pem.Decode(rest)
-							if block == nil {
-								break
-							}
-							if block.Type == "CERTIFICATE" && len(block.Bytes) > 0 {
-								certShaHex := hex.EncodeToString(sha256Sum(block.Bytes))
-								digests = append(digests, sha256.Sum256([]byte(certShaHex)))
-							}
-						}
-					}
-				} else {
-					walk(child)
-				}
-			}
-		case []any:
-			for _, item := range node {
-				walk(item)
+		if response.Error != nil {
+			switch response.Error.Code {
+			case -32700, -32600, -32001:
+				return
 			}
 		}
 	}
-	walk(doc)
-	return digests
-}
-
-func sha256Sum(b []byte) []byte {
-	s := sha256.Sum256(b)
-	return s[:]
 }
 
 func (server *Server) beginShutdown() {

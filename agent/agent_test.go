@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
@@ -123,41 +122,34 @@ func TestAuthentication(test *testing.T) {
 	server := startTestServer(test, nil)
 	client := connect(test, server, "")
 	expectError(test, client.call(test, "system.capabilities", nil), -32001)
-	client.auth = "wrong"
+	client = connect(test, server, "wrong")
 	expectError(test, client.call(test, "clipboard.set", map[string]any{"text": "unauthorized"}), -32001)
+	client = connect(test, server, "")
 	success(test, client.call(test, "ping", nil))
 	client.auth = "test-token"
 	success(test, client.call(test, "system.capabilities", nil))
 	if text := success(test, client.call(test, "clipboard.get", nil))["text"]; text != "" {
 		test.Fatalf("unauthorized mutation: %v", text)
 	}
-	client.auth = "wrong"
+	client = connect(test, server, "wrong")
 	expectError(test, client.call(test, "terminal.list", nil), -32001)
 }
 
-func TestCertificateHashAndOpenAuthentication(test *testing.T) {
-	hash := strings.Repeat("a1", 32)
-	for _, token := range []string{"", "also-valid"} {
-		test.Run("token="+token, func(test *testing.T) {
-			server := startTestServer(test, func(config *Config) {
-				config.AuthToken = token
-				config.AllowedCertHashes = []string{strings.Repeat("b2", 32), hash}
-			})
-			client := connect(test, server, "")
-			expectError(test, client.call(test, "terminal.list", nil), -32001)
-			client.auth = hash
-			success(test, client.call(test, "terminal.list", nil))
-			if token != "" {
-				client.auth = token
-				success(test, client.call(test, "terminal.list", nil))
-			}
-		})
-	}
+func TestEmptyCredentialsFailClosed(test *testing.T) {
 	server := startTestServer(test, func(config *Config) { config.AuthToken = "" })
-	success(test, connect(test, server, "").call(test, "system.capabilities", nil))
-	if server, err := NewServer(Config{AllowedCertHashes: []string{"invalid"}}); err == nil {
-		server.Close()
-		test.Fatal("accepted malformed certificate hash")
+	for _, auth := range []string{"", strings.Repeat("a1", 32)} {
+		client := connect(test, server, auth)
+		success(test, client.call(test, "ping", nil))
+		expectError(test, client.call(test, "system.capabilities", nil), -32001)
+		expectDisconnect(test, client)
+	}
+}
+
+func expectDisconnect(test *testing.T, client *rpcClient) {
+	test.Helper()
+	client.connection.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := client.reader.ReadByte(); err != io.EOF {
+		test.Fatalf("expected EOF, got %v", err)
 	}
 }
 
@@ -189,7 +181,7 @@ func TestCapabilitiesAndPower(test *testing.T) {
 	if result["hostname"] == "" {
 		test.Fatal("missing hostname")
 	}
-	if !reflect.DeepEqual(result["features"], []any{"terminal", "files", "clipboard", "power", "displays", "wallpaper"}) {
+	if !reflect.DeepEqual(result["features"], []any{"terminal", "files", "clipboard", "power", "displays"}) {
 		test.Fatalf("unexpected features: %v", result["features"])
 	}
 	displays := result["displays"].([]any)
@@ -220,7 +212,7 @@ func TestCapabilitiesAndPower(test *testing.T) {
 		test.Fatal("default executor accepted invalid action")
 	}
 	fallback, err := (DefaultDisplayProvider{}).Displays(context.Background())
-	if err != nil || len(fallback) != 1 || !fallback[0].Primary || !fallback[0].Estimated {
+	if err != nil || len(fallback) != 0 {
 		test.Fatal(fallback, err)
 	}
 }
@@ -431,10 +423,16 @@ func TestProtocolFramingAndNotifications(test *testing.T) {
 		code int
 	}{
 		{"{bad}\n", -32700},
+		{"POST / HTTP/1.1\r\n", -32700},
+		{"\xff\n", -32700},
 		{"[]\n", -32600},
+		{`{"jsonrpc":"2.0","method":"ping","params":true}` + "\n", -32600},
+		{`{"jsonrpc":"2.0","method":"clipboard.get"}` + "\n", -32001},
 		{"{\"jsonrpc\":\"1.0\",\"id\":1,\"method\":\"ping\"}\n", -32600},
 		{"{\"jsonrpc\":\"2.0\",\"id\":true,\"method\":\"ping\"}\n", -32600},
 	} {
+		client := connect(test, server, "test-token")
+		client.connection.SetDeadline(time.Now().Add(5 * time.Second))
 		if _, err := io.WriteString(client.connection, item.line); err != nil {
 			test.Fatal(err)
 		}
@@ -447,6 +445,7 @@ func TestProtocolFramingAndNotifications(test *testing.T) {
 			test.Fatal(err)
 		}
 		expectError(test, response, item.code)
+		expectDisconnect(test, client)
 	}
 	notification := `{"jsonrpc":"2.0","auth":"test-token","method":"clipboard.set","params":{"text":"notification"}}` + "\n"
 	if _, err := io.WriteString(client.connection, notification); err != nil {
@@ -554,49 +553,24 @@ func testShell() string {
 	if runtime.GOOS == "windows" {
 		return "cmd.exe"
 	}
-	return "/bin/sh"
+	return "sh"
 }
 
-func TestSunshineStateCertAndLoopbackAuth(test *testing.T) {
-	fakeCertDer := []byte("aurora-paired-client-x509-der-bytes-fixture")
-	certPem := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: fakeCertDer}))
-	expectedDigest := sha256.Sum256(fakeCertDer)
-	expectedHex := hex.EncodeToString(expectedDigest[:])
+func TestShellAllowlist(test *testing.T) {
+	for _, name := range []string{"/bin/sh", `C:\Windows\System32\cmd.exe`, "foo", "cmd.exe /c", "./bash"} {
+		if _, _, err := shellCommand(name); err == nil {
+			test.Errorf("accepted shell %q", name)
+		}
+	}
+}
 
-	statePath := filepath.Join(test.TempDir(), "sunshine_state.json")
-	stateJSON, _ := json.Marshal(map[string]any{
-		"root": map[string]any{
-			"named_devices": []any{
-				map[string]any{"name": "Aurora-Mobile", "certificate": certPem},
-			},
-		},
-	})
-	if err := os.WriteFile(statePath, stateJSON, 0600); err != nil {
+func TestStandaloneRejectsNetworkListener(test *testing.T) {
+	server, err := NewServer(Config{ListenAddr: "0.0.0.0:0", ShareRootDir: test.TempDir()})
+	if err != nil {
 		test.Fatal(err)
 	}
-
-	server := startTestServer(test, func(config *Config) {
-		config.AuthToken = ""
-		config.SunshineStateFile = statePath
-		config.TrustLoopback = false
-	})
-
-	unauth := connect(test, server, "")
-	expectError(test, unauth.call(test, "system.capabilities", nil), -32001)
-
-	paired := connect(test, server, strings.ToUpper(expectedHex))
-	caps := success(test, paired.call(test, "system.capabilities", nil))
-	if caps["protocol"] != Protocol {
-		test.Fatalf("unexpected protocol %v", caps["protocol"])
-	}
-
-	loopbackTrusted := startTestServer(test, func(config *Config) {
-		config.AuthToken = "secret-lan-token"
-		config.TrustLoopback = true
-	})
-	localClient := connect(test, loopbackTrusted, "")
-	localCaps := success(test, localClient.call(test, "system.capabilities", nil))
-	if localCaps["protocol"] != Protocol {
-		test.Fatalf("loopback trust failed: %v", localCaps["protocol"])
+	defer server.Close()
+	if err := server.Start(); err == nil {
+		test.Fatal("exposed plaintext listener")
 	}
 }

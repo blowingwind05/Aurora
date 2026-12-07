@@ -51,23 +51,19 @@ func (server *Server) safePath(path string) (string, error) {
 			return "", invalidParams("ambiguous or alternate-stream path denied")
 		}
 	}
-	probe := absolute
-	for {
-		resolved, err := filepath.EvalSymlinks(probe)
-		if err == nil {
-			if !withinRoot(server.rootPath, resolved) {
-				return "", invalidParams("symlink escapes share root")
-			}
+	// os.Root is the race-resistant boundary. Also reject aliases (including
+	// junctions) before opening them, even on Windows versions where
+	// EvalSymlinks leaves a junction path unchanged.
+	current := server.rootPath
+	for _, part := range strings.Split(filepath.ToSlash(relative), "/") {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if errors.Is(err, os.ErrNotExist) {
 			break
 		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return "", invalidParams("cannot resolve path safely")
+		if err != nil || isFileAlias(info) {
+			return "", invalidParams("file alias denied")
 		}
-		parent := filepath.Dir(probe)
-		if parent == probe {
-			return "", invalidParams("cannot resolve path safely")
-		}
-		probe = parent
 	}
 	return relative, nil
 }

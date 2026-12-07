@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"os"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -34,4 +35,8 @@ func (tree *processTree) close() {
 		_ = syscall.Kill(-tree.pid, syscall.SIGKILL)
 		tree.pid = 0
 	}
+}
+
+func isFileAlias(info os.FileInfo) bool {
+	return info.Mode()&os.ModeSymlink != 0
 }
