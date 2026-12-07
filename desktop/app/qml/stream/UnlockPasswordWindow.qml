@@ -9,10 +9,10 @@ Window {
     property var desktopControls
     property string deviceName
     title: qsTr("自动解锁")
-    flags: Qt.Tool | Qt.FramelessWindowHint
-    color: AuroraTheme.surface
-    width: 454
-    height: dialog.implicitHeight + 24
+    flags: Qt.Dialog | Qt.FramelessWindowHint
+    color: "transparent"
+    width: 430
+    height: dialog.implicitHeight
 
     function openEditor() {
         const state = desktopControls.companionState
@@ -24,6 +24,10 @@ Window {
     onClosing: dialog.close()
     AutoUnlockDialog {
         id: dialog
+        modal: false
+        showDeviceName: false
+        showToggle: false
+        width: editor.width
         onClosed: editor.hide()
         onSaveRequested: function(id, enabled, password) {
             if (editor.visible) editor.desktopControls.saveUnlockPasswordRequested(enabled, password)

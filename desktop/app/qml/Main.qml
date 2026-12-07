@@ -110,9 +110,6 @@ AuroraMainWindow {
             onStartupEnabledRequested: function(enabled) { shell.requestPreference("set-startup-enabled", enabled) }
             onSleepModeRequested: function(mode) { shell.requestPreference("set-sleep-mode", mode) }
             onMuteOnFocusLossRequested: function(enabled) { shell.requestPreference("set-mute-on-focus-loss", enabled) }
-            onPrivacyUiAccessTestRequested: function(enabled) {
-                shell.requestPreference("set-privacy-uiaccess-test", enabled)
-            }
         }
     }
 

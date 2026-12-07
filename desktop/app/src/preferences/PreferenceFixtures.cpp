@@ -44,7 +44,6 @@ void fresh(const QString &directory)
     CHECK(general.closeToTray());
     CHECK(general.sleepMode() == SleepMode::System);
     CHECK(!general.managedHostAllowed());
-    CHECK(!general.privacyUiAccessTest());
     CHECK(!general.startupInitialized());
     const auto values = stream.read();
     CHECK(values.overrides.isEmpty());
@@ -77,7 +76,6 @@ void fresh(const QString &directory)
     CHECK(general.setCloseToTray(false));
     CHECK(general.setSleepMode(SleepMode::OnAc));
     CHECK(general.setManagedHostAllowed(true));
-    CHECK(general.setPrivacyUiAccessTest(true));
     CHECK(stream.set("resolution", "3840x2160"));
     CHECK(stream.set("fps", "30"));
     CHECK(stream.read().value("bitrate") == "40000");
@@ -87,10 +85,6 @@ void fresh(const QString &directory)
     const GeneralPreferences reopened(directory);
     CHECK(!reopened.closeToTray() && reopened.managedHostAllowed() && reopened.startupInitialized());
     CHECK(reopened.sleepMode() == SleepMode::OnAc);
-    CHECK(reopened.privacyUiAccessTest());
-    CHECK(QFileInfo(QDir(directory).filePath("Sunshine/Bundled/config/privacy-uiaccess-test")).isFile());
-    CHECK(reopened.setPrivacyUiAccessTest(false));
-    CHECK(!GeneralPreferences(directory).privacyUiAccessTest());
     CHECK(readFile(QDir(directory).filePath("host-sleep-mode")) == "OnAc");
     CHECK(readFile(QDir(directory).filePath("exit-on-close")).isEmpty());
     CHECK(readFile(QDir(directory).filePath("allow-managed-host")).isEmpty());

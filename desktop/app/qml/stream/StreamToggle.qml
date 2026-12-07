@@ -10,6 +10,8 @@ StreamButton {
     rowStyle: true
     implicitHeight: 24
     cornerRadius: 6
+    hoverFill: idleFill
+    foreground: enabled ? Aurora.AuroraTheme.ink : Aurora.AuroraTheme.disabled
     enabled: setting !== null && typeof setting.value === "boolean" && setting.writable === true
     Accessible.role: Accessible.CheckBox
     Accessible.checkable: true

@@ -20,7 +20,6 @@ Item {
     signal startupEnabledRequested(bool enabled)
     signal sleepModeRequested(string mode)
     signal muteOnFocusLossRequested(bool enabled)
-    signal privacyUiAccessTestRequested(bool enabled)
 
     readonly property int inset: compact ? 8 : narrow ? 13 : 21
     readonly property int blockInset: narrow || compact ? 16 : 20
@@ -304,40 +303,6 @@ Item {
                 }
                 FieldNote {
                     text: page.muteOnFocusLossFeedback || qsTr("下次连接生效")
-                }
-            }
-
-            SettingsCard {
-                title: qsTr("开发")
-                visible: AuroraTheme.windows && page.preferences !== null
-                    && typeof page.preferences.privacyUiAccessTest === "boolean"
-
-                SettingRow {
-                    id: privacyModeRow
-                    label: qsTr("隐私屏保实现")
-
-                    AuroraSettingChoice {
-                        id: privacyModeChoice
-                        objectName: "privacyImplementationChoice"
-                        Layout.alignment: Qt.AlignVCenter
-                        onActiveFocusChanged: page.revealControl(privacyModeChoice)
-                        Layout.preferredWidth: page.fieldWidth
-                        Accessible.name: privacyModeRow.label
-                        enabled: !page.updating && page.preferences !== null
-                        model: [qsTr("正式模式"), qsTr("UIAccess 本机测试")]
-                        disabledIndex: page.preferences && page.preferences.privacyHelperInstalled ? -1 : 1
-                        selectedIndex: page.preferences && page.preferences.privacyUiAccessTest ? 1 : 0
-                        onSelectionRequested: function(index) { page.privacyUiAccessTestRequested(index === 1) }
-                    }
-                }
-
-                FieldNote {
-                    text: page.preferences ? (page.preferences.privacyTestFeedback
-                        || (page.preferences.privacyHelperInstalled
-                            ? qsTr("下次开启隐私屏保时生效。")
-                            : page.preferences.privacyUiAccessTest
-                                ? qsTr("UIAccess 测试组件不可用，当前按正式模式运行。")
-                                : qsTr("此电脑尚未安装已签名的 UIAccess 测试组件。"))) : ""
                 }
             }
         }

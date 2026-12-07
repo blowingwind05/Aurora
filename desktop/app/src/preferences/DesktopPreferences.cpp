@@ -24,7 +24,6 @@ namespace {
 const auto ExitOnClose = QStringLiteral("exit-on-close");
 const auto HostSleepMode = QStringLiteral("host-sleep-mode");
 const auto AllowManagedHost = QStringLiteral("allow-managed-host");
-const auto PrivacyUiAccessTest = QStringLiteral("Sunshine/Bundled/config/privacy-uiaccess-test");
 const auto StartupInitialized = QStringLiteral("startup-initialized");
 const auto PortableHostProvisioning = QStringLiteral("portable-host-setup-asked");
 const auto PortableHostProvisioningFailure = QStringLiteral("portable-host-setup-failed");
@@ -245,16 +244,6 @@ bool GeneralPreferences::managedHostAllowed() const
 bool GeneralPreferences::setManagedHostAllowed(bool allowed) const
 {
     return setMarker(preferencePath(directory_, AllowManagedHost), allowed);
-}
-
-bool GeneralPreferences::privacyUiAccessTest() const
-{
-    return QFileInfo(preferencePath(directory_, PrivacyUiAccessTest)).isFile();
-}
-
-bool GeneralPreferences::setPrivacyUiAccessTest(bool enabled) const
-{
-    return setMarker(preferencePath(directory_, PrivacyUiAccessTest), enabled);
 }
 
 bool GeneralPreferences::startupInitialized() const

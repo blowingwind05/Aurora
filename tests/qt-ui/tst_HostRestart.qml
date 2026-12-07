@@ -46,6 +46,30 @@ Item {
             settingsAction.clear()
         }
 
+        function test_addressCopyUsesIconOnlyHover() {
+            page.hostState = Object.assign(hostState(false, "running", "ready"), {
+                lanAddress: "192.0.2.1", tailscaleAddress: "100.100.0.18"
+            })
+            wait(20)
+            const addresses = ["hostCopyLan", "hostCopyTailnet"]
+            for (const name of addresses) {
+                const button = lookup(name)
+                mouseMove(button, button.width / 2, button.height / 2)
+                tryCompare(button, "hovered", true)
+                compare(button.background.color, Qt.rgba(0, 0, 0, 0))
+                compare(button.icon.color, Aurora.AuroraTheme.blue)
+                click(name)
+            }
+            compare(hostAction.count, addresses.length)
+            compare(hostAction.signalArguments[0][0], addresses[0])
+            compare(hostAction.signalArguments[1][0], addresses[1])
+
+            const lan = lookup(addresses[0])
+            lan.forceActiveFocus(Qt.TabFocusReason)
+            verify(lan.visualFocus)
+            compare(lan.background.border.width, 2)
+        }
+
         function test_detectionFeedbackShowsOncePerResult() {
             const result = hostState(false, "running", "ready")
             result.refreshFeedback = "检测完成，本机被控正在运行。"
