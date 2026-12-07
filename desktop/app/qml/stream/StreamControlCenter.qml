@@ -517,6 +517,8 @@ Column {
                 width: parent.width
                 height: 32
                 rowStyle: true
+                flushRow: true
+                iconAfterLabel: true
                 text: qsTr("设置隐私屏保")
                 enabled: center.session.privacyAppearanceAvailable
                 icon.source: Aurora.AuroraTheme.icon("settings")

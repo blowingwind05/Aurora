@@ -286,6 +286,7 @@ Item {
             width: 34
             height: 34
             quiet: true
+            hoverFill: "transparent"
             text: address.copyLabel
             hint: text
             icon.source: AuroraTheme.icon("copy")

@@ -29,8 +29,6 @@ public:
 
     bool managedHostAllowed() const;
     bool setManagedHostAllowed(bool allowed) const;
-    bool privacyUiAccessTest() const;
-    bool setPrivacyUiAccessTest(bool enabled) const;
 
     bool startupInitialized() const;
     StartupClaim claimStartupInitialization() const;

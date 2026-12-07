@@ -12,7 +12,7 @@ Windows 安装器提供可选的「高级隐私屏保」。使用便携版时，
 
 ### UIAccess 测试件的签署与临时安装
 
-Windows 的「设置 → 通用 → 开发 → 隐私屏保实现」可选择测试组件。选择后在宿主 profile 内创建 `privacy-uiaccess-test` 标记，并优先使用 `%ProgramFiles%\Aurora Developer\AuroraPrivacyOverlay.exe`。测试组件到期移除后，宿主按正式安装状态选择高级或标准遮罩。 [本机设置](../../app/qml/pages/GeneralSettingsPage.qml) · [偏好存储](../../app/src/preferences/DesktopPreferences.cpp)
+宿主保留供开发测试的本机标记 `privacy-uiaccess-test`，它位于测试宿主的实际配置目录。仅在标记和 `%ProgramFiles%\Aurora Developer\AuroraPrivacyOverlay.exe` 同时存在时使用测试组件。测试结束后移除标记。测试组件到期移除后，宿主按正式安装状态选择高级或标准遮罩。 [组件选择逻辑](AuroraHostPrivacyOverlay.h)
 
 独立开发项目 `Aurora-Privacy-Demo` 提供 `Run-PrivacyDemo.ps1`、`PrivacyDemo.cs` 和 `PrivacyDemo.manifest`。在该项目所在目录、获准使用的 Windows 测试机上运行。脚本使用系统 .NET Framework 的 x64 C# 编译器生成 helper，属于独立开发工具。Aurora 常规构建不打包这个测试 helper。
 

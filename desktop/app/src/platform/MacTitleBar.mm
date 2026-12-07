@@ -85,7 +85,23 @@ bool installMacTitleBar(QWindow &window)
 void configureMacSessionDialog(QWindow &window)
 {
     auto *view = reinterpret_cast<NSView *>(window.winId());
-    view.window.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
-                                     NSWindowCollectionBehaviorFullScreenAuxiliary;
-    view.window.level = NSFloatingWindowLevel;
+    NSWindow *native = view.window;
+    if (!native) return;
+    native.hidesOnDeactivate = NO;
+    native.opaque = NO;
+    native.backgroundColor = [NSColor clearColor];
+    native.hasShadow = YES;
+    native.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                NSWindowCollectionBehaviorFullScreenAuxiliary;
+    native.level = NSFloatingWindowLevel;
+}
+
+void presentMacSessionDialog(QWindow &window)
+{
+    configureMacSessionDialog(window);
+    auto *view = reinterpret_cast<NSView *>(window.winId());
+    NSWindow *native = view.window;
+    if (!native) return;
+    [NSApp activateIgnoringOtherApps:YES];
+    [native makeKeyAndOrderFront:nil];
 }

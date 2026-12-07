@@ -73,6 +73,7 @@ void StreamSessionWindow::setCompanionState(const QVariantMap &state)
 
 #ifdef Q_OS_MACOS
 void configureMacSessionDialog(QWindow &window);
+void presentMacSessionDialog(QWindow &window);
 #endif
 
 void StreamSessionWindow::openUnlockDialog(const QUuid &attempt, const QString &deviceName)
@@ -101,6 +102,9 @@ void StreamSessionWindow::openUnlockDialog(const QUuid &attempt, const QString &
 #endif
     }
     QMetaObject::invokeMethod(unlockDialog_.get(), "openEditor");
+#ifdef Q_OS_MACOS
+    presentMacSessionDialog(*unlockDialog_);
+#endif
 }
 
 void StreamSessionWindow::closeUnlockDialog()

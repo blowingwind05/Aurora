@@ -1574,13 +1574,7 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
     QString startupFeedback;
     QString sleepFeedback;
     QString muteOnFocusLossFeedback;
-    QString privacyTestFeedback;
     const auto muteOnFocusLossOption = QStringLiteral("mute-on-focus-loss");
-#ifdef Q_OS_WIN
-    const auto programFiles = qEnvironmentVariable("ProgramFiles");
-    const bool privacyHelperInstalled = !programFiles.isEmpty() && QFileInfo(QDir(programFiles)
-        .filePath(QStringLiteral("Aurora Developer/AuroraPrivacyOverlay.exe"))).isFile();
-#endif
     if (action == QLatin1String("set-close-to-tray")) {
         if (!trayAvailable || !value.isBool() || !preferences.setCloseToTray(value.toBool()))
             closeFeedback = tr("无法更改关闭窗口的设置。");
@@ -1604,15 +1598,6 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
     } else if (action == QLatin1String("set-startup-enabled")) {
         if (!startup || !value.isBool() || startup->change(value.toBool()) != StartupResult::Ok)
             startupFeedback = tr("无法更改开机自启动。");
-#ifdef Q_OS_WIN
-    } else if (action == QLatin1String("set-privacy-uiaccess-test")) {
-        if (!value.isBool())
-            privacyTestFeedback = tr("无法保存隐私屏保实现。");
-        else if (value.toBool() && !privacyHelperInstalled)
-            privacyTestFeedback = tr("未安装本机 UIAccess 测试组件。");
-        else if (!preferences.setPrivacyUiAccessTest(value.toBool()))
-            privacyTestFeedback = tr("无法保存隐私屏保实现。");
-#endif
     } else if (action != QLatin1String("read-general-settings")) {
         return;
     }
@@ -1651,12 +1636,7 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
         {QStringLiteral("startupFeedback"), startupFeedback},
         {QStringLiteral("sleepFeedback"), sleepFeedback},
         {QStringLiteral("muteOnFocusLoss"), streamPreferences.read().value(muteOnFocusLossOption) == QLatin1String("on")},
-        {QStringLiteral("muteOnFocusLossFeedback"), muteOnFocusLossFeedback},
-#ifdef Q_OS_WIN
-        {QStringLiteral("privacyUiAccessTest"), preferences.privacyUiAccessTest()},
-        {QStringLiteral("privacyHelperInstalled"), privacyHelperInstalled},
-        {QStringLiteral("privacyTestFeedback"), privacyTestFeedback},
-#endif
+        {QStringLiteral("muteOnFocusLossFeedback"), muteOnFocusLossFeedback}
     });
     emit stateChanged(snapshot);
 }

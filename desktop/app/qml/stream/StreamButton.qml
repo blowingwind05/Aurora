@@ -9,8 +9,10 @@ Aurora.AuroraButton {
     property color idleFill: "transparent"
     property bool showLabel: true
     property bool rowStyle: false
+    property bool flushRow: false
+    property bool iconAfterLabel: false
     property url trailingIcon
-    spacing: rowStyle ? 9 : 5
+    spacing: rowStyle ? (iconAfterLabel ? 6 : 9) : 5
     // The streaming button's content item already handles horizontal insets.
     leftPadding: 0
     rightPadding: 0
@@ -22,8 +24,8 @@ Aurora.AuroraButton {
     Accessible.description: hint === text ? "" : hint
 
     contentItem: Item {
-        readonly property int leading: button.rowStyle ? 9 : 0
-        readonly property int trailing: button.rowStyle ? 9 + (button.trailingIcon.toString() ? 16 : 0) : 4
+        readonly property int leading: button.rowStyle && !button.flushRow ? 9 : 0
+        readonly property int trailing: button.rowStyle ? (button.flushRow ? 0 : 9) + (button.trailingIcon.toString() ? 16 : 0) : 4
         readonly property int iconSpace: glyph.visible ? glyph.width + (label.visible ? button.spacing : 0) : 0
         implicitWidth: leading + iconSpace + (label.visible ? labelMetrics.advanceWidth : 0) + trailing
         implicitHeight: 16
@@ -43,6 +45,7 @@ Aurora.AuroraButton {
 
             Aurora.AuroraGlyph {
                 id: glyph
+                x: button.iconAfterLabel && label.visible ? label.x + label.width + button.spacing : 0
                 width: button.icon.width
                 height: button.icon.height
                 anchors.verticalCenter: parent.verticalCenter
@@ -52,8 +55,8 @@ Aurora.AuroraButton {
             }
             StreamText {
                 id: label
-                x: line.parent.iconSpace
-                width: Math.max(0, line.width - x)
+                x: button.iconAfterLabel ? 0 : line.parent.iconSpace
+                width: Math.max(0, line.width - line.parent.iconSpace)
                 height: parent.height
                 visible: button.showLabel
                 text: button.showLabel ? button.text : ""
@@ -68,7 +71,7 @@ Aurora.AuroraButton {
             width: 13
             height: 13
             anchors.right: parent.right
-            anchors.rightMargin: 8
+            anchors.rightMargin: button.flushRow ? 0 : 8
             anchors.verticalCenter: parent.verticalCenter
             visible: button.trailingIcon.toString() !== ""
             icon.source: button.trailingIcon
