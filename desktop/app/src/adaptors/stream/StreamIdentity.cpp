@@ -6,7 +6,11 @@
 #include <QFileInfo>
 #include <QSettings>
 #include <QSslCertificate>
+#include <QSslKey>
 
+#ifdef Q_OS_MACOS
+#include <Security/Security.h>
+#endif
 #include <memory>
 
 namespace Aurora::Stream {
@@ -43,6 +47,38 @@ QByteArray certificateFingerprint(const QByteArray &pem)
     if (certificates.size() != 1 || certificates.first().isNull())
         return {};
     return certificates.first().digest(QCryptographicHash::Sha256);
+}
+
+QSslKey controllerKey(const QByteArray &pem)
+{
+    QSslKey key(pem, QSsl::Rsa);
+#ifdef Q_OS_MACOS
+    // Older Secure Transport backends accept RSA PKCS#1, while Moonlight saves PKCS#8.
+    if (key.isNull()) {
+        const auto input = CFDataCreateWithBytesNoCopy(nullptr, reinterpret_cast<const UInt8 *>(pem.constData()),
+                                                       pem.size(), kCFAllocatorNull);
+        if (!input) return {};
+        SecExternalFormat format = kSecFormatUnknown;
+        SecExternalItemType type = kSecItemTypePrivateKey;
+        CFArrayRef items = nullptr;
+        const auto status = SecItemImport(input, nullptr, &format, &type, 0, nullptr, nullptr, &items);
+        CFRelease(input);
+        if (status == errSecSuccess && items && CFArrayGetCount(items) == 1) {
+            const auto entry = CFArrayGetValueAtIndex(items, 0);
+            if (CFGetTypeID(entry) == SecKeyGetTypeID()) {
+                auto native = static_cast<SecKeyRef>(const_cast<void *>(entry));
+                if (const auto der = SecKeyCopyExternalRepresentation(native, nullptr)) {
+                    const auto bytes = QByteArray::fromRawData(reinterpret_cast<const char *>(CFDataGetBytePtr(der)),
+                                                               int(CFDataGetLength(der)));
+                    key = QSslKey(bytes, QSsl::Rsa, QSsl::Der);
+                    CFRelease(der);
+                }
+            }
+        }
+        if (items) CFRelease(items);
+    }
+#endif
+    return key;
 }
 
 } // namespace
@@ -82,6 +118,27 @@ QByteArray readPin(const Command &command, const QString &hostId)
     if (settings->status() != QSettings::NoError)
         return {};
     return certificateFingerprint(pem);
+}
+
+std::optional<QSslConfiguration> readControllerIdentity(const QString &executable)
+{
+    if (!isBundledStreamRuntime(executable))
+        return {};
+    auto settings = openMoonlightSettings(QFileInfo(executable).absolutePath());
+    if (!settings)
+        return {};
+    settings->setFallbacksEnabled(false);
+    const auto cert = settings->value(QStringLiteral("certificate")).toByteArray();
+    const auto key = settings->value(QStringLiteral("key")).toByteArray();
+    if (settings->status() != QSettings::NoError || key.isEmpty() || key.size() > MaxCertificateSize ||
+        certificateFingerprint(cert).isEmpty())
+        return {};
+    auto identity = QSslConfiguration::defaultConfiguration();
+    identity.setLocalCertificate(QSslCertificate(cert));
+    identity.setPrivateKey(controllerKey(key));
+    if (identity.privateKey().isNull())
+        return {};
+    return identity;
 }
 
 QByteArray readClientFingerprint(const QString &executable)

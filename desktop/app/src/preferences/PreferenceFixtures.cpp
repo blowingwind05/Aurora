@@ -289,6 +289,8 @@ void sessionControl(const QString &directory)
     const StreamPreferences stream(directory);
     const auto fresh = stream.read();
     const QJsonObject defaults{
+        {"clipboardSync", QJsonObject{{"value", true}, {"writable", true}}},
+        {"autoUnlock", QJsonObject{{"value", false}, {"writable", true}}},
         {"resolution", "host"}, {"fps", "60"}, {"bitrate", "10000"}, {"video-codec", "auto"},
         {"hdr", "off"}, {"performance-overlay", "off"}, {"audio-config", "stereo"},
         {"audio-on-host", "off"}, {"mute-on-focus-loss", "off"}, {"absolute-mouse", "on"},
@@ -407,6 +409,31 @@ void deviceVideoSettings(const QString &directory)
     }
 }
 
+void deviceToggles(const QString &directory)
+{
+    const auto device = StreamPreferences::forDevice(directory, "tailnet", 25, "a");
+    const auto other = StreamPreferences::forDevice(directory, "tailnet", 25, "b");
+    CHECK(device.read().value("clipboard-sync") == "on");
+    CHECK(device.read().value("auto-unlock") == "off");
+    for (const auto &value : {QStringLiteral("on"), QStringLiteral("off")}) {
+        for (const auto &option : {QStringLiteral("clipboard-sync"), QStringLiteral("auto-unlock")}) {
+            const auto line = QStringLiteral("aurora-stream-setting/1\t") + option + '\t' + value;
+            const auto change = SessionControlChange::fromLine(line);
+            CHECK(change && change->isValid() && !change->isVideoSetting() && !change->isPlaybackSetting());
+            CHECK(device.applySessionControlChange(*change) == SessionControlSaveResult::Saved);
+            CHECK(device.applySessionControlChange({option, "invalid"}) == SessionControlSaveResult::Ignored);
+            const auto saved = StreamPreferences::forDevice(directory, "tailnet", 25, "A").read();
+            CHECK(saved.overrides.value(option) == value);
+            const auto key = option == "clipboard-sync" ? "clipboardSync" : "autoUnlock";
+            const QJsonObject expected{{"value", value == "on"}, {"writable", true}};
+            CHECK(saved.sessionControlSnapshot().value(key).toObject() == expected);
+            CHECK(saved.arguments(true, true) == other.read().arguments(true, true));
+        }
+    }
+    CHECK(other.read().overrides.isEmpty());
+    CHECK(!device.set("unlock-password", "invalid"));
+}
+
 void windowsProvider(const QString &)
 {
     CHECK(selectWindowsProvider({}, true, true) == ProviderMode::System);
@@ -429,7 +456,7 @@ int main(int argc, char **argv)
     const QMap<QString, void (*)(const QString &)> fixtures{
         {"fresh", fresh}, {"migrated", migrated}, {"coexistence", coexistence}, {"failures", failures},
         {"arguments", arguments}, {"session-control", sessionControl}, {"device-video", deviceVideoSettings},
-        {"windows-provider", windowsProvider}
+        {"device-toggles", deviceToggles}, {"windows-provider", windowsProvider}
     };
 
     try {

@@ -26,7 +26,7 @@ if(MSVC)
     target_compile_options(aurora_session_control PRIVATE /utf-8)
 endif()
 
-if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND BUILD_TESTING)
+if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR))
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Test)
     add_executable(aurora_session_control_tests tests/SessionControlTests.cpp)
     set_target_properties(aurora_session_control_tests PROPERTIES AUTOMOC ON)

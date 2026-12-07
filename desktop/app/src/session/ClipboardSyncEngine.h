@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+#include <QByteArray>
+#include <QObject>
+#include <QString>
+#include <QTimer>
+
+#include <functional>
+
+namespace Aurora::Session {
+
+struct LocalClipboardAdapter
+{
+    std::function<QString(QString &text, bool &concealed)> readLocal;
+    std::function<QString(const QString &text)> writeLocal;
+};
+
+struct RemoteClipboardTransport
+{
+    // Complete each request once, on the engine's thread.
+    using ReadDone = std::function<void(const QString &error, const QString &text)>;
+    using WriteDone = std::function<void(const QString &error)>;
+    std::function<void(ReadDone done)> readRemote;
+    std::function<void(const QString &text, WriteDone done)> writeRemote;
+};
+
+LocalClipboardAdapter nativeLocalClipboardAdapter();
+
+class ClipboardSyncEngine : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged)
+    Q_PROPERTY(bool available READ available NOTIFY availableChanged)
+    Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
+
+public:
+    ClipboardSyncEngine(LocalClipboardAdapter local, RemoteClipboardTransport remote, QObject *parent = nullptr);
+    bool enabled() const { return enabled_; }
+    bool available() const { return available_; }
+    QString statusMessage() const { return message_; }
+
+public slots:
+    void setEnabled(bool enabled);
+    void syncNow();
+    void notifyLocalClipboardChanged();
+
+signals:
+    void enabledChanged();
+    void availableChanged();
+    void statusMessageChanged();
+
+private:
+    void pushLocal();
+    void transportFailed(const QString &error);
+    void setStatus(bool available, const QString &message);
+
+    LocalClipboardAdapter local_;
+    RemoteClipboardTransport remote_;
+    QTimer poll_;
+    QTimer retry_;
+    bool enabled_ = false;
+    bool available_ = false;
+    bool reading_ = false;
+    bool writing_ = false;
+    bool localPending_ = false;
+    bool oversizedLocal_ = false;
+    quint64 generation_ = 0;
+    quint64 localRevision_ = 0;
+    int retryMs_ = 2000;
+    QByteArray lastSyncedHash_;
+    QString message_;
+};
+
+} // namespace Aurora::Session

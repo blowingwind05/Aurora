@@ -35,7 +35,7 @@ if(WIN32)
     target_link_libraries(aurora_native_pairing_client PRIVATE AuroraSystemTailscale)
 endif()
 
-if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND BUILD_TESTING)
+if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR))
     add_executable(PairingFakeMoonlight FakeMoonlight.cpp)
     set_target_properties(PairingFakeMoonlight PROPERTIES OUTPUT_NAME AuroraStream)
     target_link_libraries(PairingFakeMoonlight PRIVATE Qt${QT_VERSION_MAJOR}::Core)

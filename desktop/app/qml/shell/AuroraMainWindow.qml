@@ -72,6 +72,8 @@ Window {
     signal refreshRequested()
     signal connectRequested(string deviceId)
     signal deviceToolRequested(string deviceId, string action)
+    signal saveAutoUnlockRequested(string deviceId, bool enabled, string password)
+    signal clearUnlockPasswordRequested(string deviceId)
     signal devicePowerRequested(string deviceId, bool restart, int epoch)
 
     property int nextPowerConfirmationId: 0
@@ -354,6 +356,10 @@ Window {
             connectionPending: window.connectionPending
             enabledDeviceTools: window.enabledDeviceTools
             onRefreshRequested: window.refreshRequested()
+            onSaveAutoUnlockRequested: function(deviceId, enabled, password) {
+                window.saveAutoUnlockRequested(deviceId, enabled, password)
+            }
+            onClearUnlockPasswordRequested: function(deviceId) { window.clearUnlockPasswordRequested(deviceId) }
             onConnectRequested: function(deviceId) { window.connectRequested(deviceId) }
             onToolRequested: function(deviceId, action) { window.deviceToolRequested(deviceId, action) }
             onPowerConfirmationRequested: function(device, restart, epoch, source) {

@@ -3,6 +3,7 @@
 #include "AuroraStreamSessionProtocol.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QSize>
 #include <QTimer>
@@ -593,7 +594,15 @@ int main(int argc, char **argv)
             const auto newline = pending.indexOf('\n');
             const auto command = pending.left(newline).trimmed();
             pending.remove(0, newline + 1);
-            if (command == "ready" && !video) {
+            if (mode == "companion" && command.startsWith(Aurora::StreamSession::UnlockInputPrefix)) {
+                const auto encoded = command.mid(sizeof(Aurora::StreamSession::UnlockInputPrefix) - 1);
+                auto plain = QByteArray::fromBase64(encoded, QByteArray::AbortOnBase64DecodingErrors);
+                const bool matches = !plain.isEmpty() && QCryptographicHash::hash(plain, QCryptographicHash::Sha256)
+                    .toHex() == qgetenv("AURORA_TEST_UNLOCK_DIGEST");
+                SecureZeroMemory(plain.data(), plain.size());
+                QFile receipt(qEnvironmentVariable("AURORA_TEST_UNLOCK_RECEIPT"));
+                if (matches && receipt.open(QIODevice::Append)) receipt.write("1");
+            } else if (command == "ready" && !video) {
                 showVideo();
             } else if (command == "fullscreen") {
                 SetEvent(fullscreen);

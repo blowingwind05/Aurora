@@ -42,6 +42,7 @@ type gameStreamNode interface {
 // A host relay lives for as long as Aurora's bundled Sunshine is accepting connections.
 type gameStreamRelay struct {
 	BasePort    int
+	AgentPort   int
 	ctx         context.Context
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -105,11 +106,15 @@ func (r *gameStreamRelay) pairSource(port uint16) *gameStreamPairSource {
 }
 
 type gameStreamBindings struct {
-	tcp []net.Listener
-	udp []net.PacketConn
+	agent net.Listener
+	tcp   []net.Listener
+	udp   []net.PacketConn
 }
 
 func (b *gameStreamBindings) close() {
+	if b.agent != nil {
+		b.agent.Close()
+	}
 	for _, listener := range b.tcp {
 		listener.Close()
 	}
@@ -145,25 +150,27 @@ func startHostRelay(ctx context.Context, node gameStreamNode, basePort int,
 	return runGameStream(ctx, bindings, basePort, gameStreamLoopback, basePort, dialer.DialContext, allowPeer, sources)
 }
 
+// WhoIs authorizes the source node. Forward the untouched TLS stream to the
+// companion in the Aurora host, which verifies the paired client on loopback too.
 func startAgentHostRelay(parent context.Context, node gameStreamNode, port int,
 	identifyPeer func(netip.Addr) tailcfg.StableNodeID,
 ) (*gameStreamRelay, error) {
 	if identifyPeer == nil {
-		return nil, errors.New("AuroraAgent host requires a peer authorization callback")
+		return nil, errors.New("companion host requires a peer authorization callback")
 	}
 	localIP, _ := node.TailscaleIPs()
 	if !gameStreamTailnet.Contains(localIP) {
-		return nil, errors.New("AuroraAgent host requires a ready tsnet IPv4 address")
+		return nil, errors.New("companion host requires a ready tsnet IPv4 address")
 	}
 	if port <= 0 || port > 65535 {
-		return nil, fmt.Errorf("invalid AuroraAgent port %d", port)
+		return nil, fmt.Errorf("invalid companion port %d", port)
 	}
 	if err := parent.Err(); err != nil {
 		return nil, err
 	}
 	ln, err := node.Listen("tcp4", gameStreamAddress(localIP, port))
 	if err != nil {
-		return nil, fmt.Errorf("bind AuroraAgent TCP %d: %w", port, err)
+		return nil, fmt.Errorf("bind companion TCP %d: %w", port, err)
 	}
 	ctx, cancel := context.WithCancel(parent)
 	relay := &gameStreamRelay{BasePort: port, ctx: ctx, cancel: cancel, done: make(chan struct{})}
@@ -198,6 +205,8 @@ func startControllerRelay(ctx context.Context, node gameStreamNode, peer netip.A
 	if err != nil {
 		return nil, err
 	}
+	// Optional for older hosts and when no additional local port is available.
+	bindings.agent, _ = net.Listen("tcp4", gameStreamAddress(gameStreamLoopback, 0))
 	return runGameStream(ctx, bindings, localBase, peer, basePort, node.Dial, func(ip netip.Addr) bool {
 		return ip == gameStreamLoopback
 	}, nil)
@@ -268,6 +277,12 @@ func runGameStream(parent context.Context, bindings *gameStreamBindings, localBa
 	ctx, cancel := context.WithCancel(parent)
 	relay := &gameStreamRelay{BasePort: localBase, ctx: ctx, cancel: cancel, done: make(chan struct{}), pairSources: pairSources}
 	var workers sync.WaitGroup
+	if bindings.agent != nil {
+		relay.AgentPort = bindings.agent.Addr().(*net.TCPAddr).Port
+		workers.Go(func() {
+			forwardGameStreamTCP(ctx, bindings.agent, gameStreamAddress(target, agentSidecarPort), dial, allowPeer, nil)
+		})
+	}
 	for i, listener := range bindings.tcp {
 		offset := gameStreamTCP[i]
 		address := gameStreamAddress(target, targetBase+offset)

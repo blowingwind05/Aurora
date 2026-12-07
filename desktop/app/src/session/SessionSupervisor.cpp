@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "SessionSupervisor.h"
+#include "LocalSecretStore.h"
 #include "ControlAdapter.h"
 #include "StreamProcess.h"
 #include "../../../runtime/stream/AuroraStreamSessionProtocol.h"
 
 #include <QCloseEvent>
+#include <QJsonDocument>
 #include <QFileInfo>
 #include <QPlatformSurfaceEvent>
 #include <QProcessEnvironment>
@@ -351,9 +353,50 @@ void SessionSupervisor::launchPlayback()
     launchWorker(*command.command, false, embed);
 }
 
+void SessionSupervisor::publishCompanionState(const QVariantMap &state)
+{
+    if (!companionUiReady_ || phase_ != Phase::Streaming || !worker_ || worker_->state() != QProcess::Running)
+        return;
+    // This worker channel carries only display flags and bounded, non-secret status text.
+    QJsonObject fields;
+    for (const auto *key : {"clipboardEnabled", "autoUnlockEnabled", "hasUnlockPassword"})
+        fields.insert(key, state.value(key).toBool());
+    for (const auto *key : {"autoUnlockMessage", "clipboardSyncMessage"})
+        fields.insert(key, state.value(key).toString().left(40));
+    const auto frame = StreamSession::CompanionUiState + QJsonDocument(fields).toJson(QJsonDocument::Compact);
+    if (frame.size() <= StreamSession::PairedControlRequestLimit)
+        worker_->write(frame + '\n');
+}
+
+quint16 SessionSupervisor::companionPort() const
+{
+    if (phase_ != Phase::Streaming || resolved_.certificateSha256.size() != 32)
+        return 0;
+    if (resolved_.viaEmbeddedTailnet)
+        return lease_ && lease_->isValid() && resolved_.address == lease_->address() ? lease_->agentPort() : 0;
+    return 43827;
+}
+
+bool SessionSupervisor::sendUnlockInput(const QByteArray &passwordUtf8)
+{
+    if (!companionPort() || !videoReady() || probing_ || !worker_ || worker_->state() != QProcess::Running ||
+        worker_->inputChannelMode() != QProcess::ManagedInputChannel || passwordUtf8.isEmpty() ||
+        passwordUtf8.size() > StreamSession::UnlockInputLimit)
+        return false;
+    auto encoded = passwordUtf8.toBase64();
+    QByteArray frame;
+    frame.reserve(sizeof(StreamSession::UnlockInputPrefix) + encoded.size());
+    frame.append(StreamSession::UnlockInputPrefix).append(encoded).append('\n');
+    wipeBytes(encoded);
+    const bool sent = worker_->write(frame.constData(), frame.size()) == frame.size();
+    wipeBytes(frame);
+    return sent;
+}
+
 void SessionSupervisor::launchWorker(const Stream::Command &command, bool probing, bool bindSurface)
 {
     probing_ = probing;
+    companionUiReady_ = false;
     pinnedControlAvailable_ = false;
     pairedPlaybackControlAvailable_ = false;
     switchState_ = SwitchState::Unavailable;
@@ -572,6 +615,19 @@ void SessionSupervisor::handleLine(QByteArray line)
     }
 
     if (platform_ == Stream::RuntimePlatform::MacOS) {
+        if (line == StreamSession::CompanionUiReady) {
+            companionUiReady_ = true;
+            emit companionUiReady();
+            return;
+        }
+        if (phase_ == Phase::Streaming && line == StreamSession::PlaybackActivated) {
+            emit playbackActivated();
+            return;
+        }
+        if (phase_ == Phase::Streaming && line == StreamSession::ManageUnlockPassword) {
+            emit manageUnlockPasswordRequested();
+            return;
+        }
         const QByteArray prefix("aurora-stream-setting/1\t");
         if (line.size() > 128 || !line.startsWith(prefix))
             return;
@@ -579,7 +635,7 @@ void SessionSupervisor::handleLine(QByteArray line)
         static const QList<QByteArray> options{
             "resolution", "fps", "bitrate", "video-codec", "hdr", "performance-overlay", "audio-config",
             "audio-on-host", "mute-on-focus-loss", "absolute-mouse", "mouse-buttons-swap", "reverse-scroll-direction",
-            "display-mode", "lock-on-end", "mute", "restore-audio", "capture-audio-gain", "privacy-mode"
+            "clipboard-sync", "auto-unlock", "display-mode", "lock-on-end", "mute", "restore-audio", "capture-audio-gain", "privacy-mode"
         };
         if (fields.size() == 2 && options.contains(fields.first()) && !fields.last().isEmpty())
             emit preferenceChangeRequested(QString::fromLatin1(fields.first()), QString::fromUtf8(fields.last()));

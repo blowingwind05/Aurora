@@ -22,6 +22,6 @@ target_include_directories(aurora_native_wallpaper_client PUBLIC "${CMAKE_CURREN
 target_link_libraries(aurora_native_wallpaper_client PUBLIC aurora_native_discovery aurora_native_stream
     PRIVATE Qt${QT_VERSION_MAJOR}::Gui)
 
-if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND BUILD_TESTING)
+if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR))
     add_subdirectory(tests)
 endif()

@@ -361,6 +361,19 @@ Column {
                 font.pixelSize: 11
                 color: Aurora.AuroraTheme.muted
             }
+            StreamToggle {
+                width: parent.width
+                objectName: "clipboardSync"
+                text: qsTr("同步剪贴板")
+                setting: center.session.clipboardSync || center.session.preferences.clipboardSync || null
+                enabled: setting !== null && setting.writable === true && typeof setting.value === "boolean"
+                    && typeof center.session.clipboardSyncRequested === "function"
+                onChangeRequested: function(enabled) { center.session.clipboardSyncRequested(enabled) }
+            }
+            SafetyNote {
+                objectName: "clipboardSyncNote"
+                text: center.session.clipboardSyncMessage || ""
+            }
             StreamText {
                 visible: !center.session.inputSettingsApplyDuringSession
                 text: qsTr("下次连接生效")
@@ -519,6 +532,35 @@ Column {
                 wrapMode: Text.Wrap
                 color: Aurora.AuroraTheme.muted
                 font.pixelSize: 11
+            }
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: Aurora.AuroraTheme.divider
+            }
+            StreamToggle {
+                objectName: "autoUnlock"
+                width: parent.width
+                text: qsTr("锁屏时自动解锁")
+                setting: center.session.preferences.autoUnlock || null
+                enabled: setting !== null && setting.writable === true && typeof setting.value === "boolean"
+                    && typeof center.session.autoUnlockRequested === "function"
+                onChangeRequested: function(enabled) { center.session.autoUnlockRequested(enabled) }
+            }
+            StreamButton {
+                objectName: "manageUnlockPassword"
+                width: parent.width
+                height: 32
+                rowStyle: true
+                text: center.session.hasUnlockPassword === true ? qsTr("更新解锁密码") : qsTr("设置解锁密码")
+                enabled: typeof center.session.manageUnlockPasswordRequested === "function"
+                icon.source: Aurora.AuroraTheme.icon("settings")
+                trailingIcon: Aurora.AuroraTheme.icon("chevron-right")
+                onClicked: center.session.manageUnlockPasswordRequested()
+            }
+            SafetyNote {
+                objectName: "autoUnlockMessage"
+                text: center.session.autoUnlockMessage || ""
             }
         }
     }

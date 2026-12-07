@@ -137,6 +137,10 @@ public:
     // A grant is accepted once, and only for the current prepared attempt.
     bool start(const SessionAuthorization &authorization, SessionView view = {});
     bool cancel(const QUuid &attempt);
+    bool sendUnlockInput(const QByteArray &passwordUtf8);
+    quint16 companionPort() const;
+    void publishCompanionState(const QVariantMap &state);
+    const Stream::Route &activeRoute() const { return resolved_; }
     bool canChangeRoute() const;
     bool requestRouteSwitch(const QUuid &attempt);
 
@@ -187,6 +191,9 @@ signals:
     void finished(const QUuid &attempt, quint64 generation, const Aurora::Session::SessionResult &result);
     void routeSwitchDenied(const QUuid &attempt);
     void phaseChanged();
+    void companionUiReady();
+    void manageUnlockPasswordRequested();
+    void playbackActivated();
     void fullScreenChanged();
     void connectionChanged();
     void clientPixelSizeChanged(const QSize &size);
@@ -269,6 +276,7 @@ private:
     Stream::Probe currentProbe_ = Stream::Probe::Runtime;
     QByteArray output_;
     bool probing_ = false;
+    bool companionUiReady_ = false;
     bool verifiesHostIdentity_ = false;
     bool resumeOnly_ = false;
     bool resumeAfterRelayStop_ = false;

@@ -98,6 +98,12 @@ Item {
     signal swapMouseButtonsRequested(bool enabled)
     signal reverseScrollRequested(bool enabled)
     signal sessionSafetyRequested(string option, bool enabled)
+    property string clipboardSyncMessage
+    property string autoUnlockMessage
+    property bool hasUnlockPassword
+    signal clipboardSyncRequested(bool enabled)
+    signal autoUnlockRequested(bool enabled)
+    signal manageUnlockPasswordRequested()
     signal releaseMouseRequested()
     signal privacyModeRequested(string mode)
     signal privacyAppearanceRequested()

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "LifecycleController.h"
-#include "BundledAgent.h"
+#include "HostCompanionServer.h"
+#include <QCryptographicHash>
+#include <QDebug>
 #include "SettingsSession.h"
 
 #include <QDir>
@@ -307,8 +309,23 @@ public:
             emit pairingApprovalFinished(operation, {HostAdminClient::Error::Unavailable, 0, unavailablePairingOperation()});
             return;
         }
+        if (companion_ && approval.expiresClientGrants())
+            companion_->clearGrants();
+        const auto certificate = approval.grantCertificate();
+        const auto scope = approval.grantScope();
+        const QDeadlineTimer expiry(5 * 60 * 1000);
+        auto finish = pairingCompletion(request, operation, session, &LifecycleWorker::pairingApprovalFinished);
         if (!admin_->approvePairing(std::move(approval),
-                pairingCompletion(request, operation, session, &LifecycleWorker::pairingApprovalFinished),
+                [this, request, session, certificate, scope, expiry, finish](HostAdminClient::ApprovalResult result) {
+                    if (result && companion_ && !certificate.isEmpty() && settingsCurrent(request, session)) {
+                        // Moonlight proofs carry DER; normalize PEM from other callers to the same leaf digest.
+                        const auto pem = QSslCertificate::fromData(certificate, QSsl::Pem);
+                        const auto cert = pem.isEmpty() ? QSslCertificate(certificate, QSsl::Der) : pem.first();
+                        if (!cert.isNull())
+                            companion_->acceptGrant(cert.digest(QCryptographicHash::Sha256), scope, expiry);
+                    }
+                    finish(std::move(result));
+                },
                 [this, request, session, stillCurrent = std::move(stillCurrent)] {
                     return settingsCurrent(request, session) && (!stillCurrent || stillCurrent());
                 }))
@@ -354,6 +371,7 @@ private:
     void cancelRead()
     {
         ++readId_;
+        companion_.reset();
         settings_.reset();
         admin_.reset();
     }
@@ -363,10 +381,6 @@ private:
         if (!service_)
             timer_.stop();
         cancelRead();
-        if (agent_) {
-            agent_->stop();
-            agent_.reset();
-        }
         if (host_ && !host_->stop(error)) {
             if (error.isEmpty())
                 error = QStringLiteral("内置 Sunshine 进程仍在退出。");
@@ -430,13 +444,6 @@ private:
         if (!started) {
             fail(error.isEmpty() ? QStringLiteral("无法启动内置 Sunshine。") : error);
             return;
-        }
-
-        if (layout_->hasAgentPayload()) {
-            agent_ = std::make_unique<BundledAgent>(*layout_);
-            QString agentError;
-            if (!agent_->start(agentError))
-                agent_.reset();
         }
 
         lastReadError_.clear();
@@ -534,6 +541,16 @@ private:
             *admin_, [this] { return current() && phase_ == Phase::Ready && backendReady(); });
     }
 
+    void startCompanion(std::unique_ptr<HostCompanionServer> server)
+    {
+        const auto pin = admin_->identity().certificateSha256;
+        QString error;
+        if (pin.size() == 32 && server->start(error, QHostAddress::Any, 43827, pin))
+            companion_ = std::move(server);
+        else
+            qWarning() << "Host companion unavailable:" << (error.isEmpty() ? QStringLiteral("missing host pin") : error);
+    }
+
     void readFinished(quint64 request, quint64 id, const HostAdminClient::Result &result)
     {
         if (!current() || request != request_ || id != readId_)
@@ -550,6 +567,18 @@ private:
                 return;
             }
             serviceAdminError_.clear();
+            const auto control = service_->controlDirectory();
+            if (!control.isEmpty()) {
+                const QDir profile(QDir(control).absoluteFilePath("../Aurora Host Service"));
+                QFile key(profile.filePath("credentials/cakey.pem"));
+                QFile state(profile.filePath("sunshine_state.json"));
+                if (key.open(QIODevice::ReadOnly) && state.open(QIODevice::ReadOnly)) {
+                    startCompanion(std::make_unique<HostCompanionServer>(profile));
+                } else {
+                    qWarning() << "Host companion unavailable: the desktop process cannot read the protected"
+                                  " Windows service private key or pairing state.";
+                }
+            }
             createSettingsSession();
             publish(Phase::Ready, serviceError_);
             return;
@@ -564,6 +593,7 @@ private:
         }
         if (result) {
             createSettingsSession();
+            startCompanion(std::make_unique<HostCompanionServer>(*layout_));
             publish(Phase::Ready);
             return;
         }
@@ -734,7 +764,7 @@ private:
     qint64 nextReadMs_ = 0;
     QString lastReadError_;
     std::unique_ptr<BundledHost> host_;
-    std::unique_ptr<BundledAgent> agent_;
+    std::unique_ptr<HostCompanionServer> companion_;
     std::unique_ptr<ReadinessAdmin> admin_;
     std::unique_ptr<SettingsSession> settings_;
     std::unique_ptr<InstalledHostService> service_;

@@ -7,10 +7,8 @@ target_sources(Aurora PRIVATE
     src/ui/aurora-brand.qrc
     src/ui/DesktopBridge.cpp src/ui/DesktopBridge.h
     src/ui/StreamSessionWindow.cpp src/ui/StreamSessionWindow.h
-    src/ui/DesktopBridge.cpp src/ui/DesktopBridge.h
-    src/ui/StreamSessionWindow.cpp src/ui/StreamSessionWindow.h
     src/desktop/NativeDesktop.cpp src/desktop/NativeDesktop.h
-    src/desktop/NativeDesktopSessions.cpp src/desktop/NativeDesktopRouteQuality.cpp src/desktop/NativeDesktopPairing.cpp src/desktop/NativeDesktopPairingHost.cpp
+    src/desktop/NativeDesktopCompanion.cpp src/desktop/NativeDesktopSessions.cpp src/desktop/NativeDesktopRouteQuality.cpp src/desktop/NativeDesktopPairing.cpp src/desktop/NativeDesktopPairingHost.cpp
     src/desktop/NativeDesktopWallpapers.cpp src/desktop/NativeDesktopPower.cpp
     src/desktop/NativeDevicePresence.cpp src/desktop/NativeDevicePresence.h
     src/platform/DesktopTray.cpp src/platform/DesktopTray.h src/platform/TrayMenuPlacement.h
@@ -55,6 +53,8 @@ add_subdirectory(src/pairing)
 add_subdirectory(src/presence)
 add_subdirectory(src/adaptors)
 add_subdirectory(src/pairing/client)
+add_subdirectory(src/companion)
+add_subdirectory(src/security)
 add_subdirectory(src/session)
 add_subdirectory(src/pairing/host)
 add_subdirectory(src/ui/avatar)
@@ -66,6 +66,16 @@ if(WIN32)
 endif()
 target_link_libraries(Aurora PRIVATE Qt${QT_VERSION_MAJOR}::Quick Qt${QT_VERSION_MAJOR}::QuickControls2
     Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Widgets
+    aurora_companion_client aurora_security
     aurora_native_platform aurora_native_discovery aurora_native_serverinfo aurora_native_pairing_client aurora_native_presence aurora_native_session
     Aurora::HostLifecycle Aurora::EmbeddedPairingHost Aurora::HostWallpaper
     aurora_native_stream AuroraNativeTailscale AuroraAvatarLoader aurora_native_wallpaper_client)
+
+if(AURORA_BUILD_DESKTOP_TESTS AND BUILD_TESTING)
+    add_test(NAME AuroraNativeUi COMMAND Aurora --check-native "${CMAKE_CURRENT_SOURCE_DIR}/qml/Main.qml")
+    add_subdirectory(../../tests/qt-more "${CMAKE_CURRENT_BINARY_DIR}/qt-more")
+    add_subdirectory(src/session/tests)
+    add_subdirectory(src/preferences)
+    add_subdirectory(src/platform/tests)
+    add_subdirectory(src/adaptors/stream/tests)
+endif()
