@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -135,22 +134,23 @@ func newTerminalManager(limit int) *terminalManager {
 }
 
 func shellCommand(shell string) (string, []string, error) {
-	if shell == "" {
+	switch shell {
+	case "pwsh", "pwsh.exe", "powershell", "powershell.exe", "cmd", "cmd.exe", "zsh", "bash", "sh":
+	case "":
 		var candidates []string
 		if runtime.GOOS == "windows" {
 			candidates = []string{"pwsh.exe", "cmd.exe"}
 		} else {
-			candidates = []string{os.Getenv("SHELL"), "/bin/zsh", "/bin/sh"}
+			candidates = []string{"/bin/zsh", "/bin/sh"}
 		}
 		for _, candidate := range candidates {
-			if candidate == "" {
-				continue
-			}
 			if path, err := exec.LookPath(candidate); err == nil {
 				shell = path
 				break
 			}
 		}
+	default:
+		return "", nil, invalidParams("unsupported shell")
 	}
 	if shell == "" {
 		return "", nil, errors.New("no shell available")

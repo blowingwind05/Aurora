@@ -15,19 +15,15 @@ import (
 func run() error {
 	listen := flag.String("listen", "127.0.0.1:43827", "TCP listen address")
 	token := flag.String("token", os.Getenv("AURORA_AGENT_TOKEN"), "shared authentication token (defaults to AURORA_AGENT_TOKEN)")
-	sunshineState := flag.String("sunshine-state", os.Getenv("AURORA_SUNSHINE_STATE_FILE"), "path to Sunshine sunshine_state.json for paired client certificate auth")
-	trustLoopback := flag.Bool("trust-loopback", false, "trust connections originating from 127.0.0.1/::1 (e.g. WhoIs-verified AuroraTailnet)")
 	shareDir := flag.String("share-dir", "", "shared directory (defaults to ~/Downloads/AuroraShare)")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
 	}
 	server, err := agent.NewServer(agent.Config{
-		ListenAddr:        *listen,
-		AuthToken:         *token,
-		SunshineStateFile: *sunshineState,
-		TrustLoopback:     *trustLoopback,
-		ShareRootDir:      *shareDir,
+		ListenAddr:   *listen,
+		AuthToken:    *token,
+		ShareRootDir: *shareDir,
 	})
 	if err != nil {
 		return err

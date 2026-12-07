@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -72,35 +71,12 @@ func splitLines(data []byte, atEOF bool) (int, []byte, error) {
 	return 0, nil, nil
 }
 
-func (server *Server) authorized(auth string, fromLoopback bool) bool {
-	if server.config.TrustLoopback && fromLoopback {
-		return true
-	}
-	dynamicCerts := server.pairedSunshineCertDigests()
-	if len(server.credentials) == 0 && server.config.SunshineStateFile == "" {
-		return true
-	}
-	if auth == "" {
-		return false
-	}
-	matched := 0
-	for _, candidate := range []string{auth, strings.ToLower(auth)} {
-		digest := sha256.Sum256([]byte(candidate))
-		for _, expected := range server.credentials {
-			matched |= subtle.ConstantTimeCompare(digest[:], expected[:])
-		}
-		for _, expected := range dynamicCerts {
-			matched |= subtle.ConstantTimeCompare(digest[:], expected[:])
-		}
-	}
-	return matched == 1
+func (server *Server) authorized(auth string) bool {
+	digest := sha256.Sum256([]byte(auth))
+	return server.config.AuthToken != "" && subtle.ConstantTimeCompare(digest[:], server.tokenDigest[:]) == 1
 }
 
 func (server *Server) handle(ctx context.Context, line []byte) *Response {
-	return server.handleFrom(ctx, line, false)
-}
-
-func (server *Server) handleFrom(ctx context.Context, line []byte, fromLoopback bool) *Response {
 	response := &Response{JSONRPC: "2.0", ID: json.RawMessage("null")}
 	if !utf8.Valid(line) || !json.Valid(line) {
 		response.Error = &RPCError{-32700, "parse error"}
@@ -108,6 +84,10 @@ func (server *Server) handleFrom(ctx context.Context, line []byte, fromLoopback 
 	}
 	var request Request
 	if err := json.Unmarshal(line, &request); err != nil || request.JSONRPC != "2.0" || request.Method == "" {
+		response.Error = &RPCError{-32600, "invalid request"}
+		return response
+	}
+	if params := bytes.TrimSpace(request.Params); len(params) != 0 && params[0] != '{' && params[0] != '[' {
 		response.Error = &RPCError{-32600, "invalid request"}
 		return response
 	}
@@ -127,8 +107,9 @@ func (server *Server) handleFrom(ctx context.Context, line []byte, fromLoopback 
 			return response
 		}
 	}
-	if request.Method != "ping" && !server.authorized(request.Auth, fromLoopback) {
+	if request.Method != "ping" && !server.authorized(request.Auth) {
 		response.Error = &RPCError{-32001, "unauthorized"}
+		return response
 	} else {
 		result, err := server.dispatch(ctx, request.Method, request.Params)
 		if err != nil {

@@ -1,8 +1,9 @@
-# AuroraAgent Sidecar Wire Contract (`AURORA/AGENT/1`)
+# Aurora Host Companion Wire Contract (`AURORA/AGENT/1`)
 
-## 1. Architectural Role
-`AuroraAgent` is Aurora's standalone Host Control & Productivity Sidecar daemon (`TCP 43827` by default, bound to loopback/Tailnet/LAN with token/proof authentication).
-It completely decouples non-streaming host capabilities from `Sunshine` (`nvhttp.cpp`) so `Sunshine` remains a pure, thin-patch (<300 lines) pixel encoder & input sink.
+## 1. Desktop host identity
+Aurora runs the companion in its host lifecycle. LAN, public IPv6, system Tailscale and the embedded Tailscale byte relay all carry TLS 1.2 or later to TCP 43827. Before sending any frame, including ping, the controller pins the SHA-256 of the host leaf certificate (DER) obtained over its authorized Tailscale channel and presents the paired client certificate and private key. Revalidate the pin and authorization on reconnect or route change. Omit the JSON auth field. A pin mismatch, missing credentials or a failed handshake ends the attempt.
+
+The standalone Go compatibility tool is loopback-only. It requires a case-sensitive shared token for every method except ping. Certificate fingerprints are public and cannot serve as tokens. Terminal methods below apply only to that tool.
 
 ## 2. Transport & Framing
 - **Protocol**: Line-delimited JSON-RPC 2.0 (`\n`-terminated UTF-8 JSON objects over TCP `43827`).
@@ -11,7 +12,6 @@ It completely decouples non-streaming host capabilities from `Sunshine` (`nvhttp
   {
     "jsonrpc": "2.0",
     "id": 1,
-    "auth": "<optional-shared-token-or-client-cert-sha256-hex>",
     "method": "system.capabilities",
     "params": {}
   }
@@ -39,10 +39,8 @@ It completely decouples non-streaming host capabilities from `Sunshine` (`nvhttp
     "os": "windows",
     "arch": "amd64",
     "agentVersion": "0.8.0",
-    "features": ["terminal", "files", "clipboard", "power", "displays", "wallpaper"],
-    "displays": [
-      { "id": "1", "name": "Primary Display", "width": 2560, "height": 1440, "refreshRate": 144, "virtual": false }
-    ]
+    "features": ["clipboard", "files", "power"],
+    "displays": []
   }
   ```
 

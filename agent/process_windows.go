@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -88,4 +89,9 @@ func (tree *processTree) close() {
 		syscall.CloseHandle(tree.job)
 		tree.job = 0
 	}
+}
+
+func isFileAlias(info os.FileInfo) bool {
+	attrs, ok := info.Sys().(*syscall.Win32FileAttributeData)
+	return !ok || attrs.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
