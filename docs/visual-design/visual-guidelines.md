@@ -132,9 +132,9 @@ Windows 原装的 Microsoft YaHei UI 提供 Light、Regular 和 Bold 字面。�
 
 ### 次级文字操作
 
-「连接帮助」「恢复默认设置」及本机被控页的次级操作沿用 `.quiet-button`。文字和图标常态为 **#526176**，悬停和键盘聚焦时为 **#087CF5**，底色始终透明。只有键盘焦点显示蓝色焦点框。
+「恢复默认设置」及本机被控页的次级操作沿用 `.quiet-button`。文字和图标常态为 **#526176**，悬停和键盘聚焦时为 **#087CF5**，底色始终透明。只有键盘焦点显示蓝色焦点框。
 
-[连接帮助悬停](screenshots/components/quiet-action-hover.png) · [全部配置项悬停](screenshots/components/configuration-entry-hover.png) · [返回本机被控悬停](screenshots/components/configuration-back-hover.png)
+[全部配置项悬停](screenshots/components/configuration-entry-hover.png) · [返回本机被控悬停](screenshots/components/configuration-back-hover.png)
 
 #### 蓝字按钮悬停
 

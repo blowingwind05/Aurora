@@ -27,7 +27,7 @@ Windows、macOS 和手机端共用这套界面图标。Lucide 官方 SVG 来源�
 | 返回本机被控 | [arrow-left.svg](lucide/arrow-left.svg) |
 | 已登录空列表中的「检查 Tailscale」 | 纯文字主按钮 |
 | 「全部配置项」入口 | [chevron-right.svg](lucide/chevron-right.svg) |
-| 展开连接帮助 | [chevron-down.svg](lucide/chevron-down.svg) |
+| 下拉选择、显示器与连接详情展开 | [chevron-down.svg](lucide/chevron-down.svg) |
 | Windows 原型标题栏的最小化、最大化和关闭 | [minus.svg](lucide/minus.svg) · [square.svg](lucide/square.svg) · [x.svg](lucide/x.svg) |
 
 ## Windows 托盘菜单
