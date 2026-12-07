@@ -93,7 +93,7 @@ if ($SkipVirtualDisplayDriver -and $VirtualDisplayDriverDirectory) {
 $virtualDisplay = $null
 if (-not $SkipVirtualDisplayDriver) {
     $virtualDisplay = & (Join-Path $PSScriptRoot 'Get-VirtualDisplayDriver.ps1') `
-        -CacheDirectory (Join-Path $desktop 'obj/MttVDD-25.7.23') `
+        -CacheDirectory (Join-Path $desktop 'obj/MttVDD-26.12.3') `
         -VirtualDisplayDriverDirectory $VirtualDisplayDriverDirectory
 }
 

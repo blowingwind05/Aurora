@@ -9,25 +9,25 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $virtualDisplayFiles = @{
-    'MttVDD.inf' = '550D211FE481E74DFE3F9D724ED78BE48B3A9113405965D683D9373E8D672F5D'
-    'MttVDD.cat' = '08A0093FC9B2E32B287A6F8A77CA4DE0A31830D29FC33D2B13A918DC859468F6'
-    'MttVDD.dll' = 'C9CA837F57A98FBD43BC416A7F535A95843626E7759EAF85CF0CD7CE334DBB05'
+    'MttVDD.inf' = '2CB2BBF71A3174BC37E5E12BE245EB8B767B6B3AAC0AB2B36DA55CCC61F943B9'
+    'MttVDD.cat' = 'EE3501E3120210E16CF198B57CAC55B23F4AD41A58F597199D99C47D6A5F5AC8'
+    'MttVDD.dll' = 'B0E39E6EA01171F1DCA7B047D09100400F40883CE6A4FE1B37EB80AC095D7828'
     'LICENSE.txt' = 'C2285C867DDC9B88F43B4F8FA2C77A9EEC66207166C1217B37353A2CCD62AC03'
 }
 if (-not $VirtualDisplayDriverDirectory) {
     $driverCache = $CacheDirectory
     $null = New-Item -ItemType Directory -Path $driverCache -Force
-    $archive = Join-Path $driverCache 'VirtualDisplayDriver-x86.Driver.Only.zip'
+    $archive = Join-Path $driverCache 'VirtualDisplayDriver-x64.Driver.Only.zip'
     $license = Join-Path $driverCache 'LICENSE.txt'
     $downloads = @(
         @{
             Path = $archive
-            Uri = 'https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/25.7.23/VirtualDisplayDriver-x86.Driver.Only.zip'
-            Hash = 'E24210692B442B39AF763536330CE78B423F19342B7A7792C26DE3944E418B3A'
+            Uri = 'https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip'
+            Hash = '9238068C6288E05445381E7BFB111D71E1A554D44F5F9293D5156D181C83C066'
         },
         @{
             Path = $license
-            Uri = 'https://raw.githubusercontent.com/VirtualDrivers/Virtual-Display-Driver/d437ebc9b44a14ce6e5cc9c8b7f6beb08d6faf77/LICENSE'
+            Uri = 'https://raw.githubusercontent.com/VirtualDrivers/Virtual-Display-Driver/baae153a41ab5f2fae47a29268456116ecc12599/LICENSE'
             Hash = $virtualDisplayFiles['LICENSE.txt']
         }
     )
@@ -45,7 +45,7 @@ if (-not $VirtualDisplayDriverDirectory) {
             if (Test-Path -LiteralPath $temporary -PathType Leaf) { Remove-Item -LiteralPath $temporary }
         }
     }
-    $extracted = Join-Path $driverCache 'package-E2421069'
+    $extracted = Join-Path $driverCache 'package-9238068C'
     Expand-Archive -LiteralPath $archive -DestinationPath $extracted -Force
     $driverInf = @(Get-ChildItem -LiteralPath $extracted -File -Recurse -Filter MttVDD.inf)
     if ($driverInf.Count -ne 1) { throw 'The pinned MttVDD archive must contain one driver INF.' }
@@ -58,7 +58,7 @@ if ($VirtualDisplayDriverDirectory) {
         $path = Join-Path $VirtualDisplayDriverDirectory $name
         if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or
             (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $virtualDisplayFiles[$name]) {
-            throw "Use the exact MttVDD 25.7.23 package. Missing or unexpected file: $name."
+            throw "Use the exact MttVDD 26.12.3 package. Missing or unexpected file: $name."
         }
     }
     $catalogPath = Join-Path $VirtualDisplayDriverDirectory 'MttVDD.cat'

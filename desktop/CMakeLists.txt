@@ -20,3 +20,12 @@ if(WIN32 AND AURORA_BUILD_VIRTUAL_DISPLAY_SETUP)
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
         RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin")
 endif()
+
+if(WIN32 AND (AURORA_BUILD_VIRTUAL_DISPLAY_SETUP OR AURORA_BUILD_DESKTOP_TESTS))
+    include(CTest)
+    if(BUILD_TESTING)
+        add_executable(VirtualDisplayLogicTests packaging/tests/VirtualDisplayLogicTests.cpp)
+        target_compile_features(VirtualDisplayLogicTests PRIVATE cxx_std_20)
+        add_test(NAME VirtualDisplayLogicTests COMMAND VirtualDisplayLogicTests)
+    endif()
+endif()
