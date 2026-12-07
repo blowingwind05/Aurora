@@ -1,6 +1,8 @@
 name: Build Aurora for Windows
 
 on:
+  push:
+    branches: [verify/audit-cleanup-and-session-control]
   workflow_dispatch:
 
 permissions:
@@ -75,13 +77,6 @@ jobs:
           path: ${{ runner.temp }}/aurora-windows-runtimes/Tailscale
           key: windows-2025-x64-tailnet-v1-go-${{ env.AURORA_GO_VERSION }}-${{ hashFiles('desktop/tailnet/**', 'desktop/Assets/Aurora.ico') }}
 
-      - name: Restore AuroraAgent runtime
-        id: agent-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/aurora-windows-runtimes/Agent
-          key: windows-2025-x64-agent-v1-go-${{ env.AURORA_GO_VERSION }}-${{ hashFiles('agent/**') }}
-
       - name: Verify restored Windows runtimes
         id: runtime-ready
         shell: pwsh
@@ -89,15 +84,13 @@ jobs:
           STREAMER_HIT: ${{ steps.streamer-cache.outputs.cache-hit }}
           HOST_HIT: ${{ steps.host-cache.outputs.cache-hit }}
           TAILNET_HIT: ${{ steps.tailnet-cache.outputs.cache-hit }}
-          AGENT_HIT: ${{ steps.agent-cache.outputs.cache-hit }}
         run: |
           $ErrorActionPreference = 'Stop'
           $cache = Join-Path $env:RUNNER_TEMP 'aurora-windows-runtimes'
           foreach ($runtime in @(
               @{ id='streamer'; hit=$env:STREAMER_HIT; folder='Moonlight'; engine='moonlight'; files=@('AuroraStream.exe') },
               @{ id='host'; hit=$env:HOST_HIT; folder='Sunshine'; engine='sunshine'; files=@('AuroraHost.exe','AuroraHostService.exe','zlib1.dll','assets/apps.json','assets/box.png') },
-              @{ id='tailnet'; hit=$env:TAILNET_HIT; folder='Tailscale'; binary='AuroraTailnet.exe'; files=@('AuroraTailnet.exe') },
-              @{ id='agent'; hit=$env:AGENT_HIT; folder='Agent'; binary='AuroraAgent.exe'; files=@('AuroraAgent.exe') }
+              @{ id='tailnet'; hit=$env:TAILNET_HIT; folder='Tailscale'; binary='AuroraTailnet.exe'; files=@('AuroraTailnet.exe') }
           )) {
             $dir = Join-Path $cache $runtime.folder
             $manifest = Join-Path $dir 'licenses/SOURCE.txt'
@@ -119,7 +112,7 @@ jobs:
           }
 
       - uses: actions/setup-go@v5
-        if: steps.runtime-ready.outputs.tailnet != 'true' || steps.runtime-ready.outputs.agent != 'true'
+        if: steps.runtime-ready.outputs.tailnet != 'true'
         with:
           go-version: ${{ env.AURORA_GO_VERSION }}
           cache: false
@@ -185,22 +178,6 @@ jobs:
           ./desktop/tailnet/Build-Tailnet.ps1 @arguments
           "AURORA_TAILNET_REBUILT=$tailnet" >> $env:GITHUB_ENV
 
-      - name: Build and test AuroraAgent
-        if: steps.runtime-ready.outputs.agent != 'true'
-        shell: pwsh
-        env:
-          AGENT_HIT: ${{ steps.agent-cache.outputs.cache-hit }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $agent = if ($env:AGENT_HIT -eq 'true') {
-            Join-Path $env:RUNNER_TEMP 'aurora-agent-rebuilt'
-          } else {
-            Join-Path $env:RUNNER_TEMP 'aurora-windows-runtimes/Agent'
-          }
-          $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $agent)
-          ./agent/Build-Agent.ps1 -Runtime win-x64 -OutputDirectory $agent -RunTests
-          "AURORA_AGENT_REBUILT=$agent" >> $env:GITHUB_ENV
-
       - name: Build and package Aurora for Windows
         shell: pwsh
         env:
@@ -239,8 +216,7 @@ jobs:
           }
 
           $tailnet = if ($env:AURORA_TAILNET_REBUILT) { $env:AURORA_TAILNET_REBUILT } else { Join-Path $cache 'Tailscale' }
-          $agent = if ($env:AURORA_AGENT_REBUILT) { $env:AURORA_AGENT_REBUILT } else { Join-Path $cache 'Agent' }
-          ./desktop/packaging/Build-Windows.ps1 -StreamerDirectory $streamer -SunshineDirectory $hostRuntime -TailscaleDirectory $tailnet -AgentDirectory $agent -Qmake $qmake -Setup
+          ./desktop/packaging/Build-Windows.ps1 -StreamerDirectory $streamer -SunshineDirectory $hostRuntime -TailscaleDirectory $tailnet -Qmake $qmake -Setup
 
       - name: Create and verify Windows downloads
         shell: pwsh
@@ -256,8 +232,6 @@ jobs:
               throw "The portable host setup file $file is missing."
             }
           }
-          $agentExe = Join-Path $portable.FullName 'Components/Agent/AuroraAgent.exe'
-          if (!(Test-Path -LiteralPath $agentExe -PathType Leaf)) { throw 'The packaged AuroraAgent binary is missing.' }
           $streamer = Join-Path $portable.FullName 'Components/Stream'
           $extraLaunchers = Get-ChildItem -LiteralPath $streamer -Filter 'Aurora*.exe' -File |
             Where-Object Name -ne 'AuroraStream.exe'
@@ -310,13 +284,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/aurora-windows-runtimes/Tailscale
           key: ${{ steps.tailnet-cache.outputs.cache-primary-key }}
-
-      - name: Cache verified AuroraAgent runtime
-        if: steps.agent-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/aurora-windows-runtimes/Agent
-          key: ${{ steps.agent-cache.outputs.cache-primary-key }}
 
       - uses: actions/upload-artifact@v4
         with:
