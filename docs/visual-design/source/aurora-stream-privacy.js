@@ -22,10 +22,13 @@ const defaultChoice = choices[0];
 const modeLabels = { off: '关闭', 'display-off': '显示器已关闭', screensaver: '隐私屏保已开启' };
 
 let saved = defaultChoice;
+let editorTrigger;
 let draft = defaultChoice;
 let mode = 'off';
 let switching = null;
 let saving = false;
+let modeFailed = false;
+let saveFailed = false;
 
 for (const choice of choices) {
   const button = document.createElement('button');
@@ -45,18 +48,24 @@ function renderSafety() {
   const supported = scenario.value !== 'unsupported';
   const editable = supported && scenario.value !== 'legacy';
   const active = !session.hidden && session.dataset.phase === 'connected';
+  const showDisplayOff = scenario.value !== 'no-display-off';
   for (const button of modeButtons) {
+    button.hidden = button.dataset.privacyMode === 'display-off' && !showDisplayOff;
     button.disabled = !active || !supported || switching !== null;
     button.setAttribute('aria-pressed', String(supported && button.dataset.privacyMode === mode));
   }
   openEditor.disabled = !active || !editable || switching !== null;
-  safety.querySelector('[data-privacy-state]').textContent = !supported ? '不可用'
-    : switching !== null ? '正在切换…' : modeLabels[mode];
-  safety.querySelector('[data-privacy-capability]').textContent = !supported ? '当前被控端未提供隐私保护。'
-    : !editable ? '被控端暂不支持自定义屏保。' : '选择模式后立即切换书房主机的隐私保护。';
-  const savedLine = safety.querySelector('[data-privacy-saved]');
-  savedLine.hidden = !editable;
-  savedLine.textContent = '已保存样式 · ' + saved.title;
+  const state = safety.querySelector('[data-privacy-state]');
+  state.textContent = switching !== null ? '正在切换隐私模式…'
+    : modeFailed ? '未能切换，已保留当前模式。可重试。' : '';
+  state.dataset.state = switching !== null ? 'pending' : modeFailed ? 'error' : '';
+  state.hidden = !state.textContent;
+  const capability = safety.querySelector('[data-privacy-capability]');
+  capability.textContent = !supported ? '当前被控端不支持隐私保护。'
+    : !editable ? '被控端仅支持默认屏保。' : '';
+  capability.hidden = !capability.textContent;
+  menu.querySelector('[data-control-summary="safety"]').textContent = !supported ? '隐私保护不可用'
+    : mode === 'off' ? '隐私保护已关闭' : modeLabels[mode];
 }
 
 function notice(message = '', error = false) {
@@ -86,12 +95,13 @@ function renderEditor() {
   save.disabled = locked || draft === saved;
   save.setAttribute('aria-busy', String(saving));
   save.querySelector('i').hidden = !saving;
-  save.querySelector('span').textContent = saving ? '正在保存…' : '保存样式';
+  save.querySelector('span').textContent = saving ? '正在保存…' : saveFailed ? '重试保存' : '保存样式';
 }
 
 function select(choice) {
   const old = draft;
   draft = choice;
+  saveFailed = false;
   if (old.custom && old !== saved && old !== draft) URL.revokeObjectURL(old.url);
   notice();
   renderEditor();
@@ -101,8 +111,10 @@ for (const button of modeButtons) {
   button.addEventListener('click', () => {
     const next = button.dataset.privacyMode;
     if (mode === next) return;
+    modeFailed = false;
     switching = setTimeout(() => {
-      mode = next;
+      modeFailed = scenario.value === 'mode-failed';
+      if (!modeFailed) mode = next;
       switching = null;
       renderSafety();
     }, 500);
@@ -111,6 +123,7 @@ for (const button of modeButtons) {
 }
 
 openEditor.addEventListener('click', () => {
+  editorTrigger = openPopover?.trigger;
   closePopover();
   editor.dataset.large = 'false';
   enlarge.textContent = '大图预览';
@@ -130,8 +143,7 @@ editor.addEventListener('close', () => {
   if (session.hidden) {
     reopen.querySelector('button').focus({ preventScroll: true });
   } else {
-    showControlView('safety');
-    togglePopover(controls, menu, openEditor);
+    restoreSafetyEntry(editorTrigger, openEditor);
   }
 });
 
@@ -163,6 +175,7 @@ upload.addEventListener('change', async () => {
 
 save.addEventListener('click', () => {
   saving = true;
+  saveFailed = false;
   notice('正在同步到书房主机…');
   renderEditor();
   setTimeout(() => {
@@ -171,6 +184,7 @@ save.addEventListener('click', () => {
       hideWindow('书房主机已离线。重连后可核对已保存样式。');
       notice('连接已断开，保存结果待确认。', true);
     } else if (scenario.value === 'failed') {
+      saveFailed = true;
       notice('书房主机未能保存样式，请重试。', true);
     } else {
       const previous = saved;
@@ -183,11 +197,18 @@ save.addEventListener('click', () => {
   }, 800);
 });
 
-scenario.addEventListener('change', renderSafety);
+scenario.addEventListener('change', () => {
+  clearTimeout(switching);
+  switching = null;
+  mode = 'off';
+  modeFailed = false;
+  renderSafety();
+});
 session.addEventListener('preview-session-closed', () => {
   clearTimeout(switching);
   switching = null;
   mode = 'off';
+  modeFailed = false;
   renderSafety();
 });
 new MutationObserver(renderSafety).observe(session, { attributes: true, attributeFilter: ['hidden', 'data-phase'] });

@@ -41,8 +41,9 @@ using NativeEventResult = long;
 class WindowsFrameFilter final : public QObject, public QAbstractNativeEventFilter
 {
 public:
-    WindowsFrameFilter(QWindow &window, HWND handle)
-        : QObject(&window), handle_(handle)
+    WindowsFrameFilter(QWindow &window, HWND handle, QColor background)
+        : QObject(&window), handle_(handle),
+          brush_(CreateSolidBrush(RGB(background.red(), background.green(), background.blue())))
     {
         QCoreApplication::instance()->installNativeEventFilter(this);
         connect(&window, &QWindow::windowStateChanged, this, [this, &window] {
@@ -55,6 +56,7 @@ public:
 
     ~WindowsFrameFilter() override
     {
+        if (brush_) DeleteObject(brush_);
         if (IsWindow(handle_))
             markFullscreen(false);
     }
@@ -67,6 +69,13 @@ public:
         if (event.hwnd != handle_)
             return false;
 
+        if (event.message == WM_ERASEBKGND && brush_) {
+            RECT client{};
+            if (GetClientRect(handle_, &client) && FillRect(reinterpret_cast<HDC>(event.wParam), &client, brush_)) {
+                *result = 1;
+                return true;
+            }
+        }
         if (event.message == WM_NCCALCSIZE) {
             // Let Qt observe the adjusted rectangle so its stored margins match the Win32 client.
             auto &client = event.wParam ? reinterpret_cast<NCCALCSIZE_PARAMS *>(event.lParam)->rgrc[0]
@@ -94,12 +103,13 @@ private:
     }
 
     const HWND handle_;
+    const HBRUSH brush_;
     bool fullscreenMarked_ = false;
 };
 
 } // namespace
 
-bool installWindowsWindowFrame(QWindow &window)
+bool installWindowsWindowFrame(QWindow &window, QColor resizeBackground)
 {
     const auto handle = reinterpret_cast<HWND>(window.winId());
     constexpr LONG_PTR requiredStyles = WS_CAPTION | WS_THICKFRAME;
@@ -109,7 +119,7 @@ bool installWindowsWindowFrame(QWindow &window)
         return false;
     }
 
-    auto *filter = new WindowsFrameFilter(window, handle);
+    auto *filter = new WindowsFrameFilter(window, handle, resizeBackground);
     // Keep the requested client size when removing the original title bar.
     constexpr UINT flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
     if (SUCCEEDED(extendFrame(handle)) && SetWindowPos(handle, nullptr, 0, 0, client.right, client.bottom, flags))

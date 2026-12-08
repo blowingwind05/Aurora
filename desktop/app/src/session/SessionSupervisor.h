@@ -118,6 +118,7 @@ class SessionSupervisor final : public QObject, private SessionControl::SessionC
     Q_PROPERTY(QVariantMap sessionSafety READ sessionSafety NOTIFY sessionSafetyChanged)
     Q_PROPERTY(QVariantMap audioGain READ audioGain NOTIFY audioGainChanged)
     Q_PROPERTY(QVariantMap displayState READ displayState NOTIFY displaysChanged)
+    Q_PROPERTY(QVariantMap controlState READ controlState NOTIFY videoSettingsChanged)
     Q_PROPERTY(QVariantMap videoSettings READ videoSettings NOTIFY videoSettingsChanged)
     Q_PROPERTY(bool videoSettingsPending READ videoSettingsPending NOTIFY videoSettingsChanged)
     Q_PROPERTY(QString videoSettingsMessage READ videoSettingsMessage NOTIFY videoSettingsChanged)
@@ -165,10 +166,11 @@ public:
     QVariantMap audioGain() const;
     QVariantMap displayState() const;
     QVariantMap videoSettings() const;
+    QVariantMap controlState() const;
     bool videoSettingsPending() const { return videoChange_.has_value(); }
     QString videoSettingsMessage() const { return videoMessage_; }
     // True accepts an asynchronous change. Completion follows encoder confirmation or video attachment.
-    bool reconfigureVideo(SessionPlaybackSettings settings);
+    bool reconfigureVideo(SessionPlaybackSettings settings, const QString &option = {});
     void synchronizePlaybackPreferences(SessionPlaybackSettings settings, const QString &changedOption);
     void denyPlaybackReconfigure();
 
@@ -184,6 +186,7 @@ public:
     Q_INVOKABLE bool requestDisplay(const QString &operation, const QString &id = {});
     Q_INVOKABLE bool requestPrivacyAppearance(const QString &action, const QUrl &image = {});
     Q_INVOKABLE void requestVideoSetting(QString option, QString value);
+    Q_INVOKABLE void rememberHostAudio(bool muted);
     Q_INVOKABLE void rememberInputPreference(const QString &option, bool enabled);
     Q_INVOKABLE void refreshVideoBitrate();
 
@@ -195,7 +198,8 @@ signals:
     void videoReadyChanged();
     void unlockInputAcknowledged(bool delivered);
     void companionUiReady();
-    void manageUnlockPasswordRequested();
+    void topBarRevealRequested();
+    void manageUnlockPasswordRequested(bool enableAfterSave);
     void playbackActivated();
     void fullScreenChanged();
     void connectionChanged();
@@ -206,7 +210,7 @@ signals:
     void sessionSafetyChanged();
     void audioGainChanged();
     void videoSettingsChanged();
-    void videoSettingsApplied(bool success);
+    void videoSettingsApplied(bool success, const QUuid &attempt);
     void videoSettingRequested(QString option, QString value);
     void playbackReconfigureRequested(const QString &line);
     // The preference owner validates the value and handles persistence.
@@ -250,6 +254,7 @@ private:
     void handleLine(QByteArray line);
     void workerFinished(int code, QProcess::ExitStatus status);
     void retireWorker();
+    void cancelVideoChange();
     void beginStop(SessionEnd reason);
     void finish(SessionResult result);
     void completeFinish();
@@ -307,6 +312,7 @@ private:
     SessionView view_;
     std::optional<VideoChange> videoChange_;
     QJsonObject confirmedVideoSettings_;
+    QString videoOption_;
     QString videoMessage_;
     QMetaObject::Connection ownerStateChanged_;
     QMetaObject::Connection ownerDestroyed_;

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPoint>
 #include <QVariantMap>
 #include <QString>
 #include <QUrl>
@@ -30,17 +31,19 @@ public:
 
     QString prepare(const QUuid &attempt, const QString &deviceName,
                     Aurora::Session::SessionSupervisor &session, Aurora::Session::SessionView &view);
+    Q_INVOKABLE QPoint cursorPosition() const;
     void show();
-    void openUnlockDialog(const QUuid &attempt, const QString &deviceName);
+    void openUnlockDialog(const QUuid &attempt, const QString &deviceName, bool enableAfterSave);
     void closeUnlockDialog();
     void close(const QUuid &attempt);
 
 signals:
     void companionStateChanged();
+    void unlockDialogClosed();
     void activated();
     void clipboardSyncRequested(bool enabled);
     void autoUnlockRequested(bool enabled);
-    void manageUnlockPasswordRequested();
+    void manageUnlockPasswordRequested(bool enableAfterSave);
     void saveUnlockPasswordRequested(bool enabled, const QString &password);
     void clearUnlockPasswordRequested();
 

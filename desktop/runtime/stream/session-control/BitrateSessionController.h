@@ -41,6 +41,7 @@ private:
     bool capabilityReported_ = false;
     QTimer poll_{this};
     StreamSession::SafetyReadBackoff backoff_;
+    QString error_;
     QUuid request_;
     std::optional<int> updating_;
 };

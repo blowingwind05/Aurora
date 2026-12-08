@@ -608,6 +608,7 @@ void SupervisorTests::authorizationAndView()
 #ifdef Q_OS_WIN
     const auto view = makeView(owner);
     owner.setWindowState(Qt::WindowMaximized);
+    QSignalSpy reveals(&session, &SessionSupervisor::topBarRevealRequested);
     QSignalSpy sizes(&session, &SessionSupervisor::clientPixelSizeChanged);
     QVERIFY(session.start({attempt, generation}, view));
     QVERIFY(!session.start({attempt, generation}, view));
@@ -617,6 +618,7 @@ void SupervisorTests::authorizationAndView()
     QCOMPARE(session.connectionMetrics().value("codec").toString(), QString("HEVC"));
     QVERIFY(session.networkPoor());
     QTRY_VERIFY_WITH_TIMEOUT(session.fullScreen(), 2000);
+    QTRY_COMPARE(reveals.size(), 1);
     session.setFullScreen(false);
     QTRY_COMPARE(owner.windowState(), Qt::WindowMaximized);
     session.setViewport(QRect(0, 44, 540, 310), false);
@@ -833,11 +835,18 @@ void SupervisorTests::bitrateChangesWithoutRestarting()
     QTRY_COMPARE_WITH_TIMEOUT(session.videoSettings().value("liveBitrateMaximum").toInt(), 25000, 4000);
     QTRY_VERIFY_WITH_TIMEOUT(session.audioGain().value("available").toBool(), 3000);
     session.requestAudioGain(64);
-    const bool accepted = session.reconfigureVideo(replacement);
+    const bool accepted = session.reconfigureVideo(replacement, "bitrate");
     QVERIFY2(accepted, qPrintable(session.videoSettingsMessage()));
+    const auto pending = session.controlState();
+    QCOMPARE(pending.value("pendingPreferences").toMap().value("bitrate").toInt(), 15000);
+    QCOMPARE(pending.value("preferences").toMap().value("bitrate").toInt(), 20000);
+    QVERIFY(pending.value("videoSettingsMessage").toString().isEmpty());
     QVERIFY(session.videoReady());
     QTRY_COMPARE_WITH_TIMEOUT(applied.size(), 1, 4000);
-    QCOMPARE(applied.first().first().toBool(), !pendingResult);
+    QVERIFY(applied.first().first().toBool());
+    QCOMPARE(applied.first().at(1).toUuid(), attempt);
+    QVERIFY(session.controlState().value("pendingPreferences").toMap().isEmpty());
+    QVERIFY(session.controlState().value("bitrateError").toString().isEmpty());
     QTRY_COMPARE_WITH_TIMEOUT(session.videoSettings().value("bitrate").toString(), QString("15000"), 4000);
     QCOMPARE(applied.size(), 1);
     QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30"}));
@@ -1071,8 +1080,11 @@ void SupervisorTests::videoCancelDuringTeardown()
     QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
     QVERIFY(session.start({attempt, generation}, pictureView(owner)));
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Streaming, 3000);
-    QVERIFY(session.reconfigureVideo(picture("50")));
+    QVERIFY(session.reconfigureVideo(picture("50"), "fps"));
+    QCOMPARE(session.controlState().value("pendingPreferences").toMap().value("fps").toInt(), 50);
     QVERIFY(session.cancel(attempt));
+    QVERIFY(!session.videoSettingsPending());
+    QVERIFY(session.controlState().value("pendingPreferences").toMap().isEmpty());
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
     QCOMPARE(outcome(finished).reason, SessionEnd::Cancelled);
     QCOMPARE(applied.size(), 1);

@@ -14,7 +14,7 @@ Window {
     height: 580
     minimumWidth: 320
     minimumHeight: 400
-    color: qmlWindowFrame ? "transparent" : AuroraTheme.frame
+    color: qmlWindowFrame ? "transparent" : nativeWindowsFrame ? AuroraTheme.surface : AuroraTheme.frame
     flags: qmlWindowFrame ? Qt.Window | Qt.FramelessWindowHint : Qt.Window
 
     property bool customWindowChrome: AuroraTheme.windows

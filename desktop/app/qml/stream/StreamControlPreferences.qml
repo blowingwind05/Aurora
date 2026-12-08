@@ -18,6 +18,14 @@ QtObject {
         }
     }
 
+    function hostMute() {
+        const preference = values.remoteAudioMuted
+        const raw = values["audio-on-host"]
+        const value = raw === "on" || raw === "off" ? raw === "off" : preference && preference.value
+        return typeof value === "boolean"
+            ? {value: value, writable: writable && (!preference || preference.writable === true)} : null
+    }
+
     readonly property var settings: ({
         resolution: {value: values.resolution, writable: writable, options: [
             {value: "host", label: qsTr("跟随被控端")}, {value: "1280x720", label: "720p"},
@@ -39,16 +47,15 @@ QtObject {
             {value: "stereo", label: qsTr("立体声")}, {value: "5.1-surround", label: qsTr("5.1 环绕声")},
             {value: "7.1-surround", label: qsTr("7.1 环绕声")}
         ]},
-        remoteAudioMuted: values["audio-on-host"] === undefined ? null :
-            {value: values["audio-on-host"] === "off", writable: writable},
-        swapMouseButtons: {value: values["mouse-buttons-swap"] === "on", writable: inputWritable},
+        remoteAudioMuted: hostMute(),
+        swapMouseButtons: values["mouse-buttons-swap"] === undefined ? null : {value: values["mouse-buttons-swap"] === "on", writable: inputWritable},
         clipboardSync: desktopToggle("clipboardSync", "clipboard-sync", true),
         autoUnlock: desktopToggle("autoUnlock", "auto-unlock", false),
-        reverseScroll: {value: values["reverse-scroll-direction"] === "on", writable: inputWritable}
+        reverseScroll: values["reverse-scroll-direction"] === undefined ? null : {value: values["reverse-scroll-direction"] === "on", writable: inputWritable}
     })
     readonly property var mouseMode: ({
         value: values["absolute-mouse"] === "off" ? "relative" : "desktop",
         writable: inputWritable,
-        options: [{value: "desktop", label: qsTr("桌面指针")}, {value: "relative", label: qsTr("锁定鼠标")}]
+        options: [{value: "desktop", label: qsTr("桌面指针")}, {value: "relative", label: qsTr("锁定鼠标（相对）")}]
     })
 }

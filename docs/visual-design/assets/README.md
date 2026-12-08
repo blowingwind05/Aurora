@@ -35,4 +35,4 @@
 | 7 | [向日葵花田](wallpapers/default/sunflower-field.webp) | `20261123-144531.jpg`（图一） | 默认壁纸库 |
 | 8 | [逆光云海](wallpapers/default/sunset-sky.webp) | `20261123-144523.jpg`（图二） | 默认壁纸库 |
 
-图五的原图为 1024 × 724 px，上下黑边各 45 px。显示时先取中间 1024 × 634 px 画面，再按卡片比例铺满。其他七张显示素材保留完整画幅。设备卡片原型嵌入前四张，可离线查看。[八张卡片取景对比](../screenshots/components/device-default-wallpapers.png)
+图五的原图为 1024 × 724 px，上下黑边各 45 px。显示时先取中间 1024 × 634 px 画面，再按卡片比例铺满。其他七张显示素材保留完整画幅。桌面设备卡片从本地素材目录读取前四张，可以离线查看。[八张卡片取景对比](../screenshots/components/device-default-wallpapers.png)

@@ -77,11 +77,15 @@ public:
     int sent(Channel channel) const { return sent_[index(channel)]; }
     Request request(Channel channel) const { return pending_[index(channel)].value(); }
 
-    void reply(Channel channel, Result result)
+    bool deliver(Channel channel, Result result)
     {
         const auto pending = std::exchange(pending_[index(channel)], std::nullopt);
-        QVERIFY(pending);
-        QVERIFY(core.complete(channel, pending->token, result));
+        return pending && core.complete(channel, pending->token, result);
+    }
+
+    void reply(Channel channel, Result result)
+    {
+        QVERIFY(deliver(channel, result));
     }
 
 private:
@@ -150,6 +154,7 @@ private slots:
     void sameDisplayPendingRequiresConfiguration();
     void bitrateRevisionAndRange();
     void bitrateRetriesAndCancellation();
+    void bitrateLateWriteAfterReset();
     void bitrateReportsUnsupportedLiveChange();
     void displayInventoryAndRecovery();
     void displayDiscoveryRetries();
@@ -214,6 +219,12 @@ void SessionControlTests::bitrateRevisionAndRange()
     QCOMPARE(bitrate.requestChange(20001, 15000), Change::Unavailable);
     QCOMPARE(bitrate.requestChange(20000, 15000), Change::Started);
     const auto request = transport.request(Channel::Bitrate);
+    QVariantMap inFlight;
+    bitrate.addSettings(inFlight);
+    QCOMPARE(inFlight.value("bitrate").toInt(), 14000);
+    QCOMPARE(inFlight.value("pendingKbps").toInt(), 20000);
+    QVERIFY(inFlight.value("bitratePending").toBool());
+    QCOMPARE(inFlight.value("bitrateMaximum").toInt(), 150000);
     QCOMPARE(request.operation, Operation::BitrateSet);
     QVERIFY(request.bitrate);
     QCOMPARE(request.bitrate->kbps, 20000);
@@ -227,18 +238,50 @@ void SessionControlTests::bitrateRevisionAndRange()
     QVariantMap settings;
     bitrate.addSettings(settings);
     QCOMPARE(settings.value("bitrate").toInt(), 14000);
+    QVERIFY(!settings.value("bitratePending").toBool());
+    QVERIFY(!settings.value("bitrateError").toString().isEmpty());
     QVERIFY(!settings.contains("liveBitrateMaximum"));
     QCOMPARE(bitrate.requestChange(18000, 15000), Change::Unconfirmed);
     QCOMPARE(transport.sent(Channel::Bitrate), 3);
     QTRY_COMPARE_WITH_TIMEOUT(transport.sent(Channel::Bitrate), 4, 1100);
     replyBitrate(transport, Status::BitrateReported, 14000, 8);
-    QCOMPARE(changed.last().first().toString(), QStringLiteral("已重新确认当前码率。"));
+    QVERIFY(changed.last().first().toString().isEmpty());
     QCOMPARE(bitrate.requestChange(18000, 15000), Change::Started);
     replyBitrate(transport, Status::BitrateApplied, 18000, 9);
     QCOMPARE(finished.takeFirst().first().toBool(), true);
     bitrate.addSettings(settings);
     QCOMPARE(settings.value("liveBitrateMaximum").toInt(), 20000);
     QCOMPARE(settings.value("bitrate").toInt(), 18000);
+    QVERIFY(settings.value("bitrateError").toString().isEmpty());
+}
+
+void SessionControlTests::bitrateLateWriteAfterReset()
+{
+    FakeTransport transport;
+    auto &controller = transport.core.bitrate();
+    QSignalSpy finished(&controller, &BitrateSessionController::changeFinished);
+    controller.refresh();
+    replyBitrate(transport, Status::BitrateReported, 14000, 8);
+    QCOMPARE(controller.requestChange(18000, 14000), Change::Started);
+    transport.reply(Channel::Bitrate, {Status::BitrateRejected});
+    QCOMPARE(finished.count(), 1);
+    finished.clear();
+    QCOMPARE(controller.requestChange(18000, 14000), Change::Started);
+    const auto oldWrite = transport.request(Channel::Bitrate).token;
+    controller.reset();
+    Result late{Status::BitrateApplied};
+    late.bitrate = VideoBitrate{"encoder", 18000, 18000, 20000, 9};
+    QVERIFY(!transport.deliver(Channel::Bitrate, late));
+    controller.refresh();
+    QVERIFY(!transport.core.complete(Channel::Bitrate, oldWrite, late));
+    QVERIFY(controller.busy());
+    replyBitrate(transport, Status::BitrateReported, 9000, 1, "new-encoder");
+    QVariantMap state;
+    controller.addSettings(state);
+    QCOMPARE(state.value("bitrate").toInt(), 9000);
+    QVERIFY(!state.value("bitratePending").toBool());
+    QVERIFY(state.value("bitrateError").toString().isEmpty());
+    QVERIFY(finished.isEmpty());
 }
 
 void SessionControlTests::bitrateRetriesAndCancellation()
@@ -263,7 +306,7 @@ void SessionControlTests::bitrateRetriesAndCancellation()
     transport.state.finishing = true;
     bitrate.reset();
     QCOMPARE(transport.cancelled, QList<QUuid>{token});
-    transport.reply(Channel::Bitrate, {Status::Cancelled});
+    QVERIFY(!transport.deliver(Channel::Bitrate, {Status::Cancelled}));
     QVERIFY(!bitrate.busy());
     QVERIFY(!transport.core.complete(Channel::Bitrate, token, {Status::TimedOut}));
 

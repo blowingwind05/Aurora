@@ -95,6 +95,7 @@ Item {
 
             click("privacyEditorImport")
             id = imports.signalArguments[1][0]
+            ignoreWarning(/QML (?:QQuick)?Image: Cannot open: .*\/Wallpapers\/missing\.webp$/)
             verify(editor.provideImport(id, custom("bad", Aurora.AuroraTheme.desktopAsset("Wallpapers/missing.webp"))))
             tryVerify(function() { return control("privacyEditorImportFeedback").text.indexOf("无法预览") >= 0 })
             compare(editor.draft.id, "forest-path")

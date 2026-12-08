@@ -117,6 +117,8 @@ void NativeDesktop::start(bool packaged)
     if (packaged)
         initializeStartup();
     initializeTray();
+    refreshPreferences({{QStringLiteral("action"), QStringLiteral("read-general-settings")},
+                        {QStringLiteral("preferenceRequestId"), 0}});
     if (!directory.isEmpty()) {
         accountAvatar = std::make_unique<Aurora::Ui::AvatarLoader>();
         connect(accountAvatar.get(), &Aurora::Ui::AvatarLoader::dataUriChanged, this, [this] {
@@ -1570,6 +1572,18 @@ void NativeDesktop::handleRequest(const QJsonObject &request)
     }
 }
 
+void NativeDesktop::setFullScreenTopBarReveal(bool enabled)
+{
+    refreshPreferences({{"action", "set-fullscreen-top-bar-reveal"}, {"preferenceValue", enabled},
+                        {"preferenceRequestId", preferenceRequestId + 1}});
+}
+
+void NativeDesktop::setFullScreenFloatingBall(bool enabled)
+{
+    refreshPreferences({{"action", "set-fullscreen-floating-ball"}, {"preferenceValue", enabled},
+                        {"preferenceRequestId", preferenceRequestId + 1}});
+}
+
 void NativeDesktop::refreshPreferences(const QJsonObject &request)
 {
     const int id = request.value(QStringLiteral("preferenceRequestId")).toInt();
@@ -1582,10 +1596,18 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
     QString startupFeedback;
     QString sleepFeedback;
     QString muteOnFocusLossFeedback;
+    QString floatingBallFeedback;
+    QString fullScreenTopBarRevealFeedback;
     const auto muteOnFocusLossOption = QStringLiteral("mute-on-focus-loss");
     if (action == QLatin1String("set-close-to-tray")) {
         if (!trayAvailable || !value.isBool() || !preferences.setCloseToTray(value.toBool()))
             closeFeedback = tr("无法更改关闭窗口的设置。");
+    } else if (action == QLatin1String("set-fullscreen-floating-ball")) {
+        if (!value.isBool() || !preferences.setFullScreenFloatingBall(value.toBool()))
+            floatingBallFeedback = tr("无法保存悬浮球设置。");
+    } else if (action == QLatin1String("set-fullscreen-top-bar-reveal")) {
+        if (!value.isBool() || !preferences.setFullScreenTopBarReveal(value.toBool()))
+            fullScreenTopBarRevealFeedback = tr("无法保存全屏顶栏设置。");
     } else if (action == QLatin1String("set-sleep-mode")) {
         const auto platformMode = Aurora::Platform::parseHostSleepMode(value.toString());
         if (platformMode) {
@@ -1636,6 +1658,10 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
     snapshot.insert(QStringLiteral("generalSettings"), QVariantMap{
         {QStringLiteral("acknowledgedRequestId"), id},
         {QStringLiteral("closeToTray"), tray.isVisible()},
+        {QStringLiteral("fullScreenFloatingBall"), preferences.fullScreenFloatingBall()},
+        {QStringLiteral("floatingBallFeedback"), floatingBallFeedback},
+        {QStringLiteral("fullScreenTopBarReveal"), preferences.fullScreenTopBarReveal()},
+        {QStringLiteral("fullScreenTopBarRevealFeedback"), fullScreenTopBarRevealFeedback},
         {QStringLiteral("trayAvailable"), trayAvailable},
         {QStringLiteral("startupEnabled"), startupEnabled},
         {QStringLiteral("startupAvailable"), startupAvailable},

@@ -15,13 +15,15 @@ Windows、macOS 和手机端共用这套界面图标。Lucide 官方 SVG 来源�
 | 刷新设备、重新检测本机、刷新 Tailscale | [refresh-cw.svg](lucide/refresh-cw.svg) |
 | 复制地址 | [copy.svg](lucide/copy.svg) |
 | 文件传输 | [folder-sync.svg](lucide/folder-sync.svg) |
-| 观看模式 | [square-play.svg](lucide/square-play.svg) |
 | 终端 | [square-terminal.svg](lucide/square-terminal.svg) |
 | 端口映射 | [panels-top-left.svg](lucide/panels-top-left.svg) |
 | 设备卡片「更多工具」 | [Fluent Apps Regular](fluent/ic_fluent_apps_24_regular.svg)，右上角为菱形，16 px 显示，随按钮前景着色。[上游 SVG](https://github.com/microsoft/fluentui-system-icons/blob/main/assets/Apps/SVG/ic_fluent_apps_24_regular.svg) · [本地 MIT 许可](fluent/LICENSE) |
 | 设备卡片「重启」「关机」 | [rotate-ccw.svg](lucide/rotate-ccw.svg) · [power.svg](lucide/power.svg) |
 | 串流窗口「控制中心」 | [双横向滑杆](prototype/stream-control-center.svg)，原型定制，16 px 显示 |
+| 串流控制中心「控件」分类 | [sliders-vertical.svg](lucide/sliders-vertical.svg)，原型内嵌同一轮廓并沿用菜单图标描边。 |
 | 串流控制中心「退出全屏」 | [fullscreen-exit-2.svg](keyline/fullscreen-exit-2.svg)，Keyline Icons 原稿顺时针旋转 90°，左上和右下两只折角向内收。[上游原稿](https://keylineicons.com/icons/fullscreen-exit-2) · [本地 MIT 许可](keyline/LICENSE) |
+| 串流安全页「设置隐私屏保」 | [image.svg](lucide/image.svg) |
+| 串流安全页「设置／更新解锁密码」 | [key-round.svg](lucide/key-round.svg) |
 | 手机串流「键盘」和「触控模式」 | [键盘](prototype/mobile-keyboard.svg) · [触控板](prototype/mobile-touchpad.svg)。原型 CSS 内嵌同一 SVG，修改源稿时同步更新。[手机原型样式](../../source/aurora-mobile.css) |
 | 退出 Tailscale 登录 | [log-out.svg](lucide/log-out.svg) |
 | 返回本机被控 | [arrow-left.svg](lucide/arrow-left.svg) |

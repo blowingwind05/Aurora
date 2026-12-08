@@ -42,6 +42,8 @@ void fresh(const QString &directory)
     const GeneralPreferences general(directory);
     const StreamPreferences stream(directory);
     CHECK(general.closeToTray());
+    CHECK(general.fullScreenTopBarReveal());
+    CHECK(general.fullScreenFloatingBall());
     CHECK(general.sleepMode() == SleepMode::System);
     CHECK(!general.managedHostAllowed());
     CHECK(!general.startupInitialized());
@@ -59,6 +61,8 @@ void fresh(const QString &directory)
     CHECK(!QFileInfo::exists(directory));
 
     CHECK(general.setCloseToTray(true));
+    CHECK(general.setFullScreenTopBarReveal(true));
+    CHECK(general.setFullScreenFloatingBall(true));
     CHECK(general.setManagedHostAllowed(false));
     CHECK(!QFileInfo::exists(directory));
 
@@ -74,6 +78,8 @@ void fresh(const QString &directory)
     CHECK(!GeneralPreferences(directory).portableHostProvisioningFailed());
     CHECK(!general.managedHostAllowed());
     CHECK(general.setCloseToTray(false));
+    CHECK(general.setFullScreenTopBarReveal(false));
+    CHECK(general.setFullScreenFloatingBall(false));
     CHECK(general.setSleepMode(SleepMode::OnAc));
     CHECK(general.setManagedHostAllowed(true));
     CHECK(stream.set("resolution", "3840x2160"));
@@ -83,6 +89,14 @@ void fresh(const QString &directory)
     CHECK(stream.set("vsync", "on"));
 
     const GeneralPreferences reopened(directory);
+    CHECK(!reopened.fullScreenTopBarReveal());
+    CHECK(!reopened.fullScreenFloatingBall());
+    CHECK(readFile(QDir(directory).filePath("disable-fullscreen-floating-ball")).isEmpty());
+    CHECK(reopened.setFullScreenTopBarReveal(true));
+    CHECK(!reopened.fullScreenFloatingBall());
+    CHECK(reopened.setFullScreenFloatingBall(true));
+    CHECK(GeneralPreferences(directory).fullScreenTopBarReveal());
+    CHECK(GeneralPreferences(directory).fullScreenFloatingBall());
     CHECK(!reopened.closeToTray() && reopened.managedHostAllowed() && reopened.startupInitialized());
     CHECK(reopened.sleepMode() == SleepMode::OnAc);
     CHECK(readFile(QDir(directory).filePath("host-sleep-mode")) == "OnAc");
@@ -184,6 +198,10 @@ void failures(const QString &directory)
     const GeneralPreferences unavailable(QString{});
     const StreamPreferences unavailableStream(QString{});
     CHECK(!unavailable.closeToTray());
+    CHECK(unavailable.fullScreenTopBarReveal());
+    CHECK(unavailable.fullScreenFloatingBall());
+    CHECK(!unavailable.setFullScreenTopBarReveal(false));
+    CHECK(!unavailable.setFullScreenFloatingBall(false));
     CHECK(!unavailable.managedHostAllowed());
     CHECK(unavailable.sleepMode() == SleepMode::System);
     CHECK(unavailable.claimStartupInitialization() == StartupClaim::Failed);

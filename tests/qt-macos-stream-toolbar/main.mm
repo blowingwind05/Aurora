@@ -606,8 +606,8 @@ bool testFullscreenTransitions()
     SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "1");
     Viewer viewer;
     if (!check(viewer.install(), "install the toolbar for native fullscreen")) return false;
-    const auto windowedAspect = viewer.window.contentAspectRatio;
-    if (!check(windowedAspect.width > 0 && windowedAspect.height > 0, "start with a constrained windowed aspect"))
+    if (!check(NSEqualSizes(viewer.window.contentAspectRatio, NSZeroSize),
+               "start with an unconstrained windowed aspect ratio"))
         return false;
     AuroraMacTitleBarView* title = nullptr;
     if (!check(viewer.wait([&] {
@@ -628,12 +628,11 @@ bool testFullscreenTransitions()
         }
         finishAuroraSessionToolbarFullscreenChange(viewer.sdl, accepted);
         const bool reached = accepted && viewer.wait([&] {
-            const auto aspect = fullscreen ? NSZeroSize : windowedAspect;
             return !auroraSessionToolbarTransitioning(viewer.sdl) &&
                 bool(viewer.window.styleMask & NSWindowStyleMaskFullScreen) == fullscreen &&
                 bool(viewer.window.toolbar.visible) != fullscreen &&
                 title->isVisible() != fullscreen &&
-                NSEqualSizes(viewer.window.contentAspectRatio, aspect);
+                NSEqualSizes(viewer.window.contentAspectRatio, NSZeroSize);
         });
         if (!reached) {
             const auto aspect = viewer.window.contentAspectRatio;

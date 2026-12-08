@@ -11,14 +11,24 @@ Window {
     readonly property var companion: desktopControls ? desktopControls.companionState : ({})
     property string deviceName
     property bool finished: false
-    readonly property bool switchingPicture: !!session && session.videoSettingsPending === true
+    readonly property var controlState: !finished && session ? session.controlState || ({
+        preferences: session.videoSettings || ({}),
+        liveVideoBitrateLimit: (session.videoSettings || {}).liveBitrateMaximum || 0,
+        videoSettingsPending: session.videoSettingsPending,
+        videoSettingsMessage: session.videoSettingsMessage
+    }) : ({})
+    readonly property bool pictureReady: !finished && !!session && session.videoReady === true
+    readonly property bool switchingPicture: controlState.videoSettingsPending === true
     property bool nativeWindowsFrame: false
     readonly property int videoTop: chrome.contentTop
     readonly property bool windowsChrome: Aurora.AuroraTheme.windows
+    readonly property int resizeInset: windowsChrome && !chrome.fullScreen && visibility !== Window.Maximized ? 5 : 0
+    readonly property rect videoViewport: Qt.rect(resizeInset, videoTop,
+        Math.max(0, width - resizeInset * 2), Math.max(0, height - videoTop - resizeInset))
 
     width: 1040
     height: 640
-    minimumWidth: 420
+    minimumWidth: 400
     minimumHeight: 280
     title: deviceName
     flags: windowsChrome && !nativeWindowsFrame ? Qt.Window | Qt.FramelessWindowHint : Qt.Window
@@ -31,12 +41,40 @@ Window {
             showMaximized()
     }
 
+    readonly property var bridge: typeof auroraBridge !== "undefined" ? auroraBridge : null
+    readonly property var generalSettings: bridge ? bridge.state.generalSettings || ({}) : ({})
+
+    Shortcut {
+        sequence: "Ctrl+Alt+Shift+Z"
+        enabled: window.windowsChrome && chrome.fullScreen && chrome.connected
+        onActivated: chrome.revealTopBarFromShortcut()
+    }
+    // The video HWND receives its own mouse events. Observe motion only while the shortcut owns the bar.
+    Timer {
+        interval: 50
+        repeat: true
+        running: chrome.keyboardReveal && !!window.desktopControls
+        property point previous
+        onRunningChanged: if (running) previous = window.desktopControls.cursorPosition()
+        onTriggered: {
+            const pos = window.desktopControls.cursorPosition()
+            if ((pos.x !== previous.x || pos.y !== previous.y) && pos.y >= chrome.barHeight)
+                chrome.dismissKeyboardReveal()
+            previous = pos
+        }
+    }
+    Connections {
+        target: window.session
+        ignoreUnknownSignals: true
+        function onTopBarRevealRequested() { chrome.revealTopBarFromShortcut() }
+    }
     StreamControlPreferences {
         id: controlPreferences
-        values: Object.assign({}, session ? session.videoSettings : {}, window.desktopControls ? {
+        values: Object.assign({}, window.controlState.preferences || {}, window.desktopControls ? {
             "auto-unlock": window.companion.autoUnlockEnabled ? "on" : "off",
             "clipboard-sync": window.companion.clipboardEnabled ? "on" : "off"
         } : {})
+        bitrateMaximum: window.controlState.bitrateMaximum || 150000
         writable: chrome.connected && !switchingPicture && !window.finished
     }
 
@@ -47,6 +85,11 @@ Window {
         artwork.openEditor()
     }
 
+    function restoreSafetyEntry(entry) {
+        if (visible && !finished && pictureReady)
+            chrome.restoreSafetyEntry(entry)
+    }
+
     function requestPictureSetting(option, value) {
         if (!window.finished && session && !switchingPicture)
             session.requestVideoSetting(option, String(value))
@@ -54,13 +97,11 @@ Window {
 
     function updateViewport() {
         if (!finished && visible && session)
-            session.setViewport(Qt.rect(0, videoTop, width, Math.max(0, height - videoTop)), false)
+            session.setViewport(videoViewport, false)
     }
 
-    onWidthChanged: updateViewport()
-    onHeightChanged: updateViewport()
+    onVideoViewportChanged: updateViewport()
     onVisibleChanged: updateViewport()
-    onVideoTopChanged: updateViewport()
     onClosing: function(event) {
         if (!finished && session) {
             event.accepted = false
@@ -72,7 +113,7 @@ Window {
         y: window.videoTop
         width: parent.width
         height: Math.max(0, parent.height - y)
-        visible: !chrome.connected
+        visible: !window.pictureReady
         reduceMotion: chrome.reduceMotion
         heading: window.switchingPicture ? qsTr("正在切换画质…") : qsTr("正在连接…")
     }
@@ -110,8 +151,7 @@ Window {
             pendingSave = 0
             submittedStyle = null
             editor.endEdit()
-            if (!window.finished && chrome.connected)
-                chrome.focusControls()
+            Qt.callLater(window.restoreSafetyEntry, "privacyAppearance")
         }
 
         Connections {
@@ -189,8 +229,15 @@ Window {
         id: chrome
         anchors.fill: parent
         deviceName: window.deviceName
-        phase: session && session.videoReady ? StreamSessionChrome.Connected : StreamSessionChrome.Connecting
+        phase: window.pictureReady || window.switchingPicture ? StreamSessionChrome.Connected : StreamSessionChrome.Connecting
         fullScreen: !!session && session.fullScreen
+        reduceMotion: !!window.bridge && window.bridge.state.reduceMotion === true
+        fullScreenFloatingBall: window.generalSettings.fullScreenFloatingBall !== false
+        fullScreenTopBarReveal: window.generalSettings.fullScreenTopBarReveal !== false
+        onFullScreenFloatingBallRequested: enabled => window.bridge.setFullScreenFloatingBall(enabled)
+        onFullScreenTopBarRevealRequested: enabled => window.bridge.setFullScreenTopBarReveal(enabled)
+        floatingBallFeedback: window.generalSettings.floatingBallFeedback || ""
+        topBarRevealFeedback: window.generalSettings.fullScreenTopBarRevealFeedback || ""
         windowsOverlays: window.windowsChrome
         nativeWindowCorners: window.nativeWindowsFrame
         windowControls: window.windowsChrome ? window : null
@@ -219,10 +266,20 @@ Window {
         connectionMetrics: session ? session.connectionMetrics : ({})
         preferences: controlPreferences.values.resolution ? controlPreferences.settings : ({})
         mouseMode: controlPreferences.values.resolution ? controlPreferences.mouseMode : null
+        mouseCaptured: window.controlState.mouseCaptured === true
+        releaseMouseShortcut: window.controlState.releaseMouseShortcut || ""
+        canReleaseMouse: window.controlState.canReleaseMouse === true && !!session && typeof session.releaseMouse === "function"
+        onReleaseMouseRequested: if (canReleaseMouse && !window.finished) session.releaseMouse()
+        inputSettingsApplyDuringSession: window.controlState.inputSettingsApplyDuringSession === true
         videoSettingsApplyDuringSession: !!preferences.resolution
         audioSettingsApplyDuringSession: !!preferences.audioConfiguration
-        liveVideoBitrateLimit: session && session.videoSettings ? session.videoSettings.liveBitrateMaximum || 0 : 0
-        videoSettingsMessage: session && !window.finished ? session.videoSettingsMessage || "" : ""
+        pendingPreferences: window.controlState.pendingPreferences || ({})
+        videoSettingsPending: window.switchingPicture
+        bitratePending: window.controlState.bitratePending === true
+        videoSettingsErrorKey: window.controlState.videoSettingsErrorKey || ""
+        bitrateError: window.controlState.bitrateError || ""
+        liveVideoBitrateLimit: window.controlState.liveVideoBitrateLimit || 0
+        videoSettingsMessage: window.controlState.videoSettingsMessage || ""
         networkQuality: session && session.networkPoor ? StreamSessionChrome.Poor : StreamSessionChrome.Normal
         privacyScreen: session && !window.finished ? (session.privacyScreen || null) : null
         privacyScreenMessage: connected && session && !window.finished ? session.privacyScreenMessage : ""
@@ -241,10 +298,11 @@ Window {
         onAutoUnlockRequested: function(enabled) {
             if (!window.finished && window.desktopControls) window.desktopControls.autoUnlockRequested(enabled)
         }
-        onManageUnlockPasswordRequested: {
+        onManageUnlockPasswordRequested: function(enableAfterSave) {
             if (window.finished || !window.desktopControls) return
+            chrome.safetyAnchor = chrome.panelAnchor
             chrome.closePanel(false)
-            window.desktopControls.manageUnlockPasswordRequested()
+            window.desktopControls.manageUnlockPasswordRequested(enableAfterSave)
         }
         onSessionSafetyRequested: function(option, enabled) {
             if (session && !window.finished)
@@ -263,13 +321,41 @@ Window {
         onCodecRequested: function(value) { window.requestPictureSetting("video-codec", value) }
         onHdrRequested: function(enabled) { window.requestPictureSetting("hdr", enabled ? "on" : "off") }
         onAudioConfigurationRequested: function(value) { window.requestPictureSetting("audio-config", value) }
-        onRemoteAudioMutedRequested: function(muted) { window.requestPictureSetting("audio-on-host", muted ? "off" : "on") }
+        onRemoteAudioMutedRequested: function(muted) { if (session && !window.finished) session.rememberHostAudio(muted) }
         onMouseModeRequested: function(mode) { session.rememberInputPreference("absolute-mouse", mode === "desktop") }
         onSwapMouseButtonsRequested: function(enabled) { session.rememberInputPreference("mouse-buttons-swap", enabled) }
         onReverseScrollRequested: function(enabled) { session.rememberInputPreference("reverse-scroll-direction", enabled) }
         onPrivacyModeRequested: function(mode) {
             if (!window.finished && session)
                 session.setPrivacyMode(mode)
+        }
+    }
+
+    Repeater {
+        model: window.resizeInset > 0 ? [
+            Qt.LeftEdge, Qt.RightEdge, Qt.TopEdge, Qt.BottomEdge,
+            Qt.LeftEdge | Qt.TopEdge, Qt.RightEdge | Qt.TopEdge,
+            Qt.LeftEdge | Qt.BottomEdge, Qt.RightEdge | Qt.BottomEdge
+        ] : []
+
+        MouseArea {
+            required property int modelData
+            objectName: "streamResizeHandle-" + modelData
+            readonly property bool resizeLeft: (modelData & Qt.LeftEdge) !== 0
+            readonly property bool resizeRight: (modelData & Qt.RightEdge) !== 0
+            readonly property bool resizeTop: (modelData & Qt.TopEdge) !== 0
+            readonly property bool resizeBottom: (modelData & Qt.BottomEdge) !== 0
+            readonly property bool resizeHorizontal: resizeLeft || resizeRight
+            readonly property bool resizeVertical: resizeTop || resizeBottom
+
+            width: resizeHorizontal ? (resizeVertical ? 10 : window.resizeInset) : window.width - 20
+            height: resizeVertical ? (resizeHorizontal ? 10 : window.resizeInset) : window.height - 20
+            x: resizeLeft ? 0 : resizeRight ? window.width - width : 10
+            y: resizeTop ? 0 : resizeBottom ? window.height - height : 10
+            hoverEnabled: true
+            cursorShape: resizeHorizontal && resizeVertical ? (resizeLeft === resizeTop ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor)
+                : resizeHorizontal ? Qt.SizeHorCursor : Qt.SizeVerCursor
+            onPressed: window.startSystemResize(modelData)
         }
     }
 

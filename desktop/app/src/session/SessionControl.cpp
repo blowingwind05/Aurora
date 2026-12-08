@@ -31,11 +31,7 @@ void SessionSupervisor::initializeControlTransport()
     connect(&safety, &SessionControl::SafetySessionController::audioGainChanged, this, &SessionSupervisor::audioGainChanged);
     connect(&safety, &SessionControl::SafetySessionController::preferenceChangeRequested,
             this, &SessionSupervisor::preferenceChangeRequested);
-    connect(&bitrate, &SessionControl::BitrateSessionController::changed, this, [this](const QString &message) {
-        if (!message.isEmpty())
-            videoMessage_ = message;
-        emit videoSettingsChanged();
-    });
+    connect(&bitrate, &SessionControl::BitrateSessionController::changed, this, &SessionSupervisor::videoSettingsChanged);
     connect(&bitrate, &SessionControl::BitrateSessionController::changeFinished, this, &SessionSupervisor::finishVideoBitrateChange);
 
     if (platform_ != Stream::RuntimePlatform::Windows)
@@ -47,7 +43,9 @@ void SessionSupervisor::initializeControlTransport()
         connect(adapter.get(), &Control::Adapter::finished, this,
                 [this, channel](const QUuid &token, const Control::Result &result) {
             const bool finishing = pendingFinish_.has_value();
-            if (controls_.complete(channel, token, result) && finishing)
+            controls_.complete(channel, token, result);
+            // A cancelled request can still be the last adapter to drain.
+            if (finishing)
                 completeFinish();
         }, Qt::QueuedConnection);
         adapter->setPlaybackSender([this](const QUuid &token, const QStringList &arguments) {

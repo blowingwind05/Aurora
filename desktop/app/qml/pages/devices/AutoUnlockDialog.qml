@@ -72,6 +72,16 @@ Popup {
         }
         Text {
             width: parent.width
+            visible: !dialog.showToggle && dialog.displayName.length > 0
+            text: qsTr("被控设备 · %1").arg(dialog.displayName)
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: AuroraTheme.muted
+            font.family: AuroraTheme.font
+            font.pixelSize: 12
+        }
+        Text {
+            width: parent.width
             text: qsTr("仅在被控端确认处于锁屏状态时自动输入一次密码；密码使用系统加密能力保存在本机，不会上传或明文保存。")
             wrapMode: Text.Wrap
             color: AuroraTheme.muted
@@ -139,6 +149,13 @@ Popup {
                 border.color: AuroraTheme.blue
                 visible: toggle.visualFocus
             }
+        }
+        Text {
+            visible: !dialog.showToggle
+            text: qsTr("解锁密码")
+            color: AuroraTheme.ink
+            font.family: AuroraTheme.font
+            font.pixelSize: 13
         }
         TextField {
             id: password

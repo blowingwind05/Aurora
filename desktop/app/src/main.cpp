@@ -4,6 +4,7 @@
 #include "platform/PlatformBackends.h"
 #ifdef Q_OS_WIN
 #include "platform/WindowsWindowFrame.h"
+#include <qt_windows.h>
 #endif
 #include "ui/AuroraMore.h"
 #include "ui/DesktopBridge.h"
@@ -99,6 +100,27 @@ protected:
     }
 };
 
+#ifdef Q_OS_WIN
+bool checkResizeBackground(QWindow &window, COLORREF expected)
+{
+    const HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc) return false;
+    const HBITMAP pixel = CreateBitmap(1, 1, 1, 32, nullptr);
+    const HGDIOBJ previous = pixel ? SelectObject(dc, pixel) : nullptr;
+    bool matches = false;
+    if (previous && previous != HGDI_ERROR) {
+        SetPixel(dc, 0, 0, RGB(0, 0, 0));
+        const auto erased = SendMessageW(reinterpret_cast<HWND>(window.winId()), WM_ERASEBKGND,
+                                         reinterpret_cast<WPARAM>(dc), 0);
+        matches = erased == 1 && GetPixel(dc, 0, 0) == expected;
+        SelectObject(dc, previous);
+    }
+    if (pixel) DeleteObject(pixel);
+    DeleteDC(dc);
+    return matches;
+}
+#endif
+
 bool verifyNativeUi(QWindow &window, StreamSessionWindow &sessionWindow, DesktopBridge &bridge)
 {
     if (window.isVisible() || !window.property("managedClose").toBool())
@@ -109,8 +131,11 @@ bool verifyNativeUi(QWindow &window, StreamSessionWindow &sessionWindow, Desktop
     const auto attempt = QUuid::createUuid();
     const auto error = sessionWindow.prepare(attempt, QStringLiteral("Aurora"), session, view);
     const bool ready = error.isEmpty() && view.owner && !view.owner->isVisible() && view.viewport.y() > 0;
+    const bool colorsMatch = !window.property("nativeWindowsFrame").toBool() ||
+        (ready && checkResizeBackground(window, RGB(255, 255, 255)) &&
+         checkResizeBackground(*view.owner, RGB(0x15, 0x1d, 0x2a)));
     sessionWindow.close(attempt);
-    if (!ready)
+    if (!ready || !colorsMatch)
         return false;
 #else
     Q_UNUSED(sessionWindow);
@@ -193,7 +218,7 @@ int main(int argc, char *argv[])
     if (!window)
         return 1;
 #ifdef Q_OS_WIN
-    if (window->property("nativeWindowsFrame").toBool() && !installWindowsWindowFrame(*window)) {
+    if (window->property("nativeWindowsFrame").toBool() && !installWindowsWindowFrame(*window, Qt::white)) {
         qWarning("Aurora could not install the native Windows window frame.");
         if (checkNative)
             return 1;

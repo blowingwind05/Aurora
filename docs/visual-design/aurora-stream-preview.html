@@ -5,10 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Aurora 串流窗口</title>
   <link rel="stylesheet" href="source/aurora-stream.css">
+  <link rel="stylesheet" href="source/aurora-settings-select.css">
   <script src="source/aurora-frame-rates.js" defer></script>
+  <script src="source/aurora-preview-preferences.js" defer></script>
   <script src="source/aurora-stream.js" defer></script>
   <script src="source/aurora-stream-privacy.js" defer></script>
   <script src="source/aurora-stream-safety.js" defer></script>
+  <script src="source/aurora-stream-controls.js" defer></script>
 </head>
 <body>
   <svg class="glyph-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -16,8 +19,8 @@
     <symbol id="glyph-full" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3"/></symbol>
     <symbol id="glyph-unfull" viewBox="0 0 24 24"><path transform="rotate(90 12 12)" d="M21 10H14.5C14.22386 10 14 9.77614 14 9.5V3M3 14H9.5C9.77614 14 10 14.22386 10 14.5V21" /></symbol>
     <symbol id="glyph-controls" viewBox="0 0 24 24"><path d="M3 7h2.5m5 0H21M3 17h10.5m5 0H21"/><circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/></symbol>
+    <symbol id="glyph-overlay-controls" viewBox="0 0 24 24"><path d="M10 8h4"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M17 16h4"/><path d="M19 12V3"/><path d="M19 21v-5"/><path d="M3 14h4"/><path d="M5 10V3"/><path d="M5 21v-7"/></symbol>
     <symbol id="glyph-disconnect" viewBox="0 0 24 24"><path d="M10 17l5-5-5-5m5 5H3m10-8h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5"/></symbol>
-    <symbol id="glyph-check" viewBox="0 0 24 24"><path stroke-width="3" d="m5 12 4 4L19 6"/></symbol>
     <symbol id="glyph-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/></symbol>
     <symbol id="glyph-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="glyph-signal" viewBox="0 0 24 24"><path d="M4 20v-2m5 2v-5m5 5v-9m5 9V6"/></symbol>
@@ -30,6 +33,7 @@
     <symbol id="glyph-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="glyph-max" viewBox="0 0 24 24"><rect width="14" height="14" x="5" y="5" rx="1"/></symbol>
     <symbol id="glyph-restore" viewBox="0 0 24 24"><rect width="11" height="11" x="4" y="9" rx="1"/><path d="M9 5h10a1 1 0 0 1 1 1v10"/></symbol>
+    <symbol id="glyph-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 1 1 8 0v4"/></symbol>
     <symbol id="glyph-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   </svg>
 
@@ -48,7 +52,9 @@
       </label>
       <label class="preview-quality">隐私场景
         <select aria-label="隐私场景" data-preview-privacy>
-          <option value="ready">支持自定义</option><option value="legacy">仅支持切换模式</option>
+          <option value="ready">支持自定义</option><option value="legacy">仅支持默认屏保</option>
+          <option value="no-display-off">不支持关闭显示器</option>
+          <option value="mode-failed">切换模式失败</option>
           <option value="unsupported">不支持隐私保护</option><option value="failed">保存失败</option>
           <option value="offline">保存时断线</option>
         </select>
@@ -58,17 +64,37 @@
           <option value="ready">支持全部开关</option>
           <option value="limited">无法保持静音</option>
           <option value="legacy">旧版被控端</option>
+          <option value="unconfirmed">状态暂未确认</option>
           <option value="failed">更改失败</option>
         </select>
       </label>
+      <label class="preview-quality">应用场景
+        <select data-preview-apply>
+          <option value="ready">当前会话可调</option>
+          <option value="deferred">兼容设置下次连接</option>
+          <option value="failed">应用失败</option>
+          <option value="clipboard">剪贴板通道不可用</option>
+        </select>
+      </label>
+      <label class="preview-quality">锁屏场景
+        <select data-preview-remote-lock>
+          <option value="unlocked">未锁屏</option>
+          <option value="locked">已锁屏</option>
+          <option value="failed">已锁屏 · 解锁失败</option>
+        </select>
+      </label>
+      <label class="preview-quality" data-preview-windows><input type="checkbox" data-preview-top-bar checked> 全屏时顶边呼出顶栏</label>
       <div class="segmented" role="group" aria-label="平台">
         <button type="button" data-preview-platform="windows" aria-pressed="true">Windows</button>
         <button type="button" data-preview-platform="macos" aria-pressed="false">macOS</button>
       </div>
     </div>
 
-    <section class="session" data-phase="connected" data-platform="windows" aria-label="书房主机串流窗口">
+    <section class="session" data-phase="connected" data-platform="windows" tabindex="-1" aria-label="书房主机串流窗口">
       <div class="fullscreen-edge" aria-hidden="true"></div>
+      <div class="fullscreen-overlays">
+        <button class="fullscreen-orb" type="button" aria-label="控制中心" title="控制中心" aria-controls="control-panel connection-details" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#glyph-controls"/></svg></button>
+      </div>
       <header class="session-bar" aria-label="串流工具栏">
         <div class="traffic" role="group" aria-label="macOS 窗口控制">
           <button type="button" data-window="close" aria-label="关闭窗口" title="关闭窗口"></button>
@@ -85,9 +111,16 @@
               <i aria-hidden="true"></i><span>已连接</span><svg class="icon detail-arrow" aria-hidden="true"><use href="#glyph-down"/></svg>
             </button>
             <section class="connection-panel detail-panel" id="connection-details" aria-label="连接详情" tabindex="-1" hidden>
-              <div class="detail-panel-head">
-                <svg class="icon" aria-hidden="true"><use href="#glyph-signal"/></svg>
-                <span>网络延迟</span><strong data-metric="latency">12 ms</strong>
+              <div class="control-heading detail-navigation" data-detail-navigation hidden>
+                <button type="button" aria-label="返回控制中心" data-detail-back><svg class="icon" aria-hidden="true"><use href="#glyph-back"/></svg></button>
+                <h2>连接详情</h2>
+              </div>
+              <div class="connection-overview">
+                <div class="connection-latency">
+                  <span>网络延迟</span>
+                  <strong data-metric="latency">12 ms</strong>
+                </div>
+                <span class="connection-health"><svg class="icon" aria-hidden="true"><use href="#glyph-signal"/></svg><span data-metric="health">良好</span></span>
               </div>
               <dl class="detail-metrics">
                 <div><dt>画面分辨率</dt><dd>1920 × 1080</dd></div>
@@ -143,80 +176,113 @@
             </button>
             <section class="control-panel" id="control-panel" aria-label="串流控制中心" hidden>
               <div data-control-view="root">
-                <button class="control-row" type="button" data-control-page="quality"><svg class="icon" aria-hidden="true"><use href="#glyph-monitor"/></svg><span>画质</span><svg class="icon next" aria-hidden="true"><use href="#glyph-next"/></svg></button>
-                <button class="control-row" type="button" data-control-page="audio"><svg class="icon" aria-hidden="true"><use href="#glyph-volume"/></svg><span>声音</span><svg class="icon next" aria-hidden="true"><use href="#glyph-next"/></svg></button>
-                <button class="control-row" type="button" data-control-page="input"><svg class="icon" aria-hidden="true"><use href="#glyph-mouse"/></svg><span>输入</span><svg class="icon next" aria-hidden="true"><use href="#glyph-next"/></svg></button>
-                <button class="control-row" type="button" data-control-page="safety"><svg class="icon" aria-hidden="true"><use href="#glyph-shield"/></svg><span>安全</span><svg class="icon next" aria-hidden="true"><use href="#glyph-next"/></svg></button>
+                <div class="control-heading control-home-heading"><h2>控制中心</h2></div>
+                <div class="control-home-rows">
+                  <button class="control-row" type="button" data-control-page="quality"><svg class="icon" aria-hidden="true"><use href="#glyph-monitor"/></svg><span>画质</span><small data-control-summary="quality" aria-hidden="true">1080p · 60 FPS</small><svg class="icon next" aria-hidden="true"><use href="#glyph-next"/></svg></button>
+                  <button class="control-row" type="button" data-control-page="audio"><svg class="icon" aria-hidden="true"><use href="#glyph-volume"/></svg><span>声音</span><small data-control-summary="audio" aria-hidden="true">80%</small><svg class="icon next" aria-hidden="true"><use href="#glyph-next"/></svg></button>
+                  <button class="control-row" type="button" data-control-page="input"><svg class="icon" aria-hidden="true"><use href="#glyph-mouse"/></svg><span>输入</span><small data-control-summary="input" aria-hidden="true">桌面指针</small><svg class="icon next" aria-hidden="true"><use href="#glyph-next"/></svg></button>
+                  <button class="control-row" type="button" data-control-page="safety"><svg class="icon" aria-hidden="true"><use href="#glyph-shield"/></svg><span>安全</span><small data-control-summary="safety" aria-hidden="true">隐私保护已关闭</small><svg class="icon next" aria-hidden="true"><use href="#glyph-next"/></svg></button>
+                  <button class="control-row" type="button" data-control-page="fullscreen-controls"><svg class="icon" aria-hidden="true"><use href="#glyph-overlay-controls"/></svg><span>控件</span><svg class="icon next" aria-hidden="true"><use href="#glyph-next"/></svg></button>
+                </div>
                 <div class="control-actions">
+                  <button class="control-row" type="button" data-fullscreen-details hidden><svg class="icon" aria-hidden="true"><use href="#glyph-signal"/></svg><span>连接详情</span><svg class="icon next" aria-hidden="true"><use href="#glyph-next"/></svg></button>
                   <button class="control-row fullscreen" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#glyph-full"/></svg><span>全屏</span></button>
                   <button class="control-row disconnect" type="button"><svg class="icon" aria-hidden="true"><use href="#glyph-disconnect"/></svg><span>断开远控</span></button>
                 </div>
               </div>
               <div data-control-view="quality" hidden>
-                <div class="control-heading"><button type="button" data-control-back aria-label="返回控制中心"><svg class="icon" aria-hidden="true"><use href="#glyph-back"/></svg></button><strong>画质</strong></div>
+                <div class="control-heading"><button type="button" data-control-back aria-label="返回控制中心"><svg class="icon" aria-hidden="true"><use href="#glyph-back"/></svg></button><h2>画质</h2></div>
                 <div class="control-fields">
-                  <fieldset><legend>分辨率</legend><div class="control-choices">
-                    <label><input type="radio" name="resolution" value="720p"><span>720p</span></label>
-                    <label><input type="radio" name="resolution" value="1080p" checked><span>1080p</span></label>
-                    <label><input type="radio" name="resolution" value="1440p"><span>1440p</span></label>
-                    <label><input type="radio" name="resolution" value="4K"><span>4K</span></label>
-                  </div></fieldset>
-                  <fieldset><legend>帧率</legend><div class="control-choices" data-frame-rate-choices></div></fieldset>
-                  <div class="control-range"><label for="control-bitrate">视频码率</label><output for="control-bitrate">20 Mbps</output><input type="range" id="control-bitrate" min="0.5" max="150" step="0.5" value="20"></div>
-                  <fieldset><legend>视频编码</legend><div class="control-choices">
-                    <label><input type="radio" name="codec" value="auto" checked><span>自动</span></label>
-                    <label><input type="radio" name="codec" value="h264"><span>H.264</span></label>
-                    <label><input type="radio" name="codec" value="hevc"><span>HEVC</span></label>
-                    <label><input type="radio" name="codec" value="av1"><span>AV1</span></label>
-                  </div></fieldset>
-                  <label class="control-switch"><span>启用 HDR（实验）</span><input type="checkbox" role="switch"></label>
+                  <div class="control-group">
+                    <label class="control-field"><span id="control-resolution-label">分辨率</span><select data-control-setting="resolution" aria-labelledby="control-resolution-label" aria-describedby="quality-feedback"><option value="host">跟随被控端</option><option value="1280x720">720p</option><option value="1920x1080" selected>1080p</option><option value="2560x1440">1440p</option><option value="3840x2160">2160p</option></select></label>
+                    <fieldset><legend>帧率</legend><div class="control-choices" data-frame-rate-choices></div></fieldset>
+                    <div class="control-range"><label for="control-bitrate">视频码率</label><output for="control-bitrate">20 Mbps</output><input type="range" id="control-bitrate" data-control-setting="bitrate" min="0.5" max="150" step="0.5" value="20" aria-describedby="bitrate-note"></div>
+                    <p class="control-timing" id="bitrate-note" hidden></p>
+                  </div>
+                  <div class="control-group">
+                    <label class="control-field"><span id="control-codec-label">视频编码</span><select data-control-setting="codec" aria-labelledby="control-codec-label" aria-describedby="quality-feedback"><option value="auto" selected>自动</option><option value="H.264">H.264</option><option value="HEVC">HEVC</option><option value="AV1">AV1</option></select></label>
+                    <label class="control-switch"><span>启用 HDR（实验）</span><input type="checkbox" role="switch" data-control-setting="hdr" aria-describedby="quality-feedback"></label>
+                  </div>
+                  <p class="control-timing" data-deferred="quality" hidden>下次连接生效</p>
+                  <p class="control-feedback" role="status" data-control-feedback="quality" id="quality-feedback" hidden></p>
                 </div>
               </div>
               <div data-control-view="audio" hidden>
-                <div class="control-heading"><button type="button" data-control-back aria-label="返回控制中心"><svg class="icon" aria-hidden="true"><use href="#glyph-back"/></svg></button><strong>声音</strong><small>下次连接生效</small></div>
+                <div class="control-heading"><button type="button" data-control-back aria-label="返回控制中心"><svg class="icon" aria-hidden="true"><use href="#glyph-back"/></svg></button><h2>声音</h2></div>
                 <div class="control-fields">
-                  <fieldset><legend>音频配置</legend><div class="control-choices">
-                    <label><input type="radio" name="channels" value="stereo" checked><span>立体声</span></label>
-                    <label><input type="radio" name="channels" value="5.1"><span>5.1 声道</span></label>
-                    <label><input type="radio" name="channels" value="7.1"><span>7.1 声道</span></label>
-                  </div></fieldset>
-                  <label class="control-switch" data-safety-legacy-mute hidden><span>远端扬声器静音</span><input type="checkbox" role="switch" checked></label>
+                  <div class="control-group" data-gain-group>
+                    <div class="control-range"><label for="capture-audio-gain">采集音量</label><output for="capture-audio-gain">80%</output><input type="range" id="capture-audio-gain" data-control-setting="gain" min="0" max="100" step="1" value="80" aria-describedby="gain-feedback"></div>
+                    <p class="control-feedback" role="status" data-control-feedback="gain" id="gain-feedback" hidden></p>
+                  </div>
+                  <div class="control-group">
+                    <label class="control-field"><span id="control-channels-label">音频配置</span><select data-control-setting="channels" aria-labelledby="control-channels-label" aria-describedby="audio-feedback"><option value="stereo" selected>立体声</option><option value="5.1-surround">5.1 环绕声</option><option value="7.1-surround">7.1 环绕声</option></select></label>
+                    <p class="control-timing" data-deferred="audio" hidden>音频配置下次连接生效</p>
+                    <div data-safety-legacy-mute hidden><label class="control-switch"><span>远端扬声器静音</span><input type="checkbox" role="switch" data-control-setting="legacy-mute" aria-describedby="legacy-mute-note"></label><p class="control-timing" id="legacy-mute-note">下次连接生效</p></div>
+                    <p class="control-feedback" role="status" data-control-feedback="audio" id="audio-feedback" hidden></p>
+                  </div>
                 </div>
               </div>
               <div data-control-view="input" hidden>
-                <div class="control-heading"><button type="button" data-control-back aria-label="返回控制中心"><svg class="icon" aria-hidden="true"><use href="#glyph-back"/></svg></button><strong>输入</strong></div>
-                <fieldset class="control-fields"><legend class="sr-only">鼠标模式</legend>
-                  <div class="mouse-modes">
-                    <label class="mode"><input type="radio" name="mouse" value="desktop" checked><span>桌面指针</span><svg class="icon check" aria-hidden="true"><use href="#glyph-check"/></svg></label>
-                    <label class="mode"><input type="radio" name="mouse" value="relative"><span>锁定鼠标（相对）</span><svg class="icon check" aria-hidden="true"><use href="#glyph-check"/></svg></label>
+                <div class="control-heading"><button type="button" data-control-back aria-label="返回控制中心"><svg class="icon" aria-hidden="true"><use href="#glyph-back"/></svg></button><h2>输入</h2></div>
+                <div class="control-fields">
+                  <div class="control-group">
+                    <label class="control-field">
+                      <span id="control-mouse-label">鼠标模式</span>
+                      <select data-control-setting="mouse" aria-labelledby="control-mouse-label">
+                        <option value="desktop" selected>桌面指针</option>
+                        <option value="relative">锁定鼠标（相对）</option>
+                      </select>
+                    </label>
+                    <p class="key-hint" hidden>释放鼠标 <kbd>Ctrl+Alt+Shift+Z</kbd></p>
+                    <button class="control-row control-inline" data-release-mouse type="button" hidden><span>释放当前鼠标</span><svg class="icon inline-trailing" aria-hidden="true"><use href="#glyph-mouse"/></svg></button>
                   </div>
-                  <p class="key-hint" hidden>释放鼠标 <kbd>Ctrl+Alt+Shift+Z</kbd></p>
-                  <p class="control-timing">下次连接生效</p>
-                  <label class="control-switch"><span>交换鼠标左右键</span><input type="checkbox" role="switch"></label>
-                  <label class="control-switch"><span>反转滚轮方向</span><input type="checkbox" role="switch"></label>
-                </fieldset>
+                  <div class="control-group">
+                    <label class="control-switch"><span>同步剪贴板</span><input type="checkbox" role="switch" data-control-setting="clipboard" checked aria-describedby="clipboard-feedback"></label>
+                    <p class="control-feedback" role="status" data-control-feedback="clipboard" id="clipboard-feedback" hidden></p>
+                  </div>
+                  <div class="control-group">
+                    <label class="control-switch"><span>交换鼠标左右键</span><input type="checkbox" role="switch" data-control-setting="swap" aria-describedby="input-deferred"></label>
+                    <label class="control-switch"><span>反转滚轮方向</span><input type="checkbox" role="switch" data-control-setting="reverse" aria-describedby="input-deferred"></label>
+                    <p class="control-timing" id="input-deferred">下次连接生效</p>
+                    <p class="control-feedback" role="status" data-control-feedback="input" hidden></p>
+                  </div>
+                </div>
               </div>
               <div data-control-view="safety" hidden>
-                <div class="control-heading"><button type="button" data-control-back aria-label="返回控制中心"><svg class="icon" aria-hidden="true"><use href="#glyph-back"/></svg></button><strong>安全</strong></div>
+                <div class="control-heading"><button type="button" data-control-back aria-label="返回控制中心"><svg class="icon" aria-hidden="true"><use href="#glyph-back"/></svg></button><h2>安全</h2></div>
                 <div class="control-fields">
-                  <div class="safety-controls">
+                  <div class="control-group">
+                    <div class="safety-controls">
                     <label class="control-switch"><span>远程结束后自动锁屏</span><input type="checkbox" role="switch" data-safety-option="lock-on-end" aria-describedby="safety-lock-note"></label>
-                    <p class="control-timing" id="safety-lock-note" hidden>被控端暂不支持结束后锁屏。</p>
+                    <p class="control-feedback" id="safety-lock-note" role="status" hidden></p>
                     <label class="control-switch"><span>被控端静音</span><input type="checkbox" role="switch" data-safety-option="mute" aria-describedby="safety-mute-note"></label>
-                    <p class="control-timing" id="safety-mute-note" hidden></p>
-                    <label class="control-switch"><span>结束后恢复被控端声音</span><input type="checkbox" role="switch" data-safety-option="restore-audio" aria-describedby="safety-restore-note"></label>
-                    <p class="control-timing" id="safety-restore-note" hidden></p>
-                    <p class="control-timing safety-feedback" role="status" data-safety-feedback></p>
+                    <p class="control-feedback" id="safety-mute-note" role="status" hidden></p>
+                    <label class="control-switch"><span>结束后恢复被控端声音</span><input type="checkbox" role="switch" data-safety-option="restore-audio" checked aria-describedby="safety-restore-note"></label>
+                    <p class="control-feedback" id="safety-restore-note" role="status" hidden></p>
+                    <p class="control-feedback" role="status" data-safety-feedback hidden></p>
+                    </div>
                   </div>
-                  <div class="privacy-mode-heading"><strong>隐私保护</strong><span data-privacy-state role="status">关闭</span></div>
-                  <div class="control-choices privacy-modes" role="group" aria-label="隐私保护模式">
-                    <button type="button" data-privacy-mode="off" aria-pressed="true">关闭</button>
-                    <button type="button" data-privacy-mode="display-off" aria-pressed="false">关闭显示器</button>
-                    <button type="button" data-privacy-mode="screensaver" aria-pressed="false">隐私屏保</button>
+                  <div class="control-group">
+                    <h3 id="stream-privacy-mode-label">隐私保护</h3>
+                    <div class="control-choices privacy-modes" role="group" aria-labelledby="stream-privacy-mode-label"><button type="button" data-privacy-mode="off" aria-pressed="true">关闭</button><button type="button" data-privacy-mode="display-off" aria-pressed="false">关闭显示器</button><button type="button" data-privacy-mode="screensaver" aria-pressed="false">隐私屏保</button></div>
+                    <p class="control-feedback" data-privacy-state role="status" hidden></p>
+                    <button class="control-row control-inline control-with-icon privacy-open" type="button" data-privacy-open><img class="icon inline-leading" src="assets/icons/lucide/image.svg" alt=""><span>设置隐私屏保</span><svg class="icon next" aria-hidden="true"><use href="#glyph-next"/></svg></button>
+                    <p class="control-timing" data-privacy-capability hidden></p>
                   </div>
-                  <p class="control-timing" data-privacy-capability>被控设备为书房主机。选择模式后立即切换。</p>
-                  <button class="control-row privacy-open" type="button" data-privacy-open><span>设置隐私屏保</span><img class="icon" src="assets/icons/lucide/settings.svg" alt=""><svg class="icon next" aria-hidden="true"><use href="#glyph-next"/></svg></button>
-                  <p class="control-timing" data-privacy-saved>已保存样式 · 晴空山谷</p>
+                  <div class="control-group">
+                    <label class="control-switch"><span>锁屏时自动解锁</span><input type="checkbox" role="switch" data-control-setting="unlock" aria-describedby="unlock-feedback"></label>
+                    <button class="control-row control-inline control-with-icon" type="button" data-unlock-open><img class="icon inline-leading" src="assets/icons/lucide/key-round.svg" alt=""><span>设置解锁密码</span><svg class="icon next" aria-hidden="true"><use href="#glyph-next"/></svg></button>
+                    <p class="control-feedback" role="status" data-control-feedback="unlock" id="unlock-feedback" hidden></p>
+                  </div>
+                </div>
+              </div>
+              <div data-control-view="fullscreen-controls" hidden>
+                <div class="control-heading"><button type="button" data-control-back aria-label="返回控制中心"><svg class="icon" aria-hidden="true"><use href="#glyph-back"/></svg></button><h2>控件</h2></div>
+                <div class="control-fields">
+                  <div class="control-group">
+                    <label class="control-switch"><span>显示悬浮球</span><input type="checkbox" role="switch" data-menu-fullscreen-orb checked></label>
+                    <label class="control-switch"><span>全屏时顶边呼出顶栏</span><input type="checkbox" role="switch" data-menu-top-bar checked></label>
+                  </div>
                 </div>
               </div>
             </section>
@@ -232,6 +298,13 @@
 
       <div class="surface" aria-label="远程画面">
         <img class="frame" src="assets/wallpapers/default/mountain-valley.webp" alt="串流首帧占位，晴空山谷壁纸" draggable="false">
+        <div class="manual-unlock" data-manual-unlock hidden>
+          <div class="manual-unlock-row">
+            <span class="manual-unlock-state"><svg class="icon" aria-hidden="true"><use href="#glyph-lock"/></svg>被控端已锁屏</span>
+            <button type="button" class="manual-unlock-button" data-request-manual-unlock>一键解锁</button>
+          </div>
+          <p class="manual-unlock-feedback" data-manual-unlock-feedback role="status" hidden></p>
+        </div>
         <div class="placeholder connection">
           <div class="center-content">
             <i class="spinner" aria-hidden="true"></i>
@@ -283,6 +356,15 @@
         <button class="extension-save privacy-action" type="button" data-privacy-save disabled><i class="privacy-spinner" hidden aria-hidden="true"></i><span>保存样式</span></button>
       </div>
     </footer>
+  </dialog>
+  <dialog class="unlock-editor" aria-labelledby="unlock-title">
+    <form method="dialog" class="unlock-form">
+      <header><h2 id="unlock-title">设置解锁密码</h2><p>被控设备 · 书房主机</p></header>
+      <p class="unlock-note">确认处于锁屏状态后自动输入一次。正式应用使用系统加密，将密码保存在本机。</p>
+      <label for="unlock-password">解锁密码</label>
+      <div class="unlock-field"><input id="unlock-password" type="password" autocomplete="off" autofocus><button type="button" data-unlock-reveal aria-label="显示密码" aria-pressed="false"><img class="icon" src="assets/icons/lucide/eye.svg" alt=""></button></div>
+      <footer><button type="button" data-unlock-clear hidden>清除已保存密码</button><button class="privacy-action" type="button" data-unlock-cancel>取消</button><button class="extension-save privacy-action" type="submit" disabled>保存</button></footer>
+    </form>
   </dialog>
 </body>
 </html>

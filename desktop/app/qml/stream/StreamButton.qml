@@ -10,9 +10,9 @@ Aurora.AuroraButton {
     property bool showLabel: true
     property bool rowStyle: false
     property bool flushRow: false
-    property bool iconAfterLabel: false
+    property string summary
     property url trailingIcon
-    spacing: rowStyle ? (iconAfterLabel ? 6 : 9) : 5
+    spacing: rowStyle ? 9 : 5
     // The streaming button's content item already handles horizontal insets.
     leftPadding: 0
     rightPadding: 0
@@ -45,7 +45,7 @@ Aurora.AuroraButton {
 
             Aurora.AuroraGlyph {
                 id: glyph
-                x: button.iconAfterLabel && label.visible ? label.x + label.width + button.spacing : 0
+                x: 0
                 width: button.icon.width
                 height: button.icon.height
                 anchors.verticalCenter: parent.verticalCenter
@@ -55,7 +55,7 @@ Aurora.AuroraButton {
             }
             StreamText {
                 id: label
-                x: button.iconAfterLabel ? 0 : line.parent.iconSpace
+                x: line.parent.iconSpace
                 width: Math.max(0, line.width - line.parent.iconSpace)
                 height: parent.height
                 visible: button.showLabel
@@ -65,6 +65,17 @@ Aurora.AuroraButton {
                 elide: Text.ElideRight
                 Accessible.ignored: true
             }
+        }
+
+        StreamText {
+            x: line.x + line.width + 5
+            width: Math.max(0, parent.width - x - parent.trailing)
+            height: parent.height
+            text: button.summary
+            horizontalAlignment: Text.AlignRight
+            elide: Text.ElideRight
+            font.pixelSize: 11
+            color: Aurora.AuroraTheme.muted
         }
 
         Aurora.AuroraGlyph {

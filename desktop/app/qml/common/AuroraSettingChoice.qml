@@ -115,9 +115,13 @@ T.ComboBox {
         margins: 6
         width: field.width
         height: Math.min(contentItem.implicitHeight + topPadding + bottomPadding,
-                         field.Window.height - 2 * margins)
-        y: anchorTop + field.height + height + 4 + margins <= field.Window.height
-            ? field.height + 4 : -height - 4
+                         Math.max(0, field.Window.height - 2 * margins))
+        readonly property bool preferBelow: anchorTop + field.height + height + 4 + margins <= field.Window.height
+        readonly property bool preferAbove: anchorTop - height - 4 >= margins
+        y: preferBelow ? field.height + 4
+           : preferAbove ? -height - 4
+           : Math.max(margins - anchorTop,
+                      Math.min(field.Window.height - margins - height - anchorTop, field.height + 4))
 
         onAboutToShow: anchorTop = field.mapToItem(null, 0, 0).y
 

@@ -7,6 +7,7 @@
 #endif
 
 #include <QCoreApplication>
+#include <QCursor>
 #include <QGuiApplication>
 #include <QDebug>
 #include <QQmlComponent>
@@ -45,7 +46,7 @@ QString StreamSessionWindow::prepare(const QUuid &attempt, const QString &device
         return QCoreApplication::translate("NativeDesktop", "无法创建串流窗口。");
 
 #ifdef Q_OS_WIN
-    if (nativeFrame && !installWindowsWindowFrame(*window)) {
+    if (nativeFrame && !installWindowsWindowFrame(*window, QColor(0x15, 0x1d, 0x2a))) {
         qWarning("Aurora could not install the native Windows stream frame.");
         window->setProperty("nativeWindowsFrame", false);
     }
@@ -57,9 +58,10 @@ QString StreamSessionWindow::prepare(const QUuid &attempt, const QString &device
     object.release();
     window_.reset(window);
     attempt_ = attempt;
+    const QRect viewport = window->property("videoViewport").toRect();
     const int top = window->property("videoTop").toInt();
     view.owner = window;
-    view.viewport = QRect(0, top, window->width(), qMax(0, window->height() - top));
+    view.viewport = viewport.isValid() ? viewport : QRect(0, top, window->width(), qMax(0, window->height() - top));
     return {};
 }
 
@@ -76,7 +78,7 @@ void configureMacSessionDialog(QWindow &window);
 void presentMacSessionDialog(QWindow &window);
 #endif
 
-void StreamSessionWindow::openUnlockDialog(const QUuid &attempt, const QString &deviceName)
+void StreamSessionWindow::openUnlockDialog(const QUuid &attempt, const QString &deviceName, bool enableAfterSave)
 {
     if (attempt.isNull() || (window_ && attempt != attempt_)) return;
     if (!unlockDialog_) {
@@ -91,6 +93,11 @@ void StreamSessionWindow::openUnlockDialog(const QUuid &attempt, const QString &
         }
         object.release();
         unlockDialog_.reset(dialog);
+        if (!window_) {
+            connect(dialog, &QWindow::visibleChanged, this, [this, dialog](bool visible) {
+                if (!visible && unlockDialog_.get() == dialog) emit unlockDialogClosed();
+            });
+        }
         dialog->setTransientParent(window_.get());
         if (window_) {
             dialog->setModality(Qt::WindowModal);
@@ -101,6 +108,7 @@ void StreamSessionWindow::openUnlockDialog(const QUuid &attempt, const QString &
         configureMacSessionDialog(*dialog);
 #endif
     }
+    unlockDialog_->setProperty("enableAfterSave", enableAfterSave);
     QMetaObject::invokeMethod(unlockDialog_.get(), "openEditor");
 #ifdef Q_OS_MACOS
     presentMacSessionDialog(*unlockDialog_);
@@ -113,6 +121,11 @@ void StreamSessionWindow::closeUnlockDialog()
         dialog->close();
         dialog->deleteLater();
     }
+}
+
+QPoint StreamSessionWindow::cursorPosition() const
+{
+    return window_ ? window_->mapFromGlobal(QCursor::pos()) : QPoint{};
 }
 
 void StreamSessionWindow::show()

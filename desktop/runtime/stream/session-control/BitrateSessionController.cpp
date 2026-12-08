@@ -15,6 +15,13 @@ BitrateSessionController::BitrateSessionController(SessionControlTransport &tran
 
 void BitrateSessionController::addSettings(QVariantMap &settings) const
 {
+    settings.insert(QStringLiteral("bitratePending"), updating_.has_value());
+    settings.insert(QStringLiteral("pendingKbps"), updating_.value_or(0));
+    settings.insert(QStringLiteral("bitrateError"), error_);
+    settings.insert(QStringLiteral("bitrateMaximum"), 150000);
+    settings.insert(QStringLiteral("liveVideoBitrateLimit"),
+                    capabilityReported_ && liveBitrate_ ? liveBitrate_->maxRequestedKbps : 0);
+    settings.remove(QStringLiteral("liveBitrateMaximum"));
     if (liveBitrate_) {
         settings.insert(QStringLiteral("bitrate"), QString::number(liveBitrate_->requestedKbps));
         if (capabilityReported_)
@@ -25,6 +32,11 @@ void BitrateSessionController::addSettings(QVariantMap &settings) const
 void BitrateSessionController::refresh()
 {
     const auto context = transport_.context();
+    if (updating_) {
+        if (!busy() && !poll_.isActive() && !start(Control::Operation::BitrateStatus))
+            complete({Control::Status::StartFailed});
+        return;
+    }
     if (context.liveBitrateSupported && context.displayAvailable && !capabilityReported_ && !poll_.isActive())
         start(Control::Operation::BitrateStatus);
 }
@@ -33,9 +45,9 @@ BitrateSessionController::Change BitrateSessionController::requestChange(int req
 {
     if (requestedKbps == (liveBitrate_ ? liveBitrate_->requestedKbps : savedKbps))
         return Change::Unchanged;
-    if (requestedKbps < 500 || !transport_.context().liveBitrateSupported)
+    if (requestedKbps < 500 || requestedKbps > 150000 || !transport_.context().liveBitrateSupported)
         return Change::Unavailable;
-    if (busy())
+    if (busy() || updating_)
         return Change::Busy;
     if (transport_.context().controlsAvailable && !capabilityReported_) {
         refresh();
@@ -61,28 +73,46 @@ bool BitrateSessionController::start(Control::Operation operation, std::optional
     if (!transport_.startRequest(Channel::Bitrate, request))
         return false;
     request_ = token;
-    updating_ = requestedKbps;
+    if (requestedKbps) {
+        updating_ = requestedKbps;
+        error_.clear();
+        backoff_.reset();
+    }
     return true;
 }
 
 void BitrateSessionController::complete(const Control::Result &result)
 {
     request_ = {};
-    const auto updating = std::exchange(updating_, std::nullopt);
+    const auto updating = updating_;
     const auto context = transport_.context();
-    if (context.finishing || !context.activePlayback)
+    if (context.finishing || !context.activePlayback) {
+        updating_.reset();
         return;
+    }
     statusChecked_ = true;
 
     const bool confirmed = result.bitrate && (!liveBitrate_ ||
         (result.bitrate->session == liveBitrate_->session && result.bitrate->revision >= liveBitrate_->revision));
-    const bool recovering = !updating && liveBitrate_ && !capabilityReported_;
-    if (confirmed)
+    const bool readback = result.status == Control::Status::BitrateReported;
+    const bool applied = updating && (readback || result.status == Control::Status::BitrateApplied) &&
+        confirmed && result.bitrate->requestedKbps == *updating;
+    if (updating && !applied && (result.status == Control::Status::BitratePending ||
+        (readback && confirmed && result.bitrate->revision == liveBitrate_->revision))) {
+        if (const auto delay = backoff_.nextRetryMs()) {
+            poll_.start(*delay);
+            return;
+        }
+    }
+    updating_.reset();
+    if (confirmed && (!updating || applied))
         liveBitrate_ = result.bitrate;
     const bool unsupported = !updating && result.status == Control::Status::CapabilityUnavailable;
     if (unsupported)
         liveBitrate_.reset();
-    capabilityReported_ = confirmed || unsupported;
+    const bool rejected = updating && (result.status == Control::Status::BitrateExpired ||
+        result.status == Control::Status::BitrateRejected || result.status == Control::Status::BitrateFailed);
+    capabilityReported_ = confirmed || unsupported || (rejected && capabilityReported_);
     if (capabilityReported_)
         backoff_.reset();
     if (!updating) {
@@ -90,15 +120,12 @@ void BitrateSessionController::complete(const Control::Result &result)
             if (const auto delay = backoff_.nextRetryMs())
                 poll_.start(*delay);
         }
-        emit changed(recovering && confirmed ? SessionControlText::tr("已重新确认当前码率。") : QString());
+        emit changed({});
         return;
     }
 
-    const bool applied = result.status == Control::Status::BitrateApplied && confirmed;
     QString message;
-    if (applied) {
-        message = SessionControlText::tr("编码器已确认新码率。");
-    } else if (result.status == Control::Status::BitratePending || result.status == Control::Status::BitrateBusy) {
+    if (result.status == Control::Status::BitratePending || result.status == Control::Status::BitrateBusy) {
         message = SessionControlText::tr("编码器仍在处理码率变更，请稍后重新检查。");
     } else if (result.status == Control::Status::BitrateExpired) {
         message = SessionControlText::tr("码率请求在编码器执行前已到期。");
@@ -106,12 +133,13 @@ void BitrateSessionController::complete(const Control::Result &result)
         message = SessionControlText::tr("请求的码率超出本次串流的协商范围。");
     } else if (result.status == Control::Status::BitrateFailed) {
         message = SessionControlText::tr("编码器未能应用请求的码率。");
-    } else {
+    } else if (!applied) {
         message = SessionControlText::tr("未收到编码器确认，请重新检查当前码率。");
     }
+    error_ = message;
     if (updating && result.status == Control::Status::CapabilityUnavailable)
         emit liveChangeUnsupported(*updating);
-    if (!applied)
+    if (!applied && !rejected)
         start(Control::Operation::BitrateStatus);
     emit changeFinished(applied, message);
 }
@@ -120,8 +148,10 @@ void BitrateSessionController::reset()
 {
     poll_.stop();
     backoff_.reset();
-    if (busy())
-        transport_.cancelRequest(Channel::Bitrate, request_);
+    const auto cancelled = std::exchange(request_, QUuid{});
+    if (!cancelled.isNull())
+        transport_.cancelRequest(Channel::Bitrate, cancelled);
+    error_.clear();
     liveBitrate_.reset();
     statusChecked_ = false;
     capabilityReported_ = false;

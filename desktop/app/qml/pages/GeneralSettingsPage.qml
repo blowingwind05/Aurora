@@ -15,11 +15,13 @@ Item {
     property string startupFeedback: ""
     property string sleepFeedback: ""
     property string muteOnFocusLossFeedback: ""
+    property string fullScreenTopBarRevealFeedback: ""
 
     signal closeToTrayRequested(bool enabled)
     signal startupEnabledRequested(bool enabled)
     signal sleepModeRequested(string mode)
     signal muteOnFocusLossRequested(bool enabled)
+    signal fullScreenTopBarRevealRequested(bool enabled)
 
     readonly property int inset: compact ? 8 : narrow ? 13 : 21
     readonly property int blockInset: narrow || compact ? 16 : 20
@@ -28,6 +30,7 @@ Item {
     readonly property bool closeToTray: preferences !== null && preferences.closeToTray
     readonly property bool startupEnabled: preferences !== null && preferences.startupEnabled
     readonly property bool muteOnFocusLoss: preferences !== null && preferences.muteOnFocusLoss === true
+    readonly property bool fullScreenTopBarReveal: !preferences || preferences.fullScreenTopBarReveal !== false
     readonly property var sleepModes: ["System", "OnAc", "Always"]
 
     function revealControl(control) {
@@ -254,6 +257,26 @@ Item {
                     }
                 }
                 FieldNote { text: closeRow.visible ? page.closeFeedback : "" }
+
+                SettingRow {
+                    id: topBarRow
+                    visible: !AuroraTheme.mac && !!page.preferences && typeof page.preferences.fullScreenTopBarReveal === "boolean"
+                    label: qsTr("全屏时顶边呼出顶栏")
+
+                    SettingsSwitch {
+                        objectName: "fullScreenTopBarRevealSwitch"
+                        Accessible.name: topBarRow.label
+                        enabled: !page.updating
+                        checked: page.fullScreenTopBarReveal
+                        onToggled: {
+                            const requested = checked
+                            checked = Qt.binding(function() { return page.fullScreenTopBarReveal })
+                            if (requested !== page.fullScreenTopBarReveal)
+                                page.fullScreenTopBarRevealRequested(requested)
+                        }
+                    }
+                }
+                FieldNote { text: topBarRow.visible ? page.fullScreenTopBarRevealFeedback : "" }
             }
 
             SettingsCard {

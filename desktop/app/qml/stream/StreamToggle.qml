@@ -8,7 +8,7 @@ StreamButton {
     signal changeRequested(bool enabled)
 
     rowStyle: true
-    implicitHeight: 24
+    implicitHeight: 30
     cornerRadius: 6
     hoverFill: idleFill
     foreground: enabled ? Aurora.AuroraTheme.ink : Aurora.AuroraTheme.disabled

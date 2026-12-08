@@ -62,7 +62,7 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
         if (option == "clipboard-sync" || option == "auto-unlock") {
             if (value != "on" && value != "off") return;
             if (option == "clipboard-sync") changeClipboardSync(value == "on");
-            else updateUnlockPassword(connection->peerId, value == "on", {}, false);
+            else emit sessionWindow.autoUnlockRequested(value == "on");
             return;
         }
         const Aurora::Preferences::SessionControlChange change{option, value};
@@ -407,16 +407,16 @@ bool NativeDesktop::changeVideoSetting(const QString &option, const QString &val
     updated.overrides.insert(change.option, change.value);
     active.pendingVideoSetting = change;
     const auto attempt = active.attempt;
-    if (sessionSupervisor->reconfigureVideo(playbackSettings(updated)))
+    if (sessionSupervisor->reconfigureVideo(playbackSettings(updated), change.option))
         return true;
     if (connection && connection->attempt == attempt)
         connection->pendingVideoSetting.reset();
     return false;
 }
 
-void NativeDesktop::finishVideoSetting(bool applied)
+void NativeDesktop::finishVideoSetting(bool applied, const QUuid &attempt)
 {
-    if (!connection || !connection->pendingVideoSetting)
+    if (!connection || connection->attempt != attempt || !connection->pendingVideoSetting)
         return;
     const auto change = *std::exchange(connection->pendingVideoSetting, std::nullopt);
     if (!applied || !ownsConnection())

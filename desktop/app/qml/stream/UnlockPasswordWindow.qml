@@ -8,7 +8,8 @@ Window {
     id: editor
     property var desktopControls
     property string deviceName
-    title: qsTr("自动解锁")
+    property bool enableAfterSave: false
+    title: dialog.hasSavedPassword ? qsTr("更新解锁密码") : qsTr("设置解锁密码")
     flags: Qt.Dialog | Qt.FramelessWindowHint
     color: "transparent"
     width: 430
@@ -17,7 +18,7 @@ Window {
     function openEditor() {
         const state = desktopControls.companionState
         show()
-        dialog.openFor("", deviceName, state.autoUnlockEnabled, state.hasUnlockPassword)
+        dialog.openFor("", deviceName, enableAfterSave || state.autoUnlockEnabled, state.hasUnlockPassword)
         raise()
         requestActivate()
     }
@@ -29,7 +30,12 @@ Window {
         showToggle: false
         lookupError: editor.desktopControls ? editor.desktopControls.companionState.unlockPasswordError || "" : ""
         width: editor.width
-        onClosed: editor.hide()
+        onClosed: {
+            editor.hide()
+            const owner = editor.transientParent
+            if (owner && typeof owner.restoreSafetyEntry === "function")
+                Qt.callLater(owner.restoreSafetyEntry, editor.enableAfterSave ? "autoUnlock" : "manageUnlockPassword")
+        }
         onSaveRequested: function(id, enabled, password) {
             if (editor.visible) editor.desktopControls.saveUnlockPasswordRequested(enabled, password)
         }

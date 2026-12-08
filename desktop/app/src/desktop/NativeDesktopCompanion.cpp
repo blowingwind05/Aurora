@@ -16,16 +16,24 @@ void NativeDesktop::initializeCompanion()
 {
     connect(sessionSupervisor.get(), &SessionSupervisor::phaseChanged, this, &NativeDesktop::attachCompanion);
     connect(&sessionWindow, &StreamSessionWindow::clipboardSyncRequested, this, &NativeDesktop::changeClipboardSync);
-    connect(&sessionWindow, &StreamSessionWindow::manageUnlockPasswordRequested, this, [this] {
+    connect(&sessionWindow, &StreamSessionWindow::manageUnlockPasswordRequested, this, [this](bool enableAfterSave) {
         if (ownsConnection() && connection->launched && sessionSupervisor->phase() == SessionSupervisor::Phase::Streaming)
-            sessionWindow.openUnlockDialog(connection->attempt, connection->name);
+            sessionWindow.openUnlockDialog(connection->attempt, connection->name, enableAfterSave);
     });
     connect(sessionSupervisor.get(), &SessionSupervisor::manageUnlockPasswordRequested,
             &sessionWindow, &StreamSessionWindow::manageUnlockPasswordRequested);
+    connect(&sessionWindow, &StreamSessionWindow::unlockDialogClosed, this, [this] {
+        ++unlockDialogRevision_;
+        publishCompanionState();
+    });
     connect(sessionSupervisor.get(), &SessionSupervisor::companionUiReady, this, &NativeDesktop::publishCompanionState);
     connect(sessionSupervisor.get(), &SessionSupervisor::playbackActivated, &sessionWindow, &StreamSessionWindow::activated);
     connect(&sessionWindow, &StreamSessionWindow::autoUnlockRequested, this, [this](bool enabled) {
-        if (ownsConnection()) updateUnlockPassword(connection->peerId, enabled, {}, false);
+        if (!ownsConnection()) return;
+        if (enabled && !hasUnlockPassword_)
+            emit sessionWindow.manageUnlockPasswordRequested(true);
+        else
+            updateUnlockPassword(connection->peerId, enabled, {}, false);
     });
     connect(&sessionWindow, &StreamSessionWindow::saveUnlockPasswordRequested, this,
             [this](bool enabled, const QString &password) {
@@ -108,7 +116,7 @@ void NativeDesktop::publishCompanionState()
     if (!clipboardSaveError_.isEmpty()) clipboard = clipboardSaveError_;
     const QVariantMap state{{"clipboardEnabled", clipboardEnabled_}, {"autoUnlockEnabled", autoUnlockEnabled_},
         {"hasUnlockPassword", hasUnlockPassword_}, {"clipboardSyncMessage", clipboard}, {"autoUnlockMessage", unlock},
-        {"unlockPasswordError", passwordError}};
+        {"unlockPasswordError", passwordError}, {"unlockDialogRevision", unlockDialogRevision_}};
     sessionWindow.setCompanionState(state);
     sessionSupervisor->publishCompanionState(state);
 }
