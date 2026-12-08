@@ -25,6 +25,7 @@
 namespace {
 #ifdef _WIN32
 std::filesystem::path serviceTokenFile;
+Aurora::HostService::Handle serviceCompanionReady;
 #endif
 }
 
@@ -33,6 +34,10 @@ AuroraHostBootstrap::~AuroraHostBootstrap()
     clearPassword();
 #ifdef _WIN32
     if (stopEvent_) {
+        if (serviceCompanionReady) {
+            ResetEvent(serviceCompanionReady.get());
+            serviceCompanionReady.reset();
+        }
         Aurora::Companion::stopService();
         CloseHandle(stopEvent_);
     }
@@ -419,7 +424,8 @@ void auroraHostServiceReady(AuroraHostAuthorize authorize)
         SetEvent(serviceStop);
         return;
     }
-    SetEvent(serviceReady);
+    if (!SetEvent(serviceCompanionReady.get()) || !SetEvent(serviceReady))
+        SetEvent(serviceStop);
 #else
     (void)authorize;
 #endif
@@ -457,9 +463,11 @@ bool AuroraHostBootstrap::initializeService()
 
     Handle stop(OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE | READ_CONTROL, FALSE, StopEvent));
     Handle ready(OpenEventW(EVENT_MODIFY_STATE | READ_CONTROL, FALSE, ReadyEvent));
+    Handle companionReady(OpenEventW(EVENT_MODIFY_STATE | READ_CONTROL, FALSE, CompanionReadyEvent));
     constexpr DWORD eventWriteRights = GENERIC_ALL | GENERIC_WRITE | WRITE_DAC |
         WRITE_OWNER | DELETE | EVENT_MODIFY_STATE;
-    if (!stop || !ready || !administratorOwned(stop.get(), SE_KERNEL_OBJECT, eventWriteRights) ||
+    if (!stop || !ready || !companionReady || !administratorOwned(companionReady.get(), SE_KERNEL_OBJECT, eventWriteRights) ||
+        !administratorOwned(stop.get(), SE_KERNEL_OBJECT, eventWriteRights) ||
         !administratorOwned(ready.get(), SE_KERNEL_OBJECT, eventWriteRights))
         return false;
     // Sunshine initializes its profile cache before main. Accept only the fixed profile
@@ -492,6 +500,7 @@ bool AuroraHostBootstrap::initializeService()
     serviceStop = stopEvent_;
     readyEvent_ = ready.release();
     serviceReady = readyEvent_;
+    serviceCompanionReady = std::move(companionReady);
     serviceSession = session;
     serviceHost = true;
     return true;

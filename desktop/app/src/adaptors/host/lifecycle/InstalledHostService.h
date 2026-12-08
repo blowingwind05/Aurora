@@ -12,11 +12,13 @@ class InstalledHostService
 {
 public:
     enum class Phase { Absent, Unavailable, Stopped, Starting, Running, Stopping, Paused };
+    enum class Companion { Unknown, Missing, Starting, Ready };
     struct Status {
         Phase phase = Phase::Absent;
         quint32 processId = 0;
         bool ready = false;
         QString error;
+        Companion companion = Companion::Unknown;
     };
 
     virtual ~InstalledHostService() = default;

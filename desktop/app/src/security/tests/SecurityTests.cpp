@@ -80,12 +80,12 @@ private slots:
         QCOMPARE(sends, 0);
         QCOMPARE(messages.count(), int(!supported || !error.isEmpty()));
     }
-    void verifyOnce_data() {
+    void boundedVerification_data() {
         QTest::addColumn<bool>("stillLocked");
         QTest::newRow("success") << false;
         QTest::newRow("failure") << true;
     }
-    void verifyOnce() {
+    void boundedVerification() {
         QFETCH(bool, stillLocked);
         auto store = createMemorySecretStore();
         QVERIFY(store->savePassword(key,"sample"));
@@ -100,12 +100,62 @@ private slots:
             controller.playbackReady(key,true);
             QTRY_COMPARE(messages.count(),session);
             QCOMPARE(messages.last().first().toString(), stillLocked ? QStringLiteral("自动解锁未成功，请手动输入密码") :
-                                                                       QStringLiteral("已自动解锁远端桌面"));
+                                                                       QStringLiteral("远端桌面已解锁"));
             controller.playbackReady(key,true);
             QCOMPARE(sends,session);
-            QCOMPARE(queries,2*session);
+            QCOMPARE(queries, (stillLocked ? 4 : 2) * session);
         }
         QVERIFY(secretMatched);
+    }
+    void delayedSignIn() {
+        auto store = createMemorySecretStore();
+        QVERIFY(store->savePassword(key, "sample"));
+        int queries = 0, sends = 0;
+        AutoUnlockController controller(*store, [&](auto reply) {
+            ++queries;
+            reply(queries < 4, true, queries == 2 ? QStringLiteral("timeout") : QString{});
+        }, [&](const QByteArray &) { ++sends; return true; }, 1);
+        QSignalSpy messages(&controller, &AutoUnlockController::status);
+        controller.playbackReady(key, true);
+        controller.acknowledgeInput(true);
+        QTRY_COMPARE(messages.count(), 1);
+        QCOMPARE(messages.first().first().toString(), QStringLiteral("已自动解锁远端桌面"));
+        QCOMPARE(queries, 4);
+        QCOMPARE(sends, 1);
+    }
+    void lateRejection() {
+        auto store = createMemorySecretStore();
+        QVERIFY(store->savePassword(key, "sample"));
+        int queries = 0, sends = 0;
+        AutoUnlockController controller(*store, [&](auto reply) { reply(++queries == 1, true, {}); },
+            [&](const QByteArray &) { ++sends; return true; }, 1);
+        QSignalSpy messages(&controller, &AutoUnlockController::status);
+        controller.playbackReady(key, true);
+        QTRY_COMPARE(messages.count(), 1);
+        QCOMPARE(messages.last().first().toString(), QStringLiteral("远端桌面已解锁"));
+        controller.acknowledgeInput(false);
+        QCOMPARE(messages.last().first().toString(), QStringLiteral("播放进程拒绝了自动解锁请求，密码未发送"));
+        controller.playbackReady(key, true);
+        QCOMPARE(sends, 1);
+    }
+    void noVerificationReply() {
+        auto store = createMemorySecretStore();
+        QVERIFY(store->savePassword(key, "sample"));
+        int queries = 0, sends = 0;
+        AutoUnlockController::LockReply late;
+        AutoUnlockController controller(*store, [&](auto reply) {
+            if (++queries == 1) reply(true, true, {});
+            else late = reply;
+        }, [&](const QByteArray &) { ++sends; return true; }, 1);
+        QSignalSpy messages(&controller, &AutoUnlockController::status);
+        controller.playbackReady(key, true);
+        QTRY_COMPARE_WITH_TIMEOUT(messages.count(), 1, 3000);
+        QCOMPARE(messages.first().first().toString(), QStringLiteral("无法确认远端锁屏状态，请手动解锁"));
+        QVERIFY(late);
+        late(false, true, {});
+        controller.playbackReady(key, true);
+        QCOMPARE(messages.count(), 1);
+        QCOMPARE(sends, 1);
     }
     void staleAndDuplicateReplies() {
         auto store = createMemorySecretStore();
@@ -126,6 +176,30 @@ private slots:
         QCoreApplication::processEvents();
         complete(true,true,{});
         QCOMPARE(sends,1);
+    }
+    void readinessLostDuringLockQuery() {
+        auto store = createMemorySecretStore();
+        QVERIFY(store->savePassword(key, "sample"));
+        AutoUnlockController::LockReply pending;
+        int queries = 0, sends = 0;
+        AutoUnlockController controller(*store, [&](auto reply) { ++queries; pending = reply; },
+            [&](const QByteArray &) { ++sends; return true; }, 1);
+        controller.playbackReady(key, true, false);
+        QCOMPARE(queries, 0);
+        controller.playbackReady(key, true, true);
+        const auto oldReply = pending;
+        controller.playbackReady(key, true, false);
+        controller.playbackReady(key, true, true);
+        QCOMPARE(queries, 2);
+        oldReply(true, true, {});
+        QCOMPARE(sends, 0);
+        pending(true, true, {});
+        QCOMPARE(sends, 1);
+        controller.playbackReady(key, true, false);
+        controller.playbackReady(key, true, true);
+        QTRY_COMPARE(queries, 3);
+        pending(false, true, {});
+        QCOMPARE(sends, 1);
     }
 };
 QTEST_GUILESS_MAIN(SecurityTests)

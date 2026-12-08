@@ -18,7 +18,8 @@ void wipeBytes(QByteArray &bytes);
 class LocalSecretStore {
 public:
     virtual ~LocalSecretStore() = default;
-    virtual bool hasPassword(const DeviceSecretKey &key) const = 0;
+    // A missing item is a normal result. An error describes a failed lookup.
+    virtual bool hasPassword(const DeviceSecretKey &key, QString *error = nullptr) const = 0;
     // The caller owns the UTF-8 buffer and must wipe it after use.
     virtual std::optional<QByteArray> loadPassword(const DeviceSecretKey &key, QString *error = nullptr) const = 0;
     virtual bool savePassword(const DeviceSecretKey &key, const QByteArray &passwordUtf8, QString *error = nullptr) = 0;

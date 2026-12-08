@@ -31,7 +31,8 @@ class DpapiStore final : public LocalSecretStore {
     }
 public:
     explicit DpapiStore(const QString &root) : directory_(QDir(root).filePath("secrets")) {}
-    bool hasPassword(const DeviceSecretKey &key) const override {
+    bool hasPassword(const DeviceSecretKey &key, QString *error) const override {
+        if (error) error->clear();
         return key.isValid() && QFileInfo(path(key)).isFile();
     }
     std::optional<QByteArray> loadPassword(const DeviceSecretKey &key, QString *error) const override {

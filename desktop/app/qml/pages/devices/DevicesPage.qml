@@ -144,6 +144,7 @@ Item {
                     onConnectRequested: function(deviceId) { page.connectRequested(deviceId) }
                     onToolRequested: function(deviceId, action) { page.toolRequested(deviceId, action) }
                     onAutoUnlockRequested: function(deviceId, displayName, autoUnlockEnabled, hasSavedPassword) {
+                        unlockDialog.lookupError = model.unlockPasswordError || ""
                         unlockDialog.openFor(deviceId, displayName, autoUnlockEnabled, hasSavedPassword)
                     }
                     onPowerConfirmationRequested: function(restart, epoch, source) {

@@ -136,7 +136,8 @@ void WINAPI serviceMain(DWORD, wchar_t**)
     const auto owner = readOwnerSid();
     auto workerStop = protectedEvent(StopEvent);
     auto workerReady = protectedEvent(ReadyEvent, owner);
-    if (!stop || !changed || !workerStop || !workerReady || !ownTokenIsSystem() || owner.empty() ||
+    auto companionReady = protectedEvent(CompanionReadyEvent, owner);
+    if (!stop || !changed || !workerStop || !workerReady || !companionReady || !ownTokenIsSystem() || owner.empty() ||
         !ProcessIdToSessionId(GetCurrentProcessId(), &session) || session != 0 ||
         !installedImage(L"AuroraHostService.exe") ||
         !SetEnvironmentVariableW(L"AURORA_SUNSHINE_PROFILE", profileDirectory().c_str())) {
@@ -151,10 +152,12 @@ void WINAPI serviceMain(DWORD, wchar_t**)
         const bool allowed = sessionOwnedBy(active, owner);
         if (worker.process && (bound != active || !allowed || WaitForSingleObject(worker.process.get(), 0) != WAIT_TIMEOUT)) {
             ResetEvent(workerReady.get());
+            ResetEvent(companionReady.get());
             stopWorker(worker, workerStop.get());
         }
         if (!worker.process && allowed) {
             ResetEvent(workerReady.get());
+            ResetEvent(companionReady.get());
             ResetEvent(workerStop.get());
             worker = startWorker(active);
             bound = active;
@@ -164,6 +167,7 @@ void WINAPI serviceMain(DWORD, wchar_t**)
     }
     report(run.status, SERVICE_STOP_PENDING);
     ResetEvent(workerReady.get());
+    ResetEvent(companionReady.get());
     stopWorker(worker, workerStop.get());
     report(run.status, SERVICE_STOPPED);
 }

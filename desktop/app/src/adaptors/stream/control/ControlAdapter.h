@@ -69,7 +69,7 @@ private:
     void workerFinished(int exitCode, QProcess::ExitStatus exitStatus);
     bool checkCurrent();
     void stop(Status status);
-    void finish(Result result);
+    void finish(Result result, int exitCode = -1, const QByteArray &reply = {});
 
     QTimer watchdog_{this};
     QDeadlineTimer deadline_;

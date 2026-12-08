@@ -14,8 +14,9 @@ public:
     // Synchronous handoff to the active playback process. Do not retain the buffer.
     using SendUnlockSecret = std::function<bool(const QByteArray &)>;
     AutoUnlockController(LocalSecretStore &store, QueryLockState queryLockState, SendUnlockSecret sendUnlockSecret,
-                         int verificationDelayMs = 2200, QObject *parent = nullptr);
-    void playbackReady(const DeviceSecretKey &key, bool enabled);
+                         int verificationDelayMs = 1600, QObject *parent = nullptr);
+    void playbackReady(const DeviceSecretKey &key, bool enabled, bool ready = true);
+    void acknowledgeInput(bool delivered);
     // Call on stream teardown, before changing the active host/account.
     void resetSession();
 
@@ -23,14 +24,18 @@ signals:
     void status(const QString &message);
 
 private:
+    enum class Delivery { None, Pending, Delivered, Rejected };
     enum class Stage { Idle, Checking, Waiting, Verifying, Done };
+    void scheduleVerification(const DeviceSecretKey &key);
     void query(const DeviceSecretKey &key, bool verify);
     void checked(const DeviceSecretKey &key, bool verify, bool locked, bool supported, const QString &error);
     LocalSecretStore &store_;
     QueryLockState query_;
     SendUnlockSecret send_;
     int delayMs_;
+    int verificationReads_ = 0;
     quint64 generation_ = 0;
     Stage stage_ = Stage::Idle;
+    Delivery delivery_ = Delivery::None;
 };
 }

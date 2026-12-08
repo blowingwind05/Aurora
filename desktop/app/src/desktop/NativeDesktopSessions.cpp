@@ -110,7 +110,7 @@ bool NativeDesktop::handleConnectAction(const QString &action, const QJsonObject
     }
 
     const auto safetySessionId = QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
-    connection.emplace(Connection{selected->id, selected->name, *tailnetStatus.account, embeddedSelected, safetySessionId});
+    connection.emplace(Connection{selected->id, selected->name, *tailnetStatus.account, embeddedSelected, safetySessionId, selected->platform});
     refreshDeviceWallpapers();
     localPresence->setSessionActive(true);
     reportConnection(tr("正在检查设备连接…"), false);
@@ -203,7 +203,7 @@ void NativeDesktop::prepareNextRoute()
     next.failure.clear();
     const auto &host = *next.selected;
     SessionCandidate candidate{tailnetGeneration, host.id, next.name,
-                               DirectRoute{host.endpoint.address, host.endpoint.port}};
+                               DirectRoute{host.endpoint.address, host.endpoint.port}, next.hostPlatform};
     if (host.viaEmbeddedTailnet)
         candidate.route = EmbeddedRoute{next.peerId, host.endpoint.address};
     next.attempt = sessionSupervisor->prepare(std::move(candidate));
@@ -357,6 +357,7 @@ void NativeDesktop::launchPreparedSession()
     SessionView view;
     const auto selection = streamPreferences.read().withHostOverrides(deviceStreamPreferences().read().overrides);
     connection->playbackPreferences = selection;
+    unlockSaveError_.clear();
     refreshCompanionPreferences();
     auto initial = playbackSettings(connection->playbackPreferences);
     view.preferenceArguments = std::move(initial.preferenceArguments);

@@ -20,7 +20,13 @@ using namespace Aurora::Session;
 class CompanionEndToEndTest : public QObject {
     Q_OBJECT
 private slots:
+    void pairedPlayback_data() {
+        QTest::addColumn<bool>("reject");
+        QTest::newRow("delivered") << false;
+        QTest::newRow("rejected") << true;
+    }
     void pairedPlayback() {
+        QFETCH(bool, reject);
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QDir fixtures(QStringLiteral(TLS_FIXTURES));
@@ -82,7 +88,7 @@ private slots:
         qputenv("AURORA_TEST_STREAM_LAUNCHED", QFile::encodeName(dir.filePath("started")));
         qputenv("AURORA_TEST_STREAM_MODE", "companion");
         qputenv("AURORA_TEST_UNLOCK_RECEIPT", QFile::encodeName(receipt));
-        qputenv("AURORA_TEST_UNLOCK_DIGEST", QCryptographicHash::hash(password, QCryptographicHash::Sha256).toHex());
+        qputenv("AURORA_TEST_UNLOCK_DIGEST", reject ? QByteArray{} : QCryptographicHash::hash(password, QCryptographicHash::Sha256).toHex());
 
         QWindow window;
         window.resize(480, 320);
@@ -114,10 +120,17 @@ private slots:
             matches = secret == password;
             return playback.sendUnlockInput(secret);
         });
+        QSignalSpy acknowledgments(&playback, &SessionSupervisor::unlockInputAcknowledged);
+        connect(&playback, &SessionSupervisor::unlockInputAcknowledged, &session, &CompanionSession::acknowledgeUnlockInput);
         session.start(true, true);
         QTRY_COMPARE(localText, hostText);
         QCOMPARE(writes, 0);
+        QCOMPARE(handoffs, 0);
+        QCOMPARE(lockQueries, 0);
+        session.setVideoReady(playback.videoReady());
         QTRY_COMPARE(handoffs, 1);
+        QTRY_COMPARE(acknowledgments.count(), 1);
+        QCOMPARE(acknowledgments.first().first().toBool(), !reject);
         QVERIFY(matches);
         localText = "from controller";
         session.clipboard().notifyLocalClipboardChanged();
@@ -126,15 +139,16 @@ private slots:
         hostText = "from host";
         session.clipboard().syncNow();
         QTRY_COMPARE(localText, hostText);
-        QTRY_COMPARE(session.unlockMessage(), QStringLiteral("已自动解锁远端桌面"));
-        QCOMPARE(lockQueries, 2);
-        QCOMPARE(QFileInfo(receipt).size(), qint64(1));
+        QTRY_COMPARE(session.unlockMessage(), reject ? QStringLiteral("播放进程拒绝了自动解锁请求，密码未发送") :
+                                                      QStringLiteral("已自动解锁远端桌面"));
+        QCOMPARE(lockQueries, reject ? 1 : 2);
+        QCOMPARE(QFileInfo(receipt).size(), qint64(reject ? 0 : 1));
         relocked = true;
         session.setPreferences(true, true);
         server.clearGrants(); // Reconnect and re-negotiate both capabilities on the same session.
         const auto prior = reads;
         QTRY_VERIFY(reads > prior && session.clipboard().available());
-        QCOMPARE(lockQueries, 2);
+        QCOMPARE(lockQueries, reject ? 1 : 2);
         QCOMPARE(handoffs, 1);
         QCOMPARE(writes, 1);
         playback.requestStop();

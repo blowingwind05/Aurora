@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDebug>
 #include <utility>
 
 using Aurora::DeviceSecretKey;
@@ -48,7 +49,6 @@ void NativeDesktop::attachCompanion()
     const auto identity = Aurora::Stream::readControllerIdentity(connection->prepared->executable);
     companionUnavailable_.clear();
     clipboardSaveError_.clear();
-    unlockSaveError_.clear();
     if (!port || route.address.isNull() || !identity || !secretStore_) {
         companionUnavailable_ = tr("辅助服务不可用：缺少已验证的连接地址或控制端凭据");
         publishCompanionState();
@@ -62,9 +62,16 @@ void NativeDesktop::attachCompanion()
             if (!ownsConnection() || connection->attempt != attempt || connection->unlockHandedOff || !autoUnlockEnabled_)
                 return false;
             // This latch survives worker restarts, route recovery and companion reconnects.
+            if (!sessionSupervisor->sendUnlockInput(secret)) return false;
             connection->unlockHandedOff = true;
-            return sessionSupervisor->sendUnlockInput(secret);
+            return true;
         });
+    connect(sessionSupervisor.get(), &SessionSupervisor::videoReadyChanged, companion_.get(), [this] {
+        companion_->setVideoReady(sessionSupervisor->videoReady());
+    });
+    connect(sessionSupervisor.get(), &SessionSupervisor::unlockInputAcknowledged,
+            companion_.get(), &Aurora::Session::CompanionSession::acknowledgeUnlockInput);
+    companion_->setVideoReady(sessionSupervisor->videoReady());
     auto &clipboard = companion_->clipboard();
     connect(QApplication::clipboard(), &QClipboard::dataChanged, &clipboard,
             &Aurora::Session::ClipboardSyncEngine::notifyLocalClipboardChanged);
@@ -80,7 +87,10 @@ void NativeDesktop::refreshCompanionPreferences()
     const auto settings = StreamPreferences::forDevice(directory, key.tailnetId, key.ownerId, key.hostId).read();
     clipboardEnabled_ = settings.value("clipboard-sync") == "on";
     autoUnlockEnabled_ = settings.value("auto-unlock") == "on";
-    hasUnlockPassword_ = secretStore_ && secretStore_->hasPassword(key);
+    unlockReadError_.clear();
+    hasUnlockPassword_ = secretStore_ && secretStore_->hasPassword(key, &unlockReadError_);
+    if (!unlockReadError_.isEmpty())
+        qWarning().noquote() << unlockReadError_;
     for (const auto *option : {"clipboard-sync", "auto-unlock"})
         connection->playbackPreferences.overrides.insert(option, settings.value(option));
     if (companion_) companion_->setPreferences(clipboardEnabled_, autoUnlockEnabled_);
@@ -93,10 +103,12 @@ void NativeDesktop::publishCompanionState()
     auto unlock = companion_ ? companion_->unlockMessage() : companionUnavailable_;
     if (autoUnlockEnabled_ && !hasUnlockPassword_)
         unlock = tr("请先保存此设备的解锁密码");
-    if (!unlockSaveError_.isEmpty()) unlock = unlockSaveError_;
+    const auto passwordError = unlockSaveError_.isEmpty() ? unlockReadError_ : unlockSaveError_;
+    if (!passwordError.isEmpty()) unlock = passwordError;
     if (!clipboardSaveError_.isEmpty()) clipboard = clipboardSaveError_;
     const QVariantMap state{{"clipboardEnabled", clipboardEnabled_}, {"autoUnlockEnabled", autoUnlockEnabled_},
-        {"hasUnlockPassword", hasUnlockPassword_}, {"clipboardSyncMessage", clipboard}, {"autoUnlockMessage", unlock}};
+        {"hasUnlockPassword", hasUnlockPassword_}, {"clipboardSyncMessage", clipboard}, {"autoUnlockMessage", unlock},
+        {"unlockPasswordError", passwordError}};
     sessionWindow.setCompanionState(state);
     sessionSupervisor->publishCompanionState(state);
 }
@@ -141,11 +153,12 @@ void NativeDesktop::updateUnlockPassword(const QString &deviceId, bool enabled, 
     if (!tailnetStatus.account) return;
     const auto &account = *tailnetStatus.account;
     const DeviceSecretKey key{account.tailnetId, account.ownerId, deviceId};
+    QString secretError;
     bool ok = bool(secretStore_);
-    if (ok && clear) ok = secretStore_->clearPassword(key);
+    if (ok && clear) ok = secretStore_->clearPassword(key, &secretError);
     if (ok && !password.isEmpty()) {
         auto bytes = password.toUtf8();
-        ok = secretStore_->savePassword(key, bytes);
+        ok = secretStore_->savePassword(key, bytes, &secretError);
         Aurora::wipeBytes(bytes);
     }
     const auto settings = StreamPreferences::forDevice(directory, key.tailnetId, key.ownerId, key.hostId);
@@ -153,7 +166,10 @@ void NativeDesktop::updateUnlockPassword(const QString &deviceId, bool enabled, 
         const bool saved = settings.set("auto-unlock", enabled ? "on" : "off");
         ok = saved && ok;
     }
-    const auto feedback = ok ? QString{} : tr("无法保存此设备的解锁设置");
+    const auto feedback = ok ? QString{} : secretError.isEmpty() ? tr("无法保存此设备的解锁设置") :
+        tr("保存失败：%1").arg(secretError);
+    if (!secretError.isEmpty())
+        qWarning().noquote() << feedback;
     if (connection && connection->peerId == deviceId) {
         unlockSaveError_ = feedback;
         refreshCompanionPreferences();
@@ -165,6 +181,9 @@ void NativeDesktop::updateUnlockPassword(const QString &deviceId, bool enabled, 
 void NativeDesktop::finishLogoutSecrets(bool success)
 {
     const auto account = std::exchange(signingOutAccount_, std::nullopt);
-    if (success && account && secretStore_ && !secretStore_->clearAllForAccount(account->tailnetId, account->ownerId))
+    QString error;
+    if (success && account && secretStore_ && !secretStore_->clearAllForAccount(account->tailnetId, account->ownerId, &error)) {
         tailnetFeedback = tr("已退出登录，但未能清除本机保存的解锁密码");
+        if (!error.isEmpty()) tailnetFeedback += tr("：%1").arg(error);
+    }
 }

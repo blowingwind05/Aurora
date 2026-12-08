@@ -22,6 +22,7 @@ struct Context
     bool safetyFinishAvailable = false;
     bool videoSettingsPending = false;
     bool finishing = false;
+    bool liveBitrateSupported = true;
 };
 
 struct Request

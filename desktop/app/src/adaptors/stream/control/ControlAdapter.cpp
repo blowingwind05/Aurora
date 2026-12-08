@@ -9,6 +9,7 @@
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLoggingCategory>
 #include <QThread>
 #include <QtEndian>
 
@@ -16,6 +17,83 @@
 
 namespace Aurora::Stream::Control {
 namespace {
+
+Q_LOGGING_CATEGORY(controlDiagnostics, "aurora.stream.control", QtWarningMsg)
+
+// Worker output can contain session tokens, artwork or host-provided text.
+// Emit only fixed labels for recognized outcomes.
+const char *replyDetail(const Result &result, int exitCode, const QByteArray &output)
+{
+    if (result.safety)
+        return result.safety->starting ? "starting" : "confirmed";
+    if (result.audioGain)
+        return "gain";
+    if (exitCode == 4) {
+        if (output.endsWith("host certificate did not match.")) return "certificate mismatch";
+        if (output.endsWith("could not confirm the paired control endpoint.")) return "endpoint unconfirmed";
+        if (output.endsWith("request was not accepted by the host.")) return "host rejected request";
+        if (output.endsWith("request failed or the host is unavailable.")) return "network request failed";
+    }
+    return output.isEmpty() ? "empty" : "received";
+}
+
+const char *operationName(Operation operation)
+{
+    switch (operation) {
+    case Operation::Restart: return "Restart";
+    case Operation::Shutdown: return "Shutdown";
+    case Operation::PrivacyStatus: return "PrivacyStatus";
+    case Operation::PrivacyOn: return "PrivacyOn";
+    case Operation::PrivacyOff: return "PrivacyOff";
+    case Operation::PrivacyDisplayOff: return "PrivacyDisplayOff";
+    case Operation::AppearanceRead: return "AppearanceRead";
+    case Operation::AppearanceSave: return "AppearanceSave";
+    case Operation::AppearanceReset: return "AppearanceReset";
+    case Operation::BitrateStatus: return "BitrateStatus";
+    case Operation::BitrateSet: return "BitrateSet";
+    case Operation::DisplayControl: return "DisplayControl";
+    case Operation::SessionSafety: return "SessionSafety";
+    }
+    return "Unknown";
+}
+
+const char *statusName(Status status)
+{
+    switch (status) {
+    case Status::Accepted: return "Accepted";
+    case Status::PrivacyReported: return "PrivacyReported";
+    case Status::AppearanceReported: return "AppearanceReported";
+    case Status::AppearanceRefreshQueued: return "AppearanceRefreshQueued";
+    case Status::BitrateReported: return "BitrateReported";
+    case Status::BitrateApplied: return "BitrateApplied";
+    case Status::BitrateStale: return "BitrateStale";
+    case Status::BitrateBusy: return "BitrateBusy";
+    case Status::BitratePending: return "BitratePending";
+    case Status::BitrateExpired: return "BitrateExpired";
+    case Status::BitrateRejected: return "BitrateRejected";
+    case Status::BitrateFailed: return "BitrateFailed";
+    case Status::DisplayReported: return "DisplayReported";
+    case Status::SafetyReported: return "SafetyReported";
+    case Status::SafetyUnavailable: return "SafetyUnavailable";
+    case Status::SafetyRejected: return "SafetyRejected";
+    case Status::SafetyFailed: return "SafetyFailed";
+    case Status::SafetyPending: return "SafetyPending";
+    case Status::CapabilityUnavailable: return "CapabilityUnavailable";
+    case Status::InvalidAuthorization: return "InvalidAuthorization";
+    case Status::InvalidImage: return "InvalidImage";
+    case Status::RouteChanged: return "RouteChanged";
+    case Status::RuntimeUnavailable: return "RuntimeUnavailable";
+    case Status::PairingRequired: return "PairingRequired";
+    case Status::RelayProbeFailed: return "RelayProbeFailed";
+    case Status::StartFailed: return "StartFailed";
+    case Status::TimedOut: return "TimedOut";
+    case Status::WorkerCrashed: return "WorkerCrashed";
+    case Status::OutputLimitExceeded: return "OutputLimitExceeded";
+    case Status::Unconfirmed: return "Unconfirmed";
+    case Status::Cancelled: return "Cancelled";
+    }
+    return "Unknown";
+}
 
 constexpr int powerTimeoutMs = 12000;
 constexpr int privacyTimeoutMs = 8000;
@@ -321,7 +399,7 @@ void Adapter::playbackReply(const QUuid &token, int exitCode, const QByteArray &
         return;
     const int limit = authorization_->operation == Operation::DisplayControl ? maxDisplayOutput : maxOutputBytes;
     finish(output.size() > limit
-        ? Result{Status::OutputLimitExceeded} : parseResult(*authorization_, exitCode, output));
+        ? Result{Status::OutputLimitExceeded} : parseResult(*authorization_, exitCode, output), exitCode, output);
 }
 
 void Adapter::playbackRetired()
@@ -505,7 +583,7 @@ void Adapter::workerFinished(int exitCode, QProcess::ExitStatus exitStatus)
         return;
     }
     finish(exitStatus == QProcess::NormalExit ? parseResult(*authorization_, exitCode, output_)
-                                             : Result{Status::WorkerCrashed});
+                                             : Result{Status::WorkerCrashed}, exitCode, output_);
 }
 
 bool Adapter::checkCurrent()
@@ -538,9 +616,13 @@ void Adapter::stop(Status status)
         finish({*stopped_});
 }
 
-void Adapter::finish(Result result)
+void Adapter::finish(Result result, int exitCode, const QByteArray &reply)
 {
     watchdog_.stop();
+    qCInfo(controlDiagnostics) << "control" << operationName(authorization_->operation)
+        << "viaPlayback=" << waitingForPlayback_ << "status=" << statusName(result.status)
+        << "exitCode=" << exitCode << "replyBytes=" << reply.size()
+        << "detail=" << replyDetail(result, exitCode, reply);
     if (warrantsDiagnostics(result)) {
         if (worker_)
             worker_->logDiagnosticTail("stream control failed");
