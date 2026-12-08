@@ -54,6 +54,10 @@ pwsh -File ./desktop/packaging/Build-Mac.ps1 -Architecture arm64 -TailscaleDirec
 
 构建脚本会从源码编译 Aurora、Moonlight 和 Sunshine，并把节点、Qt 框架与许可材料封装进 `Aurora.app`。中间产物默认写入 `desktop/obj/`，最终发布包输出到 `dist/`。
 
+需要让各版本使用同一签名身份时，在构建环境设置 `AURORA_MAC_SIGNING_CERT_SHA1`，填入钥匙串中代码签名证书的 40 位 SHA-1 指纹。若使用独立钥匙串，可用 `AURORA_MAC_SIGNING_KEYCHAIN` 指定其路径。主程序和内置的 `AuroraHost.app` 会使用同一证书，保留各自的应用标识。首次切换自签名证书后，应在两次安装之间验证录屏和设备控制授权能否沿用。
+
+GitHub Actions 在 `main` 上读取同名仓库变量，并通过 `AURORA_MAC_SIGNING_P12_BASE64` 和 `AURORA_MAC_SIGNING_P12_PASSWORD` 两个仓库秘密导入固定证书及私钥。配置任一项后，缺少其余配置会使构建失败。未设置签名配置的构建使用 ad hoc 签名。更新发布版时继续使用同一证书，并在仓库之外备份证书和私钥。
+
 ## 代码结构
 
 | 路径 | 职责 |

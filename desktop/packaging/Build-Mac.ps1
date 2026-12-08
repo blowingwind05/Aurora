@@ -92,25 +92,7 @@ try {
     }
 
     Invoke-Native python3 @assemble | Out-Host
-    $contents = Join-Path $stagedBundle 'Contents'
-    # Seal Qt and the loose executables before signing the outer app.
-    $qtPaths = @('Frameworks', 'PlugIns', 'Resources/qml' | ForEach-Object { Join-Path $contents $_ })
-    Invoke-Native /usr/bin/find @qtPaths -type f -name '*.dylib' -exec /usr/bin/codesign --force --sign '-' '{}' '+'
-    Invoke-Native /usr/bin/find $qtPaths[0] -depth -type d -name '*.framework' -exec /usr/bin/codesign --force --sign '-' '{}' '+'
-    if ($TailscaleDirectory) {
-        $tailnet = Join-Path $contents 'MacOS/AuroraTailnet'
-        Invoke-Native /bin/chmod +x $tailnet
-        Invoke-Native /usr/bin/codesign --force --sign '-' $tailnet
-    }
-    if (-not $WithoutStreamer) {
-        Invoke-Native /usr/bin/codesign --force --sign '-' (Join-Path $contents 'MacOS/AuroraStream')
-        if (-not $WithoutHost) {
-            # Keep the existing signature from the Sunshine component builder.
-            Invoke-Native /usr/bin/codesign --verify --deep --strict (Join-Path $contents 'Helpers/AuroraHost.app')
-        }
-    }
-    Invoke-Native /usr/bin/codesign --force --sign '-' $stagedBundle
-    Invoke-Native /usr/bin/codesign --verify --deep --strict $stagedBundle
+    Invoke-Native /bin/bash (Join-Path $PSScriptRoot 'Sign-Mac-App.sh') $stagedBundle
     Invoke-Native /usr/bin/ditto -c -k --sequesterRsrc --keepParent $stagedBundle $stagedZip
     & (Join-Path $PSScriptRoot 'Artifact-Checksums.ps1') -Path $stagedZip | Out-Null
 

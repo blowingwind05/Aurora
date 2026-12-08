@@ -316,7 +316,36 @@ jobs:
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
 
       - name: Assemble and sign Aurora.app
+        env:
+          AURORA_MAC_SIGNING_CERT_SHA1: ${{ github.ref == 'refs/heads/main' && vars.AURORA_MAC_SIGNING_CERT_SHA1 || '' }}
+          SIGNING_P12_BASE64: ${{ github.ref == 'refs/heads/main' && secrets.AURORA_MAC_SIGNING_P12_BASE64 || '' }}
+          SIGNING_P12_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.AURORA_MAC_SIGNING_P12_PASSWORD || '' }}
         run: |
+          set -euo pipefail
+          if [[ -n "${AURORA_MAC_SIGNING_CERT_SHA1}$SIGNING_P12_BASE64$SIGNING_P12_PASSWORD" ]]; then
+            if [[ ! "$AURORA_MAC_SIGNING_CERT_SHA1" =~ ^[0-9a-fA-F]{40}$ ||
+                  -z "$SIGNING_P12_BASE64" || -z "$SIGNING_P12_PASSWORD" ]]; then
+              echo 'Configure the certificate fingerprint and both signing secrets together.' >&2
+              exit 1
+            fi
+            umask 077
+            signing_dir="$(mktemp -d "$RUNNER_TEMP/aurora-signing.XXXXXXXX")"
+            export AURORA_MAC_SIGNING_KEYCHAIN="$signing_dir/signing.keychain-db"
+            trap 'security delete-keychain "$AURORA_MAC_SIGNING_KEYCHAIN" >/dev/null 2>&1 || true; rm -rf -- "$signing_dir"' EXIT
+            keychain_password="$(openssl rand -hex 24)"
+            printf '::add-mask::%s\n' "$keychain_password"
+            printf '%s' "$SIGNING_P12_BASE64" | /usr/bin/base64 -D > "$signing_dir/certificate.p12"
+            security create-keychain -p "$keychain_password" "$AURORA_MAC_SIGNING_KEYCHAIN"
+            security unlock-keychain -p "$keychain_password" "$AURORA_MAC_SIGNING_KEYCHAIN"
+            security import "$signing_dir/certificate.p12" -k "$AURORA_MAC_SIGNING_KEYCHAIN" \
+              -P "$SIGNING_P12_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" \
+              "$AURORA_MAC_SIGNING_KEYCHAIN" >/dev/null
+            rm -f "$signing_dir/certificate.p12"
+            unset keychain_password
+            umask 022
+          fi
+          unset SIGNING_P12_BASE64 SIGNING_P12_PASSWORD
           pwsh -NoProfile -File ./desktop/packaging/Build-Mac.ps1 -Architecture "$AURORA_ARCHITECTURE" \
             -StreamerContents "$AURORA_MACOS_STREAMER_CONTENTS" \
             -HostApp "$AURORA_MACOS_COMPONENTS/host/Helpers/AuroraHost.app" \
