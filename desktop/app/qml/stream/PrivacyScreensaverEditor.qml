@@ -30,6 +30,7 @@ FocusScope {
         && (preview.ready || draft.kind === "default" && !draft.previewUrl)
 
     readonly property var presets: [
+        { id: "aurora-gradient", name: qsTr("极光蓝") },
         { id: "mountain-valley", name: qsTr("晴空山谷") },
         { id: "forest-path", name: qsTr("林间小径") },
         { id: "blossom-grove", name: qsTr("花树下") },

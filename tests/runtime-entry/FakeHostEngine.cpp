@@ -6,6 +6,11 @@
 
 #ifdef _WIN32
 #include <windows.h>
+
+int auroraRunServiceWgcWorker(const char*)
+{
+    return 0;
+}
 #endif
 
 bool auroraHostProfileReady()

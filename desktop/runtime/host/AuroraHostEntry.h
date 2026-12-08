@@ -36,6 +36,8 @@ bool auroraHostServiceDesktopAllowed();
 using AuroraHostAuthorize = bool (*)(std::string_view);
 void auroraHostServiceReady(AuroraHostAuthorize authorize);
 #ifdef _WIN32
+std::wstring auroraHostServiceOwnerSid();
+int auroraRunServiceWgcWorker(const char* channelId);
 std::string sanitizeServiceSunshineConfig(std::string_view input);
 bool auroraHostSaveServiceConfig(std::string_view input);
 #endif
