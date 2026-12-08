@@ -3,6 +3,7 @@
   const lockScene = preview.querySelector('[data-preview-remote-lock]');
   const manualUnlock = session.querySelector('[data-manual-unlock]');
   const unlockAction = manualUnlock.querySelector('[data-request-manual-unlock]');
+  const unlockLabel = unlockAction.querySelector('span');
   const unlockFeedback = manualUnlock.querySelector('[data-manual-unlock-feedback]');
   const safetyScenario = preview.querySelector('[data-preview-safety]');
   const qualityView = menu.querySelector('[data-control-view="quality"]');
@@ -82,7 +83,7 @@
     }
     session.dataset.previewRemoteLocked = String(locked);
     manualUnlock.hidden = !available;
-    unlockAction.textContent = unlockRequest ? '正在解锁…' : '一键解锁';
+    unlockLabel.textContent = unlockRequest ? '正在解锁…' : '一键解锁';
     unlockAction.setAttribute('aria-disabled', String(Boolean(unlockRequest)));
     manualUnlock.setAttribute('aria-busy', String(Boolean(unlockRequest)));
     unlockFeedback.textContent = unlockFailed ? '解锁失败，可重试。' : '';

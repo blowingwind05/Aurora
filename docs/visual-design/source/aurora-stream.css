@@ -519,21 +519,21 @@ fieldset:has([data-frame-rate-choices]) + .control-range { margin-block-start: 6
 /* Local action over a confirmed lock screen. */
 .manual-unlock {
   position: absolute; z-index: 1; inset-inline: 0; inset-block-end: 24px; margin-inline: auto;
-  width: max-content; max-width: calc(100% - 24px); padding: 7px 8px 7px 11px;
-  color: var(--ink); background: #fff; border: 1px solid #dbe2ed;
-  border-radius: 10px; box-shadow: 0 6px 20px #10182745;
+  display: grid; justify-items: center; gap: 6px; width: max-content; max-width: calc(100% - 24px);
 }
-.manual-unlock-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-.manual-unlock-state { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
-.manual-unlock-state .icon { width: 16px; height: 16px; color: var(--muted); }
 .manual-unlock-button {
-  flex: none; min-height: 32px; padding: 0 11px; border: 0; border-radius: 7px;
-  color: #fff; background: #076bd3; font-size: 13px; font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 36px; padding: 0 12px; border: 1px solid #dbe2ed; border-radius: 8px;
+  color: #151515; background: #fff; font-size: 13px; font-weight: 600;
+  box-shadow: 0 4px 14px #10182738;
 }
-.manual-unlock-button:hover:not([aria-disabled="true"]) { background: #0061bd; }
-.manual-unlock-button[aria-disabled="true"] { opacity: .65; cursor: wait; }
+.manual-unlock-button .icon { width: 16px; height: 16px; }
+.manual-unlock-button:hover:not([aria-disabled="true"]) { background: #f1f4f8; }
+.manual-unlock-button[aria-disabled="true"] { cursor: wait; }
 .manual-unlock-button:focus-visible { outline-offset: 2px; }
-.manual-unlock-feedback { padding: 5px 2px 1px; color: var(--error); font-size: 12px; }
+.manual-unlock-feedback {
+  padding: 3px 7px; border-radius: 5px; color: var(--error); background: #fff; font-size: 12px;
+}
 .session[data-preview-remote-locked="true"] .frame { filter: brightness(.78); }
 
 /* Device-specific password editor. The browser demo keeps only the saved/not-saved state. */

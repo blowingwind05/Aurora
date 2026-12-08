@@ -33,7 +33,7 @@
     <symbol id="glyph-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="glyph-max" viewBox="0 0 24 24"><rect width="14" height="14" x="5" y="5" rx="1"/></symbol>
     <symbol id="glyph-restore" viewBox="0 0 24 24"><rect width="11" height="11" x="4" y="9" rx="1"/><path d="M9 5h10a1 1 0 0 1 1 1v10"/></symbol>
-    <symbol id="glyph-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 1 1 8 0v4"/></symbol>
+    <symbol id="glyph-unlock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.85-1"/></symbol>
     <symbol id="glyph-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   </svg>
 
@@ -299,10 +299,9 @@
       <div class="surface" aria-label="远程画面">
         <img class="frame" src="assets/wallpapers/default/mountain-valley.webp" alt="串流首帧占位，晴空山谷壁纸" draggable="false">
         <div class="manual-unlock" data-manual-unlock hidden>
-          <div class="manual-unlock-row">
-            <span class="manual-unlock-state"><svg class="icon" aria-hidden="true"><use href="#glyph-lock"/></svg>被控端已锁屏</span>
-            <button type="button" class="manual-unlock-button" data-request-manual-unlock>一键解锁</button>
-          </div>
+          <button type="button" class="manual-unlock-button" data-request-manual-unlock>
+            <svg class="icon" aria-hidden="true"><use href="#glyph-unlock"/></svg><span>一键解锁</span>
+          </button>
           <p class="manual-unlock-feedback" data-manual-unlock-feedback role="status" hidden></p>
         </div>
         <div class="placeholder connection">
