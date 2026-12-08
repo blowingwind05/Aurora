@@ -11,13 +11,13 @@ StreamPanel {
     property var connectionMetrics: ({})
     property bool networkPoor: false
     property string safetyEntryToFocus: ""
-    onConnectionDetailsRequested: {
+    onConnectionDetailsRequested: function(reason) {
         detailsReturnToControls = true
-        focusInitial(Qt.TabFocusReason)
+        focusInitial(reason)
     }
-    onBackToControls: {
+    onBackToControls: function(reason) {
         detailsReturnToControls = false
-        focusDetailsEntry()
+        focusDetailsEntry(reason)
     }
     offerConnectionDetails: fullScreen
     heightLimit: 520
@@ -35,7 +35,7 @@ StreamPanel {
         restorePasswordOpener()
         showControlPage("safety")
         controlPageOpened("safety")
-        focusInitial(Qt.TabFocusReason)
+        focusInitial(Qt.MouseFocusReason)
     }
     signal settingRequested(string name, string value)
     signal bitrateRequested(int kbps)

@@ -98,7 +98,7 @@ Column {
     }
 
     signal pageChangedByUser(int reason)
-    signal connectionDetailsRequested()
+    signal connectionDetailsRequested(int reason)
 
     function layoutNativeHome() {
         home.forceLayout()
@@ -230,7 +230,7 @@ Column {
             text: qsTr("连接详情")
             icon.source: Qt.resolvedUrl("icons/signal.svg")
             trailingIcon: Aurora.AuroraTheme.icon("chevron-right")
-            onClicked: center.connectionDetailsRequested()
+            onClicked: center.connectionDetailsRequested(visualFocus ? Qt.TabFocusReason : Qt.MouseFocusReason)
         }
 
         StreamButton {

@@ -11,8 +11,8 @@ FocusScope {
     property bool nativePopup: false
     property bool offerConnectionDetails: false
     property bool detailsReturnToControls: false
-    signal backToControls()
-    signal connectionDetailsRequested()
+    signal backToControls(int reason)
+    signal connectionDetailsRequested(int reason)
     signal controlPageOpened(string page)
     property bool overlayWindow: false
     property int widthLimit: 344
@@ -65,13 +65,14 @@ FocusScope {
         }
     }
 
-    function focusDetailsEntry() {
-        if (controls && body.item) body.item.focusDetails(Qt.TabFocusReason)
+    function focusDetailsEntry(reason) {
+        if (controls && body.item)
+            body.item.focusDetails(reason === undefined ? Qt.MouseFocusReason : reason)
     }
 
     function goBack(reason) {
         if (detailsReturnToControls) {
-            backToControls()
+            backToControls(reason === undefined ? Qt.MouseFocusReason : reason)
             return true
         }
         return controls && body.item && body.item.goBack(reason)
@@ -171,7 +172,7 @@ FocusScope {
             icon.width: 18
             icon.height: 18
             contentItem.rotation: 180
-            onClicked: panel.goBack(Qt.TabFocusReason)
+            onClicked: panel.goBack(visualFocus ? Qt.TabFocusReason : Qt.MouseFocusReason)
         }
         StreamText {
             visible: panel.detailsReturnToControls
@@ -211,7 +212,7 @@ FocusScope {
             headerHost: header
             session: panel.session
             offerConnectionDetails: panel.offerConnectionDetails
-            onConnectionDetailsRequested: panel.connectionDetailsRequested()
+            onConnectionDetailsRequested: function(reason) { panel.connectionDetailsRequested(reason) }
             onPageChangedByUser: function(reason) {
                 panel.controlPageOpened(controls.page)
                 panel.focusInitial(reason)

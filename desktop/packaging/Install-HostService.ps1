@@ -671,23 +671,35 @@ function Install-HostService([string] $Sid, [string] $Startup, [string] $Previou
             [IO.Directory]::SetAccessControl($controlDirectory, $controlAcl)
             Assert-PrivateTree $controlDirectory -Reader $Sid
         }
+        function Move-StageDirectory([string] $Source, [string] $Destination) {
+            # Windows Defender can briefly scan newly extracted executables before Directory.Move succeeds.
+            for ($attempt = 0; $attempt -lt 12; ++$attempt) {
+                try {
+                    [IO.Directory]::Move($Source, $Destination)
+                    return
+                } catch [IO.IOException], [UnauthorizedAccessException] {
+                    if ($attempt -ge 11) { throw }
+                    [Threading.Thread]::Sleep(250)
+                }
+            }
+        }
         if (-not $fresh) {
             if (Get-PlainDirectory $previousImage) {
                 if (Get-PlainDirectory $imageRoot) { Remove-PrivateTree $previousImage }
-                else { [IO.Directory]::Move($previousImage, $imageRoot) }
+                else { Move-StageDirectory $previousImage $imageRoot }
             }
             if (Get-PlainDirectory $imageRoot) {
-                [IO.Directory]::Move($imageRoot, $previousImage)
+                Move-StageDirectory $imageRoot $previousImage
                 $parked = $true
             }
-            [IO.Directory]::Move($imageStage, $imageRoot)
+            Move-StageDirectory $imageStage $imageRoot
             $imagePublished = $true
             if ($profileStage) {
-                [IO.Directory]::Move($profileStage, $profile)
+                Move-StageDirectory $profileStage $profile
                 $profilePublished = $true
             }
             if ($controlStage) {
-                [IO.Directory]::Move($controlStage, $controlRoot)
+                Move-StageDirectory $controlStage $controlRoot
                 $controlPublished = $true
             }
         }

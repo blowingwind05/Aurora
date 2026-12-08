@@ -261,16 +261,16 @@ Item {
         session: chrome
         visible: chrome.panelOpen && !chrome.nativePanels
         detailsReturnToControls: chrome.detailsReturnToControls
-        onBackToControls: {
+        onBackToControls: function(reason) {
             chrome.panelKind = "controls"
             chrome.detailsReturnToControls = false
-            focusDetailsEntry()
+            focusDetailsEntry(reason)
         }
         offerConnectionDetails: chrome.floatingPanel
-        onConnectionDetailsRequested: {
+        onConnectionDetailsRequested: function(reason) {
             chrome.detailsReturnToControls = true
             chrome.panelKind = "connection"
-            Qt.callLater(popup.focusInitial)
+            Qt.callLater(popup.focusInitial, reason)
         }
     }
 

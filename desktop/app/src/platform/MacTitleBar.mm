@@ -91,9 +91,9 @@ void configureMacSessionDialog(QWindow &window)
     native.opaque = NO;
     native.backgroundColor = [NSColor clearColor];
     native.hasShadow = YES;
-    native.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+    native.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
                                 NSWindowCollectionBehaviorFullScreenAuxiliary;
-    native.level = NSFloatingWindowLevel;
+    native.level = NSModalPanelWindowLevel;
 }
 
 void presentMacSessionDialog(QWindow &window)
@@ -102,6 +102,28 @@ void presentMacSessionDialog(QWindow &window)
     auto *view = reinterpret_cast<NSView *>(window.winId());
     NSWindow *native = view.window;
     if (!native) return;
-    [NSApp activateIgnoringOtherApps:YES];
+
+    const NSPoint pointer = [NSEvent mouseLocation];
+    NSScreen *targetScreen = nil;
+    for (NSScreen *screen in [NSScreen screens]) {
+        if (NSPointInRect(pointer, screen.frame)) {
+            targetScreen = screen;
+            break;
+        }
+    }
+    if (!targetScreen) targetScreen = [NSScreen mainScreen];
+    if (targetScreen) {
+        const NSRect area = targetScreen.visibleFrame;
+        const NSRect frame = native.frame;
+        const CGFloat x = std::round(NSMidX(area) - frame.size.width / 2.0);
+        const CGFloat y = std::round(NSMidY(area) - frame.size.height / 2.0);
+        [native setFrameOrigin:NSMakePoint(x, y)];
+    }
+
+    // Activate only this process without NSApplicationActivateAllWindows so Aurora's
+    // main window does not jump above the separate AuroraStream window or switch Spaces.
+    [[NSRunningApplication currentApplication]
+        activateWithOptions:NSApplicationActivateIgnoringOtherApps];
     [native makeKeyAndOrderFront:nil];
+    [native orderFrontRegardless];
 }
