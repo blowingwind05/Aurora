@@ -55,8 +55,8 @@ Item {
         }
 
         function test_presetsAndDraft() {
-            var expected = ["mountain-valley", "forest-path", "blossom-grove", "ginkgo-lakeside",
-                            "baikal-piano", "baikal-accordion", "sunflower-field", "sunset-sky"]
+            var expected = ["aurora-gradient", "mountain-valley", "forest-path", "blossom-grove",
+                            "ginkgo-lakeside", "baikal-piano", "baikal-accordion", "sunflower-field", "sunset-sky"]
             compare(editor.presets.length, expected.length)
             compare(control("privacyEditorDevice").text, "被控设备 · 书房主机")
             compare(editor.savedId, "forest-path")

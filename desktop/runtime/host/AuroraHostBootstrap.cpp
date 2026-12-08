@@ -156,6 +156,7 @@ namespace {
 #ifdef _WIN32
 bool serviceHost = false;
 DWORD serviceSession = MAXDWORD;
+std::wstring serviceOwnerSid;
 HANDLE serviceReady = nullptr;
 HANDLE serviceStop = nullptr;
 
@@ -341,6 +342,11 @@ bool auroraHostServiceDesktopAllowed()
 }
 
 #ifdef _WIN32
+std::wstring auroraHostServiceOwnerSid()
+{
+    return serviceHost ? serviceOwnerSid : std::wstring{};
+}
+
 std::string sanitizeServiceSunshineConfig(std::string_view input)
 {
     static const std::set<std::string_view> tunables = {
@@ -502,6 +508,7 @@ bool AuroraHostBootstrap::initializeService()
     serviceReady = readyEvent_;
     serviceCompanionReady = std::move(companionReady);
     serviceSession = session;
+    serviceOwnerSid = owner;
     serviceHost = true;
     return true;
 }

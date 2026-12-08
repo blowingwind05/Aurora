@@ -631,7 +631,12 @@ function Install-HostService([string] $Sid, [string] $Startup, [string] $Previou
         Assert-PrivateTree $imageDirectory
         Expand-ServicePayload $imageDirectory
         Set-StageOwners $imageDirectory
-        Assert-PrivateTree $imageDirectory
+        $imageAcl = [IO.Directory]::GetAccessControl($imageDirectory)
+        $readerSid = [Security.Principal.SecurityIdentifier]::new($Sid)
+        $imageAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            $readerSid, 'ReadAndExecute, Synchronize', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+        [IO.Directory]::SetAccessControl($imageDirectory, $imageAcl)
+        Assert-PrivateTree $imageDirectory -Reader $Sid
         if (-not $PreviousOwner) {
             $profileDirectory = New-InstallationDirectory $profile $fresh
             if ($fresh) { $profilePublished = $true } else { $profileStage = $profileDirectory }
@@ -665,27 +670,26 @@ function Install-HostService([string] $Sid, [string] $Startup, [string] $Previou
             }
             Set-StageOwners $controlDirectory
             $controlAcl = [IO.Directory]::GetAccessControl($controlDirectory)
-            $reader = [Security.Principal.SecurityIdentifier]::new($Sid)
             $controlAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-                $reader, 'ReadAndExecute, Synchronize', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+                $readerSid, 'ReadAndExecute, Synchronize', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
             [IO.Directory]::SetAccessControl($controlDirectory, $controlAcl)
             Assert-PrivateTree $controlDirectory -Reader $Sid
         }
         function Move-StageDirectory([string] $Source, [string] $Destination) {
-            # Windows Defender can briefly scan newly extracted executables before Directory.Move succeeds.
-            for ($attempt = 0; $attempt -lt 12; ++$attempt) {
+            # Windows Defender and endpoint scanners can hold a freshly extracted executable open for several seconds.
+            for ($attempt = 0; $attempt -lt 30; ++$attempt) {
                 try {
                     [IO.Directory]::Move($Source, $Destination)
                     return
                 } catch [IO.IOException], [UnauthorizedAccessException] {
-                    if ($attempt -ge 11) { throw }
-                    [Threading.Thread]::Sleep(250)
+                    if ($attempt -ge 29) { throw }
+                    [Threading.Thread]::Sleep(500)
                 }
             }
         }
         if (-not $fresh) {
             if (Get-PlainDirectory $previousImage) {
-                if (Get-PlainDirectory $imageRoot) { Remove-PrivateTree $previousImage }
+                if (Get-PlainDirectory $imageRoot) { Remove-PrivateTree $previousImage $Sid }
                 else { Move-StageDirectory $previousImage $imageRoot }
             }
             if (Get-PlainDirectory $imageRoot) {
@@ -718,9 +722,9 @@ function Install-HostService([string] $Sid, [string] $Startup, [string] $Previou
             if ($created) { [void](Invoke-Sc delete) }
             if ($imagePublished) {
                 if ($fresh) { Set-StageOwners $imageRoot }
-                Remove-PrivateTree $imageRoot
+                Remove-PrivateTree $imageRoot $Sid
             }
-            if ($parked) { [IO.Directory]::Move($previousImage, $imageRoot) }
+            if ($parked) { Move-StageDirectory $previousImage $imageRoot }
             if ($controlPublished) {
                 if ($fresh) { Set-StageOwners $controlRoot }
                 Remove-PrivateTree $controlRoot $Sid
@@ -739,12 +743,12 @@ function Install-HostService([string] $Sid, [string] $Startup, [string] $Previou
         foreach ($pending in @($imageStage, $profileStage, $controlStage)) {
             if ($pending -and (Get-PlainDirectory $pending)) {
                 Set-StageOwners $pending
-                $reader = if ($pending -eq $controlStage) { $Sid } else { '' }
+                $reader = if ($pending -eq $controlStage -or $pending -eq $imageStage) { $Sid } else { '' }
                 Remove-PrivateTree $pending $reader
             }
         }
     }
-    try { Remove-PrivateTree $previousImage }
+    try { Remove-PrivateTree $previousImage $Sid }
     catch { [Console]::WriteLine('The previous service image will be cleaned up the next time Setup runs.') }
 }
 
@@ -770,11 +774,11 @@ try {
     foreach ($path in @($imageRoot, $previousImage, $profile, $controlRoot)) {
         Assert-SafeParent $path
     }
-    foreach ($path in @($imageRoot, $previousImage, $profile)) {
-        if (Get-PlainDirectory $path) { Assert-PrivateTree $path }
-    }
+    if (Get-PlainDirectory $profile) { Assert-PrivateTree $profile }
     $previousOwner = Read-ProfileOwner
-    if (Get-PlainDirectory $controlRoot) { Assert-PrivateTree $controlRoot -Reader $previousOwner }
+    foreach ($path in @($imageRoot, $previousImage, $controlRoot)) {
+        if (Get-PlainDirectory $path) { Assert-PrivateTree $path -Reader $previousOwner }
+    }
     if ($Mode -eq 'Install') {
         Install-HostService $sid.Value $startup $previousOwner
         Sync-HostFirewall $true
@@ -790,8 +794,8 @@ try {
         }
         # Keep the installation directories as retry markers until rule removal succeeds.
         Sync-HostFirewall $false
-        Remove-PrivateTree $imageRoot
-        Remove-PrivateTree $previousImage
+        Remove-PrivateTree $imageRoot $previousOwner
+        Remove-PrivateTree $previousImage $previousOwner
         Remove-PrivateTree $controlRoot $previousOwner
         Remove-PrivateTree $profile
     }
