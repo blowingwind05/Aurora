@@ -331,7 +331,18 @@ jobs:
             umask 077
             signing_dir="$(mktemp -d "$RUNNER_TEMP/aurora-signing.XXXXXXXX")"
             export AURORA_MAC_SIGNING_KEYCHAIN="$signing_dir/signing.keychain-db"
-            trap 'security delete-keychain "$AURORA_MAC_SIGNING_KEYCHAIN" >/dev/null 2>&1 || true; rm -rf -- "$signing_dir"' EXIT
+            cleanup_signing() {
+              if [[ -f "$signing_dir/keychains" ]]; then
+                python3 -c 'import pathlib, shlex, subprocess, sys; subprocess.run(
+                    ["/usr/bin/security", "list-keychains", "-d", "user", "-s",
+                     *shlex.split(pathlib.Path(sys.argv[1]).read_text())], check=True)' \
+                  "$signing_dir/keychains" || true
+              fi
+              security delete-keychain "$AURORA_MAC_SIGNING_KEYCHAIN" >/dev/null 2>&1 || true
+              rm -rf -- "$signing_dir"
+            }
+            trap cleanup_signing EXIT
+            security list-keychains -d user > "$signing_dir/keychains"
             keychain_password="$(openssl rand -hex 24)"
             printf '::add-mask::%s\n' "$keychain_password"
             printf '%s' "$SIGNING_P12_BASE64" | /usr/bin/base64 -D > "$signing_dir/certificate.p12"
@@ -341,6 +352,11 @@ jobs:
               -P "$SIGNING_P12_PASSWORD" -T /usr/bin/codesign
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" \
               "$AURORA_MAC_SIGNING_KEYCHAIN" >/dev/null
+            # codesign uses the user search list when building the certificate chain,
+            # even when the signing identity itself is selected with --keychain.
+            security list-keychains -d user -s "$AURORA_MAC_SIGNING_KEYCHAIN"
+            security find-identity -p codesigning "$AURORA_MAC_SIGNING_KEYCHAIN" |
+              grep -iF "$AURORA_MAC_SIGNING_CERT_SHA1" >/dev/null
             rm -f "$signing_dir/certificate.p12"
             unset keychain_password
             umask 022
