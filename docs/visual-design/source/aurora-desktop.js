@@ -781,6 +781,12 @@
     }, 550);
   });
 
+  const topBarSetting = find("[data-fullscreen-top-bar]");
+  if (topBarSetting) {
+    fullScreenTopBarPreference.subscribe(enabled => { topBarSetting.checked = enabled; });
+    topBarSetting.addEventListener("change", () => fullScreenTopBarPreference.set(topBarSetting.checked));
+  }
+
   find("[data-reset-settings]").addEventListener("click", () => {
     for (const control of collect('[data-screen="settings"] :is(input,select)')) {
       if (control instanceof HTMLSelectElement) {
@@ -788,6 +794,7 @@
       } else if (control.type === "checkbox") control.checked = control.defaultChecked;
       else control.value = control.defaultValue;
     }
+    if (topBarSetting) fullScreenTopBarPreference.set(topBarSetting.checked);
     bitrate.dispatchEvent(new Event("input"));
     framePacing.disabled = !vsync.checked;
     shortcutScope.disabled = !shortcuts.checked;

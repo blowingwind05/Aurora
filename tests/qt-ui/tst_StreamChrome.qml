@@ -72,6 +72,19 @@ Item {
             return item
         }
 
+        function choose(name, index) {
+            const combo = click(name + "Select")
+            tryCompare(combo.popup, "opened", true)
+            const list = combo.popup.contentItem
+            const selected = list.itemAtIndex(combo.selectedIndex)
+            compare(String(selected.background.color).toUpperCase(), "#E2E7EF")
+            compare(selected.contentItem.color, Aurora.AuroraTheme.actionBlue)
+            verify(selected.children.some(child => child.visible && child.icon &&
+                child.icon.source.toString().endsWith("/check-bold.svg")))
+            mouseClick(list.itemAtIndex(index))
+            tryCompare(combo.popup, "opened", false)
+        }
+
         function menu(page) {
             click("controlCenter")
             tryCompare(chrome, "panelKind", "controls")
@@ -214,11 +227,11 @@ Item {
 
         function test_controlMenuFitsItsRowsOnReturn() {
             click("controlCenter")
-            tryCompare(lookup("streamPanel"), "height", 227)
+            tryCompare(lookup("streamPanel"), "height", 281)
             click("controlPage:quality")
-            tryVerify(function() { return lookup("streamPanel").height > 227 })
+            tryVerify(function() { return lookup("streamPanel").height > 281 })
             keyClick(Qt.Key_Escape)
-            tryCompare(lookup("streamPanel"), "height", 227)
+            tryCompare(lookup("streamPanel"), "height", 281)
             const disconnect = lookup("disconnectRemote")
             mouseMove(disconnect, disconnect.width / 2, disconnect.height / 2)
             tryCompare(disconnect, "hovered", true)
@@ -279,12 +292,18 @@ Item {
             click("closeOption:virtual")
             compare(removeSpy.count, 1)
             click("controlCenter")
-            compare(lookup("streamPanel").x, 400 - 288 - 8)
+            compare(lookup("streamPanel").x, 400 - 344 - 8)
             click("controlPage:quality")
             var scroller = lookup("streamPanelScroll")
+            const backY = lookup("controlBack").mapToItem(chrome, 0, 0).y
             verify(scroller.contentHeight > scroller.height)
             lookup("hdr").forceActiveFocus(Qt.TabFocusReason)
             verify(scroller.contentY > 0)
+            compare(lookup("controlBack").mapToItem(chrome, 0, 0).y, backY)
+            chrome.width = 320
+            compare(lookup("streamPanel").width, 304)
+            compare(lookup("streamPanel").x, 8)
+            chrome.width = 400
             var device = lookup("streamDeviceName")
             verify(device.width > 0)
             chrome.trailingWindowInset = 114
@@ -317,7 +336,7 @@ Item {
             compare(hdr.background.color, hdr.idleFill)
             mouseRelease(hdr, 12, hdr.height / 2)
             compare(hdrSpy.signalArguments[0][0], true)
-            compare(hdr.Accessible.checked, false)
+            tryCompare(hdr.Accessible, "checked", false)
             lookup("controlBack").forceActiveFocus(Qt.TabFocusReason)
             hdr.forceActiveFocus(Qt.TabFocusReason)
             verify(hdr.visualFocus)
@@ -345,7 +364,7 @@ Item {
             menu("audio")
             verify(lookup("nextConnectionNote").visible)
             chrome.audioGain = {available: true, writable: true, value: 70}
-            verify(!lookup("nextConnectionNote").visible)
+            verify(lookup("nextConnectionNote").visible)
             const gain = lookup("captureAudioGainSlider")
             verify(gain.visible)
             compare(gain.handle.color, Aurora.AuroraTheme.blue)
@@ -367,10 +386,21 @@ Item {
             tryCompare(lookup("controlPage:quality"), "activeFocus", true)
             click("controlPage:audio")
             compare(findChild(chrome, "muteOnFocusLoss"), null)
-            click("audioConfiguration:5.1")
+            choose("audioConfiguration", 1)
             compare(audioSpy.count, 1)
             compare(audioSpy.signalArguments[0][0], "5.1")
-            verify(lookup("audioConfiguration:stereo").selected)
+            tryCompare(lookup("audioConfigurationSelect"), "selectedIndex", 0)
+            verify(!lookup("remoteAudioMuted").visible)
+            chrome.sessionSafety = {capabilitiesKnown: false, commandAvailable: true}
+            verify(!lookup("remoteAudioMuted").visible)
+            chrome.sessionSafety = {capabilitiesKnown: true, muteAvailable: true}
+            verify(!lookup("remoteAudioMuted").visible)
+            chrome.sessionSafety = {unsupported: true}
+            verify(lookup("remoteAudioMuted").visible)
+            const prefs = chrome.preferences
+            chrome.preferences = Object.assign({}, prefs, {remoteAudioMuted: {value: true, writable: false}})
+            verify(!lookup("remoteAudioMuted").visible)
+            chrome.preferences = prefs
             click("remoteAudioMuted")
             compare(remoteAudioSpy.count, 1)
             compare(remoteAudioSpy.signalArguments[0][0], false)
@@ -396,6 +426,15 @@ Item {
             compare(add.mapToItem(toolbar, 0, 0).x, addX)
             click("displayTab:extra7")
             compare(chrome.panelKind, "displays")
+        }
+
+        function test_returnFromSafetyDialog() {
+            chrome.restoreSafetyEntry("manageUnlockPassword")
+            tryCompare(lookup("manageUnlockPassword"), "activeFocus", true)
+            keyClick(Qt.Key_Escape)
+            tryCompare(lookup("controlPage:safety"), "activeFocus", true)
+            keyClick(Qt.Key_Escape)
+            tryCompare(lookup("controlCenter"), "activeFocus", true)
         }
 
         function test_safetySwitchesStayInPlaceDuringRefreshAndWrite() {
@@ -505,8 +544,16 @@ Item {
             const label = line.children.find(item => item.text === button.text)
             const gear = line.children.find(item => item.icon && item.icon.source.toString())
             verify(label && gear && gear.visible)
-            compare(label.mapToItem(chrome, 0, 0).x, modes.mapToItem(chrome, 0, 0).x)
-            compare(gear.x, label.x + label.width + button.spacing)
+            compare(gear.mapToItem(chrome, 0, 0).x, modes.mapToItem(chrome, 0, 0).x)
+            compare(gear.x, 0)
+            compare(label.x, 21)
+            verify(button.icon.source.toString().endsWith("/lucide/image.svg"))
+            verify(button.trailingIcon.toString().endsWith("/chevron-right.svg"))
+            const password = lookup("manageUnlockPassword")
+            verify(password.icon.source.toString().endsWith("/lucide/key-round.svg"))
+            compare(password.spacing + password.icon.width, 21)
+            compare(lookup("autoUnlock").leftPadding, 0)
+            compare(lookup("sessionSafetyStatus").leftPadding, 0)
             compare(appearance.mapToItem(chrome, appearance.width, 0).x, modes.mapToItem(chrome, modes.width, 0).x)
             compare(modes.setting.options.length, 2)
             compare(findChild(chrome, "privacyScreen:display-off"), null)
@@ -518,9 +565,11 @@ Item {
 
         function test_immediateControls() {
             menu("input")
-            click("mouseMode:relative")
+            const combo = lookup("mouseModeSelect")
+            compare(combo.model, ["桌面指针", "锁定鼠标（相对）"])
+            choose("mouseMode", 1)
             compare(mouseSpy.signalArguments[0][0], "relative")
-            verify(lookup("mouseMode:desktop").selected)
+            compare(combo.selectedIndex, 0)
             click("controlBack")
             click("fullScreen")
             compare(fullscreenSpy.signalArguments[0][0], true)

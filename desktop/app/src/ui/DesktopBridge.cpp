@@ -80,6 +80,16 @@ void DesktopBridge::send(const QString &action, const QString &deviceId, int dev
     desktop_.handleRequest({{"action", action}, {"deviceId", deviceId}, {"deviceEpoch", deviceEpoch}});
 }
 
+void DesktopBridge::setFullScreenTopBarReveal(bool enabled)
+{
+    desktop_.setFullScreenTopBarReveal(enabled);
+}
+
+void DesktopBridge::setFullScreenFloatingBall(bool enabled)
+{
+    desktop_.setFullScreenFloatingBall(enabled);
+}
+
 void DesktopBridge::sendPreference(const QString &action, int requestId, const QVariant &value)
 {
     desktop_.handleRequest({{"action", action}, {"preferenceRequestId", requestId},

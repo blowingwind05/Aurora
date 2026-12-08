@@ -22,6 +22,8 @@ namespace Aurora::Preferences {
 namespace {
 
 const auto ExitOnClose = QStringLiteral("exit-on-close");
+const auto DisableFullScreenTopBarReveal = QStringLiteral("disable-fullscreen-top-bar-reveal");
+const auto DisableFullScreenFloatingBall = QStringLiteral("disable-fullscreen-floating-ball");
 const auto HostSleepMode = QStringLiteral("host-sleep-mode");
 const auto AllowManagedHost = QStringLiteral("allow-managed-host");
 const auto StartupInitialized = QStringLiteral("startup-initialized");
@@ -198,6 +200,25 @@ bool GeneralPreferences::closeToTray() const
 bool GeneralPreferences::setCloseToTray(bool enabled) const
 {
     return setMarker(preferencePath(directory_, ExitOnClose), !enabled);
+}
+
+bool GeneralPreferences::fullScreenTopBarReveal() const
+{
+    return directory_.isEmpty() || !QFileInfo(preferencePath(directory_, DisableFullScreenTopBarReveal)).isFile();
+}
+
+bool GeneralPreferences::setFullScreenTopBarReveal(bool enabled) const
+{
+    return setMarker(preferencePath(directory_, DisableFullScreenTopBarReveal), !enabled);
+}
+bool GeneralPreferences::fullScreenFloatingBall() const
+{
+    return directory_.isEmpty() || !QFileInfo(preferencePath(directory_, DisableFullScreenFloatingBall)).isFile();
+}
+
+bool GeneralPreferences::setFullScreenFloatingBall(bool enabled) const
+{
+    return setMarker(preferencePath(directory_, DisableFullScreenFloatingBall), !enabled);
 }
 
 SleepMode GeneralPreferences::sleepMode() const

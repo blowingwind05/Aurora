@@ -24,6 +24,11 @@ public:
     bool closeToTray() const;
     bool setCloseToTray(bool enabled) const;
 
+    bool fullScreenTopBarReveal() const;
+    bool setFullScreenTopBarReveal(bool enabled) const;
+    bool fullScreenFloatingBall() const;
+    bool setFullScreenFloatingBall(bool enabled) const;
+
     SleepMode sleepMode() const;
     bool setSleepMode(SleepMode mode) const;
 

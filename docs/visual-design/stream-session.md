@@ -41,41 +41,79 @@
 ## 连接详情
 
 - 连接后，「已连接」状态位显示下箭头。点击状态位，在下方左对齐展开详情面板。面板为 292 px 宽，沿用控制中心的白底、9 px 圆角和描边。窄窗在窗口左侧留 8 px，避免越界。连接中和失败时保留状态位，仅显示状态。
-- 顶部优先显示网络延迟。下方用两列对齐画面分辨率、接收帧率、接收码率、网络丢帧、视频编码和平均解码耗时。原型数值为示例，正式应用只显示串流会话实际提供的参数。没有数据的字段隐藏。全都缺失时显示「暂无连接参数」。网络延迟以实际往返时间呈现，解码耗时单独显示。
+- 顶部用一块浅灰蓝底突出网络延迟，延迟值用 25 px，右侧显示网络质量。下方的实测参数用两列对齐，值右对齐，各行用留白分隔。参数包括画面分辨率、接收帧率、接收码率、网络丢帧、视频编码和平均解码耗时。原型数值为示例，正式应用只显示串流会话实际提供的参数。没有数据的字段隐藏。全都缺失时显示「暂无连接参数」。网络延迟以实际往返时间呈现，解码耗时单独显示。
 - 正常显示蓝点「已连接」。网络质量较差时显示黄点「网络较差」，严重时显示红点「网络很差」。文字和无障碍名称随颜色更新。这两档仍是活动会话，详情保持可用。使用串流端的质量信号，瞬间波动可沿用运行时的稳定判定。[网络较差](screenshots/stream-session/windows-network-poor.png) · [网络很差](screenshots/stream-session/windows-network-bad.png)
 - 再点入口、点击外部或按 Esc 收起。用 Esc 收起时焦点回到打开面板的按钮。显示器详情、连接详情和控制中心一次只展开一个。面板浮在画面上，视频起点与大小保持一致。[Windows 连接详情](screenshots/stream-session/windows-connection-details.png) · [macOS 连接详情](screenshots/stream-session/macos-connection-details.png)
 
 ## 控制中心
 
-- 顶栏入口用双横向滑杆，16 px，描边随按钮文字颜色。窄窗只显示图标，通过悬停和辅助技术显示「控制中心」。[图标源文件](assets/icons/prototype/stream-control-center.svg)
-- 从顶栏的「控制中心」打开菜单，首页依次是「画质」「声音」「输入」「安全」，底部依次是「全屏」或「退出全屏」，以及「断开远控」。断开远控悬停用浅红底，执行后结束当前会话。设置分组点进同一浮层内的子页，左上角返回。点菜单外收起；Esc 在子页先返回首页，在首页再收起并归还键盘焦点。
-- 菜单在按钮下方右对齐展开。窗口不足 530 px 时，菜单向窗口右边缘对齐并留 8 px。宽度为 288 px，内边距 6 px，圆角 9 px，入口行高 34 px。空间不足时在菜单内滚动。选中项铺 #E2E7EF。
-- 子页的开关用右侧滑块显示状态。指针经过或按住时，整行保持透明；键盘操作时显示焦点轮廓。
-- 「画质」包含分辨率、帧率、视频码率、视频编码和 HDR。帧率档位为 30、60、120、144 FPS。「声音」包含音频配置。串流窗口失去焦点时静音在主控端「设置 → 通用 → 声音」设置，下次连接时生效。被控端没有即时静音能力且仍可修改启动偏好时，「声音」保留「远端扬声器静音」，标明「下次连接生效」。「输入」包含鼠标模式、「同步剪贴板」、左右键交换和反转滚轮。「同步剪贴板」默认开启、按设备记忆，经由证书固定的 mTLS 被控伴随服务即时生效；通道不可用或文本超过 256 KB 上限时，在开关下方显示简短提示。
-- 全屏、鼠标模式及会话支持的隐私屏保即时生效。会话内的画质变更应用到当前串流，确认生效后保存。需要重协商的变更使用已有会话的连接资料。当前连接的实测数据继续在「连接详情」里查看。
+首页依次显示画质、声音、输入和安全。右列只放当前有用的摘要，依次取分辨率与帧率、采集音量或声道、指针模式、隐私状态。摘要跟随确认值，画质摘要与「连接详情」的实测数据各有用途。Windows 首页在「安全」后提供「控件」分类，里面是「显示悬浮球」和「全屏时顶边呼出顶栏」。首页底部是「全屏／退出全屏」与「断开远控」。Windows 全屏悬浮球和 macOS 原生全屏的控制中心在这一区域提供「连接详情」。窗口关闭同样结束远控；点「断开远控」直接回设备页，沿用现有会话停止流程。
 
-### 安全
+### 排版和导航
 
-Windows 与 macOS 使用相同的安全子页。顶部为三个会话安全开关，分隔线下依次为隐私保护模式与「设置隐私屏保」，再下方以分隔线隔出自动解锁区域。空间不足时在子页内滚动，触发方式与其他控制中心开关一致。[设置隐私屏保](stream-privacy-screen.md)
+- 顶栏双横向滑杆图标仍为 16 px。窄窗使用图标入口，保留悬停提示与无障碍名称。[图标源文件](assets/icons/prototype/stream-control-center.svg)
+- 面板从入口下方右对齐。宽 344 px、高度上限 520 px，四边沿用白底、1 px 描边和 R9。窄窗距窗口右侧 8 px，宽度降至窗口宽度减 16 px。内容超高时在面板内滚动，标题和返回箭头固定在顶部。
+- 首页入口行 36 px，图标 16 px，文字 13 px，摘要 11 px。子页内容距边缘 14 px，标题行 43 px，返回箭头 18 px，和标题沿同一水平中心线排列。子页直接从设置项开始。「隐私保护」保留一处 13 px、650 字重的组标题，用于说明其下的模式选项。首页及子页的内容用留白分组，取消设置项之间的分隔线。安全页的普通设置文字、模式组和状态说明与操作入口的图标左缘对齐。带图标的操作行文字紧跟图标，输入控件与开关对齐右侧。
+- 选中的单选项铺浅蓝灰 #E2E7EF。帧率用 4 个并列选项，空间不足时换行。帧率选项与视频码率行之间留 12 px。分辨率、视频编码、音频配置和鼠标模式沿用 Aurora 设置下拉样式，选中项为浅蓝灰底、蓝字和右侧粗对勾。[下拉菜单规范](visual-guidelines.md#设置下拉菜单) · [展开效果](screenshots/stream-session/windows-control-dropdown.png)。滑杆触控区高 20 px，滑轨高 4 px，拖动时对应读数跟手更新。开关为 32 × 18 px，所在行至少 30 px。悬停和按住时整行保持透明，键盘操作显示蓝色轮廓。
+- 点击菜单外收起。Esc 从子页先返回首页，并把焦点交回原分类。首页再按 Esc 收起，焦点回到顶栏入口。弹窗关闭后回安全页与原入口。Windows 全屏可通过悬浮球打开同一面板。顶边唤出顶栏的行为遵循 Windows 偏好。
 
-| 开关 | 行为 |
+### 功能与原型状态
+
+能力对照主仓 0268287 的 [StreamControlCenter](../../desktop/app/qml/stream/StreamControlCenter.qml)、[StreamControlPreferences](../../desktop/app/qml/stream/StreamControlPreferences.qml)、[StreamPanel](../../desktop/app/qml/stream/StreamPanel.qml)、[Windows 会话窗口](../../desktop/app/qml/stream/NativeSessionWindow.qml) 与 [macOS 会话控件](../../desktop/app/qml/stream/MacStreamControls.qml)。原型里的回执、设备和音量属于示例。
+
+| 位置 | 控件和生效时机 | 原型怎么验收 |
+| --- | --- | --- |
+| 画质 · 串流画面 | 分辨率含「跟随被控端」与 720p、1080p、1440p、2160p。帧率为 30、60、120、144 FPS。按会话能力原地应用或自动短重连。 | 改帧率或分辨率，观察选中值和首页摘要立即换成新值。收到失败回执时退回上一次确认的值。 |
+| 画质 · 码率 | 拖动时滑块与 Mbps 数值跟手。松手或用键盘更改后停在提交值，应用失败时才退回上一次确认的码率。客户端和协议允许的最高设置值为 150 Mbps。即时上限来自会话回报的 `liveVideoBitrateLimit`，未获得回报时隐藏即时上限。超出已确认的即时范围时，由运行时决定可否短重连。 | 默认会话示例回报 150 Mbps，可拖到最右验证即时路径。「兼容设置下次连接」示例隐藏即时上限。 |
+| 画质 · 编码 | 「自动／H.264／HEVC／AV1」与实验性 HDR 放在一起。用与画质共用的回执；受当前隐私状态或会话能力限制时保留原设置。 | 切到「应用失败」，改编码，观察错误、原值与可重试。 |
+| 声音 · 当前串流音量 | `audioGain.available` 时显示 0–100% 采集音量。调的是主控收到的声音。用 `writable`、`pending` 和回执驱动滑杆与状态文案。 | 调到 72% 观察独立的音量回执。旧版被控端场景隐藏该滑杆。 |
+| 声音 · 播放配置 | 立体声、5.1 环绕声、7.1 环绕声。能力可用时应用本次会话。仅能写入后续配置时，提示放在这项下面。 | 「兼容设置下次连接」显示声道提示，采集音量仍能用于当前会话。 |
+| 声音 · 兼容静音 | 只有即时静音不可用且 `remoteAudioMuted` 确认可写时，才显示「远端扬声器静音」及「下次连接生效」。即时静音入口统一在安全页。 | 切「旧版被控端」可见；完整能力和能力暂未确认场景不出现。 |
+| 输入 · 指针 | 「鼠标模式」下拉在「桌面指针」「锁定鼠标（相对）」间切换，选中项右侧保留对勾。释放按钮和快捷键由 `canReleaseMouse`、`mouseCaptured`、`releaseMouseShortcut` 决定。 | macOS 可点「释放当前鼠标」。Windows 模拟锁定时提示释放组合键。 |
+| 输入 · 剪贴板和鼠标偏好 | 剪贴板默认开启，按设备保存，同步能力异常在开关下反馈。交换左右键和反转滚轮单独分组，按 `inputSettingsApplyDuringSession` 决定是否注明下次生效。 | 切到「剪贴板通道不可用」，观察提示仍允许保存偏好。Windows 样例注明下次连接，macOS 样例即时生效。 |
+| 安全 · 会话安全 | 依次是「远程结束后自动锁屏」「被控端静音」「结束后恢复被控端声音」。分别读 `lockAvailable`、`muteAvailable`、`keepMutedAvailable`。关掉最后一项后，已静音的远端在会话结束时保持静音。 | 「无法保持静音」只禁用第三项；「状态暂未确认」整组暂不可操作，隐私和自动解锁按各自能力处理。 |
+| 安全 · 隐私保护 | 显示已确认的保护模式。按 `displayOffSupported` 隐藏不支持的关屏选项；仅支持默认屏保时保留模式切换，样式编辑置灰。设置屏保用左侧图片图标，右侧箭头贴齐操作列。 | 「不支持关闭显示器」「仅支持默认屏保」「切换模式失败」分别验证。编辑器流程见[设置隐私屏保](stream-privacy-screen.md)。 |
+| 安全 · 自动解锁 | 默认关闭，按设备存储。仅本机安全存储保存密码。首次开启且未保存密码时，直接打开「设置解锁密码」。确认保存后开启自动解锁，取消或保存失败时保留关闭状态。已有密码时直接切换开关。密码入口左侧使用钥匙图标，右侧保留进入箭头。安全页通过「设置／更新解锁密码」区分状态，解锁结果与错误按需显示。入口根据 `hasUnlockPassword` 切换「设置／更新解锁密码」，已保存密码从不回填。输入遮盖时显示眼睛图标，显示明文时切换为划线眼睛，关闭或重开弹窗恢复遮盖。已有密码时，更新窗口底部左侧显示红字「清除已保存密码」。清除后同时关闭自动解锁。 | 原型只模拟已保存状态。验收首次开启自动弹窗、取消后仍关闭、保存后开启，以及已有密码时直接开启。弹窗使用测试文字，无真实凭据存储。[密码窗口](screenshots/stream-session/unlock-password.png) · [更新与清除](screenshots/stream-session/unlock-password-update.png) |
+| 会话操作 | 全屏恢复入口保留双折角图标。断开后结束会话，不能再操作旧会话的控件。 | Windows 可从悬浮球打开全屏菜单与连接详情。macOS 从全屏顶栏进入，控制中心也提供连接详情。退出后恢复原窗口布局。 |
+
+### 锁屏时的一键解锁
+
+当前被控设备已确认锁屏、主控端已为该设备保存解锁密码、自动解锁关闭时，在主控串流画面底部显示「被控端已锁屏」和「一键解锁」。点击后只发起一次手动解锁，按钮显示「正在解锁…」。确认已解锁后收起入口，失败时保留入口并允许重试。会话结束、锁屏状态消失、密码清除或自动解锁开启时收起入口。
+
+[直接体验锁屏示例](aurora-lock-preview.html) · [画面效果](screenshots/stream-session/windows-manual-unlock.png)。原型使用模拟锁屏状态和已保存标记。切换顶部「锁屏场景」可复现解锁失败。
+
+### 等待、失败与能力
+
+| 状态 | 呈现和操作 |
 | --- | --- |
-| 远程结束后自动锁屏 | 被控端确认启用后，在远控结束时锁定被控端。缺少锁屏能力时禁用并说明原因。 |
-| 被控端静音 | 被控端确认后立即切换本机扬声器的静音状态，主控端继续接收和播放串流声音。支持即时静音时，「声音」不再显示重复的静音入口。缺少即时能力但仍可修改启动偏好时，提示去「声音」设置下次连接。 |
-| 结束后恢复被控端声音 | 结束时按被控端确认的设置处理声音。关闭此项后，若被控端已静音，远控结束时将保持静音。只有被控端支持稳定保持静音时才开放此开关，否则置灰并说明能力限制。 |
-
-开关显示被控端已确认的状态。会话活跃时，Mac 和 Windows 主控会自动复查暂未确认的状态。Mac 安全页也可以立即重新读取，或在单项右侧选择「开启」或「关闭」。提交时在组内显示等待，成功回执刷新开关。被控端明确不支持时停止复查，相关控件置灰并说明原因。等待期间，隐私保护可按自身能力和状态操作。
-
-安全子页底部的自动解锁区域包含「锁屏时自动解锁」开关（默认关闭、按设备独立保存）、「设置解锁密码」或「更新解锁密码」入口（打开与设备卡共用的自动解锁密码弹窗，密码经本机 DPAPI / Keychain 加密存储且不回显），以及一条非侵入式状态提示，用于显示密码状态或自动解锁反馈。
-
-原型的「安全场景」可切换完整能力、无法保持静音、旧版被控端和更改失败。点击开关会模拟等待与回执。选择 Windows 或 macOS 后，从已出画的「控制中心 → 安全」进入。[串流窗口原型](aurora-stream-preview.html)
+| 可以操作 | 静态显示确认值和可用控件。常态无需反复出现「已应用」。 |
+| 正在应用 | 画质切换时立即显示新值，等待确认期间暂缓重复提交，并向辅助技术标记忙碌状态。声音与安全在相应控件旁显示加载状态，会话安全只暂锁对应开关并显示其待确认值。 |
+| 成功 | 画质应用成功后将当前显示值确认为已生效，并恢复相关控件的操作。仅改变启动偏好时，保留「下次连接生效」说明。其他设置的简短成功提示可自动收起。画面实际参数在「连接详情」查看。 |
+| 明确不支持 | 对应项置灰并给出具体原因。被控端没有关屏能力时，隐私模式选项中隐藏关屏。清楚区分被控端扬声器静音与采集音量。 |
+| 暂未确认 | 使用中性文案「安全设置状态暂未确认」，等待运行时自动复查。保留其余分组的可用操作。收到明确的能力结果后刷新操作状态。 |
+| 失败 / 断线 | 回到上一次确认的值，在对应项或组内显示原因并允许重试。断线取消等待，忽略旧会话的晚到回执。被控端拒绝在屏保遮挡中重连时，说明需要先退出屏保。 |
 
 ## 鼠标与全屏
 - 每次新会话以「桌面指针」开始。窗口化时指针可以自由进出视频区。仅在实际视频显示矩形内将坐标映射到远端，进入黑边、顶栏或离开窗口后交还本地应用。
 - 可选「锁定鼠标（相对）」。「桌面指针」与此项互斥。选中锁定后，下一次点击画面才抓取，失焦、菜单出现、断开或切回桌面指针时立即释放。Windows 当前释放组合键为 `Ctrl+Alt+Shift+Z`，锁定时在菜单底部提示。菜单仍可使用键盘打开。
-- 全屏从控制中心进入，默认收起顶栏。指针移到屏幕上缘时临时展开会话控件，离开后收起，视频位置保持固定。锁定时可先用释放组合键交还指针并唤出控件。菜单打开或控件持有键盘焦点时保持可见。控制中心中的「退出全屏」使用左上和右下两只内收折角，恢复先前窗口大小和最大化状态。[退出全屏图标](assets/icons/keyline/fullscreen-exit-2.svg) · [菜单截图](screenshots/stream-session/fullscreen-exit.png)。键盘焦点在本地控件时，Esc 先处理菜单，再退出全屏。
-- macOS 串流窗口的绿灯和控制中心的「全屏」都会收起会话顶栏。点「退出全屏」后恢复串流窗口和顶栏。
+- 进入全屏后，视频占满同一窗口。退出全屏使用双折角图标并恢复之前的窗口大小或最大化状态。若本地控件持有键盘焦点，Esc 先处理已打开的菜单，再退出全屏。[退出全屏图标](assets/icons/keyline/fullscreen-exit-2.svg) · [菜单截图](screenshots/stream-session/fullscreen-exit.png)
+- macOS 串流窗口的绿灯和控制中心的「全屏」都会收起会话顶栏。点「退出全屏」后恢复串流窗口和顶栏。[macOS 全屏菜单](screenshots/stream-session/macos-controls-fullscreen.png)
 - Windows 若以独立原生子窗口承载视频，菜单、提示和全屏控件用可盖住该视频的原生弹层呈现。占位和失败界面在视频不可见时显示在同一容器，不依赖把普通控件画在视频子窗口上面。
+
+### Windows 全屏悬浮球
+
+- 「显示悬浮球」默认开启。已连接且顶栏收起时，在右上显示 42 × 42 px 的悬浮球。沿用 R13、#F7F9FD 底色和控制中心滑杆图标，初始位置距顶边和右边各 12 px。离开全屏或会话结束时隐藏。顶栏显现时使用顶栏入口。关掉悬浮球会立刻隐藏球，已展开的面板留在原位，可以直接改回来。
+- 点击悬浮球打开控制中心。从底部「连接详情」直接换成球旁的详情面板，顶栏继续收起。连接详情沿用实测参数和缺失值规则。从控制中心进入时，详情左上角的返回按钮和 Esc 都回到控制中心，焦点回到「连接详情」入口。从顶栏连接状态直接打开时，Esc 关闭详情。再次点击悬浮球或点击外部可收起当前面板。屏保或密码弹窗关闭后回到打开它的入口与安全页。
+- 按下后以全局指针位移计算拖动。少于 5 px 视为点击，达到阈值立即跟手移动并收起已打开的球旁面板。悬浮球拖动时限于屏幕内，四边至少留 12 px。松手后先停留 500 ms，再以约 180 ms 吸附到最近的左边、右边或底边。等待期间再次拖动或打开面板会取消这次吸附，顶边不纳入吸附。开启减少动态效果时直接到位。吸附后收成贴边把手，侧边把手为 18 × 42 px，底边为 42 × 18 px。移入、键盘聚焦或打开面板时展开为 42 × 42 px。鼠标移开且面板关闭后自动收起。
+- 控制中心与连接详情共用同一避边规则。浮层与球间距 6 px，球在左半屏时左缘与球对齐，右半屏时右缘与球对齐。下方可容纳时向下打开。下方不足且上方更宽裕时向上打开。浮层至少距屏幕边缘 8 px，空间不足时仅浮层内滚动。
+
+[默认悬浮球](screenshots/stream-session/windows-fullscreen-orb.png) · [球旁连接详情](screenshots/stream-session/windows-fullscreen-orb-details.png) · [左下拖动与向上展开](screenshots/stream-session/windows-fullscreen-orb-drag.png) · [吸附底边](screenshots/stream-session/windows-fullscreen-orb-snap.png) · [贴边收纳](screenshots/stream-session/windows-fullscreen-orb-stowed.png)
+
+### Windows 顶边呼出顶栏
+
+「设置 → Aurora 窗口」提供「全屏时顶边呼出顶栏」，默认开启并保存。打开时，指针进入顶部 2 px 感应区可呼出顶栏，离开后重新收起。关掉时立即取消顶边感应层，视频顶部可以正常点击；已经打开的 Windows 全屏会话同步应用该设置。悬浮球仍可打开控制中心和连接详情。macOS 使用现有的全屏唤出方式。
+
+Windows 在窗口化与全屏时都可从「控制中心 → 控件」调整这两个开关，并保留上次选择。[分类页](screenshots/stream-session/windows-fullscreen-controls-page.png)。两项都关掉且菜单已收起时，可用释放组合键唤出顶栏，或退出全屏后从窗口化控制中心的「控件」重新开启。顶边呼出偏好与主界面「设置 → 界面 → Aurora 窗口」共用，打开的串流原型即时同步。[开关效果](screenshots/stream-session/windows-fullscreen-top-bar-setting.png)
 
 原型中的平台、网络质量和状态切换器位于窗口外。加号和 × 模拟新增与关闭虚拟显示器，主屏使用用户提供的晴空山谷图，虚拟屏使用冰湖钢琴图。显示器与连接详情使用示例数据。[壁纸素材](assets/README.md#设备壁纸)
 
@@ -83,7 +121,8 @@ Windows 与 macOS 使用相同的安全子页。顶部为三个会话安全开�
 
 - 浏览器式显示器页签 [Windows 顶栏](screenshots/stream-session/windows-browser-tabs.png) · [macOS 顶栏](screenshots/stream-session/macos-browser-tabs.png)
 - 多页签与分隔线 [Windows 顶栏](screenshots/stream-session/windows-tab-dividers.png) · [macOS 顶栏](screenshots/stream-session/macos-tab-dividers.png)
-- 控制中心画质页 [Windows](screenshots/stream-session/windows-control-quality.png) · [macOS](screenshots/stream-session/macos-control-quality.png)
-- 控制中心安全页 [Windows 完整能力](screenshots/stream-session/windows-control-safety.png) · [macOS 无法保持静音](screenshots/stream-session/macos-control-safety-limited.png)
+- 控制中心子页 [Windows 画质](screenshots/stream-session/windows-control-quality.png) · [Windows 声音](screenshots/stream-session/windows-control-audio.png) · [Windows 输入](screenshots/stream-session/windows-control-input.png) · [鼠标模式展开](screenshots/stream-session/windows-mouse-mode-dropdown.png) · [macOS 画质](screenshots/stream-session/macos-control-quality.png) · [macOS 声音](screenshots/stream-session/macos-control-audio.png) · [macOS 输入](screenshots/stream-session/macos-control-input.png)
+- 控制中心安全页 [Windows 完整能力](screenshots/stream-session/windows-control-safety.png) · [macOS 无法保持静音](screenshots/stream-session/macos-control-safety-limited.png) · [Windows 窄窗](screenshots/stream-session/windows-control-narrow.png) · [macOS 窄窗](screenshots/stream-session/macos-control-narrow.png)
+- 控制中心反馈 [画质切换期间](screenshots/stream-session/windows-control-quality-pending.png) · [画质应用失败](screenshots/stream-session/windows-control-quality-failed.png) · [安全更改失败](screenshots/stream-session/windows-control-safety-failed.png) · [安全状态暂未确认](screenshots/stream-session/windows-control-safety-unconfirmed.png) · [旧版扬声器静音](screenshots/stream-session/windows-control-audio-legacy.png)
 - Windows [连接中](screenshots/stream-session/windows-connecting.png) · [已出画](screenshots/stream-session/windows-connected.png) · [新增屏幕](screenshots/stream-session/windows-added-display.png) · [连接失败](screenshots/stream-session/windows-failed.png) · [控制中心](screenshots/stream-session/windows-controls.png) · [连接详情](screenshots/stream-session/windows-connection-details.png)
 - macOS [连接中](screenshots/stream-session/macos-connecting.png) · [已出画](screenshots/stream-session/macos-connected.png) · [新增屏幕](screenshots/stream-session/macos-added-display.png) · [连接失败](screenshots/stream-session/macos-failed.png) · [控制中心](screenshots/stream-session/macos-controls.png) · [连接详情](screenshots/stream-session/macos-connection-details.png)

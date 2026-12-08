@@ -1,6 +1,6 @@
 # 截图索引
 
-截图来自交付原型的实际渲染。设备和网络数据为示例。
+截图来自交付原型的实际渲染，设备和网络数据为示例。标为旧例、备用或尺寸对比的图片保留原始方案。[桌面交互原型](aurora-preview.html) · [手机交互原型](aurora-mobile-preview.html) · [串流交互原型](aurora-stream-preview.html)
 
 | 页面 | Windows | macOS |
 | --- | --- | --- |
@@ -15,6 +15,7 @@
 | 串流窗口 | [连接中](screenshots/stream-session/windows-connecting.png) · [已出画](screenshots/stream-session/windows-connected.png) · [连接失败](screenshots/stream-session/windows-failed.png) | [连接中](screenshots/stream-session/macos-connecting.png) · [已出画](screenshots/stream-session/macos-connected.png) · [连接失败](screenshots/stream-session/macos-failed.png) |
 | 串流控制中心 | [首页](screenshots/stream-session/windows-controls.png) · [画质](screenshots/stream-session/windows-control-quality.png) | [首页](screenshots/stream-session/macos-controls.png) · [画质](screenshots/stream-session/macos-control-quality.png) |
 | 串流详情 | [显示器](screenshots/stream-session/windows-display-details.png) · [连接](screenshots/stream-session/windows-connection-details.png) · [网络较差](screenshots/stream-session/windows-network-poor.png) · [网络很差](screenshots/stream-session/windows-network-bad.png) | [显示器](screenshots/stream-session/macos-display-details.png) · [连接](screenshots/stream-session/macos-connection-details.png) |
+| 全屏悬浮球 | [控件](screenshots/stream-session/windows-fullscreen-controls-page.png) · [贴边收纳](screenshots/stream-session/windows-fullscreen-orb-stowed.png) · [球旁连接详情](screenshots/stream-session/windows-fullscreen-orb-details.png) | — |
 | 串流虚拟显示器 | [新增后的页签](screenshots/stream-session/windows-added-display.png) | [新增后的页签](screenshots/stream-session/macos-added-display.png) |
 | 首次被控（内置托管） | [启用后进入常用设置](screenshots/pages/02-host.png) | [macOS 隐私授权](screenshots/macos/24-host-permissions.png) |
 | 独立 Sunshine 参考 | [创建管理账号旧例](screenshots/pages/19-sunshine-create-account.png) | — |

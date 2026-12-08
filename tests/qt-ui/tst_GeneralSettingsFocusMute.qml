@@ -2,13 +2,27 @@
 import QtQuick 2.15
 import QtTest 1.2
 import "../../desktop/app/qml/pages" as Pages
+import "../../desktop/app/qml/common" as Aurora
+import "../../desktop/app/qml/stream" as Stream
 
 Item {
     width: 880
     height: 620
 
     Pages.GeneralSettingsPage { id: page; anchors.fill: parent }
+    QtObject {
+        id: auroraBridge
+        function setFullScreenTopBarReveal(enabled) {
+            page.preferences = Object.assign({}, page.preferences, {fullScreenTopBarReveal: enabled})
+        }
+        function setFullScreenFloatingBall(enabled) {
+            page.preferences = Object.assign({}, page.preferences, {fullScreenFloatingBall: enabled})
+        }
+        readonly property var state: ({generalSettings: page.preferences})
+    }
+    Component { id: sessionWindow; Stream.NativeSessionWindow { session: null } }
     SignalSpy { id: requests; target: page; signalName: "muteOnFocusLossRequested" }
+    SignalSpy { id: revealRequests; target: page; signalName: "fullScreenTopBarRevealRequested" }
 
     TestCase {
         name: "GeneralSettingsFocusMute"
@@ -19,6 +33,43 @@ Item {
                                 trayAvailable: true, sleepMode: "System", muteOnFocusLoss: false}
             page.updating = false
             requests.clear()
+            revealRequests.clear()
+        }
+
+        function test_fullScreenTopBarReveal() {
+            const control = findChild(page, "fullScreenTopBarRevealSwitch")
+            verify(control && !control.visible)
+            page.preferences = Object.assign({}, page.preferences, {fullScreenTopBarReveal: true})
+            if (Aurora.AuroraTheme.mac) {
+                verify(!control.visible)
+                return
+            }
+            verify(control.visible && control.enabled && control.checked)
+            compare(control.Accessible.name, "全屏时顶边呼出顶栏")
+            const viewer = createTemporaryObject(sessionWindow, null)
+            const chrome = findChild(viewer.contentItem, "streamTitleBar").session
+            compare(chrome.fullScreenTopBarReveal, true)
+            mouseClick(control)
+            compare(revealRequests.count, 1)
+            compare(revealRequests.signalArguments[0][0], false)
+            compare(control.checked, true)
+            page.updating = true
+            verify(!control.enabled)
+            page.preferences = Object.assign({}, page.preferences, {fullScreenTopBarReveal: false})
+            compare(control.checked, false)
+            if (viewer.windowsChrome)
+                compare(chrome.fullScreenTopBarReveal, false)
+            page.updating = false
+            mouseClick(control)
+            compare(revealRequests.count, 2)
+            compare(revealRequests.signalArguments[1][0], true)
+            if (viewer.windowsChrome) {
+                chrome.fullScreenTopBarRevealRequested(true)
+                compare(control.checked, true)
+                chrome.fullScreenFloatingBallRequested(false)
+                compare(chrome.fullScreenFloatingBall, false)
+                compare(control.checked, true)
+            }
         }
 
         function test_switchWaitsForSavedPreference() {

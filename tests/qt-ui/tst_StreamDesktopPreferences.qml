@@ -30,7 +30,7 @@ Item {
         property string autoUnlockMessage: ""
         signal clipboardSyncRequested(bool enabled)
         signal autoUnlockRequested(bool enabled)
-        signal manageUnlockPasswordRequested()
+        signal manageUnlockPasswordRequested(bool enableAfterSave)
         onClipboardSyncRequested: function(enabled) {
             projection.values = ({"clipboard-sync": enabled ? "on" : "off"})
         }
@@ -86,16 +86,24 @@ Item {
             const toggle = findChild(controls, "autoUnlock")
             compare(toggle.setting.value, false)
             mouseClick(toggle)
-            compare(toggle.setting.value, true)
+            compare(toggle.setting.value, false)
+            compare(manage.count, 1)
+            compare(manage.signalArguments[0][0], true)
             const button = findChild(controls, "manageUnlockPassword")
             compare(button.text, "设置解锁密码")
             mockSession.hasUnlockPassword = true
             compare(button.text, "更新解锁密码")
-            mouseClick(button)
+            mouseClick(toggle)
+            compare(toggle.setting.value, true)
             compare(manage.count, 1)
+            mouseClick(button)
+            compare(manage.count, 2)
+            compare(manage.signalArguments[1][0], false)
             const note = findChild(controls, "autoUnlockMessage")
             compare(note.visible, false)
             mockSession.autoUnlockMessage = "已保存"
+            compare(note.visible, false)
+            mockSession.autoUnlockMessage = "请先保存此设备的解锁密码"
             compare(note.visible, true)
             compare(note.text, mockSession.autoUnlockMessage)
         }

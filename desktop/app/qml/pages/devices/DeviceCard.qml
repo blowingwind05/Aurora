@@ -282,13 +282,11 @@ FocusScope {
         y: cover.y + cover.height + 3
         width: parent.width - 6
         height: 39
-        readonly property int moreWidth: card.compactAddress ? 29 : 34
-        readonly property real toolWidth: (width - moreWidth) / 4
+        readonly property real toolWidth: width / 4
 
         Repeater {
             model: [
                 { action: "files", label: qsTr("文件传输"), iconName: "folder-sync" },
-                { action: "view", label: qsTr("观看模式"), iconName: "square-play" },
                 { action: "terminal", label: qsTr("终端"), iconName: "square-terminal" },
                 { action: "ports", label: qsTr("端口映射"), iconName: "panels-top-left" }
             ]
@@ -309,6 +307,8 @@ FocusScope {
                     anchors.leftMargin: 2
                     anchors.rightMargin: 2
                     enabled: card.ready && !card.connectionPending && card.enabledTools.indexOf(parent.modelData.action) >= 0
+                    leftPadding: 0
+                    rightPadding: 0
                     text: parent.modelData.label
                     font.pixelSize: card.compactTools ? 11 : 12
                     spacing: card.compactTools ? 2 : 5
@@ -320,7 +320,7 @@ FocusScope {
         }
 
         Item {
-            width: toolbar.moreWidth
+            width: toolbar.toolWidth
             height: toolbar.height
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
@@ -333,10 +333,15 @@ FocusScope {
                 objectName: "tools-" + card.deviceId
                 anchors.fill: parent
                 anchors.leftMargin: 2
+                anchors.rightMargin: 2
                 text: qsTr("更多工具")
                 hint: text
                 selected: toolsMenu.opened
-                display: AbstractButton.IconOnly
+                font.pixelSize: card.compactTools ? 11 : 12
+                spacing: card.compactTools ? 2 : 5
+                leftPadding: 0
+                rightPadding: 0
+                display: card.compactTools ? AbstractButton.TextUnderIcon : AbstractButton.TextBesideIcon
                 icon.source: AuroraTheme.iconAsset("fluent/ic_fluent_apps_24_regular.svg")
                 onClicked: toolsMenu.open()
 

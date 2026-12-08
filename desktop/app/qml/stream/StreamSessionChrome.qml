@@ -19,6 +19,10 @@ Item {
     property int trailingWindowInset: 0
     property bool maximized: false
     property bool fullScreen: false
+    property string floatingBallFeedback
+    property string topBarRevealFeedback
+    property bool fullScreenFloatingBall: true
+    property bool fullScreenTopBarReveal: true
     property bool windowsOverlays: false
     property bool nativeWindowCorners: false
     property bool nativePanels: false
@@ -43,6 +47,11 @@ Item {
     property string createDisplayUnavailableReason
     property string displayActionError
 
+    property var pendingPreferences: ({})
+    property bool videoSettingsPending: false
+    property bool bitratePending: false
+    property string videoSettingsErrorKey
+    property string bitrateError
     property var preferences: ({})
     property bool videoSettingsApplyDuringSession: false
     property bool audioSettingsApplyDuringSession: false
@@ -64,12 +73,16 @@ Item {
     readonly property bool tight: layoutWidth < 490
     readonly property int barHeight: 44
     readonly property int contentTop: fullScreen ? 0 : barHeight
-    readonly property bool controlsVisible: !fullScreen || revealControls || edge.hovered
-        || keyboardReveal || toolbar.activeFocus || toolbar.pointerInside
-        || (!!overlays && overlays.edgeHovered) || (panelOpen && !floatingPanel)
+    readonly property bool controlsVisible: !fullScreen || revealControls || keyboardReveal || (!windowsOverlays && toolbar.activeFocus)
+        || (!floatingPanel && fullScreenTopBarReveal && (edge.hovered || toolbar.pointerInside || (!!overlays && overlays.edgeHovered)))
+        || (panelOpen && !floatingPanel)
     readonly property bool panelOpen: panelKind !== ""
     property string panelKind: ""
     property Item panelAnchor: null
+    property bool detailsReturnToControls: false
+    property point floatingAnchor
+    property Item safetyAnchor: null
+    property string safetyEntryToFocus
 
     readonly property string statusText: phase === StreamSessionChrome.Connecting ? qsTr("连接中")
         : phase === StreamSessionChrome.Failed ? qsTr("连接失败")
@@ -79,6 +92,8 @@ Item {
         : networkQuality === StreamSessionChrome.Bad ? Aurora.AuroraTheme.danger
         : networkQuality === StreamSessionChrome.Poor ? Aurora.AuroraTheme.warning : Aurora.AuroraTheme.statusBlue
 
+    signal fullScreenFloatingBallRequested(bool enabled)
+    signal fullScreenTopBarRevealRequested(bool enabled)
     signal nativePanelRequested(string kind, bool keyboard)
     signal cancelRequested()
     signal disconnectRequested()
@@ -103,7 +118,7 @@ Item {
     property bool hasUnlockPassword
     signal clipboardSyncRequested(bool enabled)
     signal autoUnlockRequested(bool enabled)
-    signal manageUnlockPasswordRequested()
+    signal manageUnlockPasswordRequested(bool enableAfterSave)
     signal releaseMouseRequested()
     signal privacyModeRequested(string mode)
     signal privacyAppearanceRequested()
@@ -116,37 +131,70 @@ Item {
         keyboardReveal = false
     }
 
+    function revealTopBarFromShortcut() {
+        if (!fullScreen || !connected || !overlays || panelOpen) return
+        keyboardReveal = true
+        overlays.revealTopBarFromShortcut()
+        toolbar.controlsButton.forceActiveFocus(Qt.ShortcutFocusReason)
+    }
+
+    function dismissKeyboardReveal() {
+        if (!keyboardReveal) return
+        keyboardReveal = false
+        forceActiveFocus(Qt.OtherFocusReason)
+    }
+
     function togglePanel(kind, anchor) {
         if (nativePanels) {
             nativePanelRequested(kind, !!anchor && anchor.visualFocus)
             return
         }
-        if (panelKind === kind && panelAnchor === anchor) {
+        if (panelAnchor === anchor && (panelKind === kind || floatingPanel)) {
             closePanel(true)
             return
         }
         panelFocusReason = anchor && anchor.visualFocus ? Qt.TabFocusReason : Qt.MouseFocusReason
+        if (overlays && anchor === overlays.floatingButton) {
+            overlays.cancelSnap()
+            floatingAnchor = Qt.point(overlays.floatingX, overlays.floatingY)
+        }
+        detailsReturnToControls = false
         panelAnchor = anchor
         panelKind = kind
+        keyboardReveal = false
         if (!overlays)
             popup.focusInitial()
+    }
+
+    function restoreSafetyEntry(entry) {
+        if (!connected) return
+        if (!panelOpen) togglePanel("controls", fullScreen && safetyAnchor ? safetyAnchor : toolbar.controlsButton)
+        safetyAnchor = null
+        safetyEntryToFocus = entry
+        popup.showControlPage("safety")
+        popup.focusInitial(Qt.TabFocusReason)
     }
 
     function closePanel(restoreFocus) {
         if (!panelOpen)
             return
+        safetyEntryToFocus = ""
         var opener = panelAnchor
+        if (restoreFocus && overlays && fullScreen && opener && !floatingPanel)
+            keyboardReveal = true
+        // Transfer activation before hiding the focused Windows tool window.
+        if (restoreFocus && overlays && opener && opener.visible && opener.enabled && opener.Window.window && opener.Window.window.visible
+                && !(opener.Window.window.flags & Qt.WindowDoesNotAcceptFocus))
+            opener.Window.window.requestActivate()
+        detailsReturnToControls = false
         panelKind = ""
         panelAnchor = null
-        if (restoreFocus && opener && opener.enabled && opener.visible) {
-            if (overlays && opener !== overlays.floatingButton && opener.Window.window)
-                opener.Window.window.requestActivate()
+        if (restoreFocus && opener && opener.enabled && opener.visible)
             opener.forceActiveFocus(Qt.BacktabFocusReason)
-        }
     }
 
-    onConnectedChanged: if (!connected) closePanel(false)
-    onFullScreenChanged: closePanel(false)
+    onConnectedChanged: if (!connected) { keyboardReveal = false; closePanel(false) }
+    onFullScreenChanged: { keyboardReveal = false; safetyAnchor = null; closePanel(false) }
     onCompactChanged: {
         if (panelKind === "displays") {
             panelAnchor = toolbar.displayEntry()
@@ -173,7 +221,7 @@ Item {
     Item {
         width: parent.width
         height: 2
-        visible: chrome.fullScreen && !chrome.windowsOverlays
+        visible: chrome.fullScreen && chrome.fullScreenTopBarReveal && !chrome.windowsOverlays
         HoverHandler { id: edge }
     }
 
@@ -212,6 +260,18 @@ Item {
         overlayWindow: !!chrome.overlays
         session: chrome
         visible: chrome.panelOpen && !chrome.nativePanels
+        detailsReturnToControls: chrome.detailsReturnToControls
+        onBackToControls: {
+            chrome.panelKind = "controls"
+            chrome.detailsReturnToControls = false
+            focusDetailsEntry()
+        }
+        offerConnectionDetails: chrome.floatingPanel
+        onConnectionDetailsRequested: {
+            chrome.detailsReturnToControls = true
+            chrome.panelKind = "connection"
+            Qt.callLater(popup.focusInitial)
+        }
     }
 
     Rectangle {

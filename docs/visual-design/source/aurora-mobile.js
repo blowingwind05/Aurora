@@ -306,18 +306,14 @@ app.querySelectorAll('[data-open]').forEach(button => button.addEventListener('c
   if (button.dataset.device) selectedDevice = button.dataset.device;
   showSheet(button.dataset.open);
 }));
-function enterStream(watchOnly = false) {
+function enterStream() {
   if (!signedIn || activeProfile !== profiles[0]) return;
-  stream.dataset.watch = String(watchOnly);
-  sheet.querySelector('[data-stream-status]').textContent = watchOnly ? '观看模式' : '已连接';
   navigate('stream');
 }
 
 app.querySelectorAll('[data-connect]').forEach(button => button.addEventListener('click', () => enterStream()));
 app.querySelectorAll('[data-device-action]:enabled').forEach(button => button.addEventListener('click', () => {
-  const action = button.dataset.deviceAction;
-  if (action === '观看模式') enterStream(true);
-  else message(action + ' · 原型演示');
+  message(button.dataset.deviceAction + ' · 原型演示');
 }));
 app.querySelectorAll('[data-login]').forEach(button => button.addEventListener('click', () => {
   signedIn = true;

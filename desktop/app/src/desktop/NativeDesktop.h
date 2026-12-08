@@ -47,6 +47,8 @@ public:
     void requestExit();
     void saveAutoUnlock(const QString &deviceId, int epoch, bool enabled, const QString &password);
     void clearUnlockPassword(const QString &deviceId, int epoch);
+    Q_INVOKABLE void setFullScreenFloatingBall(bool enabled);
+    Q_INVOKABLE void setFullScreenTopBarReveal(bool enabled);
     void handleRequest(const QJsonObject &request);
 
 signals:
@@ -187,7 +189,7 @@ private:
     void launchPreparedSession();
     Aurora::Preferences::StreamPreferences deviceStreamPreferences() const;
     bool changeVideoSetting(const QString &option, const QString &value);
-    void finishVideoSetting(bool applied);
+    void finishVideoSetting(bool applied, const QUuid &attempt);
     void sessionFinished(const QUuid &attempt, quint64 generation, const Aurora::Session::SessionResult &result);
     void cancelConnection(const QString &reason = {});
     void failRoute(const QString &reason, bool tryNext);
@@ -278,7 +280,7 @@ private:
     QString hostRefreshFeedback;
     bool hostRefreshFailed = false;
     int hostRefreshRevision = 0;
-    int preferenceRequestId = 0;
+    int preferenceRequestId = -1;
     std::unique_ptr<aurora::tailscale::EmbeddedStatusClient> tailnet;
     std::optional<Aurora::Pairing::EmbeddedHostContext> pairingHostContext;
     std::unique_ptr<Aurora::Pairing::EmbeddedPairingHost> embeddedPairingHost;
@@ -341,6 +343,7 @@ private:
     std::optional<Connection> connection;
     std::unique_ptr<Aurora::Session::CompanionSession> companion_;
     bool clipboardEnabled_ = true, autoUnlockEnabled_ = false, hasUnlockPassword_ = false;
+    int unlockDialogRevision_ = 0;
     QString companionUnavailable_, clipboardSaveError_, unlockSaveError_, unlockReadError_;
 
     enum class RouteCheckMode { Playing, Recovery };

@@ -1,5 +1,9 @@
 # Windows 适配
 
+## 全屏串流
+
+Windows 全屏支持可拖动的悬浮球，控制中心与连接详情跟随球的位置展开。「设置 → Aurora 窗口」可开关顶边呼出顶栏，默认开启。[交互与避边规则](stream-session.md#windows-全屏悬浮球) · [设置入口](stream-session.md#windows-顶边呼出顶栏)
+
 ## 托盘右键菜单
 
 [打开 Windows 托盘原型](aurora-windows-tray-preview.html) · [浅色截图](screenshots/components/windows-tray-menu.png) · [深色截图](screenshots/components/windows-tray-menu-dark.png) · [macOS 对应设计](macos.md#菜单栏右键菜单)

@@ -16,6 +16,7 @@ constexpr char ReconfigureDenied[] = "aurora-route-switch/1,deny\n";
 static_assert(sizeof(ReconfigureDenied) == sizeof(SwitchRequest));
 inline constexpr char CompanionUiReady[] = "aurora-companion/1,ready";
 inline constexpr char CompanionUiState[] = "aurora-companion/1,state ";
+inline constexpr char EnableAfterPasswordSave[] = "aurora-companion/1,enable-after-save";
 inline constexpr char ManageUnlockPassword[] = "aurora-companion/1,manage";
 inline constexpr char PlaybackActivated[] = "aurora-companion/1,activated";
 inline constexpr char UnlockInputPrefix[] = "aurora-unlock/1 ";

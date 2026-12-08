@@ -31,7 +31,7 @@ Column {
         ] : []
         return rows.filter(function(row) { return typeof row[1] === "string" && row[1].length > 0 })
     }
-    readonly property bool hasHeader: connection ? !!session.connectionMetrics.latency : activeDisplay !== null
+    readonly property bool hasHeader: connection ? !!session.connectionMetrics.latency || fields.length > 0 : activeDisplay !== null
     spacing: 7
 
     function focusInitial(reason) {
@@ -95,31 +95,72 @@ Column {
         }
     }
 
+    Rectangle {
+        visible: details.connection && details.hasHeader
+        width: parent.width
+        implicitHeight: Math.max(latency.implicitHeight, health.implicitHeight) + 20
+        radius: 7
+        color: "#F3F6FB"
+
+        Column {
+            id: latency
+            x: 11
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 2
+            StreamText {
+                text: qsTr("网络延迟")
+                color: Aurora.AuroraTheme.muted
+                font.pixelSize: 12
+            }
+            StreamText {
+                text: details.session.connectionMetrics.latency || "—"
+                font.pixelSize: 25
+                font.weight: Aurora.AuroraTheme.emphasisWeight
+            }
+        }
+        Row {
+            id: health
+            anchors.right: parent.right
+            anchors.rightMargin: 11
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 4
+            Aurora.AuroraGlyph {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 14
+                height: 14
+                icon.source: Qt.resolvedUrl("icons/signal.svg")
+                icon.color: details.session.statusColor
+            }
+            StreamText {
+                text: details.session.statusText === qsTr("已连接") ? qsTr("良好") : details.session.statusText
+                font.pixelSize: 12
+                color: details.session.statusColor
+            }
+        }
+    }
+
     RowLayout {
         x: 8
         width: parent.width - 16
-        visible: details.hasHeader
+        visible: !details.connection && !!details.activeDisplay
         height: 31
         spacing: 6
-
         Aurora.AuroraGlyph {
             Layout.preferredWidth: 15
             Layout.preferredHeight: 15
-            icon.source: details.connection ? Qt.resolvedUrl("icons/signal.svg") : Aurora.AuroraTheme.icon("monitor")
+            icon.source: Aurora.AuroraTheme.icon("monitor")
             icon.color: details.session.statusColor
         }
         StreamText {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             wrapMode: Text.Wrap
-            text: details.connection ? qsTr("网络延迟") : details.activeDisplay ? details.activeDisplay.name : ""
+            text: details.activeDisplay ? details.activeDisplay.name : ""
         }
         StreamText {
-            text: details.connection ? details.session.connectionMetrics.latency || ""
-                                     : details.activeDisplay ? details.activeDisplay.kind || "" : ""
-            color: details.connection ? Aurora.AuroraTheme.ink : Aurora.AuroraTheme.muted
-            font.weight: details.connection ? Aurora.AuroraTheme.emphasisWeight : Font.Normal
-            font.pixelSize: details.connection ? 15 : 12
+            text: details.activeDisplay ? details.activeDisplay.kind || "" : ""
+            color: Aurora.AuroraTheme.muted
+            font.pixelSize: 12
         }
     }
 
@@ -127,29 +168,35 @@ Column {
         x: 8
         width: parent.width - 16
         height: 1
-        visible: details.hasHeader && details.fields.length > 0
+        visible: !details.connection && details.hasHeader && details.fields.length > 0
         color: Aurora.AuroraTheme.divider
     }
 
-    Repeater {
-        model: details.fields
-        RowLayout {
-            x: 8
-            width: parent.width - 16
-            spacing: 8
-            StreamText {
-                text: modelData[0]
-                font.pixelSize: 12
-                color: Aurora.AuroraTheme.muted
-            }
-            StreamText {
-                objectName: "metric:" + modelData[0]
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                wrapMode: Text.Wrap
-                horizontalAlignment: Text.AlignRight
-                text: modelData[1]
-                font.pixelSize: 12
+    Column {
+        x: details.connection ? 11 : 8
+        width: parent.width - 2 * x
+        visible: details.fields.length > 0
+        spacing: details.connection ? 0 : 7
+        Repeater {
+            model: details.fields
+            RowLayout {
+                width: parent.width
+                height: details.connection ? Math.max(24, implicitHeight + 6) : implicitHeight
+                spacing: 8
+                StreamText {
+                    text: modelData[0]
+                    font.pixelSize: 12
+                    color: Aurora.AuroraTheme.muted
+                }
+                StreamText {
+                    objectName: "metric:" + modelData[0]
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    wrapMode: Text.Wrap
+                    horizontalAlignment: Text.AlignRight
+                    text: modelData[1]
+                    font.pixelSize: 12
+                }
             }
         }
     }

@@ -547,7 +547,10 @@ int main(int argc, char **argv)
                                             : "5994,18000,100,4200,30,1");
         });
         if (mode == "fullscreen")
-            QTimer::singleShot(220, &app, [fullscreen] { SetEvent(fullscreen); });
+            QTimer::singleShot(220, &app, [fullscreen] {
+                SetEvent(fullscreen);
+                report("aurora-stream-reveal-bar/1");
+            });
     }
     QTimer tick;
     QObject::connect(&tick, &QTimer::timeout, &app, [&] {

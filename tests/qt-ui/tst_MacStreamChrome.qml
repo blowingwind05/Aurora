@@ -27,6 +27,8 @@ Item {
     SignalSpy { id: page; target: menu; signalName: "controlPageOpened" }
     SignalSpy { id: fullscreen; target: menu; signalName: "toggleFullscreenRequested" }
     SignalSpy { id: details; target: menu; signalName: "connectionDetailsRequested" }
+    SignalSpy { id: password; target: menu; signalName: "manageUnlockPasswordRequested" }
+    SignalSpy { id: restoreOpener; target: menu; signalName: "restorePasswordOpener" }
     SignalSpy { id: disconnect; target: menu; signalName: "disconnectRequested" }
 
     TestCase {
@@ -38,6 +40,160 @@ Item {
             verify(item && item.visible && item.enabled, name)
             mouseClick(item)
             return item
+        }
+
+        function startSettings() {
+            connection.visible = false
+            menu.visible = true
+            menu.controlState = {
+                preferences: {resolution: "1920x1080", fps: "60", bitrate: "20000", hdr: "off",
+                              "audio-config": "stereo", "video-codec": "auto"},
+                settingsWritable: true, bitrateWritable: true, canReconfigure: true
+            }
+            click(menu, "controlPage:quality")
+        }
+
+        function finishSettings() {
+            menu.visible = false
+            menu.controlState = ({})
+            connection.visible = true
+            page.clear()
+        }
+
+        function test_bitrateReply_data() {
+            return [{tag: "confirmed", success: true}, {tag: "rejected", success: false}]
+        }
+
+        function test_bitrateReply(data) {
+            startSettings()
+            const slider = findChild(menu, "bitrateSlider")
+            const field = slider.parent
+            compare(slider.to, 150000)
+            const confirmed = slider.value
+            const initial = menu.controlState
+            let requests = 0
+            let submitted = 0
+            function receive(kbps) {
+                ++requests
+                submitted = kbps
+                menu.controlState = Object.assign({}, initial, {
+                    pendingPreferences: {bitrate: String(kbps)}, videoSettingsPending: true, bitratePending: true})
+            }
+            menu.bitrateRequested.connect(receive)
+            mousePress(slider, slider.handle.x + slider.handle.width / 2, slider.height / 2)
+            mouseMove(slider, slider.width * 0.8, slider.height / 2)
+            const dragged = slider.value
+            verify(dragged > confirmed)
+            compare(field.displayed, dragged)
+            const thumb = [], readout = []
+            function trackThumb() { thumb.push(slider.value) }
+            function trackReadout() { readout.push(field.displayed) }
+            slider.valueChanged.connect(trackThumb)
+            field.displayedChanged.connect(trackReadout)
+            mouseRelease(slider, slider.width * 0.8, slider.height / 2)
+            compare(submitted, dragged)
+            compare(slider.enabled, false)
+            compare(field.displayed, dragged)
+            verify(slider.Accessible.description.length > 0)
+            keyClick(Qt.Key_Right)
+            compare(requests, 1)
+            menu.controlState = Object.assign({}, initial, data.success
+                ? {preferences: Object.assign({}, initial.preferences, {bitrate: String(submitted)})}
+                : {bitrateError: "编码器拒绝更改"})
+            tryCompare(slider, "enabled", true)
+            wait(20)
+            compare(thumb, data.success ? [] : [confirmed])
+            compare(readout, data.success ? [] : [confirmed])
+            compare(findChild(field, "bitrateError").text, data.success ? "" : "编码器拒绝更改")
+            menu.bitrateRequested.disconnect(receive)
+            finishSettings()
+        }
+
+        function test_pendingPreferenceContract() {
+            startSettings()
+            const initial = menu.controlState
+            const cases = [
+                ["resolution", "2560x1440", "resolutionSelect", "1440p"],
+                ["video-codec", "hevc", "codecSelect", "HEVC"],
+                ["hdr", "on", "hdr", true],
+                ["audio-config", "5.1", "audioConfigurationSelect", "5.1 环绕声"]
+            ]
+            for (const [key, value, name, expected] of cases) {
+                if (key === "audio-config") {
+                    click(menu, "controlBack")
+                    click(menu, "controlPage:audio")
+                }
+                const pending = {}
+                pending[key] = value
+                menu.controlState = Object.assign({}, initial, {pendingPreferences: pending, videoSettingsPending: true})
+                const control = findChild(menu, name)
+                compare(control.enabled, false)
+                compare(key === "hdr" ? control.Accessible.checked : control.displayText, expected)
+                menu.controlState = Object.assign({}, initial, {videoSettingsErrorKey: key, videoSettingsMessage: "应用受限"})
+                compare(findChild(menu, key + "Error").text, "应用受限")
+                verify(control.enabled)
+            }
+            finishSettings()
+        }
+
+        function test_keyboardBitrateWithLegacyPublisher() {
+            startSettings()
+            const initial = menu.controlState
+            const slider = findChild(menu, "bitrateSlider")
+            function receive(kbps) {
+                compare(kbps, 20500)
+                menu.controlState = Object.assign({}, initial, {bitratePending: true})
+            }
+            menu.bitrateRequested.connect(receive)
+            slider.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Right)
+            compare(slider.value, 20500)
+            wait(20)
+            compare(slider.value, 20500)
+            compare(slider.enabled, false)
+            menu.controlState = Object.assign({}, initial, {
+                preferences: Object.assign({}, initial.preferences, {bitrate: "20500"})})
+            for (const legacyMessage of ["正在应用…", "已应用。"]) {
+                menu.controlState = Object.assign({}, menu.controlState, {videoSettingsMessage: legacyMessage})
+                compare(findChild(menu, "bitrateError").visible, false)
+                compare(slider.value, 20500)
+            }
+            menu.bitrateRequested.disconnect(receive)
+            finishSettings()
+        }
+
+        function test_qualityReply() {
+            startSettings()
+            const initial = menu.controlState
+            const fps = findChild(menu, "frameRate")
+            let changes = []
+            function record() { changes.push(fps.setting.value) }
+            fps.settingChanged.connect(record)
+            function receive(key, value) {
+                menu.controlState = Object.assign({}, initial, {videoSettingsPending: true,
+                    pendingPreferences: {fps: value}})
+            }
+            menu.settingRequested.connect(receive)
+            click(menu, "frameRate:120")
+            verify(findChild(menu, "frameRate:120").selected)
+            verify(!findChild(menu, "frameRate:60").enabled)
+            compare(findChild(menu, "controlPage:quality").summary, "1080p · 120 FPS")
+            compare(findChild(menu, "fpsError").visible, false)
+            menu.controlState = Object.assign({}, initial, {videoSettingsErrorKey: "fps", videoSettingsMessage: "帧率受限"})
+            tryVerify(() => findChild(menu, "frameRate:60").selected)
+            compare(findChild(menu, "controlPage:quality").summary, "1080p · 60 FPS")
+            compare(findChild(menu, "fpsError").text, "帧率受限")
+            verify(!findChild(menu, "resolutionError").visible)
+            compare(changes.filter((value, i) => !i || value !== changes[i-1]), [120, 60])
+            click(menu, "frameRate:120")
+            changes = []
+            menu.controlState = Object.assign({}, initial, {preferences: Object.assign({}, initial.preferences, {fps: "120"})})
+            wait(20)
+            verify(changes.every(value => value === 120))
+            click(menu, "controlBack")
+            compare(findChild(menu, "controlPage:quality").summary, "1080p · 120 FPS")
+            menu.settingRequested.disconnect(receive)
+            finishSettings()
         }
 
         function test_connectionActions() {
@@ -71,6 +227,11 @@ Item {
             const initial = fullscreen.count
             click(menu, "controlConnectionDetails")
             compare(details.count, 1)
+            tryCompare(menu, "width", 292)
+            verify(findChild(menu, "detailsBack").visible)
+            verify(menu.goBack(Qt.TabFocusReason))
+            tryCompare(findChild(menu, "controlConnectionDetails"), "activeFocus", true)
+            compare(findChild(menu, "controlPage:controls"), null)
             const exit = click(menu, "fullScreen")
             compare(exit.text, "退出全屏")
             compare(fullscreen.count, initial + 1)
@@ -78,6 +239,27 @@ Item {
             menu.visible = false
             connection.visible = true
             fullscreen.clear()
+        }
+
+        function test_passwordDialogFocusReturn() {
+            connection.visible = false
+            menu.visible = true
+            menu.controlState = {settingsWritable: true, inputWritable: true, companion: {unlockDialogRevision: 3}}
+            click(menu, "controlPage:safety")
+            const toggle = findChild(menu, "autoUnlock")
+            toggle.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(toggle, "activeFocus", true)
+            keyClick(Qt.Key_Space)
+            compare(toggle.setting.value, false)
+            compare(password.count, 1)
+            compare(password.signalArguments[0][0], true)
+            menu.visible = false
+            menu.visible = true
+            menu.controlState = {settingsWritable: true, inputWritable: true, companion: {unlockDialogRevision: 4}}
+            compare(restoreOpener.count, 1)
+            tryCompare(findChild(menu, "autoUnlock"), "activeFocus", true)
+            compare(findChild(menu, "autoUnlock").setting.value, false)
+            finishSettings()
         }
 
         function test_privacyStateRecoversWhileOpen() {
@@ -109,7 +291,7 @@ Item {
         function test_windowedMenuActions() {
             connection.visible = false
             menu.visible = true
-            tryCompare(menu, "width", 288)
+            tryCompare(menu, "width", 344)
             tryVerify(function() { return menu.height > 160 })
 
             var ids = ["quality", "audio", "input", "safety"]

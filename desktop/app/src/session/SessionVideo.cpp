@@ -49,6 +49,12 @@ void SessionSupervisor::rememberInputPreference(const QString &option, bool enab
     }
 }
 
+void SessionSupervisor::rememberHostAudio(bool muted)
+{
+    if (hasWindowsVideo() && !videoChange_)
+        emit preferenceChangeRequested(QStringLiteral("audio-on-host"), muted ? QStringLiteral("off") : QStringLiteral("on"));
+}
+
 void SessionSupervisor::synchronizePlaybackPreferences(SessionPlaybackSettings settings, const QString &changedOption)
 {
     if (phase_ != Phase::Streaming || videoChange_)
@@ -64,8 +70,12 @@ void SessionSupervisor::synchronizePlaybackPreferences(SessionPlaybackSettings s
     emit videoSettingsChanged();
 }
 
-bool SessionSupervisor::reconfigureVideo(SessionPlaybackSettings settings)
+bool SessionSupervisor::reconfigureVideo(SessionPlaybackSettings settings, const QString &option)
 {
+    if (videoChange_)
+        return false;
+    videoOption_ = option;
+    videoMessage_.clear();
     return applyVideoSettings(std::move(settings), true);
 }
 
@@ -73,14 +83,13 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
 {
     Q_ASSERT(thread() == QThread::currentThread());
     const auto canApply = [this] { return hasWindowsVideo() || canChangeMacPlayback(); };
-    if (!canApply() || videoChange_ || !canRestartVideo() || controls_.display().switchActive())
-        return false;
-
     const auto reject = [this](const QString &message) {
         videoMessage_ = message;
         emit videoSettingsChanged();
         return false;
     };
+    if (!canApply() || videoChange_ || !canRestartVideo() || controls_.display().switchActive())
+        return reject(tr("当前会话无法更改此设置，请稍后重试。"));
     const auto token = attempt_;
     settings = freezePlayback(std::move(settings));
     if (attempt_ != token || !canApply() || !canRestartVideo())
@@ -98,12 +107,12 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
         using Change = SessionControl::BitrateSessionController::Change;
         switch (controls_.bitrate().requestChange(requestedKbps, savedKbps)) {
         case Change::Unchanged: return false;
-        case Change::Busy: return reject(tr("????????????????"));
-        case Change::Unconfirmed: return reject(tr("????????????????"));
-        case Change::Failed: return reject(tr("?????????????"));
+        case Change::Busy: return reject(tr("请等待当前码率请求完成。"));
+        case Change::Unconfirmed: return reject(tr("当前码率状态尚未就绪，请稍后重试。"));
+        case Change::Failed: return reject(tr("无法提交码率更改，请重试。"));
         case Change::Started:
             videoChange_ = VideoChange{std::move(settings), VideoStep::UpdatingBitrate};
-            videoMessage_ = tr("????????????");
+            videoMessage_.clear();
             emit videoSettingsChanged();
             return true;
         case Change::Unavailable: break;
@@ -117,14 +126,14 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
                 return reject(tr("请等待当前会话操作完成并确认隐私保护已关闭。"));
             videoChange_ = VideoChange{std::move(settings), VideoStep::UpdatingFormat};
             if (plan->alreadyCurrent) {
-                finishVideoFormatChange(true, false, tr("当前画面已使用所选设置。"));
+                finishVideoFormatChange(true, false, {});
                 return true;
             }
             if (!controls_.display().beginDisplaySwitch(plan->displayId, plan->format)) {
                 settings = std::move(videoChange_->requested);
                 videoChange_.reset();
             } else {
-                videoMessage_ = tr("正在应用，等待新画面…");
+                videoMessage_.clear();
                 emit videoSettingsChanged();
                 return true;
             }
@@ -146,17 +155,19 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
 
         // The child checks its own privacy state. Keep the active phase until it exits.
         videoChange_ = VideoChange{std::move(settings)};
-        videoMessage_ = tr("正在重新连接以应用串流设置…");
+        videoMessage_.clear();
         emit videoSettingsChanged();
         return true;
     }
 
     controls_.bitrate().reset();
     videoChange_ = VideoChange{std::move(settings)};
-    videoMessage_ = tr("正在重新连接以应用画面设置…");
+    videoMessage_.clear();
+    emit videoSettingsChanged();
+    if (attempt_ != token || !videoChange_ || phase_ == Phase::Stopping)
+        return false;
     setPhase(Phase::Starting);
     controls_.privacy().revoke();
-    emit videoSettingsChanged();
     if (attempt_ == token && phase_ == Phase::Starting && videoChange_ && videoChange_->step == VideoStep::Draining)
         stopPlaybackWorker();
     return true;
@@ -179,8 +190,8 @@ void SessionSupervisor::finishVideoFormatChange(bool applied, bool fallback, con
             confirmedVideoSettings_.insert(QStringLiteral("bitrate"), actualBitrate);
     }
     if (!fallback)
-        videoMessage_ = message;
-    emit videoSettingsApplied(applied);
+        videoMessage_ = applied ? QString() : message;
+    emit videoSettingsApplied(applied, attempt_);
     emit videoSettingsChanged();
 }
 
@@ -233,7 +244,7 @@ void SessionSupervisor::rejectMacVideoChange(const QString &message)
 {
     videoChange_.reset();
     videoMessage_ = message;
-    emit videoSettingsApplied(false);
+    emit videoSettingsApplied(false, attempt_);
     emit videoSettingsChanged();
 }
 
@@ -324,7 +335,7 @@ void SessionSupervisor::playbackReady()
     }
     videoMessage_ = applied ? QString() : tr("无法应用新画面设置，已恢复原设置。");
     videoChange_.reset();
-    emit videoSettingsApplied(applied);
+    emit videoSettingsApplied(applied, attempt_);
     emit videoSettingsChanged();
     if (attempt_ == token && phase_ == Phase::Streaming) {
         refreshPrivacyScreen();

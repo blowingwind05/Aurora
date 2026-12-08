@@ -12,6 +12,25 @@ QVariantMap SessionSupervisor::videoSettings() const
     return settings;
 }
 
+QVariantMap SessionSupervisor::controlState() const
+{
+    const auto settings = videoSettings();
+    auto preferences = confirmedVideoSettings_.toVariantMap();
+    if (settings.contains("bitrate"))
+        preferences.insert("bitrate", settings.value("bitrate"));
+    QVariantMap pending;
+    if (videoChange_ && phase_ != Phase::Stopping && !videoOption_.isEmpty())
+        pending.insert(videoOption_, videoChange_->requested.sessionPreferences.value(videoOption_).toVariant());
+    const QString error = videoSettingsPending() ? QString() : videoMessage_;
+    return {{"preferences", preferences}, {"pendingPreferences", pending},
+            {"videoSettingsPending", videoSettingsPending() && phase_ != Phase::Stopping},
+            {"bitratePending", pending.contains("bitrate") || settings.value("bitratePending").toBool()},
+            {"bitrateError", videoOption_ == "bitrate" ? error : QString()},
+            {"videoSettingsMessage", error}, {"videoSettingsErrorKey", error.isEmpty() ? QString() : videoOption_},
+            {"bitrateMaximum", settings.value("bitrateMaximum")},
+            {"liveVideoBitrateLimit", settings.value("liveVideoBitrateLimit")}};
+}
+
 void SessionSupervisor::refreshVideoBitrate()
 {
     controls_.bitrate().refresh();
@@ -28,7 +47,7 @@ void SessionSupervisor::finishVideoBitrateChange(bool applied, const QString &me
     }
     videoMessage_ = message;
     videoChange_.reset();
-    emit videoSettingsApplied(applied);
+    emit videoSettingsApplied(applied, attempt_);
     emit videoSettingsChanged();
 }
 

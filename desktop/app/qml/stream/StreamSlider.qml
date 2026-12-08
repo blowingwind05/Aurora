@@ -12,7 +12,7 @@ Slider {
     background: Rectangle {
         x: slider.leftPadding
         width: slider.availableWidth
-        height: 8
+        height: 4
         y: (slider.height - height) / 2
         radius: 3
         color: Aurora.AuroraTheme.divider

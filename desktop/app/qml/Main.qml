@@ -105,18 +105,21 @@ AuroraMainWindow {
             startupFeedback: preferences ? preferences.startupFeedback : ""
             sleepFeedback: preferences ? preferences.sleepFeedback : ""
             muteOnFocusLossFeedback: preferences ? (preferences.muteOnFocusLossFeedback || "") : ""
+            fullScreenTopBarRevealFeedback: preferences ? (preferences.fullScreenTopBarRevealFeedback || "") : ""
 
             onCloseToTrayRequested: function(enabled) { shell.requestPreference("set-close-to-tray", enabled) }
             onStartupEnabledRequested: function(enabled) { shell.requestPreference("set-startup-enabled", enabled) }
             onSleepModeRequested: function(mode) { shell.requestPreference("set-sleep-mode", mode) }
             onMuteOnFocusLossRequested: function(enabled) { shell.requestPreference("set-mute-on-focus-loss", enabled) }
+            onFullScreenTopBarRevealRequested: function(enabled) { shell.requestPreference("set-fullscreen-top-bar-reveal", enabled) }
         }
     }
 
     function requestPreference(action, value) {
         if (pendingPreferenceRequestId !== 0)
             return
-        pendingPreferenceRequestId = ++nextPreferenceRequestId
+        nextPreferenceRequestId = Math.max(nextPreferenceRequestId, generalSettings ? generalSettings.acknowledgedRequestId || 0 : 0) + 1
+        pendingPreferenceRequestId = nextPreferenceRequestId
         auroraBridge.sendPreference(action, pendingPreferenceRequestId, value)
     }
     ListModel { id: devices }

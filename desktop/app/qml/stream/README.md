@@ -31,12 +31,12 @@ Stream.StreamSessionChrome {
 
 会话操作使用 `cancelRequested()`、`disconnectRequested()`、`displayRequested(string displayId)`、`createDisplayRequested()`、`removeDisplayRequested(string displayId)` 和 `fullScreenRequested(bool enabled)`。宿主接受创建或移除请求时应立即回报等待状态，并在运行时确认后更新显示器快照。处理函数也应拒绝重复或已过期的请求。
 
-传入新的 JS 对象或数组发布快照，以触发 QML 更新。每个控制项的 `writable` 由宿主明确传入，`value` 表示已确认值。离散项还需传 `options: [{value, label, enabled}]`，其中 `enabled` 可省略。码率项传 `minimum`、`maximum` 和 `step`，单位均为 kbps。未提供的选项、数值和开关显示为不可用。菜单发出请求后继续显示宿主确认值，滑条拖动期间预览候选值，提交后回到确认值。
+传入新的 JS 对象或数组发布快照，以触发 QML 更新。每个控制项的 `writable` 由宿主明确传入，`value` 表示已确认值。离散项还需传 `options: [{value, label, enabled}]`，其中 `enabled` 可省略。码率项传 `minimum`、`maximum` 和 `step`，单位均为 kbps。未提供的选项、数值和开关显示为不可用。画质和声道提交后立即显示候选值。宿主通过 `pendingPreferences` 发布在途值，确认后一次更新偏好和等待状态，失败时恢复确认值，并用 `videoSettingsErrorKey` 定位说明。码率拖动时实时预览，松手或键盘提交后同样等待回执；`bitrateError` 在滑杆下显示。
 
 | 输入 | 请求信号 | 生效时机 |
 | --- | --- | --- |
 | `preferences.resolution`、`frameRate`、`bitrate`、`codec`、`hdr` | `resolutionRequested(string resolution)`、`frameRateRequested(int fps)`、`bitrateRequested(int kbps)`、`codecRequested(string codec)`、`hdrRequested(bool enabled)` | 由会话控制器确认即时调整或同窗口重协商 |
-| `preferences.audioConfiguration`、`remoteAudioMuted` | `audioConfigurationRequested(string configuration)`、`remoteAudioMutedRequested(bool muted)` | 下次连接 |
+| `preferences.audioConfiguration`、`remoteAudioMuted` | `audioConfigurationRequested(string configuration)`、`remoteAudioMutedRequested(bool muted)` | 声道按会话能力调整；兼容静音在下次连接生效 |
 | `preferences.swapMouseButtons`、`reverseScroll` | `swapMouseButtonsRequested(bool enabled)`、`reverseScrollRequested(bool enabled)` | 下次连接 |
 | `mouseMode` | `mouseModeRequested(string mode)`，宿主可提供 `desktop` 和 `relative` | 当前会话 |
 | `privacyScreen` | `privacyModeRequested(string mode)` | 当前会话 |

@@ -364,6 +364,7 @@ void SessionSupervisor::publishCompanionState(const QVariantMap &state)
         return;
     // This worker channel carries only display flags and bounded, non-secret status text.
     QJsonObject fields;
+    fields.insert("unlockDialogRevision", state.value("unlockDialogRevision").toInt());
     for (const auto *key : {"clipboardEnabled", "autoUnlockEnabled", "hasUnlockPassword"})
         fields.insert(key, state.value(key).toBool());
     for (const auto *key : {"autoUnlockMessage", "clipboardSyncMessage"})
@@ -618,6 +619,11 @@ void SessionSupervisor::handleLine(QByteArray line)
         }
     }
 
+    if (platform_ == Stream::RuntimePlatform::Windows && phase_ == Phase::Streaming && line == "aurora-stream-reveal-bar/1") {
+        emit topBarRevealRequested();
+        return;
+    }
+
     QVariantMap metrics;
     bool poor = false;
     if (parseSample(line, metrics, poor, reportedVideoSize_)) {
@@ -645,8 +651,8 @@ void SessionSupervisor::handleLine(QByteArray line)
             emit playbackActivated();
             return;
         }
-        if (phase_ == Phase::Streaming && line == StreamSession::ManageUnlockPassword) {
-            emit manageUnlockPasswordRequested();
+        if (phase_ == Phase::Streaming && (line == StreamSession::ManageUnlockPassword || line == StreamSession::EnableAfterPasswordSave)) {
+            emit manageUnlockPasswordRequested(line == StreamSession::EnableAfterPasswordSave);
             return;
         }
         const QByteArray prefix("aurora-stream-setting/1\t");
@@ -765,6 +771,18 @@ void SessionSupervisor::requestStop()
     beginStop(SessionEnd::Cancelled);
 }
 
+void SessionSupervisor::cancelVideoChange()
+{
+    controls_.bitrate().reset();
+    if (videoChange_) {
+        videoChange_.reset();
+        videoOption_.clear();
+        videoMessage_.clear();
+        emit videoSettingsApplied(false, attempt_);
+        emit videoSettingsChanged();
+    }
+}
+
 void SessionSupervisor::beginStop(SessionEnd reason)
 {
     if (phase_ == Phase::Stopping && stopReason_ == SessionEnd::RouteSwitched && reason == SessionEnd::Cancelled)
@@ -777,7 +795,7 @@ void SessionSupervisor::beginStop(SessionEnd reason)
     startupDeadline_.stop();
     setPhase(Phase::Stopping);
     controls_.privacy().revoke();
-    controls_.bitrate().reset();
+    cancelVideoChange();
 
     if (pendingOpen_ && tailnet_) {
         tailnet_->cancelOpen(pendingOpen_);
@@ -828,7 +846,7 @@ void SessionSupervisor::finish(SessionResult result)
         setPhase(Phase::Stopping);
     controls_.privacy().revoke();
     controls_.display().reset();
-    controls_.bitrate().reset();
+    cancelVideoChange();
     completeFinish();
 }
 
@@ -871,16 +889,13 @@ void SessionSupervisor::completeFinish()
     metrics_.clear();
     networkPoor_ = false;
     networkPoorSince_.invalidate();
-    const bool unsettledVideo = videoSettingsPending();
-    videoChange_.reset();
     switchState_ = SwitchState::Unavailable;
     confirmedVideoSettings_ = {};
+    videoOption_.clear();
     videoMessage_.clear();
     pendingFinish_.reset();
     setPhase(Phase::Idle);
     emit videoSettingsChanged();
-    if (unsettledVideo)
-        emit videoSettingsApplied(false);
     emit fullScreenChanged();
     emit connectionChanged();
     emit finished(token, generation, result);

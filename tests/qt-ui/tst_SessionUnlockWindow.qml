@@ -22,6 +22,28 @@ Item {
         name: "SessionUnlockWindow"
         when: windowShown
 
+        function test_firstTimeEnable() {
+            controls.companionState = ({autoUnlockEnabled: false, hasUnlockPassword: false})
+            editor.enableAfterSave = true
+            editor.openEditor()
+            const dialog = findChild(editor.contentItem, "autoUnlockDialog")
+            tryCompare(dialog, "opened", true)
+            compare(editor.title, "设置解锁密码")
+            mouseClick(findChild(dialog.contentItem, "cancelAutoUnlock"))
+            tryCompare(editor, "visible", false)
+            compare(saved.count, 0)
+            editor.openEditor()
+            tryCompare(dialog, "opened", true)
+            findChild(dialog.contentItem, "unlockPasswordInput").text = "fixture"
+            dialog.submit()
+            compare(saved.signalArguments[0][0], true)
+            compare(saved.signalArguments[0][1], "fixture")
+            tryCompare(editor, "visible", false)
+            saved.clear()
+            editor.enableAfterSave = false
+            controls.companionState = ({autoUnlockEnabled: true, hasUnlockPassword: true})
+        }
+
         function test_sessionEditor() {
             editor.openEditor()
             const dialog = findChild(editor.contentItem, "autoUnlockDialog")
@@ -31,6 +53,18 @@ Item {
             compare(dialog.autoUnlockEnabled, true)
             const field = findChild(dialog.contentItem, "unlockPasswordInput")
             compare(field.text, "")
+            const eye = findChild(dialog.contentItem, "toggleUnlockPasswordVisibility")
+            compare(field.echoMode, TextInput.Password)
+            verify(eye.icon.source.toString().endsWith("/eye.svg"))
+            mouseClick(eye)
+            compare(field.echoMode, TextInput.Normal)
+            verify(eye.icon.source.toString().endsWith("/eye-off.svg"))
+            editor.close()
+            tryCompare(editor, "visible", false)
+            editor.openEditor()
+            tryCompare(dialog, "opened", true)
+            compare(field.echoMode, TextInput.Password)
+            verify(eye.icon.source.toString().endsWith("/eye.svg"))
             field.text = "test replacement"
             dialog.submit()
             compare(saved.count, 1)

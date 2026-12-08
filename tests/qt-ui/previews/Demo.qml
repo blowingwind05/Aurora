@@ -30,8 +30,8 @@ AuroraMainWindow {
     accountSubtitle: "Tailscale"
     deviceModel: fixtures
     enabledDeviceTools: ({
-        study: ["files", "view", "terminal", "ports"],
-        studio: ["files", "view", "terminal", "ports"]
+        study: ["files", "terminal", "ports"],
+        studio: ["files", "terminal", "ports"]
     })
 
     ListModel {
