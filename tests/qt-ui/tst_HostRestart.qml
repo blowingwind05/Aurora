@@ -54,11 +54,11 @@ Item {
             const addresses = ["hostCopyLan", "hostCopyTailnet"]
             for (const name of addresses) {
                 const button = lookup(name)
-                mouseMove(button, button.width / 2, button.height / 2)
-                tryCompare(button, "hovered", true)
+                compare(button.hoverFill, Qt.rgba(0, 0, 0, 0))
+                mousePress(button, button.width / 2, button.height / 2)
+                verify(button.down, name)
                 compare(button.background.color, Qt.rgba(0, 0, 0, 0))
-                compare(button.icon.color, Aurora.AuroraTheme.blue)
-                click(name)
+                mouseRelease(button, button.width / 2, button.height / 2)
             }
             compare(hostAction.count, addresses.length)
             compare(hostAction.signalArguments[0][0], addresses[0])
@@ -67,6 +67,7 @@ Item {
             const lan = lookup(addresses[0])
             lan.forceActiveFocus(Qt.TabFocusReason)
             verify(lan.visualFocus)
+            compare(lan.icon.color, Aurora.AuroraTheme.blue)
             compare(lan.background.border.width, 2)
         }
 
