@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QNetworkProxy>
 #include <QSslKey>
 #include <QSslSocket>
 #include <QSysInfo>
@@ -142,6 +143,7 @@ bool HostCompanionServer::start(QString &error, const QHostAddress &address, qui
     identity_.setPrivateKey(key);
     identity_.setSslOption(QSsl::SslOptionDisableSessionTickets, true);
     identity_.setSslOption(QSsl::SslOptionDisableSessionSharing, true);
+    setProxy(QNetworkProxy::NoProxy);
     if (!listen(address, port)) {
         error = errorString();
         return false;

@@ -4,6 +4,7 @@
 #include "AutoUnlockController.h"
 #include "ClipboardSyncEngine.h"
 #include "CompanionClient.h"
+#include <QSet>
 
 namespace Aurora::Session {
 
@@ -33,6 +34,7 @@ private:
     AutoUnlockController unlock_;
     const DeviceSecretKey key_;
     QString connectionMessage_, unlockStatus_;
+    QSet<QByteArray> loggedConnectionErrors_;
     bool clipboardEnabled_ = false, unlockEnabled_ = false;
     bool videoReady_ = false;
     bool clipboardSupported_ = false, lockSupported_ = false;

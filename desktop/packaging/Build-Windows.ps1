@@ -10,7 +10,8 @@ param(
     [switch] $SkipVirtualDisplayDriver,
     [switch] $Setup,
     [string] $InnoSetupCompiler,
-    [string] $OutputDirectory
+    [string] $OutputDirectory,
+    [string] $OpenSsl3BinDir
 )
 
 $ErrorActionPreference = 'Stop'
@@ -132,8 +133,10 @@ $assembleArgs = @(
     '--streamer-directory', $StreamerDirectory,
     '--sunshine-directory', $SunshineDirectory,
     '--tailscale-directory', $TailscaleDirectory,
+    '--qt-bin', (Split-Path -Parent $qt),
     '--output', $output
 )
+if ($OpenSsl3BinDir) { $assembleArgs += @('--openssl3-bin-dir', $OpenSsl3BinDir) }
 & $python $assembler @assembleArgs
 if ($LASTEXITCODE -ne 0) { throw 'Assembling the native Aurora package failed.' }
 

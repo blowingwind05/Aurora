@@ -1,8 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "CompanionSession.h"
+#include <QCryptographicHash>
+#include <QDebug>
 #include <QJsonArray>
 
 namespace Aurora::Session {
+namespace {
+const char *safeConnectionError(const QString &error)
+{
+    // TLS backends can include arbitrary text. Only emit known, fixed diagnostics.
+    for (const char *reason : {"TLS handshake timed out", "Host certificate pin mismatch",
+             "Missing companion endpoint, certificate pin or client identity", "Companion disconnected",
+             "Companion request timed out", "Companion write failed", "Invalid companion response",
+             "Oversized companion response", "Connection refused", "Host not found",
+             "The remote host closed the connection", "Network operation timed out"}) {
+        if (error == QLatin1String(reason))
+            return reason;
+    }
+    return "Socket or TLS error";
+}
+}
+
 CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin, QSslConfiguration identity,
                                    LocalClipboardAdapter local, LocalSecretStore &store, DeviceSecretKey key,
                                    AutoUnlockController::SendUnlockSecret send)
@@ -21,7 +39,9 @@ CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin
       }, std::move(send)), key_(std::move(key))
 {
     connect(&client_, &CompanionClient::connected, this, [this] {
+        loggedConnectionErrors_.clear();
         client_.capabilities([this](QJsonObject caps, QString error) {
+            if (!client_.isReady()) return; // A disconnect already set the connection message.
             const auto features = caps.value("features").toArray();
             clipboardSupported_ = error.isEmpty() && features.contains("clipboard");
             lockSupported_ = error.isEmpty() && features.contains("lockState");
@@ -29,7 +49,12 @@ CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin
             applyPreferences();
         });
     });
-    connect(&client_, &CompanionClient::connectionError, this, [this] {
+    connect(&client_, &CompanionClient::connectionError, this, [this](const QString &error) {
+        const auto digest = QCryptographicHash::hash(error.toUtf8(), QCryptographicHash::Sha256);
+        if (!loggedConnectionErrors_.contains(digest)) {
+            loggedConnectionErrors_.insert(digest);
+            qWarning() << "Companion connection failed:" << safeConnectionError(error);
+        }
         clipboardSupported_ = lockSupported_ = false;
         connectionMessage_ = tr("无法连接到被控端辅助服务");
         applyPreferences();
@@ -53,6 +78,7 @@ CompanionSession::~CompanionSession()
 
 void CompanionSession::start(bool clipboardEnabled, bool unlockEnabled)
 {
+    loggedConnectionErrors_.clear();
     connectionMessage_ = tr("正在连接被控端辅助服务…");
     setPreferences(clipboardEnabled, unlockEnabled);
     client_.start();
