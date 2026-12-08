@@ -248,11 +248,15 @@ void SupervisorTests::displayCutoverRequiresThePendingGeneration()
     privacyRefresh.observe(original);
     QVERIFY(privacyRefresh.pending());
     privacyRefresh.observe(borrowed);
+    QVERIFY(privacyRefresh.pending());
+    privacyRefresh.observe(borrowed);
     QVERIFY(!privacyRefresh.pending());
     QCOMPARE(borrowed.value("displays").toList().front().toMap().value("kind").toString(), QStringLiteral("virtual"));
     QCOMPARE(borrowed.value("displays").toList().front().toMap().value("name").toString(), QStringLiteral("Aurora Virtual Display"));
     privacyRefresh.begin(QStringLiteral("20"), false);
     privacyRefresh.observe(borrowed);
+    QVERIFY(privacyRefresh.pending());
+    privacyRefresh.observe(original);
     QVERIFY(privacyRefresh.pending());
     privacyRefresh.observe(original);
     QVERIFY(!privacyRefresh.pending());
@@ -610,6 +614,7 @@ void SupervisorTests::authorizationAndView()
     owner.setWindowState(Qt::WindowMaximized);
     QSignalSpy reveals(&session, &SessionSupervisor::topBarRevealRequested);
     QSignalSpy sizes(&session, &SessionSupervisor::clientPixelSizeChanged);
+    QSignalSpy settings(&session, &SessionSupervisor::preferenceChangeRequested);
     QVERIFY(session.start({attempt, generation}, view));
     QVERIFY(!session.start({attempt, generation}, view));
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Streaming, 3000);
@@ -620,6 +625,7 @@ void SupervisorTests::authorizationAndView()
     QTRY_VERIFY_WITH_TIMEOUT(session.fullScreen(), 2000);
     QTRY_COMPARE(reveals.size(), 1);
     session.setFullScreen(false);
+    QVERIFY(settings.isEmpty());
     QTRY_COMPARE(owner.windowState(), Qt::WindowMaximized);
     session.setViewport(QRect(0, 44, 540, 310), false);
     QTRY_VERIFY(!sizes.isEmpty() && sizes.last().at(0).value<QSize>().width() == qRound(540 * owner.devicePixelRatio()));

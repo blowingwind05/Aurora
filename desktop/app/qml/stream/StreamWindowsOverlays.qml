@@ -33,6 +33,7 @@ Item {
 
     function cancelSnap() {
         snapDelayTimer.stop()
+        initialSnapTimer.stop()
         if (snapAnimation.running) {
             const currentX = floatingX
             const currentY = floatingY
@@ -42,6 +43,14 @@ Item {
             snapProgress = 0
             draggedPosition = Qt.point(clampPosition(currentX, session.width), clampPosition(currentY, session.height))
         }
+    }
+
+    function scheduleInitialSnap() {
+        if (session && session.fullScreen && session.connected && session.fullScreenFloatingBall
+                && dockSide === "" && !snapAnimation.running && !session.panelOpen && !pointer.pressed)
+            initialSnapTimer.restart()
+        else
+            initialSnapTimer.stop()
     }
 
     function snapToEdge() {
@@ -55,6 +64,11 @@ Item {
     Timer {
         id: snapDelayTimer
         interval: 500
+        onTriggered: overlays.snapToEdge()
+    }
+    Timer {
+        id: initialSnapTimer
+        interval: 2200
         onTriggered: overlays.snapToEdge()
     }
     NumberAnimation {
@@ -72,12 +86,26 @@ Item {
         toolbarWindow.requestActivate()
     }
 
+    Component.onCompleted: scheduleInitialSnap()
+
     Connections {
         target: overlays.session
-        function onPanelOpenChanged() { if (overlays.session.panelOpen) overlays.cancelSnap() }
-        function onFullScreenChanged() { overlays.cancelSnap() }
-        function onFullScreenFloatingBallChanged() { overlays.cancelSnap() }
-        function onConnectedChanged() { overlays.cancelSnap() }
+        function onPanelOpenChanged() {
+            if (overlays.session.panelOpen) overlays.cancelSnap()
+            else overlays.scheduleInitialSnap()
+        }
+        function onFullScreenChanged() {
+            overlays.cancelSnap()
+            if (overlays.session.fullScreen) overlays.scheduleInitialSnap()
+        }
+        function onFullScreenFloatingBallChanged() {
+            overlays.cancelSnap()
+            if (overlays.session.fullScreenFloatingBall) overlays.scheduleInitialSnap()
+        }
+        function onConnectedChanged() {
+            overlays.cancelSnap()
+            if (overlays.session.connected) overlays.scheduleInitialSnap()
+        }
     }
 
     function clampPosition(position, extent) {

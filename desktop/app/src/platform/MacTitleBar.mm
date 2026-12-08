@@ -87,13 +87,29 @@ void configureMacSessionDialog(QWindow &window)
     auto *view = reinterpret_cast<NSView *>(window.winId());
     NSWindow *native = view.window;
     if (!native) return;
+    if ([native isKindOfClass:[NSPanel class]]) {
+        auto *panel = static_cast<NSPanel *>(native);
+        if (!(panel.styleMask & NSWindowStyleMaskNonactivatingPanel)) {
+            panel.styleMask |= NSWindowStyleMaskNonactivatingPanel;
+            // Older AppKit versions only sync the WindowServer activation tag during construction.
+            const SEL syncActivation = NSSelectorFromString(@"_setPreventsActivation:");
+            if ([panel respondsToSelector:syncActivation]) {
+                using SetPreventsActivation = void (*)(id, SEL, BOOL);
+                const auto setPreventsActivation =
+                    reinterpret_cast<SetPreventsActivation>([panel methodForSelector:syncActivation]);
+                setPreventsActivation(panel, syncActivation, YES);
+            }
+        }
+        panel.floatingPanel = YES;
+        panel.becomesKeyOnlyIfNeeded = NO;
+    }
     native.hidesOnDeactivate = NO;
     native.opaque = NO;
     native.backgroundColor = [NSColor clearColor];
     native.hasShadow = YES;
-    native.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
+    native.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
                                 NSWindowCollectionBehaviorFullScreenAuxiliary;
-    native.level = NSModalPanelWindowLevel;
+    native.level = NSPopUpMenuWindowLevel;
 }
 
 void presentMacSessionDialog(QWindow &window)
@@ -112,18 +128,24 @@ void presentMacSessionDialog(QWindow &window)
         }
     }
     if (!targetScreen) targetScreen = [NSScreen mainScreen];
-    if (targetScreen) {
+    auto centerOnTarget = [&] {
+        if (!targetScreen || !native) return;
         const NSRect area = targetScreen.visibleFrame;
         const NSRect frame = native.frame;
         const CGFloat x = std::round(NSMidX(area) - frame.size.width / 2.0);
         const CGFloat y = std::round(NSMidY(area) - frame.size.height / 2.0);
         [native setFrameOrigin:NSMakePoint(x, y)];
-    }
+    };
+    centerOnTarget();
 
-    // Activate only this process without NSApplicationActivateAllWindows so Aurora's
-    // main window does not jump above the separate AuroraStream window or switch Spaces.
-    [[NSRunningApplication currentApplication]
-        activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+    if (!window.isVisible()) {
+        window.setVisible(true);
+        configureMacSessionDialog(window);
+        view = reinterpret_cast<NSView *>(window.winId());
+        native = view.window;
+        centerOnTarget();
+    }
+    [native makeFirstResponder:view];
     [native makeKeyAndOrderFront:nil];
     [native orderFrontRegardless];
 }

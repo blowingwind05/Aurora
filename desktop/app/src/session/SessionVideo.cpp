@@ -323,7 +323,7 @@ void SessionSupervisor::playbackReady()
         emit videoSettingsChanged();
         refreshVideoBitrate();
         refreshSessionSafety();
-        requestDisplay(QStringLiteral("list"));
+        controls_.display().discover();
         return;
     }
 
@@ -341,7 +341,7 @@ void SessionSupervisor::playbackReady()
         refreshPrivacyScreen();
         refreshVideoBitrate();
         refreshSessionSafety();
-        requestDisplay(QStringLiteral("list"));
+        controls_.display().refresh();
     }
 }
 

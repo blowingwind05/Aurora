@@ -602,7 +602,7 @@ void SessionSupervisor::handleLine(QByteArray line)
                 refreshPrivacyScreen();
                 refreshVideoBitrate();
                 refreshSessionSafety();
-                requestDisplay(QStringLiteral("list"));
+                controls_.display().discover();
             }
             return;
         }
@@ -662,7 +662,7 @@ void SessionSupervisor::handleLine(QByteArray line)
         static const QList<QByteArray> options{
             "resolution", "fps", "bitrate", "video-codec", "hdr", "performance-overlay", "audio-config",
             "audio-on-host", "mute-on-focus-loss", "absolute-mouse", "mouse-buttons-swap", "reverse-scroll-direction",
-            "clipboard-sync", "auto-unlock", "display-mode", "lock-on-end", "mute", "restore-audio", "capture-audio-gain", "privacy-mode"
+            "clipboard-sync", "auto-unlock", "lock-on-end", "mute", "restore-audio", "capture-audio-gain", "privacy-mode"
         };
         if (fields.size() == 2 && options.contains(fields.first()) && !fields.last().isEmpty())
             emit preferenceChangeRequested(QString::fromLatin1(fields.first()), QString::fromUtf8(fields.last()));
@@ -936,7 +936,6 @@ void SessionSupervisor::setFullScreen(bool enabled)
     if (phase_ != Phase::Streaming || !view_.owner || fullScreen() == enabled)
         return;
     view_.owner->setWindowState(enabled ? Qt::WindowFullScreen : previousWindowState_);
-    emit preferenceChangeRequested(QStringLiteral("display-mode"), enabled ? QStringLiteral("fullscreen") : QStringLiteral("windowed"));
 }
 
 bool SessionSupervisor::eventFilter(QObject *watched, QEvent *event)

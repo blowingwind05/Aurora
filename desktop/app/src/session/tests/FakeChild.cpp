@@ -108,6 +108,7 @@ int fakeMacReconfigure(QCoreApplication &app, const QByteArray &mode)
         report(legacy ? PlaybackReady : SwitchReady);
         if (resumed)
             return;
+        report("aurora-stream-setting/1\tdisplay-mode\tfullscreen");
         report("aurora-stream-setting/1\tmouse-buttons-swap\ton");
         report("aurora-stream-setting/1\tbitrate\t18000");
         report("aurora-stream-reconfigure/0\tfps\t30");
@@ -699,6 +700,7 @@ int main(int argc, char **argv)
     }
 #endif
     QTimer::singleShot(40, &app, [] {
+        report("aurora-stream-setting/1\tdisplay-mode\tfullscreen");
         report("aurora-stream-setting/1\tresolution\t1920x1080");
         report("aurora-stream-setting/1\tunknown-option\tbogus");
     });

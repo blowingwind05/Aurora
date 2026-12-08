@@ -59,6 +59,8 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
             [this](const QString &option, const QString &value) {
         if (!ownsConnection() || !connection->launched)
             return;
+        if (option == QLatin1String("display-mode"))
+            return;
         if (option == "clipboard-sync" || option == "auto-unlock") {
             if (value != "on" && value != "off") return;
             if (option == "clipboard-sync") changeClipboardSync(value == "on");
@@ -355,14 +357,15 @@ void NativeDesktop::launchPreparedSession()
 {
     const auto &attempt = *connection->prepared;
     SessionView view;
-    const auto selection = streamPreferences.read().withHostOverrides(deviceStreamPreferences().read().overrides);
-    connection->playbackPreferences = selection;
+    auto selection = streamPreferences.read().withHostOverrides(deviceStreamPreferences().read().overrides);
+    selection.overrides.insert(QStringLiteral("display-mode"), QStringLiteral("windowed"));
+    connection->playbackPreferences = std::move(selection);
     unlockSaveError_.clear();
     refreshCompanionPreferences();
     auto initial = playbackSettings(connection->playbackPreferences);
     view.preferenceArguments = std::move(initial.preferenceArguments);
     view.sessionPreferences = std::move(initial.sessionPreferences);
-    view.startFullScreen = selection.value(QStringLiteral("display-mode")) == QLatin1String("fullscreen");
+    view.startFullScreen = false;
 #ifdef Q_OS_WIN
     const auto windowError = sessionWindow.prepare(attempt.attempt, connection->name, *sessionSupervisor, view);
     if (!windowError.isEmpty()) {

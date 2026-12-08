@@ -158,6 +158,8 @@ private slots:
     void bitrateReportsUnsupportedLiveChange();
     void displayInventoryAndRecovery();
     void displayDiscoveryRetries();
+    void displayBackgroundRefresh();
+    void displayRefreshAfterRejection();
     void displaySelectAndPresentation();
     void displayHotFormat();
     void displayReleaseResult_data();
@@ -166,6 +168,7 @@ private slots:
     void displayBarriersTimeoutAndReset();
     void displaySwitchDeadline();
     void privacyModeAndDisplayRefresh();
+    void privacyDisplayRestorationSettles();
     void privacyAppearanceAndCancellation();
     void privacyRetryAndUnsupported();
     void privacyEnableFeedback();
@@ -381,6 +384,65 @@ void SessionControlTests::displayDiscoveryRetries()
     replyDisplay(transport);
     display.discover();
     QCOMPARE(transport.sent(Channel::Display), 3);
+}
+
+void SessionControlTests::displayBackgroundRefresh()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &display = transport.core.display();
+    QVERIFY(display.requestDisplay("create"));
+    replyDisplay(transport, displaySnapshot(1, "capacity"));
+    const auto message = display.state().value("message").toString();
+    QVERIFY(!message.isEmpty());
+
+    transport.state.streaming = false;
+    display.refresh();
+    QVERIFY(!transport.busy(Channel::Display));
+    transport.state.streaming = true;
+    display.refresh();
+    QCOMPARE(transport.request(Channel::Display).display.operation, QStringLiteral("list"));
+    const auto sent = transport.sent(Channel::Display);
+    display.refresh();
+    QCOMPARE(transport.sent(Channel::Display), sent);
+    replyDisplay(transport, {{"status", "not-ready"}});
+    QCOMPARE(display.state().value("message").toString(), message);
+    QCOMPARE(display.state().value("displays").toList().size(), 2);
+    QVERIFY(!display.needsService());
+
+    QTRY_COMPARE_WITH_TIMEOUT(transport.sent(Channel::Display), sent + 1, 5000);
+    QCOMPARE(transport.request(Channel::Display).display.operation, QStringLiteral("list"));
+    replyDisplay(transport, displaySnapshot(2));
+    QCOMPARE(display.state().value("activeDisplayId").toString(), QStringLiteral("2"));
+    QCOMPARE(display.state().value("message").toString(), message);
+    QVERIFY(!display.needsService());
+}
+
+void SessionControlTests::displayRefreshAfterRejection()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    transport.releaseNeedsReply = true;
+    auto &display = transport.core.display();
+    QVERIFY(display.requestDisplay("select", "2"));
+    display.beginPausedDisplaySwitch(true);
+    replyDisplay(transport, displaySnapshot(1, "not-ready"));
+    QVERIFY(display.switchActive());
+    QTest::qWait(200);
+    QVERIFY(!transport.busy(Channel::Display));
+    display.confirmDisplayRelease(true);
+    const auto message = display.state().value("message").toString();
+    QVERIFY(!message.isEmpty());
+
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+    QCOMPARE(transport.request(Channel::Display).display.operation, QStringLiteral("list"));
+    auto remaining = displaySnapshot();
+    remaining.insert("displays", QJsonArray{remaining.value("displays").toArray().first()});
+    replyDisplay(transport, remaining);
+    QCOMPARE(display.state().value("displays").toList().size(), 1);
+    QCOMPARE(display.state().value("message").toString(), message);
+    QVERIFY(!display.requestDisplay("select", "2"));
+    QVERIFY(!display.needsService());
 }
 
 void SessionControlTests::displaySelectAndPresentation()
@@ -604,6 +666,61 @@ void SessionControlTests::privacyModeAndDisplayRefresh()
     QVERIFY(!transport.busy(Channel::Privacy));
     privacy.setMode("off");
     QCOMPARE(saved.size(), 3);
+}
+
+void SessionControlTests::privacyDisplayRestorationSettles()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &privacy = transport.core.privacy();
+    auto &display = transport.core.display();
+    auto restored = displaySnapshot();
+    const auto outputs = restored.value("displays").toArray();
+    auto secondary = outputs.at(1).toObject();
+    secondary.insert("kind", "physical");
+    restored.insert("displays", QJsonArray{outputs.at(0), secondary});
+    auto primaryOnly = restored;
+    primaryOnly.insert("displays", QJsonArray{outputs.at(0)});
+    auto restoring = restored;
+    secondary.insert("ready", false);
+    secondary.insert("selectable", false);
+    restoring.insert("displays", QJsonArray{outputs.at(0), secondary});
+
+    privacy.setMode("display-off");
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::DisplayOff});
+    // The inventory can still report the original active display when privacy is turned off.
+    replyDisplay(transport, restored);
+    QVERIFY(display.needsService());
+    privacy.setMode("off");
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Off});
+    replyDisplay(transport, primaryOnly);
+    QVERIFY(display.needsService());
+
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+    replyDisplay(transport, restoring);
+    QVERIFY(display.needsService());
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+    replyDisplay(transport, restored);
+    QVERIFY(display.needsService());
+
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+    replyDisplay(transport, {{"status", "not-ready"}});
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+    replyDisplay(transport, restored);
+    QVERIFY(display.needsService());
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+    replyDisplay(transport, restored);
+    QVERIFY(!display.needsService());
+    QCOMPARE(display.state().value("displays").toList().size(), 2);
+
+    privacy.setMode("screensaver");
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::On});
+    QCOMPARE(transport.request(Channel::Display).display.operation, QStringLiteral("list"));
+    replyDisplay(transport, restored);
+    QVERIFY(display.needsService());
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+    replyDisplay(transport, restored);
+    QVERIFY(!display.needsService());
 }
 
 void SessionControlTests::privacyAppearanceAndCancellation()
