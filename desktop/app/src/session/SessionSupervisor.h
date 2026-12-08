@@ -40,6 +40,7 @@ struct SessionCandidate
     QString hostId;
     QString deviceName;
     std::variant<DirectRoute, EmbeddedRoute> route;
+    QString hostPlatform;
 };
 
 struct PreparedSession
@@ -107,7 +108,7 @@ class SessionSupervisor final : public QObject, private SessionControl::SessionC
 {
     Q_OBJECT
     Q_PROPERTY(Phase phase READ phase NOTIFY phaseChanged)
-    Q_PROPERTY(bool videoReady READ videoReady NOTIFY phaseChanged)
+    Q_PROPERTY(bool videoReady READ videoReady NOTIFY videoReadyChanged)
     Q_PROPERTY(bool fullScreen READ fullScreen NOTIFY fullScreenChanged)
     Q_PROPERTY(QVariantMap connectionMetrics READ connectionMetrics NOTIFY connectionChanged)
     Q_PROPERTY(bool networkPoor READ networkPoor NOTIFY connectionChanged)
@@ -191,6 +192,8 @@ signals:
     void finished(const QUuid &attempt, quint64 generation, const Aurora::Session::SessionResult &result);
     void routeSwitchDenied(const QUuid &attempt);
     void phaseChanged();
+    void videoReadyChanged();
+    void unlockInputAcknowledged(bool delivered);
     void companionUiReady();
     void manageUnlockPasswordRequested();
     void playbackActivated();
@@ -276,6 +279,7 @@ private:
     Stream::Probe currentProbe_ = Stream::Probe::Runtime;
     QByteArray output_;
     bool probing_ = false;
+    bool unlockAckPending_ = false;
     bool companionUiReady_ = false;
     bool verifiesHostIdentity_ = false;
     bool resumeOnly_ = false;

@@ -16,6 +16,8 @@ public:
                      AutoUnlockController::SendUnlockSecret send);
     ~CompanionSession() override;
     void start(bool clipboardEnabled, bool unlockEnabled);
+    void setVideoReady(bool ready);
+    void acknowledgeUnlockInput(bool delivered) { unlock_.acknowledgeInput(delivered); }
     void setPreferences(bool clipboardEnabled, bool unlockEnabled);
     ClipboardSyncEngine &clipboard() { return clipboard_; }
     QString clipboardMessage() const;
@@ -32,6 +34,7 @@ private:
     const DeviceSecretKey key_;
     QString connectionMessage_, unlockStatus_;
     bool clipboardEnabled_ = false, unlockEnabled_ = false;
+    bool videoReady_ = false;
     bool clipboardSupported_ = false, lockSupported_ = false;
 };
 

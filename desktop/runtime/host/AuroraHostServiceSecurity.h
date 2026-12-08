@@ -23,6 +23,7 @@ inline constexpr wchar_t Name[] = L"AuroraHostService";
 inline constexpr wchar_t Directory[] = L"Aurora Host Service";
 inline constexpr wchar_t WorkerArgument[] = L"--aurora-protected-worker";
 inline constexpr wchar_t StopEvent[] = L"Global\\AuroraHostService.Stop.v1";
+inline constexpr wchar_t CompanionReadyEvent[] = L"Global\\AuroraHostService.CompanionReady.v1";
 inline constexpr wchar_t ReadyEvent[] = L"Global\\AuroraHostService.Ready.v1";
 
 struct CloseHandleDeleter {

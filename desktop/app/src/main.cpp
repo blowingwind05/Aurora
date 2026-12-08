@@ -10,12 +10,17 @@
 #include "ui/StreamSessionWindow.h"
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDebug>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QIcon>
 #include <QKeyEvent>
+#include <QLoggingCategory>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QNetworkAccessManager>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -30,6 +35,47 @@ bool installMacTitleBar(QWindow &window);
 #endif
 
 namespace {
+
+QMutex gDiagnosticsLogMutex;
+QFile *gDiagnosticsLogFile = nullptr;
+QtMessageHandler gPreviousMessageHandler = nullptr;
+
+void diagnosticsMessageHandler(QtMsgType type, const QMessageLogContext &context, const QString &message)
+{
+    QtMessageHandler previous;
+    {
+        QMutexLocker lock(&gDiagnosticsLogMutex);
+        previous = gPreviousMessageHandler;
+        // Only these categories emit bounded, structured control diagnostics.
+        const QLatin1String category(context.category ? context.category : "");
+        if (category == QLatin1String("aurora.session.control") || category == QLatin1String("aurora.stream.control")) {
+            const auto line = QStringLiteral("%1 [%2] %3\n")
+                .arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs), category, message);
+            gDiagnosticsLogFile->write(line.toUtf8());
+            gDiagnosticsLogFile->flush();
+        }
+    }
+    if (previous)
+        previous(type, context, message);
+}
+
+void installDiagnosticsLogIfRequested()
+{
+    const auto path = qEnvironmentVariable("AURORA_DIAGNOSTICS_LOG").trimmed();
+    if (path.isEmpty())
+        return;
+    auto *file = new QFile(path);
+    if (!file->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+        delete file;
+        return;
+    }
+    {
+        QMutexLocker lock(&gDiagnosticsLogMutex);
+        gDiagnosticsLogFile = file;
+        gPreviousMessageHandler = qInstallMessageHandler(diagnosticsMessageHandler);
+    }
+    QLoggingCategory::setFilterRules(QStringLiteral("aurora.session.control.info=true\naurora.stream.control.info=true"));
+}
 
 class ToolTipEnvironment final : public QObject
 {
@@ -84,6 +130,7 @@ int main(int argc, char *argv[])
 #endif
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QApplication app(argc, argv);
+    installDiagnosticsLogIfRequested();
 #ifdef Q_OS_WIN
     // Aurora customizes Quick Controls against Fusion, including their focus and hover states.
     QQuickStyle::setStyle(QStringLiteral("Fusion"));

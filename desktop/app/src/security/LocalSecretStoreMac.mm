@@ -17,19 +17,28 @@ NSMutableDictionary *query(const QString &tailnet, qint64 owner, const QString &
     return q;
 }
 bool checked(OSStatus status, QString *error) {
-    if (status == errSecSuccess) return true;
+    if (status == errSecSuccess) {
+        if (error) error->clear();
+        return true;
+    }
     if (error) {
         *error = status == errSecMissingEntitlement
-            ? QStringLiteral("This app signature lacks access to the macOS data protection keychain")
-            : QStringLiteral("Keychain error %1").arg(status);
+            ? QStringLiteral("应用签名缺少访问 macOS 钥匙串的权限（%1）").arg(status)
+            : QStringLiteral("macOS 钥匙串错误（%1）").arg(status);
     }
     return false;
 }
 class KeychainStore final : public LocalSecretStore {
 public:
-    bool hasPassword(const DeviceSecretKey &key) const override {
-        return key.isValid() && SecItemCopyMatching((__bridge CFDictionaryRef)query(key.tailnetId,key.ownerId,key.hostId),
-                                                    nullptr) == errSecSuccess;
+    bool hasPassword(const DeviceSecretKey &key, QString *error) const override {
+        if (!key.isValid()) return checked(errSecParam, error);
+        const auto status = SecItemCopyMatching((__bridge CFDictionaryRef)query(key.tailnetId, key.ownerId, key.hostId),
+                                                nullptr);
+        if (status == errSecItemNotFound) {
+            if (error) error->clear();
+            return false;
+        }
+        return checked(status, error);
     }
     std::optional<QByteArray> loadPassword(const DeviceSecretKey &key, QString *error) const override {
         if (!key.isValid()) { checked(errSecParam, error); return {}; }
@@ -60,12 +69,12 @@ public:
     bool clearPassword(const DeviceSecretKey &key, QString *error) override {
         if (!key.isValid()) return checked(errSecParam, error);
         auto status = SecItemDelete((__bridge CFDictionaryRef)query(key.tailnetId,key.ownerId,key.hostId));
-        return status == errSecItemNotFound || checked(status, error);
+        return checked(status == errSecItemNotFound ? errSecSuccess : status, error);
     }
     bool clearAllForAccount(const QString &tailnet, qint64 owner, QString *error) override {
         if (tailnet.trimmed().isEmpty() || owner <= 0) return checked(errSecParam, error);
         auto status = SecItemDelete((__bridge CFDictionaryRef)query(tailnet,owner));
-        return status == errSecItemNotFound || checked(status, error);
+        return checked(status == errSecItemNotFound ? errSecSuccess : status, error);
     }
 };
 }

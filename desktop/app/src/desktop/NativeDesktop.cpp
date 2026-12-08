@@ -318,7 +318,8 @@ void NativeDesktop::publishHostState()
     const bool available = current.serviceInstalled || bool(hostProvisioner);
     const bool allowed = current.serviceInstalled && current.serviceActive;
     const bool provisioning = hostProvision.has_value();
-    if (serviceMode && ready && !provisioning && hostProvisionFailure == HostProvisionFailure::Install) {
+    if (serviceMode && ready && current.serviceCompanion == Aurora::Host::InstalledHostService::Companion::Ready &&
+        !provisioning && hostProvisionFailure == HostProvisionFailure::Install) {
         hostProvisionFailure = HostProvisionFailure::None;
         hostProvisionFeedback.clear();
     }
@@ -355,6 +356,10 @@ void NativeDesktop::publishHostState()
 #ifdef Q_OS_WIN
     if (current.backend == Backend::WindowsService && !current.serviceInstalled)
         hint = tr("开启本机被控需要安装 Aurora Windows 服务（仅安装时确认一次管理员权限，日常使用无需弹窗）。");
+    if (current.serviceUpgradeNeeded()) {
+        hint = tr("当前被控服务缺少自动解锁和剪贴板同步所需的辅助服务。") +
+            (hostProvisioner ? tr("请升级被控服务。") : tr("请运行新版 Aurora 安装程序升级被控服务。"));
+    }
     const bool toggleAvailable = available && !busy && (!current.serviceInstalled || current.serviceStatusKnown);
 #else
     const bool toggleAvailable = available && (!serviceMode || current.serviceStatusKnown);
@@ -398,6 +403,7 @@ void NativeDesktop::publishHostState()
         {QStringLiteral("hint"), hint},
 #ifdef Q_OS_WIN
         {QStringLiteral("serviceInstalled"), current.serviceInstalled},
+        {QStringLiteral("serviceUpgradeNeeded"), current.serviceUpgradeNeeded()},
         {QStringLiteral("provisionAvailable"), bool(hostProvisioner)},
         {QStringLiteral("feedback"), hostProvisionFeedback},
         {QStringLiteral("feedbackFailed"), hostProvisionFailure != HostProvisionFailure::None},
@@ -1478,7 +1484,9 @@ void NativeDesktop::updateDeviceCatalog(const aurora::tailscale::Status &status)
             const auto settings = Aurora::Preferences::StreamPreferences::forDevice(directory, key.tailnetId,
                                                                                     key.ownerId, key.hostId);
             row.insert("autoUnlockEnabled", settings.read().value("auto-unlock") == QLatin1String("on"));
-            row.insert("hasSavedPassword", secretStore_ && secretStore_->hasPassword(key));
+            QString lookupError;
+            row.insert("hasSavedPassword", secretStore_ && secretStore_->hasPassword(key, &lookupError));
+            row.insert("unlockPasswordError", lookupError);
             rows.append(row);
         }
     }

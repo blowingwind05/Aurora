@@ -334,8 +334,12 @@ FakePlaybackReply inPlaybackReply(const QList<QByteArray> &args)
 {
     if (args.size() == 4 && args[0] == "privacy" && args[3] == "status")
         return {0, "off"};
-    if (args.size() == 4 && args[0] == "bitrate" && args[3] == "status")
+    if (args.size() == 4 && args[0] == "bitrate" && args[3] == "status") {
+        QFile reads(qEnvironmentVariable("AURORA_TEST_PRIVACY_LOG") + QStringLiteral(".bitrate-reads"));
+        if (!reads.open(QIODevice::Append) || reads.write("status\n") != 7)
+            return {4, {}};
         return {0, "status " + QByteArray(32, 'a') + " 20000 16000 25000 7"};
+    }
     if (args.size() == 5 && args[0] == "session-safety") {
         if (args[4] == "gain-status")
             return {0, "gain 100"};
@@ -601,7 +605,9 @@ int main(int argc, char **argv)
                     .toHex() == qgetenv("AURORA_TEST_UNLOCK_DIGEST");
                 SecureZeroMemory(plain.data(), plain.size());
                 QFile receipt(qEnvironmentVariable("AURORA_TEST_UNLOCK_RECEIPT"));
-                if (matches && receipt.open(QIODevice::Append)) receipt.write("1");
+                const bool delivered = matches && receipt.open(QIODevice::Append) && receipt.write("1") == 1;
+                receipt.close();
+                report(delivered ? Aurora::StreamSession::UnlockInputDelivered : Aurora::StreamSession::UnlockInputRejected);
             } else if (command == "ready" && !video) {
                 showVideo();
             } else if (command == "fullscreen") {

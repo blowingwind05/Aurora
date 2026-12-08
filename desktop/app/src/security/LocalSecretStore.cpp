@@ -31,7 +31,10 @@ class MemoryStore final : public LocalSecretStore {
     }
 public:
     ~MemoryStore() override { for (auto &e : entries_) wipeBytes(e.password); }
-    bool hasPassword(const DeviceSecretKey &key) const override { return find(key) != nullptr; }
+    bool hasPassword(const DeviceSecretKey &key, QString *error) const override {
+        if (error) error->clear();
+        return find(key) != nullptr;
+    }
     std::optional<QByteArray> loadPassword(const DeviceSecretKey &key, QString *) const override {
         if (const auto *e = find(key)) return QByteArray(e->password.constData(), e->password.size());
         return {};

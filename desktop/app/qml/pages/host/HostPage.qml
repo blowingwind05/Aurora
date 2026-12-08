@@ -522,7 +522,8 @@ Item {
                         readonly property bool showReauthorize: page.serviceMode && !sunshineEditor.state.status
                             && sunshineEditor.state.reauthorizeAvailable === true
                         readonly property bool retrySetup: !page.serviceInstalled && page.hostState.provisionRetryAvailable === true
-                        readonly property bool showProvision: !page.serviceInstalled
+                        readonly property bool upgrade: page.hostState.serviceUpgradeNeeded === true
+                        readonly property bool showProvision: (!page.serviceInstalled || upgrade)
                             && (page.hostState.provisionAvailable === true || retrySetup)
                         visible: showReauthorize || showProvision
                         width: parent.width
@@ -544,14 +545,16 @@ Item {
                             visible: serviceActions.showProvision
                             enabled: !page.busy
                             primary: true
-                            text: serviceActions.retrySetup ? qsTr("重试安装被控服务") : qsTr("安装被控服务")
+                            text: serviceActions.upgrade ? qsTr("升级被控服务") : serviceActions.retrySetup ? qsTr("重试安装被控服务") : qsTr("安装被控服务")
                             onClicked: {
                                 sunshineEditor.finish(function() {
                                     if (serviceActions.retrySetup) {
                                         page.actionRequested("hostProvisionRetry")
                                         return
                                     }
-                                    page.actionRequested("hostProvisionCheckMigration")
+                                    provisionDialog.upgradeService = serviceActions.upgrade
+                                    if (!provisionDialog.upgradeService)
+                                        page.actionRequested("hostProvisionCheckMigration")
                                     provisionDialog.removeService = false
                                     provisionDialog.open()
                                 }, true)
@@ -887,19 +890,22 @@ Item {
         id: provisionDialog
         objectName: "hostProvisionDialog"
         property bool removeService: false
+        property bool upgradeService: false
         danger: removeService
-        heading: removeService ? qsTr("卸载被控服务？") : qsTr("安装被控服务？")
+        heading: removeService ? qsTr("卸载被控服务？") : upgradeService ? qsTr("升级被控服务？") : qsTr("安装被控服务？")
         message: removeService
             ? qsTr("卸载会停止本机被控，断开当前远控会话，并移除 Aurora 的 Windows 服务及其设备配对记录。")
+            : upgradeService ? qsTr("升级将断开当前远控会话并保留已配对的设备。请在 Windows 管理员权限提示中确认。")
             : qsTr("Aurora 将在 Windows 中注册被控服务。请在系统弹出的管理员权限提示中确认一次。")
-        action: removeService ? qsTr("卸载") : qsTr("安装")
-        optionLabel: !removeService && page.hostState.provisionMigrationAvailable === true
+        action: removeService ? qsTr("卸载") : upgradeService ? qsTr("升级") : qsTr("安装")
+        optionLabel: !removeService && !upgradeService && page.hostState.provisionMigrationAvailable === true
             ? qsTr("保留已配对的设备") : ""
         onAccepted: {
-            if (page.busy || page.serviceInstalled !== removeService)
+            if (page.busy || page.serviceInstalled !== (removeService || upgradeService)
+                    || (upgradeService && page.hostState.serviceUpgradeNeeded !== true))
                 return
             page.actionRequested(removeService ? "hostProvisionRemove"
-                : optionChecked ? "hostProvisionMigrate" : "hostProvisionInstall")
+                : upgradeService ? "hostProvisionUpgrade" : optionChecked ? "hostProvisionMigrate" : "hostProvisionInstall")
         }
     }
 

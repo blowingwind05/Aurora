@@ -163,6 +163,7 @@ private slots:
     void privacyModeAndDisplayRefresh();
     void privacyAppearanceAndCancellation();
     void privacyRetryAndUnsupported();
+    void privacyEnableFeedback();
     void safetyPreferencesAndFinish();
     void safetyReadsBackAfterLostWrite();
     void audioGainCoalescesAndReadsBack();
@@ -607,6 +608,24 @@ void SessionControlTests::privacyAppearanceAndCancellation()
     QVERIFY(!privacy.state().toMap().contains("mode"));
 }
 
+void SessionControlTests::privacyEnableFeedback()
+{
+    const auto check = [](Result result, const QString &message, bool confirmedOff) {
+        FakeTransport transport;
+        auto &privacy = transport.core.privacy();
+        QSignalSpy saved(&privacy, &PrivacySessionController::preferenceChangeRequested);
+        privacy.setMode("screensaver");
+        transport.reply(Channel::Privacy, result);
+        QCOMPARE(privacy.message(), message);
+        QCOMPARE(privacy.state().toMap().value("mode").toString(), confirmedOff ? QStringLiteral("off") : QString{});
+        QCOMPARE(saved.size(), 0);
+    };
+    check({Status::PrivacyReported, PrivacyState::Off}, QStringLiteral("被控端当前无法开启隐私屏保，已保持关闭。"), true);
+    check({Status::TimedOut}, QStringLiteral("未收到被控端的隐私保护状态，状态暂未确认。"), false);
+    check({Status::PrivacyReported, PrivacyState::Unavailable}, QStringLiteral("被控端当前无法控制隐私保护。"), false);
+    check({Status::CapabilityUnavailable}, QStringLiteral("被控端当前无法控制隐私保护。"), false);
+}
+
 void SessionControlTests::privacyRetryAndUnsupported()
 {
     FakeTransport transport;
@@ -617,6 +636,10 @@ void SessionControlTests::privacyRetryAndUnsupported()
     privacy.refresh();
     QCOMPARE(transport.sent(Channel::Privacy), 1);
     QTRY_COMPARE_WITH_TIMEOUT(transport.sent(Channel::Privacy), 2, 1100);
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Unavailable});
+    QCOMPARE(privacy.message(), QStringLiteral("被控端当前无法控制隐私保护。"));
+    QVERIFY(!privacy.state().toMap().contains("mode"));
+    QTRY_COMPARE_WITH_TIMEOUT(transport.sent(Channel::Privacy), 3, 2500);
     transport.reply(Channel::Privacy, {Status::CapabilityUnavailable});
     privacy.refresh();
     QVERIFY(!transport.busy(Channel::Privacy));

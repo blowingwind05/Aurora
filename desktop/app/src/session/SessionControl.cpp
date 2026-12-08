@@ -69,6 +69,10 @@ SessionControl::Context SessionSupervisor::context() const
     state.activePlayback = state.streaming && surface_.videoReady() && running;
     state.controlsAvailable = canUseSessionControls();
     state.displayAvailable = hasWindowsVideo();
+    // The macOS host has no live bitrate POST handler. An unanswered probe can
+    // hold up the HTTPS requests for the other playback controls.
+    state.liveBitrateSupported = candidate_.hostPlatform.compare(QLatin1String("macOS"), Qt::CaseInsensitive) != 0 &&
+        candidate_.hostPlatform.compare(QLatin1String("darwin"), Qt::CaseInsensitive) != 0;
     state.privacyAvailable = canQueryPrivacy();
     state.privacyDisplayOffAvailable = canTurnOffPrivacyDisplay();
     state.safetyReadable = safetyAuthorized && (phase_ == Phase::Connecting || state.streaming) && running;

@@ -453,6 +453,7 @@ struct ServiceReplay {
     std::atomic<ServicePhase> phase{ServicePhase::Stopped};
     std::atomic<quint32> pid{10};
     std::atomic<bool> signaled{false};
+    std::atomic<InstalledHostService::Companion> companion{InstalledHostService::Companion::Ready};
     std::atomic<int> starts{0};
     std::atomic<int> stops{0};
     QString controlDirectory;
@@ -467,7 +468,7 @@ public:
     {
         const auto phase = replay_->phase.load();
         return {phase, replay_->pid.load(), replay_->signaled.load(),
-                phase == Phase::Unavailable ? QStringLiteral("Fixture SCM access denied.") : QString{}};
+                phase == Phase::Unavailable ? QStringLiteral("Fixture SCM access denied.") : QString{}, replay_->companion.load()};
     }
 
     bool start(QString &) override
@@ -561,6 +562,15 @@ void testInstalledService(const QDir &fixtures, const QDir &identities)
     std::unique_ptr<QLocalSocket> firstClipboard(clipboardPipe.nextPendingConnection());
 #endif
     const auto session = controller.state().settingsSession;
+    service->companion = InstalledHostService::Companion::Missing;
+    await([&] { return controller.state().serviceUpgradeNeeded(); }, QStringLiteral("Legacy service did not offer an upgrade."));
+    require(controller.state().settingsSession == session, QStringLiteral("Missing companion disrupted hosting."));
+    service->companion = InstalledHostService::Companion::Unknown;
+    await([&] { return controller.state().serviceCompanion == InstalledHostService::Companion::Unknown; },
+          QStringLiteral("Unreadable companion state was treated as an outdated service."));
+    service->companion = InstalledHostService::Companion::Ready;
+    await([&] { return controller.state().serviceCompanion == InstalledHostService::Companion::Ready; },
+          QStringLiteral("Companion readiness was not confirmed."));
     require(controller.state().phase == Phase::Ready && controller.state().adminIdentity.port == server.serverPort() &&
             controller.state().adminIdentity.certificateSha256.size() == 32 &&
             server.authorization == "Basic " + (QByteArray("aurora-local:") + firstToken).toBase64(),
@@ -689,7 +699,12 @@ void testServiceDetection(const QDir &fixtures)
           QStringLiteral("Service installation was not observed."));
     require(controller.start(), QStringLiteral("The ordinary allow action did not accept the installed stopped service."));
     await([&] { return service->starts == 1; }, QStringLiteral("The ordinary allow action did not reach SCM."));
+    service->companion = InstalledHostService::Companion::Missing;
     service->phase = ServicePhase::Running;
+    await([&] { return controller.state().serviceUpgradeNeeded(); }, QStringLiteral("Legacy service needs an upgrade before host readiness."));
+    service->companion = InstalledHostService::Companion::Starting;
+    await([&] { return !controller.state().serviceUpgradeNeeded(); }, QStringLiteral("A starting companion was treated as outdated."));
+    service->companion = InstalledHostService::Companion::Ready;
     service->signaled = true;
     awaitPhase(controller, Phase::Ready);
     require(!controller.readSettings([](auto) {}) && !controller.saveSettings({}, [](auto) {}),

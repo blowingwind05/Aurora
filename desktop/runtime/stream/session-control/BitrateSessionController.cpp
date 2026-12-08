@@ -24,7 +24,8 @@ void BitrateSessionController::addSettings(QVariantMap &settings) const
 
 void BitrateSessionController::refresh()
 {
-    if (transport_.context().displayAvailable && !capabilityReported_ && !poll_.isActive())
+    const auto context = transport_.context();
+    if (context.liveBitrateSupported && context.displayAvailable && !capabilityReported_ && !poll_.isActive())
         start(Control::Operation::BitrateStatus);
 }
 
@@ -32,7 +33,7 @@ BitrateSessionController::Change BitrateSessionController::requestChange(int req
 {
     if (requestedKbps == (liveBitrate_ ? liveBitrate_->requestedKbps : savedKbps))
         return Change::Unchanged;
-    if (requestedKbps < 500)
+    if (requestedKbps < 500 || !transport_.context().liveBitrateSupported)
         return Change::Unavailable;
     if (busy())
         return Change::Busy;

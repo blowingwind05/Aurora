@@ -8,6 +8,7 @@
 #include <QCloseEvent>
 #include <QJsonDocument>
 #include <QFileInfo>
+#include <QLoggingCategory>
 #include <QPlatformSurfaceEvent>
 #include <QProcessEnvironment>
 #include <QThread>
@@ -17,6 +18,8 @@
 
 namespace Aurora::Session {
 namespace {
+
+Q_LOGGING_CATEGORY(sessionControlDiag, "aurora.session.control", QtWarningMsg)
 
 constexpr int runtimeDeadlineMs = 4000;
 constexpr int videoReadyDeadlineMs = 15000;
@@ -104,6 +107,8 @@ SessionSupervisor::SessionSupervisor(QString bundledExecutable, aurora::tailscal
     connect(&surface_, &StreamSurface::fullscreenRequested, this, [this] { setFullScreen(!fullScreen()); });
     connect(&surface_, &StreamSurface::clientPixelSizeChanged, this, &SessionSupervisor::clientPixelSizeChanged);
     connect(&surface_, &StreamSurface::surfaceLost, this, [this] { beginStop(SessionEnd::SurfaceLost); });
+    connect(this, &SessionSupervisor::phaseChanged, this, &SessionSupervisor::videoReadyChanged);
+    connect(&surface_, &StreamSurface::stateChanged, this, &SessionSupervisor::videoReadyChanged);
     connect(&surface_, &StreamSurface::stateChanged, this, [this] {
         if (surface_.videoReady() && phase_ == Phase::Connecting)
             playbackReady();
@@ -379,7 +384,7 @@ quint16 SessionSupervisor::companionPort() const
 
 bool SessionSupervisor::sendUnlockInput(const QByteArray &passwordUtf8)
 {
-    if (!companionPort() || !videoReady() || probing_ || !worker_ || worker_->state() != QProcess::Running ||
+    if (unlockAckPending_ || !companionPort() || !videoReady() || probing_ || !worker_ || worker_->state() != QProcess::Running ||
         worker_->inputChannelMode() != QProcess::ManagedInputChannel || passwordUtf8.isEmpty() ||
         passwordUtf8.size() > StreamSession::UnlockInputLimit)
         return false;
@@ -390,12 +395,14 @@ bool SessionSupervisor::sendUnlockInput(const QByteArray &passwordUtf8)
     wipeBytes(encoded);
     const bool sent = worker_->write(frame.constData(), frame.size()) == frame.size();
     wipeBytes(frame);
+    unlockAckPending_ = sent;
     return sent;
 }
 
 void SessionSupervisor::launchWorker(const Stream::Command &command, bool probing, bool bindSurface)
 {
     probing_ = probing;
+    unlockAckPending_ = false;
     companionUiReady_ = false;
     pinnedControlAvailable_ = false;
     pairedPlaybackControlAvailable_ = false;
@@ -448,11 +455,17 @@ Stream::Control::Adapter::PlaybackDispatch SessionSupervisor::sendPairedPlayback
 {
     using Dispatch = Stream::Control::Adapter::PlaybackDispatch;
     if (!pairedPlaybackControlAvailable_ || !worker_ || worker_->state() != QProcess::Running ||
-        worker_->inputChannelMode() != QProcess::ManagedInputChannel || !canUseSessionControls())
+        worker_->inputChannelMode() != QProcess::ManagedInputChannel || !canUseSessionControls()) {
+        qCInfo(sessionControlDiag) << "sendPairedPlaybackControl unavailable"
+            << "ready=" << pairedPlaybackControlAvailable_
+            << "canUse=" << canUseSessionControls();
         return Dispatch::Unavailable;
+    }
     if (arguments.value(0) == QLatin1String("session-safety") &&
-        (safetySessionId_.isEmpty() || arguments.value(3) != safetySessionId_))
+        (safetySessionId_.isEmpty() || arguments.value(3) != safetySessionId_)) {
+        qCInfo(sessionControlDiag) << "sendPairedPlaybackControl safety session mismatch";
         return Dispatch::Failed;
+    }
 
     QByteArray frame = StreamSession::PairedControlRequest;
     frame += token.toByteArray(QUuid::WithoutBraces);
@@ -476,6 +489,9 @@ bool SessionSupervisor::handlePairedPlaybackControlLine(const QByteArray &line)
         pairedPlaybackControlAvailable_ = !probing_ && controlRoute_ && worker_ &&
             worker_->inputChannelMode() == QProcess::ManagedInputChannel &&
             worker_->processEnvironment().contains(StreamSession::DisplayChannel);
+        qCInfo(sessionControlDiag) << "PairedControlAvailable"
+            << "enabled=" << pairedPlaybackControlAvailable_
+            << "hasControlRoute=" << controlRoute_.has_value();
         return true;
     }
     if (!line.startsWith(StreamSession::PairedControlResponse))
@@ -538,6 +554,11 @@ void SessionSupervisor::handleLine(QByteArray line)
         line.chop(1);
     if (line.contains('\0') || phase_ == Phase::Stopping)
         return;
+    if (line == StreamSession::UnlockInputDelivered || line == StreamSession::UnlockInputRejected) {
+        if (std::exchange(unlockAckPending_, false))
+            emit unlockInputAcknowledged(line == StreamSession::UnlockInputDelivered);
+        return;
+    }
     if (platform_ == Stream::RuntimePlatform::Windows && handlePairedPlaybackControlLine(line))
         return;
     if (line.size() > maxLineBytes)

@@ -14,6 +14,7 @@ namespace Aurora::Host {
 namespace {
 
 constexpr wchar_t serviceName[] = L"AuroraHostService";
+constexpr wchar_t companionReadyEventName[] = L"Global\\AuroraHostService.CompanionReady.v1";
 constexpr wchar_t readyEventName[] = L"Global\\AuroraHostService.Ready.v1";
 
 struct CloseService {
@@ -100,6 +101,13 @@ public:
             return observed;
 
         // Do not keep the old event object alive across stops or worker replacements.
+        const EventHandle companion(OpenEventW(SYNCHRONIZE, FALSE, companionReadyEventName));
+        if (!companion) {
+            if (GetLastError() == ERROR_FILE_NOT_FOUND)
+                observed.companion = Companion::Missing;
+        } else {
+            observed.companion = Companion::Starting;
+        }
         const EventHandle event(OpenEventW(SYNCHRONIZE, FALSE, readyEventName));
         if (!event) {
             const auto code = GetLastError();
@@ -118,6 +126,16 @@ public:
         auto confirmed = queryStatus(service.get());
         confirmed.ready = confirmed.phase == Phase::Running && confirmed.processId == observed.processId &&
             WaitForSingleObject(event.get(), 0) == WAIT_OBJECT_0;
+        if (confirmed.ready) {
+            confirmed.companion = observed.companion;
+            if (companion) {
+                const auto companionSignal = WaitForSingleObject(companion.get(), 0);
+                if (companionSignal == WAIT_OBJECT_0)
+                    confirmed.companion = Companion::Ready;
+                else if (companionSignal != WAIT_TIMEOUT)
+                    confirmed.companion = Companion::Unknown;
+            }
+        }
         return confirmed;
     }
 

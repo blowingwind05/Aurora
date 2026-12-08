@@ -9,6 +9,7 @@ Popup {
     property string deviceId
     property string displayName
     property bool autoUnlockEnabled
+    property string lookupError
     property bool hasSavedPassword
     property bool showDeviceName: true
     property bool showToggle: true
@@ -74,6 +75,16 @@ Popup {
             text: qsTr("仅在被控端确认处于锁屏状态时自动输入一次密码；密码使用系统加密能力保存在本机，不会上传或明文保存。")
             wrapMode: Text.Wrap
             color: AuroraTheme.muted
+            font.family: AuroraTheme.font
+            font.pixelSize: 13
+        }
+        Text {
+            width: parent.width
+            visible: text.length > 0
+            text: dialog.lookupError
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: AuroraTheme.danger
             font.family: AuroraTheme.font
             font.pixelSize: 13
         }

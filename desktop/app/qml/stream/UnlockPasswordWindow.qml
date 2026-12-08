@@ -27,6 +27,7 @@ Window {
         modal: false
         showDeviceName: false
         showToggle: false
+        lookupError: editor.desktopControls ? editor.desktopControls.companionState.unlockPasswordError || "" : ""
         width: editor.width
         onClosed: editor.hide()
         onSaveRequested: function(id, enabled, password) {

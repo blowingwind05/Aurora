@@ -68,6 +68,8 @@ QString PrivacySessionController::message() const
         return privacyFeedback_;
     if (privacyState_ == PrivacyState::Unsupported)
         return SessionControlText::tr("当前会话不支持隐私保护。");
+    if (privacyState_ == PrivacyState::Unavailable)
+        return SessionControlText::tr("被控端当前无法控制隐私保护。");
     if (!privacyModeConfirmed())
         return privacyStatusPoll_.isActive() ? SessionControlText::tr("隐私保护状态暂未确认，正在重试。")
                                              : SessionControlText::tr("隐私保护状态暂未确认。");
@@ -235,12 +237,19 @@ void PrivacySessionController::complete(const Control::Result &result)
         if (privacyState_ && privacyState_ != PrivacyState::Unavailable)
             privacyStatusBackoff_.reset();
         if (requestedMode && requestedMode != privacyState_) {
-            privacyFeedback_ = *requestedMode == PrivacyState::DisplayOff
-                ? SessionControlText::tr("被控端未能准备好用于关屏的虚拟显示器。")
-                : SessionControlText::tr("被控端未能确认新的隐私保护状态。");
+            if (privacyState_ == PrivacyState::Unavailable || privacyState_ == PrivacyState::Unsupported)
+                privacyFeedback_ = SessionControlText::tr("被控端当前无法控制隐私保护。");
+            else if (!privacyState_)
+                privacyFeedback_ = SessionControlText::tr("未收到被控端的隐私保护状态，状态暂未确认。");
+            else if (*requestedMode == PrivacyState::On && privacyState_ == PrivacyState::Off)
+                privacyFeedback_ = SessionControlText::tr("被控端当前无法开启隐私屏保，已保持关闭。");
+            else if (*requestedMode == PrivacyState::DisplayOff)
+                privacyFeedback_ = SessionControlText::tr("被控端未能准备好用于关屏的虚拟显示器。");
+            else
+                privacyFeedback_ = SessionControlText::tr("被控端未切换到请求的隐私保护模式。");
         }
         const bool validMode = privacyModeConfirmed();
-        if (!requestedMode && validMode)
+        if (!requestedMode)
             privacyFeedback_.clear();
         if (requestedMode && validMode && requestedMode == privacyState_) {
             const auto mode = *requestedMode == PrivacyState::DisplayOff ? QStringLiteral("display-off")

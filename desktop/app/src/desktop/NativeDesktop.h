@@ -202,6 +202,7 @@ private:
         bool embedded;
         // Created once per connection and carried over to each playback attempt.
         QString safetySessionId;
+        QString hostPlatform;
         QDeadlineTimer statusDeadline{6000};
         std::optional<quint64> verificationGeneration;
         bool routesVerified = false;
@@ -251,10 +252,11 @@ private:
     std::unique_ptr<Aurora::Host::LifecycleController> host;
     bool portableHostAvailable = false;
 #ifdef Q_OS_WIN
-    enum class HostProvisionStage { RunningSetup, CheckingService };
+    enum class HostProvisionStage { RunningSetup, CheckingService, WaitingForReady };
     struct HostProvisionRequest {
         Aurora::Host::HostServiceProvisioner::Mode mode;
         HostProvisionStage stage;
+        bool upgrade = false;
     };
     std::unique_ptr<Aurora::Host::HostServiceProvisioner> hostProvisioner;
     std::optional<HostProvisionRequest> hostProvision;
@@ -339,7 +341,7 @@ private:
     std::optional<Connection> connection;
     std::unique_ptr<Aurora::Session::CompanionSession> companion_;
     bool clipboardEnabled_ = true, autoUnlockEnabled_ = false, hasUnlockPassword_ = false;
-    QString companionUnavailable_, clipboardSaveError_, unlockSaveError_;
+    QString companionUnavailable_, clipboardSaveError_, unlockSaveError_, unlockReadError_;
 
     enum class RouteCheckMode { Playing, Recovery };
 

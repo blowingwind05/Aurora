@@ -34,19 +34,21 @@ bool NativeDesktop::handleHostProvisioning(const QString &action)
     const auto state = host->state();
     const bool install = action == QLatin1String("hostProvisionInstall") ||
         (action == QLatin1String("hostEnable") && !state.serviceInstalled);
+    const bool upgrade = action == QLatin1String("hostProvisionUpgrade");
     const bool remove = action == QLatin1String("hostProvisionRemove");
-    if (!install && !remove)
+    if (!install && !upgrade && !remove)
         return action.startsWith(QLatin1String("hostProvision"));
 
     if (!hostProvisioner || hostProvision || state.backend != Backend::WindowsService ||
         !state.serviceStatusKnown || state.phase == Phase::Starting || state.phase == Phase::Stopping ||
-        state.phase == Phase::Restarting || state.serviceInstalled != remove)
+        state.phase == Phase::Restarting || state.serviceInstalled != (remove || upgrade) ||
+        (upgrade && !state.serviceUpgradeNeeded()))
         return true;
 
-    hostProvisionFeedback = remove ? tr("正在卸载锁屏服务…") : tr("正在安装锁屏服务…");
+    hostProvisionFeedback = upgrade ? tr("正在升级锁屏服务…") : remove ? tr("正在卸载锁屏服务…") : tr("正在安装锁屏服务…");
     hostProvisionFailure = HostProvisionFailure::None;
     const auto mode = remove ? Mode::Remove : Mode::Install;
-    hostProvision = HostProvisionRequest{mode, HostProvisionStage::RunningSetup};
+    hostProvision = HostProvisionRequest{mode, HostProvisionStage::RunningSetup, upgrade};
     QString error;
     bool cancelled = false;
     if (!hostProvisioner->start(mode, cancelled, error))
@@ -58,15 +60,26 @@ bool NativeDesktop::handleHostProvisioning(const QString &action)
 
 void NativeDesktop::advanceHostProvisioning()
 {
-    if (!hostProvision || hostProvision->stage != HostProvisionStage::CheckingService)
+    if (!hostProvision || hostProvision->stage == HostProvisionStage::RunningSetup)
         return;
     const auto state = host->state();
     const bool install = hostProvision->mode == Mode::Install;
     if (state.backend != Backend::WindowsService || !state.serviceStatusKnown || state.serviceInstalled != install)
         return;
 
+    if (hostProvision->upgrade) {
+        // Setup replaces the service image in place and leaves the service stopped.
+        if (state.phase == Phase::Stopped && hostProvision->stage == HostProvisionStage::CheckingService) {
+            hostProvision->stage = HostProvisionStage::WaitingForReady;
+            if (!host->start())
+                finishHostProvisioning(tr("锁屏服务已升级，但未能启动。"), HostProvisionFailure::Install);
+            return;
+        }
+        if (state.phase != Phase::Ready || state.serviceCompanion != Aurora::Host::InstalledHostService::Companion::Ready)
+            return;
+    }
     const bool remembered = preferences.setManagedHostAllowed(install);
-    const auto message = install ? tr("锁屏服务已安装。") : tr("锁屏服务已卸载。");
+    const auto message = hostProvision->upgrade ? tr("锁屏服务已升级，辅助服务已就绪。") : install ? tr("锁屏服务已安装。") : tr("锁屏服务已卸载。");
     finishHostProvisioning(remembered ? message : message + tr("无法保存本机被控状态。"),
                            remembered ? HostProvisionFailure::None : HostProvisionFailure::Preference);
     if (install && !state.serviceActive)
@@ -84,7 +97,7 @@ void NativeDesktop::hostProvisionerFinished(bool success, bool cancelled, const 
         return;
     }
     hostProvision->stage = HostProvisionStage::CheckingService;
-    hostProvisionDeadline.start(10000);
+    hostProvisionDeadline.start(hostProvision->upgrade ? 60000 : 10000);
     advanceHostProvisioning();
 }
 

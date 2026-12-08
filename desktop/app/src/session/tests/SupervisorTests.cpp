@@ -208,6 +208,8 @@ private slots:
     void transportLossCanResume_data();
     void transportLossCanResume();
     void unresponsiveWorkerIsReaped();
+    void macHostSafetySkipsWindowsBitrateProbe_data();
+    void macHostSafetySkipsWindowsBitrateProbe();
     void sessionSafetyReconcilesHostState();
     void audioGainCoalescesAndReconciles();
     void sessionSafetyFollowsLogicalConnection();
@@ -1173,6 +1175,42 @@ void SupervisorTests::unresponsiveWorkerIsReaped()
     QCOMPARE(session.phase(), SessionSupervisor::Phase::Idle);
 }
 
+void SupervisorTests::macHostSafetySkipsWindowsBitrateProbe_data()
+{
+    QTest::addColumn<QString>("platform");
+    QTest::newRow("macOS") << QStringLiteral("macOS");
+    QTest::newRow("Darwin") << QStringLiteral("DaRwIn");
+}
+
+void SupervisorTests::macHostSafetySkipsWindowsBitrateProbe()
+{
+    Fixture fixture;
+    QVERIFY(fixture.install("video-format"));
+    qputenv("AURORA_TEST_PAIRED_PLAYBACK_CONTROL", "1");
+    const QByteArray pin(32, 'f');
+    qputenv("AURORA_TEST_STREAM_PIN", pin.toHex());
+    QWindow owner;
+    SessionSupervisor session(fixture.program);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy finished(&session, &SessionSupervisor::finished);
+    auto candidate = directCandidate();
+    QFETCH(QString, platform);
+    candidate.hostPlatform = platform;
+    const auto attempt = session.prepare(candidate);
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
+    QVERIFY(session.start({attempt, generation, privacyRoute(preparedAt(prepared)), pin, false, QString(32, 'a')},
+                          pictureView(owner)));
+    QTRY_VERIFY_WITH_TIMEOUT(session.sessionSafety().value("commandAvailable").toBool(), 3000);
+    session.refreshVideoBitrate();
+    session.refreshSessionSafety();
+    QTRY_VERIFY_WITH_TIMEOUT(session.sessionSafety().value("confirmed").toBool(), 3000);
+    QVERIFY(session.sessionSafety().value("capabilitiesKnown").toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(session.displayState().value("canConfigure").toBool(), 3000);
+    QVERIFY(session.cancel(attempt));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+    QVERIFY(!QFile::exists(fixture.privacyLog + QStringLiteral(".bitrate-reads")));
+}
+
 void SupervisorTests::sessionSafetyReconcilesHostState()
 {
     Fixture fixture;
@@ -1429,7 +1467,7 @@ void SupervisorTests::privacyTracksWorkerState()
 
     qputenv("AURORA_TEST_PRIVACY_MODE", "failed");
     session.setPrivacyScreen(true);
-    QTRY_VERIFY_WITH_TIMEOUT(session.privacyScreenMessage().contains(QStringLiteral("\u672a\u80fd\u786e\u8ba4")), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(session.privacyScreenMessage().startsWith(QStringLiteral("\u672a\u6536\u5230\u88ab\u63a7\u7aef")), 3000);
     QVERIFY(session.privacyScreen().toMap().value("writable").toBool());
     QVERIFY(!session.privacyScreen().toMap().contains("mode"));
     QCOMPARE(fixture.privacyRequests().size(), 4);

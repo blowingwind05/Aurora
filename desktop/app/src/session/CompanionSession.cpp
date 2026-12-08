@@ -58,6 +58,13 @@ void CompanionSession::start(bool clipboardEnabled, bool unlockEnabled)
     client_.start();
 }
 
+void CompanionSession::setVideoReady(bool ready)
+{
+    if (videoReady_ == ready) return;
+    videoReady_ = ready;
+    applyPreferences();
+}
+
 void CompanionSession::setPreferences(bool clipboardEnabled, bool unlockEnabled)
 {
     clipboardEnabled_ = clipboardEnabled;
@@ -70,7 +77,7 @@ void CompanionSession::setPreferences(bool clipboardEnabled, bool unlockEnabled)
 void CompanionSession::applyPreferences()
 {
     clipboard_.setEnabled(clipboardEnabled_ && clipboardSupported_);
-    unlock_.playbackReady(key_, unlockEnabled_ && lockSupported_);
+    unlock_.playbackReady(key_, unlockEnabled_, videoReady_ && lockSupported_);
     emit stateChanged();
 }
 
@@ -84,7 +91,8 @@ QString CompanionSession::clipboardMessage() const
 QString CompanionSession::unlockMessage() const
 {
     if (!unlockEnabled_) return {};
+    if (!unlockStatus_.isEmpty()) return unlockStatus_;
     if (!connectionMessage_.isEmpty()) return connectionMessage_;
-    return lockSupported_ ? unlockStatus_ : tr("被控端不支持锁屏状态查询");
+    return lockSupported_ ? QString{} : tr("被控端不支持锁屏状态查询");
 }
 } // namespace Aurora::Session
