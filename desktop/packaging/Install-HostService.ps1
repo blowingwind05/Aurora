@@ -331,6 +331,37 @@ function Invoke-Sc([string] $Command, [string] $Options = '', [int[]] $Allowed =
     } finally { $process.Dispose() }
 }
 
+function Sync-HostFirewall([bool] $Install) {
+    # Use the OS module explicitly, as module auto-loading is disabled in Setup.
+    # Companion uses a fixed TCP port. Sunshine offsets from 48989 are
+    # -5/0/+21 for HTTPS/HTTP/RTSP and +9/+10/+11 for video/control/audio.
+    $ports = [ordered]@{
+        TCP = '43827', '48984', '48989', '49010'
+        UDP = '48998-49000'
+    }
+    try {
+        Microsoft.PowerShell.Core\Import-Module "$PSHOME\Modules\NetSecurity\NetSecurity.psd1"
+        $existing = @(NetSecurity\Get-NetFirewallRule -PolicyStore PersistentStore -Name "$service-*-In")
+        foreach ($protocol in $ports.Keys) {
+            $name = "$service-$protocol-In"
+            foreach ($rule in $existing) {
+                if ($rule.Name -eq $name) {
+                    NetSecurity\Remove-NetFirewallRule -InputObject $rule
+                }
+            }
+            if ($Install) {
+                $null = NetSecurity\New-NetFirewallRule -PolicyStore PersistentStore -Name $name `
+                    -DisplayName "$directoryName ($protocol-In)" -Direction Inbound -Action Allow `
+                    -Enabled True -Profile Domain,Private -Program ([IO.Path]::Combine($imageRoot, 'AuroraHost.exe')) `
+                    -Protocol $protocol -LocalPort $ports[$protocol]
+            }
+        }
+    } catch {
+        if (-not $Install) { throw "Could not remove the Aurora host firewall rules. Restore Windows Firewall and retry removal. $($_.Exception.Message)" }
+        [Console]::WriteLine("WARNING: Could not configure the Aurora host firewall rules. Restore Windows Firewall and rerun Setup. $($_.Exception.Message)")
+    }
+}
+
 function Get-ServiceStartup {
     $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($serviceKey)
     if ($null -eq $key) { return $null }
@@ -734,6 +765,7 @@ try {
     if (Get-PlainDirectory $controlRoot) { Assert-PrivateTree $controlRoot -Reader $previousOwner }
     if ($Mode -eq 'Install') {
         Install-HostService $sid.Value $startup $previousOwner
+        Sync-HostFirewall $true
     } else {
         if ($startup) {
             try {
@@ -744,6 +776,8 @@ try {
                 throw
             }
         }
+        # Keep the installation directories as retry markers until rule removal succeeds.
+        Sync-HostFirewall $false
         Remove-PrivateTree $imageRoot
         Remove-PrivateTree $previousImage
         Remove-PrivateTree $controlRoot $previousOwner

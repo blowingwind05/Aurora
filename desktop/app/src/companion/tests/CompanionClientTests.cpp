@@ -5,6 +5,8 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QNetworkProxy>
+#include <QScopeGuard>
 #include <QSslKey>
 #include <QSslSocket>
 #include <QTemporaryDir>
@@ -49,6 +51,41 @@ private slots:
         identity.setPrivateKey(QSslKey(fixture("other-key.pem"), QSsl::Rsa));
         QString error;
         QVERIFY2(server.start(error, QHostAddress::LocalHost, 0, pin), qPrintable(error));
+    }
+    void bypassesApplicationProxy() {
+        const auto previousProxy = QNetworkProxy::applicationProxy();
+        const bool usedSystemProxy = QNetworkProxyFactory::usesSystemConfiguration();
+        const auto restoreProxy = qScopeGuard([previousProxy, usedSystemProxy] {
+            if (usedSystemProxy)
+                QNetworkProxyFactory::setUseSystemConfiguration(true);
+            else
+                QNetworkProxy::setApplicationProxy(previousProxy);
+        });
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), 1));
+
+        HostCompanionServer directServer(layout, dir.path(), {});
+        QString error;
+        QVERIFY2(directServer.start(error, QHostAddress::LocalHost, 0, pin), qPrintable(error));
+        QCOMPARE(directServer.proxy().type(), QNetworkProxy::NoProxy);
+        CompanionClient client("127.0.0.1", directServer.serverPort(), pin, identity);
+        client.start();
+        // Qt can bypass proxies for loopback even when the socket inherits DefaultProxy.
+        const auto *socket = client.findChild<QSslSocket *>();
+        QVERIFY(socket);
+        QCOMPARE(socket->proxy().type(), QNetworkProxy::NoProxy);
+        QTRY_VERIFY(client.isReady());
+        int replies = 0;
+        client.ping([&](QString protocol, QString error) {
+            QVERIFY(error.isEmpty());
+            QCOMPARE(protocol, QStringLiteral("AURORA/AGENT/1"));
+            ++replies;
+        });
+        client.capabilities([&](QJsonObject caps, QString error) {
+            QVERIFY(error.isEmpty());
+            QVERIFY(caps.value("features").toArray().contains("files"));
+            ++replies;
+        });
+        QTRY_COMPARE(replies, 2);
     }
     void roundTripsAndReconnect() {
         CompanionClient client("127.0.0.1", server.serverPort(), pin, identity);

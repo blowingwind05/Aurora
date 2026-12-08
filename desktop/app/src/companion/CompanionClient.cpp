@@ -2,6 +2,7 @@
 #include "CompanionClient.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
+#include <QNetworkProxy>
 #include <QPointer>
 #include <QSslKey>
 #include <QSslSocket>
@@ -42,6 +43,7 @@ void CompanionClient::start()
 void CompanionClient::connectSocket()
 {
     socket_ = new QSslSocket(this);
+    socket_->setProxy(QNetworkProxy::NoProxy);
     socket_->setReadBufferSize(frameLimit + 1);
     socket_->setSslConfiguration(identity_);
     const auto pinned = [this] {

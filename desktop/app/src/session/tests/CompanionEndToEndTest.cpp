@@ -20,6 +20,20 @@ using namespace Aurora::Session;
 class CompanionEndToEndTest : public QObject {
     Q_OBJECT
 private slots:
+    void localizedConnectionError() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        auto store = createNativeSecretStore(dir.path());
+        QVERIFY(store);
+        // An empty pin and identity make each start fail synchronously.
+        CompanionSession session("127.0.0.1", 43827, {}, {}, {}, *store, {}, {});
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            QTest::ignoreMessage(QtWarningMsg, "Companion connection failed: Missing companion endpoint, certificate pin or client identity");
+            session.start(true, true);
+            QCOMPARE(session.clipboardMessage(), QStringLiteral("无法连接到被控端辅助服务"));
+            QCOMPARE(session.unlockMessage(), QStringLiteral("无法连接到被控端辅助服务"));
+        }
+    }
     void pairedPlayback_data() {
         QTest::addColumn<bool>("reject");
         QTest::newRow("delivered") << false;
