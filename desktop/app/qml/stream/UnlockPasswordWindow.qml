@@ -17,10 +17,13 @@ Window {
 
     function openEditor() {
         const state = desktopControls.companionState
-        show()
+        if (Qt.platform.os !== "osx")
+            show()
         dialog.openFor("", deviceName, enableAfterSave || state.autoUnlockEnabled, state.hasUnlockPassword)
-        raise()
-        requestActivate()
+        if (Qt.platform.os !== "osx") {
+            raise()
+            requestActivate()
+        }
     }
     onClosing: dialog.close()
     AutoUnlockDialog {

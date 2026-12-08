@@ -11,7 +11,8 @@ namespace Aurora::SessionControl {
 namespace Control = Stream::Control;
 namespace {
 
-constexpr int displayPollMs = 250;
+constexpr int displayPollMs = 350;
+constexpr int topologyPollMs = 4000;
 constexpr int barrierTimeoutMs = 2200;
 // Check just after DisplaySwitch's 18-second deadline.
 constexpr int switchTimeoutMs = 18050;
@@ -28,6 +29,13 @@ DisplaySessionController::DisplaySessionController(SessionControlTransport &tran
     connect(&privacyDisplayPoll_, &QTimer::timeout, this, &DisplaySessionController::refreshPrivacyDisplay);
     discoveryPoll_.setSingleShot(true);
     connect(&discoveryPoll_, &QTimer::timeout, this, &DisplaySessionController::discover);
+    topologyPoll_.setSingleShot(true);
+    connect(&topologyPoll_, &QTimer::timeout, this, [this] {
+        if (displayRequest_.isNull() && !displaySwitch_.active() && !privacyDisplayPoll_.isActive())
+            refresh();
+        else if (transport_.context().streaming)
+            topologyPoll_.start(topologyPollMs);
+    });
 }
 
 bool DisplaySessionController::needsService() const
@@ -37,10 +45,24 @@ bool DisplaySessionController::needsService() const
 
 void DisplaySessionController::discover()
 {
+    const auto context = transport_.context();
+    if (!context.streaming || !context.displayAvailable || !context.controlsAvailable || context.finishing)
+        return;
+    topologyPoll_.start(topologyPollMs);
     if (!displaySnapshot_.isEmpty() || discoveryPoll_.isActive() || discoveryAttempts_ == 4)
         return;
-    if (requestDisplay(QStringLiteral("list")))
+    if (!displaySwitch_.active() && startDisplayOperation(QStringLiteral("list"), {}, true))
         ++discoveryAttempts_;
+}
+
+void DisplaySessionController::refresh()
+{
+    const auto context = transport_.context();
+    if (!context.streaming || !context.displayAvailable || !context.controlsAvailable || context.finishing)
+        return;
+    topologyPoll_.start(topologyPollMs);
+    if (!displaySwitch_.active())
+        startDisplayOperation(QStringLiteral("list"), {}, true);
 }
 
 bool DisplaySessionController::blocksPlaybackReplacement() const
@@ -189,7 +211,7 @@ void DisplaySessionController::beginPreparedVideoFormat(bool prepared)
         finishDisplaySwitch(SessionControlText::tr("无法发送画面设置，请重试。"));
 }
 
-bool DisplaySessionController::startDisplayOperation(const QString &operation, const QString &id)
+bool DisplaySessionController::startDisplayOperation(const QString &operation, const QString &id, bool silentList)
 {
     const auto context = transport_.context();
     if (!displayRequest_.isNull() || !context.displayAvailable || !context.controlsAvailable)
@@ -206,6 +228,7 @@ bool DisplaySessionController::startDisplayOperation(const QString &operation, c
 
     displayRequest_ = token;
     displayOperation_ = operation;
+    silentList_ = silentList;
     if (operation != QLatin1String("list")) {
         recheckingDisplays_ = false;
         displayMessage_.clear();
@@ -218,19 +241,31 @@ void DisplaySessionController::complete(const Control::Result &result)
 {
     displayRequest_ = {};
     const auto operation = std::exchange(displayOperation_, {});
+    const bool silentList = std::exchange(silentList_, false);
+    const bool reading = operation == QLatin1String("list");
     const auto context = transport_.context();
     if (context.finishing || !context.displayAvailable)
         return;
 
     auto snapshot = AuroraDisplayControls::snapshot(result.displaySnapshot);
-    if (!snapshot.isEmpty()) {
+    if (reading)
         privacyDisplayRefresh_.observe(snapshot);
+    if (!snapshot.isEmpty())
         displaySnapshot_ = snapshot;
+    if (reading) {
+        if (result.status == Control::Status::CapabilityUnavailable) {
+            topologyPoll_.stop();
+            discoveryPoll_.stop();
+            privacyDisplayPoll_.stop();
+            privacyDisplayRefresh_.clear();
+        } else if (context.streaming && context.controlsAvailable) {
+            topologyPoll_.start(topologyPollMs);
+        }
     }
-    if (result.status == Control::Status::CapabilityUnavailable && operation == QLatin1String("list"))
-        privacyDisplayPoll_.stop();
-    else if (privacyDisplayRefresh_.pending())
+    if (privacyDisplayRefresh_.pending())
         privacyDisplayPoll_.start(displayPollMs);
+    else
+        privacyDisplayPoll_.stop();
     if (discoveryAttempts_ > 0 && discoveryAttempts_ < 4 && displaySnapshot_.isEmpty() &&
         result.status != Control::Status::CapabilityUnavailable)
         discoveryPoll_.start(900);
@@ -246,8 +281,10 @@ void DisplaySessionController::complete(const Control::Result &result)
             return finishDisplaySwitch({}, false, true);
         if (progress == Progress::Unsupported)
             return finishDisplaySwitch(SessionControlText::tr("被控端不支持这组实时画面设置。"), false, false, true);
-        if (progress == Progress::Rejected)
+        if (progress == Progress::Rejected) {
+            refreshAfterRejection_ = true;
             return finishDisplaySwitch(configuring ? SessionControlText::tr("被控端未接受画面设置。") : SessionControlText::tr("被控端未能切换显示器。"));
+        }
         if (progress == Progress::Uncertain)
             return finishDisplaySwitch(SessionControlText::tr("无法确认鼠标目标，串流已结束。"), true);
         if (progress == Progress::Present) {
@@ -266,6 +303,10 @@ void DisplaySessionController::complete(const Control::Result &result)
         return;
     }
     const bool rechecking = std::exchange(recheckingDisplays_, false);
+    if (silentList && !rechecking) {
+        emit changed();
+        return;
+    }
     if (!snapshot.isEmpty()) {
         const auto status = snapshot.value(QStringLiteral("status")).toString();
         if (operation == QLatin1String("create") && status == QLatin1String("capacity"))
@@ -325,6 +366,7 @@ void DisplaySessionController::confirmDisplayRelease(bool released)
 void DisplaySessionController::settleDisplaySwitch(const QString &message, bool uncertain, bool applied, bool fallback)
 {
     const bool configuring = displaySwitch_.format().valid();
+    const bool refreshInventory = std::exchange(refreshAfterRejection_, false);
     displaySwitch_.clear();
     displayMessage_ = message;
     if (uncertain && !displayRequest_.isNull()) {
@@ -342,6 +384,13 @@ void DisplaySessionController::settleDisplaySwitch(const QString &message, bool 
         emit stopRequested();
         return;
     }
+    if (refreshInventory) {
+        const auto sequence = displaySwitchSequence_;
+        QTimer::singleShot(150, this, [this, sequence] {
+            if (displaySwitchSequence_ == sequence)
+                refresh();
+        });
+    }
     if (configuring)
         emit formatChangeFinished(applied, fallback, message);
     emit changed();
@@ -351,6 +400,7 @@ void DisplaySessionController::reset()
 {
     privacyDisplayPoll_.stop();
     discoveryPoll_.stop();
+    topologyPoll_.stop();
     discoveryAttempts_ = 0;
     privacyDisplayRefresh_.clear();
     if (!displayRequest_.isNull())
@@ -358,6 +408,8 @@ void DisplaySessionController::reset()
     displayPausePending_ = false;
     formatPreparationPending_ = false;
     releasePending_.reset();
+    ++displaySwitchSequence_;
+    refreshAfterRejection_ = false;
     recheckingDisplays_ = false;
     displaySwitch_.clear();
     displaySnapshot_.clear();
@@ -369,6 +421,7 @@ void DisplaySessionController::clearRequest()
 {
     displayRequest_ = {};
     displayOperation_.clear();
+    silentList_ = false;
 }
 
 void DisplaySessionController::refreshAfterPrivacyChange(bool displayOff)
@@ -379,7 +432,10 @@ void DisplaySessionController::refreshAfterPrivacyChange(bool displayOff)
 
 void DisplaySessionController::refreshPrivacyDisplay()
 {
-    if (privacyDisplayRefresh_.pending() && !requestDisplay(QStringLiteral("list")))
+    const auto context = transport_.context();
+    if (!privacyDisplayRefresh_.pending() || !context.streaming || !context.displayAvailable || context.finishing)
+        return;
+    if (displaySwitch_.active() || !startDisplayOperation(QStringLiteral("list"), {}, true))
         privacyDisplayPoll_.start(displayPollMs);
 }
 

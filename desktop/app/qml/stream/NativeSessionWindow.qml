@@ -260,6 +260,11 @@ Window {
         canCreateDisplay: displayState.canCreate === true && !displayState.busy
         creatingDisplay: displayState.creating === true
         displayActionError: displayState.message || ""
+        onPanelKindChanged: {
+            if (Qt.platform.os === "windows" && session && !window.finished && !displayState.busy
+                    && (panelKind === "displays" || panelKind === "controls"))
+                session.requestDisplay("list")
+        }
         onDisplayRequested: function(id) { if (session) session.requestDisplay("select", id) }
         onCreateDisplayRequested: if (session) session.requestDisplay("create")
         onRemoveDisplayRequested: function(id) { if (session) session.requestDisplay("remove", id) }

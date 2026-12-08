@@ -48,6 +48,7 @@ Item {
                 property int viewportUpdates: 0
                 property var controlState: ({})
                 property var displayState: ({})
+                property int displayListRequests: 0
                 property var connectionMetrics: ({})
                 property var sessionSafety: ({})
                 property var audioGain: ({})
@@ -60,6 +61,10 @@ Item {
                     viewportUpdates += 1
                 }
                 function requestStop() {}
+                function requestDisplay(operation) {
+                    if (operation === "list")
+                        displayListRequests += 1
+                }
             }
         }
     }
@@ -284,6 +289,19 @@ Item {
             tryCompare(overlays, "stowed", true)
         }
 
+        function test_initialAutoDockWithoutDrag() {
+            window.showFullScreen()
+            chrome.fullScreenTopBarReveal = false
+            const overlays = chrome.overlays
+            const ball = overlays.floatingButton
+            tryCompare(ball.Window.window, "visible", true)
+            mouseMove(window.contentItem, 150, 200)
+            compare(overlays.dockSide, "")
+            tryCompare(overlays, "dockSide", "right", 3500)
+            tryCompare(overlays, "stowed", true, 800)
+            tryCompare(ball, "width", 18)
+        }
+
         function test_controlsRemainAnchoredWithoutOrb() {
             window.showFullScreen()
             openFloatingMenu()
@@ -395,12 +413,42 @@ Item {
             tryCompare(findChild(toolbar.contentItem, "controlCenter"), "activeFocus", true)
             keyClick(Qt.Key_Return)
             tryCompare(chrome, "panelKind", "controls")
+            compare(viewer.session.displayListRequests, 1)
             tryCompare(findChild(chrome, "streamPanelOverlay"), "active", true)
             keyClick(Qt.Key_Escape)
             tryCompare(chrome, "panelOpen", false)
             tryCompare(findChild(toolbar.contentItem, "controlCenter"), "activeFocus", true)
             keyClick(Qt.Key_Escape)
             tryCompare(toolbar, "visible", false)
+            viewer.hide()
+        }
+
+        function test_nativeDisplayMenuRefreshesWhenIdle() {
+            const viewer = createTemporaryObject(nativeSessionFixture, null)
+            if (!viewer.windowsChrome) { skip("Windows display controls"); return }
+            const inventory = {
+                activeDisplayId: "1",
+                canSelect: true,
+                displays: [{ id: "1", name: "Primary", kind: "physical", selectable: true }]
+            }
+            viewer.session.displayState = inventory
+            viewer.showNormal()
+            viewer.requestActivate()
+            tryCompare(viewer, "active", true)
+
+            const toolbar = findChild(viewer, "streamTitleBar")
+            const chrome = toolbar.session
+            tryVerify(function() { return toolbar.displayEntry() && toolbar.displayEntry().enabled })
+            mouseClick(toolbar.displayEntry())
+            tryCompare(chrome, "panelKind", "displays")
+            compare(viewer.session.displayListRequests, 1)
+            chrome.closePanel(false)
+
+            viewer.session.displayState = Object.assign({}, inventory, { busy: true })
+            tryVerify(function() { return toolbar.displayEntry() && toolbar.displayEntry().enabled })
+            mouseClick(toolbar.displayEntry())
+            tryCompare(chrome, "panelKind", "displays")
+            compare(viewer.session.displayListRequests, 1)
             viewer.hide()
         }
 

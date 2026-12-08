@@ -251,13 +251,15 @@ void PrivacySessionController::complete(const Control::Result &result)
         const bool validMode = privacyModeConfirmed();
         if (!requestedMode)
             privacyFeedback_.clear();
-        if (requestedMode && validMode && requestedMode == privacyState_) {
+        const bool appliedMode = requestedMode && validMode && requestedMode == privacyState_;
+        if (appliedMode) {
             const auto mode = *requestedMode == PrivacyState::DisplayOff ? QStringLiteral("display-off")
                 : *requestedMode == PrivacyState::On ? QStringLiteral("screensaver") : QStringLiteral("off");
             emit preferenceChangeRequested(QStringLiteral("privacy-mode"), mode);
         }
         const bool isDisplayOff = privacyState_ == PrivacyState::DisplayOff;
-        if (validMode && std::exchange(privacyDisplayOffConfirmed_, isDisplayOff) != isDisplayOff)
+        const bool displayOffChanged = validMode && std::exchange(privacyDisplayOffConfirmed_, isDisplayOff) != isDisplayOff;
+        if (appliedMode || displayOffChanged)
             display_.refreshAfterPrivacyChange(isDisplayOff);
         schedulePrivacyStatusRead();
         emit changed();

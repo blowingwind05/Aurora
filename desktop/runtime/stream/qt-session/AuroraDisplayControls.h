@@ -190,9 +190,11 @@ public:
     void begin(const QString& previous, bool displayOff)
     {
         previous_ = previous;
+        restoring_ = !displayOff && displayOff_;
         displayOff_ = displayOff;
-        awaitingBaseline_ = previous.isEmpty();
-        deadline_.setRemainingTime(8000);
+        awaitingBaseline_ = displayOff && previous.isEmpty();
+        settledTopology_.clear();
+        deadline_.setRemainingTime(10000);
     }
 
     bool pending() const { return !deadline_.hasExpired(); }
@@ -200,45 +202,79 @@ public:
     {
         deadline_.setRemainingTime(0);
         displayOff_ = false;
+        settledTopology_.clear();
     }
 
     void observe(QVariantMap& snapshot)
     {
         if (!displayOff_ && !pending())
             return;
-        const auto selected = snapshot.value(QStringLiteral("activeDisplayId")).toString();
-        if (selected.isEmpty())
-            return;
-        auto displays = snapshot.value(QStringLiteral("displays")).toList();
-        for (auto& row : displays) {
-            auto display = row.toMap();
-            if (display.value(QStringLiteral("id")).toString() != selected)
-                continue;
-            if (displayOff_) {
-                if (display.value(QStringLiteral("kind")).toString() != QLatin1String("virtual")) {
-                    // Older hosts confirm display-off but classify the sole borrowed output as physical.
-                    if (displays.size() != 1 || selected == previous_)
-                        return;
-                    // With no cached inventory, the first reply may predate the privacy change.
-                    if (std::exchange(awaitingBaseline_, false))
-                        return;
-                    display.insert(QStringLiteral("kind"), QStringLiteral("virtual"));
-                    display.insert(QStringLiteral("name"), QStringLiteral("Aurora Virtual Display"));
-                    row = display;
-                    snapshot.insert(QStringLiteral("displays"), displays);
-                }
-                deadline_.setRemainingTime(0);
-            } else if (selected != previous_) {
-                clear();
-            }
+        if (snapshot.value(QStringLiteral("status")).toString() != QLatin1String("ok") ||
+            snapshot.contains(QStringLiteral("pendingDisplayId"))) {
+            settledTopology_.clear();
             return;
         }
+        const auto selected = snapshot.value(QStringLiteral("activeDisplayId")).toString();
+        auto displays = snapshot.value(QStringLiteral("displays")).toList();
+        if (displayOff_) {
+            if (displays.size() != 1) {
+                settledTopology_.clear();
+                return;
+            }
+            auto display = displays.front().toMap();
+            if (display.value(QStringLiteral("kind")).toString() != QLatin1String("virtual")) {
+                // Older hosts classify their sole borrowed output as physical.
+                // The first reply without a cached inventory can still be the original output.
+                if (selected == previous_ || std::exchange(awaitingBaseline_, false)) {
+                    settledTopology_.clear();
+                    return;
+                }
+                display.insert(QStringLiteral("kind"), QStringLiteral("virtual"));
+                display.insert(QStringLiteral("name"), QStringLiteral("Aurora Virtual Display"));
+                displays.front() = display;
+                snapshot.insert(QStringLiteral("displays"), displays);
+            }
+            awaitingBaseline_ = false;
+        } else if (restoring_ && (previous_.isEmpty() || selected == previous_) &&
+                   !snapshot.value(QStringLiteral("canSelect")).toBool()) {
+            // The cached active ID can already be the restored physical display.
+            bool physical = false;
+            for (const auto& row : displays) {
+                const auto display = row.toMap();
+                if (display.value(QStringLiteral("id")).toString() == selected) {
+                    physical = display.value(QStringLiteral("kind")).toString() == QLatin1String("physical");
+                    break;
+                }
+            }
+            if (!physical) {
+                settledTopology_.clear();
+                return;
+            }
+        }
+
+        if (!pending())
+            return;
+        QVariantList topology{selected};
+        for (const auto& row : displays) {
+            const auto display = row.toMap();
+            topology.push_back(QVariantList{
+                display.value(QStringLiteral("id")), display.value(QStringLiteral("kind")),
+                display.value(QStringLiteral("ready")), display.value(QStringLiteral("selectable")),
+                display.value(QStringLiteral("width")), display.value(QStringLiteral("height"))
+            });
+        }
+        if (topology == settledTopology_)
+            deadline_.setRemainingTime(0);
+        else
+            settledTopology_ = std::move(topology);
     }
 
 private:
     QString previous_;
+    QVariantList settledTopology_;
     QDeadlineTimer deadline_;
     bool displayOff_ = false;
+    bool restoring_ = false;
     bool awaitingBaseline_ = false;
 };
 

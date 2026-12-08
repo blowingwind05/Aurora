@@ -34,6 +34,7 @@ public:
     bool matches(const QUuid &token) const { return !displayRequest_.isNull() && displayRequest_ == token; }
     bool requestDisplay(const QString &operation, const QString &id = {});
     void discover();
+    void refresh();
     bool beginDisplaySwitch(const QString &id, AuroraDisplayControls::VideoFormat format = {});
     void beginPausedDisplaySwitch(bool paused);
     void beginPreparedVideoFormat(bool prepared);
@@ -50,7 +51,7 @@ signals:
     void stopRequested();
 
 private:
-    bool startDisplayOperation(const QString &operation, const QString &id = {});
+    bool startDisplayOperation(const QString &operation, const QString &id = {}, bool silentList = false);
     void finishDisplaySwitch(const QString &message, bool uncertain = false, bool applied = false, bool fallback = false);
     void settleDisplaySwitch(const QString &message, bool uncertain, bool applied, bool fallback);
     void refreshPrivacyDisplay();
@@ -69,11 +70,14 @@ private:
     };
     std::optional<ReleaseOutcome> releasePending_;
     quint64 displaySwitchSequence_ = 0;
+    bool refreshAfterRejection_ = false;
     bool recheckingDisplays_ = false;
+    bool silentList_ = false;
     AuroraDisplayControls::DisplaySwitch displaySwitch_;
     AuroraDisplayControls::PrivacyDisplayRefresh privacyDisplayRefresh_;
     QTimer privacyDisplayPoll_{this};
     QTimer discoveryPoll_{this};
+    QTimer topologyPoll_{this};
     int discoveryAttempts_ = 0;
     QVariantMap displaySnapshot_;
     QString displayOperation_;

@@ -99,13 +99,15 @@ void StreamSessionWindow::openUnlockDialog(const QUuid &attempt, const QString &
             });
         }
         dialog->setTransientParent(window_.get());
+#ifdef Q_OS_MACOS
+        dialog->setFlags(Qt::Tool | Qt::FramelessWindowHint);
+        configureMacSessionDialog(*dialog);
+#else
         if (window_) {
             dialog->setModality(Qt::WindowModal);
             dialog->setPosition(window_->x() + (window_->width() - dialog->width()) / 2,
                                 window_->y() + (window_->height() - dialog->height()) / 2);
         }
-#ifdef Q_OS_MACOS
-        configureMacSessionDialog(*dialog);
 #endif
     }
     unlockDialog_->setProperty("enableAfterSave", enableAfterSave);
