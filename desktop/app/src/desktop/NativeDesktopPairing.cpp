@@ -21,8 +21,94 @@ void NativeDesktop::initializePairingClient()
 {
     pairingClient = std::make_unique<TailnetExchange>(tailnet.get());
     connect(pairingClient.get(), &TailnetExchange::finished, this, &NativeDesktop::pairingFinished);
+    publicIpv6Client = std::make_unique<TailnetExchange>(tailnet.get());
+    publicIpv6ProbeTimer.setSingleShot(true);
+    connect(&publicIpv6ProbeTimer, &QTimer::timeout, this, &NativeDesktop::probePublicIpv6);
+    connect(publicIpv6Client.get(), &TailnetExchange::finished, this,
+            [this](quint64 exchange, const Aurora::Pairing::Client::Result &result) {
+        if (!publicIpv6Probe || publicIpv6Probe->exchange != exchange)
+            return;
+        const auto probe = std::exchange(publicIpv6Probe, std::nullopt);
+        if (canProbePublicIpv6()) {
+            checkedPublicIpv6Peers.insert(probe->peerId, probe->tailnetAddress);
+            rememberPublicIpv6(probe->peerId, result.publicIpv6);
+        }
+        schedulePublicIpv6Probe();
+    });
     clientGrantRenewal.setSingleShot(true);
     connect(&clientGrantRenewal, &QTimer::timeout, this, &NativeDesktop::renewClientGrant);
+}
+
+bool NativeDesktop::canProbePublicIpv6() const
+{
+    return publicIpv6Client && localPresence && !connection && !exitAfterSession && !tailnetBusy &&
+        !manualRefresh && !tailnetSwitch && !tailnetVerification && !tailnetConfirmation &&
+        tailnetStatus.state == aurora::tailscale::BackendState::Connected && catalogAccount &&
+        catalogAccount == tailnetStatus.account &&
+        sessionSupervisor->phase() == Aurora::Session::SessionSupervisor::Phase::Idle;
+}
+
+void NativeDesktop::schedulePublicIpv6Probe()
+{
+    if (!publicIpv6Probe && !publicIpv6ProbeTimer.isActive() && canProbePublicIpv6())
+        publicIpv6ProbeTimer.start(0);
+}
+
+void NativeDesktop::probePublicIpv6()
+{
+    if (publicIpv6Probe || !canProbePublicIpv6())
+        return;
+
+    const auto &network = localPresence->network();
+    const auto devices = Aurora::Discovery::visibleDevices(&network, &localPresence->lan(), &localPresence->tailnet());
+    for (const auto &device : devices) {
+        if (!device.online || !device.tailnet || publicIpv6Addresses.contains(device.id))
+            continue;
+        const auto &address = device.tailnet->endpoint.address;
+        if (checkedPublicIpv6Peers.value(device.id) == address)
+            continue;
+        const auto *peer = Aurora::Discovery::findTailnetPeer(&network, address);
+        if (!peer || peer->id != device.id)
+            continue;
+
+        Aurora::Pairing::Client::Request request;
+        request.epoch = tailnetGeneration;
+        request.peerId = device.id;
+        request.verifiedHost = *device.tailnet;
+        request.leaseLifetime = this;
+        request.kind = RequestKind::HostRoutes;
+        const auto generation = tailnetGeneration;
+        const auto exchange = publicIpv6Client->start(std::move(request), network, *catalogAccount, embeddedSelected,
+            [this, generation] { return canProbePublicIpv6() && generation == tailnetGeneration; });
+        if (exchange) {
+            publicIpv6Probe = PublicIpv6Probe{exchange, device.id, address};
+            return;
+        }
+    }
+}
+
+void NativeDesktop::cancelPublicIpv6Probe()
+{
+    publicIpv6ProbeTimer.stop();
+    if (const auto probe = std::exchange(publicIpv6Probe, std::nullopt))
+        publicIpv6Client->cancel(probe->exchange);
+}
+
+void NativeDesktop::resetPublicIpv6()
+{
+    cancelPublicIpv6Probe();
+    publicIpv6Addresses.clear();
+    checkedPublicIpv6Peers.clear();
+}
+
+void NativeDesktop::rememberPublicIpv6(const QString &peerId, const QList<QHostAddress> &addresses)
+{
+    const auto address = std::find_if(addresses.cbegin(), addresses.cend(), Aurora::Pairing::globalIpv6);
+    if (address == addresses.cend() || publicIpv6Addresses.value(peerId) == *address)
+        return;
+    publicIpv6Addresses.insert(peerId, *address);
+    updateDeviceCatalog(tailnetStatus);
+    emit stateChanged(snapshot);
 }
 
 bool NativeDesktop::canPairOverRoute(const StreamHost &route) const
@@ -172,6 +258,7 @@ void NativeDesktop::pairingFinished(quint64 request, const Aurora::Pairing::Clie
         cancelConnection(tr("Tailscale 身份核验已中止，请重试。"));
         return;
     }
+    rememberPublicIpv6(connection->peerId, result.publicIpv6);
     if (interrupted) {
         sessionFinished(connection->attempt, tailnetGeneration, *interrupted);
         return;

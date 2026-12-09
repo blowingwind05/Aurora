@@ -2,6 +2,8 @@
 #include "SafetySessionController.h"
 #include "SessionControlText.h"
 
+#include <QDebug>
+
 #include <utility>
 
 namespace Aurora::SessionControl {
@@ -25,6 +27,36 @@ SafetySessionController::SafetySessionController(SessionControlTransport &transp
     connect(&safetyRefresh_, &QTimer::timeout, this, &SafetySessionController::retryUnconfirmedSessionSafety);
     audioGainRefresh_.setSingleShot(true);
     connect(&audioGainRefresh_, &QTimer::timeout, this, &SafetySessionController::refreshAudioGain);
+    for (auto *timer : {&safetyMessageTimer_, &audioGainMessageTimer_}) {
+        timer->setSingleShot(true);
+        timer->setTimerType(Qt::PreciseTimer);
+        timer->setInterval(4500);
+    }
+    connect(&safetyMessageTimer_, &QTimer::timeout, this, [this] {
+        safetyMessage_.clear();
+        emit changed();
+    });
+    connect(&audioGainMessageTimer_, &QTimer::timeout, this, [this] {
+        audioGainMessage_.clear();
+        emit audioGainChanged();
+    });
+}
+
+void SafetySessionController::reportSafetyFailure(bool userInitiated)
+{
+    const auto message = SessionControlText::tr("被控端未能应用这项安全设置。");
+    qWarning() << "Session safety control:" << message;
+    if (userInitiated) {
+        safetyMessage_ = message;
+        safetyMessageTimer_.start();
+    }
+}
+
+void SafetySessionController::reportAudioGainFailure(const QString &message)
+{
+    qWarning() << "Session safety control:" << message;
+    audioGainMessage_ = message;
+    audioGainMessageTimer_.start();
 }
 
 bool SafetySessionController::matches(Channel channel, const QUuid &token) const
@@ -117,6 +149,7 @@ void SafetySessionController::requestSafety(const QString &option, bool enabled)
             (*safetyState_).*setting.confirmedValue == enabled)
             return;
         safetyChanges_.insert(option, {enabled, true});
+        safetyMessageTimer_.stop();
         safetyMessage_.clear();
         if (!safetyRefresh_.isActive())
             retryUnconfirmedSessionSafety();
@@ -136,8 +169,7 @@ bool SafetySessionController::sendPendingSafetyChange()
         if (change == safetyChanges_.end())
             continue;
         if (change->expired()) {
-            if (change->userInitiated)
-                safetyMessage_ = SessionControlText::tr("被控端未能应用这项安全设置。");
+            reportSafetyFailure(change->userInitiated);
             safetyChanges_.erase(change);
             continue;
         }
@@ -199,6 +231,8 @@ void SafetySessionController::completeSafety(const Control::Result &result)
         safetyUnsupported_ = true;
         safetyState_.reset();
     }
+    if (!result.safety && result.status != Status::SafetyPending)
+        qWarning() << "Session safety state unconfirmed, result:" << static_cast<int>(result.status);
     for (const auto &setting : StreamSession::SafetyOptions) {
         const auto key = QString::fromLatin1(setting.name);
         auto change = safetyChanges_.find(key);
@@ -211,8 +245,8 @@ void SafetySessionController::completeSafety(const Control::Result &result)
             (!((*safetyState_).*setting.capability) || change->attempts >= StreamSession::SafetyChange::MaxAttempts));
         if (applied && change->userInitiated)
             emit preferenceChangeRequested(key, change->enabled ? QStringLiteral("on") : QStringLiteral("off"));
-        else if (failed && change->userInitiated)
-            safetyMessage_ = SessionControlText::tr("被控端未能应用这项安全设置。");
+        else if (failed)
+            reportSafetyFailure(change->userInitiated);
         if (applied || failed)
             safetyChanges_.erase(change);
     }
@@ -235,6 +269,7 @@ void SafetySessionController::revokeSessionSafety()
     safetyState_.reset();
     safetyConfirmed_ = false;
     safetyUnsupported_ = false;
+    safetyMessageTimer_.stop();
     safetyMessage_.clear();
     if (!safetyRequest_.isNull())
         transport_.cancelRequest(Channel::Safety, safetyRequest_);
@@ -292,6 +327,7 @@ void SafetySessionController::requestAudioGain(int gain)
         (!audioGainRequest_.isNull() && !writingAudioGain_)) {
         return;
     }
+    audioGainMessageTimer_.stop();
     audioGainMessage_.clear();
     queuedAudioGain_ = gain;
     sendQueuedAudioGain();
@@ -305,7 +341,7 @@ void SafetySessionController::sendQueuedAudioGain()
 
     const auto gain = std::exchange(queuedAudioGain_, std::nullopt);
     if (gain != confirmedAudioGain_ && !startAudioGain(gain))
-        audioGainMessage_ = SessionControlText::tr("暂时无法调整采集音量。");
+        reportAudioGainFailure(SessionControlText::tr("暂时无法调整采集音量。"));
 }
 
 void SafetySessionController::completeAudioGain(const Control::Result &result)
@@ -325,14 +361,17 @@ void SafetySessionController::completeAudioGain(const Control::Result &result)
         const auto verified = std::exchange(verifyingAudioGain_, std::nullopt);
         audioGainReadBackoff_.reset();
         confirmedAudioGain_ = result.audioGain;
-        audioGainMessage_.clear();
+        if (written || verified == result.audioGain) {
+            audioGainMessageTimer_.stop();
+            audioGainMessage_.clear();
+        }
         if (written || (verified == result.audioGain && !queuedAudioGain_))
             emit preferenceChangeRequested(QStringLiteral("capture-audio-gain"), QString::number(*result.audioGain));
         if (!written)
             restoreAudioGain();
         sendQueuedAudioGain();
     } else if (written) {
-        audioGainMessage_ = SessionControlText::tr("被控端未确认采集音量调整。");
+        reportAudioGainFailure(SessionControlText::tr("被控端未确认采集音量调整。"));
         // A lost reply may follow a successful write. Read back before sending any queued value.
         if (result.status == Control::Status::CapabilityUnavailable || !startAudioGain()) {
             confirmedAudioGain_.reset();
@@ -341,6 +380,7 @@ void SafetySessionController::completeAudioGain(const Control::Result &result)
             verifyingAudioGain_ = written;
         }
     } else {
+        qWarning() << "Session capture audio gain unconfirmed, result:" << static_cast<int>(result.status);
         confirmedAudioGain_.reset();
         if (result.status != Control::Status::CapabilityUnavailable) {
             audioGainProbed_ = false;
@@ -363,6 +403,7 @@ void SafetySessionController::revokeAudioGain()
     writingAudioGain_.reset();
     queuedAudioGain_.reset();
     verifyingAudioGain_.reset();
+    audioGainMessageTimer_.stop();
     audioGainMessage_.clear();
     if (!audioGainRequest_.isNull())
         transport_.cancelRequest(Channel::AudioGain, audioGainRequest_);

@@ -2,6 +2,8 @@
 #include "BitrateSessionController.h"
 #include "SessionControlText.h"
 
+#include <QDebug>
+
 #include <utility>
 
 namespace Aurora::SessionControl {
@@ -11,6 +13,13 @@ BitrateSessionController::BitrateSessionController(SessionControlTransport &tran
 {
     poll_.setSingleShot(true);
     connect(&poll_, &QTimer::timeout, this, &BitrateSessionController::refresh);
+    errorTimer_.setSingleShot(true);
+    errorTimer_.setTimerType(Qt::PreciseTimer);
+    errorTimer_.setInterval(4500);
+    connect(&errorTimer_, &QTimer::timeout, this, [this] {
+        emit errorDismissed(std::exchange(error_, {}));
+        emit changed({});
+    });
 }
 
 void BitrateSessionController::addSettings(QVariantMap &settings) const
@@ -55,9 +64,11 @@ BitrateSessionController::Change BitrateSessionController::requestChange(int req
     }
     if (!liveBitrate_ || requestedKbps > liveBitrate_->maxRequestedKbps)
         return Change::Unavailable;
-    return start(Control::Operation::BitrateSet,
-                 Stream::BitrateChange{liveBitrate_->session, requestedKbps, liveBitrate_->revision})
-        ? Change::Started : Change::Failed;
+    if (start(Control::Operation::BitrateSet,
+              Stream::BitrateChange{liveBitrate_->session, requestedKbps, liveBitrate_->revision}))
+        return Change::Started;
+    qWarning() << "Session bitrate control: could not start bitrate change";
+    return Change::Failed;
 }
 
 bool BitrateSessionController::start(Control::Operation operation, std::optional<Stream::BitrateChange> change)
@@ -75,6 +86,7 @@ bool BitrateSessionController::start(Control::Operation operation, std::optional
     request_ = token;
     if (requestedKbps) {
         updating_ = requestedKbps;
+        errorTimer_.stop();
         error_.clear();
         backoff_.reset();
     }
@@ -117,6 +129,7 @@ void BitrateSessionController::complete(const Control::Result &result)
         backoff_.reset();
     if (!updating) {
         if (!capabilityReported_) {
+            qWarning() << "Session bitrate status unconfirmed, result:" << static_cast<int>(result.status);
             if (const auto delay = backoff_.nextRetryMs())
                 poll_.start(*delay);
         }
@@ -137,6 +150,10 @@ void BitrateSessionController::complete(const Control::Result &result)
         message = SessionControlText::tr("未收到编码器确认，请重新检查当前码率。");
     }
     error_ = message;
+    if (!message.isEmpty()) {
+        qWarning() << "Session bitrate control:" << message;
+        errorTimer_.start();
+    }
     if (updating && result.status == Control::Status::CapabilityUnavailable)
         emit liveChangeUnsupported(*updating);
     if (!applied && !rejected)
@@ -147,6 +164,7 @@ void BitrateSessionController::complete(const Control::Result &result)
 void BitrateSessionController::reset()
 {
     poll_.stop();
+    errorTimer_.stop();
     backoff_.reset();
     const auto cancelled = std::exchange(request_, QUuid{});
     if (!cancelled.isNull())

@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
+#include <QJsonDocument>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -186,6 +187,7 @@ private slots:
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     void routeHandoff_data();
     void routeHandoff();
+    void macFloatingBallPreference();
     void macPlaybackReconfiguration_data();
     void macPlaybackReconfiguration();
 #endif
@@ -452,6 +454,37 @@ void SupervisorTests::routeHandoff()
         : SessionEnd::Cancelled;
     QCOMPARE(outcome(finished).reason, expected);
     QCOMPARE(outcome(finished).forced, mode == "ignore-stop");
+}
+
+void SupervisorTests::macFloatingBallPreference()
+{
+    Fixture fixture;
+    QVERIFY(fixture.install("mac-floating-ball"));
+    SessionSupervisor session(fixture.program, nullptr, nullptr, Aurora::Stream::RuntimePlatform::MacOS);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy settings(&session, &SessionSupervisor::preferenceChangeRequested);
+    QSignalSpy finished(&session, &SessionSupervisor::finished);
+    connect(&session, &SessionSupervisor::companionUiReady, &session, [&] {
+        session.publishCompanionState({});
+    });
+    const auto attempt = session.prepare(directCandidate());
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
+    QVERIFY(session.start({attempt, generation, {}, QByteArray(32, 'f'), false, QString(32, 'a')}));
+    QTRY_COMPARE_WITH_TIMEOUT(settings.size(), 1, 3000);
+    QCOMPARE(settings.first(), QVariantList({QString("fullscreen-floating-ball"), QString("off")}));
+
+    const auto feedback = QStringLiteral("无法保存悬浮球设置。");
+    session.publishCompanionState({{"fullScreenFloatingBall", false}, {"floatingBallFeedback", feedback},
+        {"autoUnlockMessage", QString(40, QChar(0x4e00))}, {"clipboardSyncMessage", QString(40, QChar(1))}});
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+    const auto records = Fixture::records(fixture.videoLog);
+    QCOMPARE(records.size(), 2);
+    const auto initial = QJsonDocument::fromJson(records.first()).object();
+    QCOMPARE(initial.value("fullScreenFloatingBall"), QJsonValue(true));
+    QCOMPARE(initial.value("floatingBallFeedback"), QJsonValue(QString()));
+    const auto updated = QJsonDocument::fromJson(records.last()).object();
+    QCOMPARE(updated.value("fullScreenFloatingBall"), QJsonValue(false));
+    QCOMPARE(updated.value("floatingBallFeedback"), QJsonValue(feedback));
 }
 
 void SupervisorTests::macPlaybackReconfiguration_data()

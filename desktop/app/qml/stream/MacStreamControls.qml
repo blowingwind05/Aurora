@@ -111,9 +111,13 @@ StreamPanel {
         function swapMouseButtonsRequested(enabled) { menu.settingRequested("mouse-buttons-swap", enabled ? "on" : "off") }
         function reverseScrollRequested(enabled) { menu.settingRequested("reverse-scroll-direction", enabled ? "on" : "off") }
         readonly property var companion: menu.controlState.companion || ({})
+        readonly property bool hasFloatingBallControl: true
+        readonly property bool fullScreenFloatingBall: companion.fullScreenFloatingBall !== false
+        readonly property string floatingBallFeedback: companion.floatingBallFeedback || ""
         readonly property bool hasUnlockPassword: companion.hasUnlockPassword === true
         readonly property string clipboardSyncMessage: companion.clipboardSyncMessage || ""
         readonly property string autoUnlockMessage: companion.autoUnlockMessage || ""
+        function fullScreenFloatingBallRequested(enabled) { menu.settingRequested("fullscreen-floating-ball", enabled ? "on" : "off") }
         function clipboardSyncRequested(enabled) { menu.settingRequested("clipboard-sync", enabled ? "on" : "off") }
         function autoUnlockRequested(enabled) { menu.settingRequested("auto-unlock", enabled ? "on" : "off") }
         function manageUnlockPasswordRequested(enableAfterSave) {

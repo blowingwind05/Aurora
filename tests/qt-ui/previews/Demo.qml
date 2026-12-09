@@ -17,6 +17,7 @@ AuroraMainWindow {
         refreshAvailable: !demoHostBusy,
         lanAddress: demoHostAllowed ? "192.0.2.18" : "",
         tailscaleAddress: demoHostAllowed ? "100.100.0.18" : "",
+        ipv6Address: demoHostAllowed && !demoHostBusy ? "2001:db8::18" : "",
         permissionsAvailable: AuroraTheme.mac && demoHostAllowed,
         settingsAvailable: demoHostAllowed,
         feedback: demoHostFeedback
@@ -43,6 +44,7 @@ AuroraMainWindow {
             canConnect: true
             lanAddress: "192.168.1.36"
             tailscaleAddress: "100.100.0.36"
+            ipv6Address: "2001:db8::36"
             wallpaperUrl: ""
         }
         ListElement {
@@ -52,6 +54,7 @@ AuroraMainWindow {
             canConnect: true
             lanAddress: ""
             tailscaleAddress: "100.100.0.24"
+            ipv6Address: ""
             wallpaperUrl: ""
         }
         ListElement {
@@ -61,6 +64,7 @@ AuroraMainWindow {
             canConnect: false
             lanAddress: ""
             tailscaleAddress: "100.100.0.38"
+            ipv6Address: ""
             wallpaperUrl: ""
         }
         ListElement {
@@ -70,6 +74,7 @@ AuroraMainWindow {
             canConnect: false
             lanAddress: ""
             tailscaleAddress: "100.100.0.56"
+            ipv6Address: ""
             wallpaperUrl: ""
         }
     }
@@ -103,6 +108,7 @@ AuroraMainWindow {
             break
         case "hostCopyLan":
         case "hostCopyTailnet":
+        case "hostCopyIpv6":
             demoHostFeedback = qsTr("演示 · 已请求复制地址。")
             break
         case "hostOpenAccessibility":

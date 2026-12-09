@@ -3,6 +3,7 @@
 #include "DisplaySessionController.h"
 #include "SessionControlText.h"
 
+#include <QDebug>
 #include <utility>
 
 namespace Aurora::SessionControl {
@@ -13,6 +14,19 @@ using Control::PrivacyState;
 PrivacySessionController::PrivacySessionController(SessionControlTransport &transport, DisplaySessionController &display)
     : transport_(transport), display_(display)
 {
+    for (auto *timer : {&privacyFeedbackTimer_, &appearanceFeedbackTimer_}) {
+        timer->setSingleShot(true);
+        timer->setTimerType(Qt::PreciseTimer);
+        timer->setInterval(4500);
+    }
+    connect(&privacyFeedbackTimer_, &QTimer::timeout, this, [this] {
+        privacyFeedback_.clear();
+        emit changed();
+    });
+    connect(&appearanceFeedbackTimer_, &QTimer::timeout, this, [this] {
+        privacyAppearance_.remove(QStringLiteral("message"));
+        emit appearanceChanged();
+    });
     privacyStatusPoll_.setSingleShot(true);
     connect(&privacyStatusPoll_, &QTimer::timeout, this, &PrivacySessionController::refresh);
 }
@@ -170,6 +184,7 @@ bool PrivacySessionController::startPrivacy(Operation operation, const QString &
                                 operation == Operation::AppearanceReset;
         if (appearance) {
             appearanceRequest_ = operation;
+            appearanceFeedbackTimer_.stop();
             privacyAppearance_.insert(QStringLiteral("state"), operation == Operation::AppearanceRead
                 ? QStringLiteral("loading") : QStringLiteral("saving"));
             privacyAppearance_.remove(QStringLiteral("message"));
@@ -177,8 +192,10 @@ bool PrivacySessionController::startPrivacy(Operation operation, const QString &
             emit changed();
             return true;
         }
-        if (operation != Operation::PrivacyStatus)
+        if (operation != Operation::PrivacyStatus) {
+            privacyFeedbackTimer_.stop();
             privacyFeedback_.clear();
+        }
         switch (operation) {
         case Operation::PrivacyOn: privacyTarget_ = PrivacyState::On; break;
         case Operation::PrivacyOff: privacyTarget_ = PrivacyState::Off; break;
@@ -223,8 +240,14 @@ void PrivacySessionController::complete(const Control::Result &result)
             message = result.status == Control::Status::InvalidImage ? SessionControlText::tr("无法读取这张图片。")
                 : SessionControlText::tr("未收到被控端确认，请重试。");
         }
+        if (state == QLatin1String("saved"))
+            qInfo() << "Session privacy appearance:" << message;
+        else if (!message.isEmpty())
+            qWarning() << "Session privacy appearance:" << message;
         privacyAppearance_.insert(QStringLiteral("state"), state);
         privacyAppearance_.insert(QStringLiteral("message"), message);
+        if (state == QLatin1String("saved") || state == QLatin1String("failed"))
+            appearanceFeedbackTimer_.start();
         emit appearanceChanged();
         schedulePrivacyStatusRead();
         emit changed();
@@ -247,10 +270,12 @@ void PrivacySessionController::complete(const Control::Result &result)
                 privacyFeedback_ = SessionControlText::tr("被控端未能准备好用于关屏的虚拟显示器。");
             else
                 privacyFeedback_ = SessionControlText::tr("被控端未切换到请求的隐私保护模式。");
+            qWarning() << "Session privacy control:" << privacyFeedback_;
+            privacyFeedbackTimer_.start();
+        } else if (!requestedMode && !privacyModeConfirmed()) {
+            qWarning() << "Session privacy status unavailable, result:" << static_cast<int>(result.status);
         }
         const bool validMode = privacyModeConfirmed();
-        if (!requestedMode)
-            privacyFeedback_.clear();
         const bool appliedMode = requestedMode && validMode && requestedMode == privacyState_;
         if (appliedMode) {
             const auto mode = *requestedMode == PrivacyState::DisplayOff ? QStringLiteral("display-off")
@@ -273,10 +298,12 @@ void PrivacySessionController::revoke()
     privacyStatusPoll_.stop();
     privacyStatusBackoff_.reset();
     privacyDisplayOffConfirmed_ = false;
+    privacyFeedbackTimer_.stop();
+    appearanceFeedbackTimer_.stop();
+    privacyFeedback_.clear();
     if (!transport_.context().privacyAvailable)
         return;
     privacyState_.reset();
-    privacyFeedback_.clear();
     privacyAppearance_.clear();
     emit appearanceChanged();
     if (!privacyRequest_.isNull())

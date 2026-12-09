@@ -30,6 +30,7 @@ public:
 signals:
     void changed(const QString &message);
     void changeFinished(bool applied, const QString &message);
+    void errorDismissed(const QString &message);
     void liveChangeUnsupported(int requestedKbps);
 
 private:
@@ -40,6 +41,7 @@ private:
     bool statusChecked_ = false;
     bool capabilityReported_ = false;
     QTimer poll_{this};
+    QTimer errorTimer_{this};
     StreamSession::SafetyReadBackoff backoff_;
     QString error_;
     QUuid request_;

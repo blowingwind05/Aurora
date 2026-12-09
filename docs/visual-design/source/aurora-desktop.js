@@ -129,15 +129,42 @@
     showCenteredNotice("已发送「" + device + "」" + action + "请求 · 预览");
   });
 
+  function showDeviceCopyOptions(visible, moveFocus = true) {
+    const {menu} = openDeviceMenu;
+    const entry = menu.querySelector("[data-device-copy-open]");
+    const panel = menu.querySelector("[data-device-copy-panel]");
+    menu.querySelector("[data-device-tools-root]").hidden = visible;
+    panel.hidden = !visible;
+    entry.setAttribute("aria-expanded", String(visible));
+    openDeviceMenu.copyOptions = visible;
+    if (moveFocus) (visible ? panel.querySelector("[data-device-copy-back]") : entry).focus({preventScroll:true});
+  }
+
+  async function copyDeviceAddress(address) {
+    closeDeviceMenu(true);
+    try {
+      await navigator.clipboard.writeText(address);
+      say("device", "已复制 " + address, refreshNoticeMs);
+    } catch {
+      say("device", "无法复制 · " + address, refreshNoticeMs);
+    }
+  }
+
   function closeDeviceMenu(returnFocus = false) {
     if (!openDeviceMenu) return;
     const {button, menu} = openDeviceMenu;
+    showDeviceCopyOptions(false, false);
     openDeviceMenu = null;
     menu.hidden = true;
     button.setAttribute("aria-expanded", "false");
     if (returnFocus) button.focus({preventScroll:true});
   }
   root.addEventListener("keydown", (event) => {
+    if (openDeviceMenu?.copyOptions && (event.key === "Escape" || event.key === "ArrowLeft")) {
+      event.preventDefault();
+      showDeviceCopyOptions(false);
+      return;
+    }
     if (event.key === "Escape") {
       if (pendingDevicePower) {
         event.preventDefault();
@@ -999,10 +1026,9 @@
       openDevicePowerConfirm(button);
       return;
     }
-    if (button.dataset.deviceCopy) {
-      say("device", `已复制 ${button.dataset.deviceCopy} · 预览`);
-      closeDeviceMenu(true);
-    }
+    if (button.hasAttribute("data-device-copy-open")) showDeviceCopyOptions(true);
+    if (button.hasAttribute("data-device-copy-back")) showDeviceCopyOptions(false);
+    if (button.dataset.deviceCopy) void copyDeviceAddress(button.dataset.deviceCopy);
     if (button.dataset.copy) say("host", `已复制 ${button.dataset.copy} 地址 · 预览`);
     if (button.hasAttribute("data-restart")) {
       if (sunshineSaveTimers.has("host")) saveSunshinePreview("host");

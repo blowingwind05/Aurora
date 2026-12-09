@@ -45,12 +45,12 @@ QHostAddress addressFromBytes(const char *bytes, int length)
 }
 
 bool isDigit(char value) { return value >= '0' && value <= '9'; }
+}
 
 bool globalIpv6(const QHostAddress &address)
 {
     return address.protocol() == QAbstractSocket::IPv6Protocol && address.scopeId().isEmpty() &&
         (address.toIPv6Address().c[0] & 0xe0) == 0x20;
-}
 }
 
 QByteArray requestFrame(RequestKind kind)

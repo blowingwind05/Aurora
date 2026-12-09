@@ -71,6 +71,27 @@ Item {
             compare(lan.background.border.width, 2)
         }
 
+        function test_ipv6AddressCopy() {
+            const state = hostState(false, "running", "ready")
+            page.hostState = state
+            const addresses = lookup("hostAddresses")
+            const ipv6 = lookup("hostIpv6")
+            const button = lookup("hostCopyIpv6")
+            verify(!addresses.visible && !ipv6.visible && !button.visible)
+
+            page.hostState = Object.assign({}, state, {ipv6Address: "2001:db8::56"})
+            verify(addresses.visible && ipv6.visible && button.visible)
+            compare(ipv6.label, "公网 IPv6")
+            compare(ipv6.value, "2001:db8::56")
+            compare(button.Accessible.name, "复制公网 IPv6 地址")
+            click("hostCopyIpv6")
+            compare(hostAction.count, 1)
+            compare(hostAction.signalArguments[0][0], "hostCopyIpv6")
+
+            page.hostState = Object.assign({}, state, {lanAddress: "192.0.2.1"})
+            verify(addresses.visible && !ipv6.visible && !button.visible)
+        }
+
         function test_detectionFeedbackShowsOncePerResult() {
             const result = hostState(false, "running", "ready")
             result.refreshFeedback = "检测完成，本机被控正在运行。"
@@ -79,7 +100,7 @@ Item {
 
             const feedback = lookup("refreshFeedback")
             tryCompare(feedback, "visible", true)
-            tryCompare(feedback, "visible", false, 3600)
+            tryCompare(feedback, "visible", false, 5300)
             page.hostState = Object.assign({}, result, {lanAddress: "192.0.2.1"})
             wait(100)
             compare(feedback.visible, false)
@@ -87,6 +108,18 @@ Item {
             page.hostState = Object.assign({}, result, {refreshRevision: 2})
             tryCompare(feedback, "visible", true)
             compare(feedback.text, result.refreshFeedback)
+        }
+
+        function test_hostActionFeedbackExpires() {
+            const result = hostState(false, "running", "ready")
+            page.hostState = Object.assign(result, {feedback: "正在安装锁屏服务…", busy: true})
+            const feedback = lookup("hostFeedback")
+            verify(feedback.visible)
+            wait(4650)
+            compare(feedback.text, result.feedback)
+            page.hostState = Object.assign({}, result, {feedback: "无法安装锁屏服务。", feedbackFailed: true, busy: false})
+            compare(feedback.text, "无法安装锁屏服务。")
+            tryCompare(feedback, "visible", false, 5300)
         }
 
         function test_runningMac_onlyCommonRestartAndConfirmation() {

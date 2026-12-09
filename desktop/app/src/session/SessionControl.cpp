@@ -33,6 +33,10 @@ void SessionSupervisor::initializeControlTransport()
             this, &SessionSupervisor::preferenceChangeRequested);
     connect(&bitrate, &SessionControl::BitrateSessionController::changed, this, &SessionSupervisor::videoSettingsChanged);
     connect(&bitrate, &SessionControl::BitrateSessionController::changeFinished, this, &SessionSupervisor::finishVideoBitrateChange);
+    connect(&bitrate, &SessionControl::BitrateSessionController::errorDismissed, this, [this](const QString &message) {
+        if (videoOption_ == QLatin1String("bitrate") && videoMessage_ == message)
+            videoMessage_.clear();
+    });
 
     if (platform_ != Stream::RuntimePlatform::Windows)
         return;

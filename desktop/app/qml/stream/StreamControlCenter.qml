@@ -8,8 +8,14 @@ Column {
     property var session
     property bool offerConnectionDetails: false
     property Item headerHost: null
+    property StreamControlNotices notices: StreamControlNotices {
+        session: center.session
+        active: center.visible
+    }
     property string page: ""
     property string previousPage: ""
+    readonly property bool windowsOverlays: !!session && session.windowsOverlays === true
+    readonly property bool hasControls: windowsOverlays || (!!session && session.hasFloatingBallControl === true)
     readonly property var sessionSafety: session && session.sessionSafety ? session.sessionSafety : null
     readonly property bool safetyCapabilitiesKnown: sessionSafety !== null &&
         (sessionSafety.capabilitiesKnown === true || sessionSafety.confirmed === true)
@@ -24,7 +30,7 @@ Column {
         { id: "audio", label: qsTr("声音"), icon: Qt.resolvedUrl("icons/volume.svg") },
         { id: "input", label: qsTr("输入"), icon: Qt.resolvedUrl("icons/mouse.svg") },
         { id: "safety", label: qsTr("安全"), icon: Qt.resolvedUrl("icons/shield.svg") }
-    ].concat(session && session.windowsOverlays === true ? [
+    ].concat(hasControls ? [
         {id: "controls", label: qsTr("控件"), icon: Aurora.AuroraTheme.icon("sliders-vertical")}
     ] : [])
     readonly property bool adjustmentPending: !!session && (session.videoSettingsPending === true
@@ -69,12 +75,9 @@ Column {
 
     function errorFor(key) {
         if (adjustmentPending) return ""
-        if (key === "bitrate" && session.bitrateError) return session.bitrateError
+        if (key === "bitrate" && session.bitrateError) return notices.bitrate.text
         const owner = session.videoSettingsErrorKey || lastSetting || (page === "audio" ? "audio-config" : "resolution")
-        if (owner !== key) return ""
-        const message = session.videoSettingsMessage || ""
-        // Older native toolbars also used this field for encoder telemetry and progress.
-        return /^(正在应用|正在查询实时码率|实时编码器 |已应用[。…]?$|编码器已确认新码率。$|已重新确认当前码率。$)/.test(message) ? "" : message
+        return owner === key ? notices.video.text : ""
     }
 
     function labelFor(setting) {
@@ -125,12 +128,6 @@ Column {
 
     function focusDetails(reason) {
         detailsButton.forceActiveFocus(reason)
-    }
-
-    function settingNotice(message) {
-        if (/^已保存[，,]下次连接生效[。]?$/.test(message)) return qsTr("下次连接生效")
-        return /^(已保存(此设备的)?(解锁密码|剪贴板设置)?|(解锁密码|剪贴板设置)已保存)[。！!]?$/.test(message)
-            ? "" : message || ""
     }
 
     function goBack(reason) {
@@ -299,15 +296,19 @@ Column {
                 setting: ({value: center.session.fullScreenFloatingBall, writable: true})
                 onChangeRequested: checked => center.session.fullScreenFloatingBallRequested(checked)
             }
-            SafetyNote { text: center.session.floatingBallFeedback; color: Aurora.AuroraTheme.danger }
+            SafetyNote { notice: center.notices.floatingBall; color: Aurora.AuroraTheme.danger }
             StreamToggle {
                 width: parent.width
                 objectName: "topBarRevealSwitch"
+                visible: center.windowsOverlays
                 text: qsTr("全屏时顶边呼出顶栏")
-                setting: ({value: center.session.fullScreenTopBarReveal, writable: true})
+                setting: center.windowsOverlays ? ({value: center.session.fullScreenTopBarReveal, writable: true}) : null
                 onChangeRequested: checked => center.session.fullScreenTopBarRevealRequested(checked)
             }
-            SafetyNote { text: center.session.topBarRevealFeedback; color: Aurora.AuroraTheme.danger }
+            SafetyNote {
+                notice: center.windowsOverlays ? center.notices.topBar : null
+                color: Aurora.AuroraTheme.danger
+            }
         }
     }
 
@@ -414,13 +415,9 @@ Column {
                 }
             }
 
-            StreamText {
-                width: parent.width
-                visible: text.length > 0
-                text: audio.gain.message || ""
-                wrapMode: Text.Wrap
+            SafetyNote {
+                notice: center.notices.gain
                 color: audio.gain.pending === true ? Aurora.AuroraTheme.muted : Aurora.AuroraTheme.danger
-                font.pixelSize: 11
             }
 
             StreamChoices {
@@ -493,7 +490,7 @@ Column {
             }
             SafetyNote {
                 objectName: "clipboardSyncNote"
-                text: center.settingNotice(center.session.clipboardSyncMessage)
+                notice: center.notices.clipboard
             }
             StreamToggle {
                 width: parent.width
@@ -517,7 +514,9 @@ Column {
     }
 
     component SafetyNote: StreamText {
+        property Aurora.AuroraTransientNotice notice
         width: parent.width
+        text: notice ? notice.text : ""
         visible: text.length > 0
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
@@ -595,7 +594,7 @@ Column {
             }
             SafetyNote {
                 objectName: "sessionSafetyMessage"
-                text: (safety.snapshot && safety.snapshot.message) || ""
+                notice: center.notices.safety
                 color: Aurora.AuroraTheme.danger
             }
             SafetyNote {
@@ -626,7 +625,7 @@ Column {
                 onRequested: function(mode) { center.session.privacyModeRequested(mode) }
             }
             SafetyNote {
-                text: center.session.privacyScreenMessage || ""
+                notice: center.notices.privacy
             }
             StreamButton {
                 id: appearanceButton
@@ -674,7 +673,7 @@ Column {
             }
             SafetyNote {
                 objectName: "autoUnlockMessage"
-                text: center.settingNotice(center.session.autoUnlockMessage)
+                notice: center.notices.unlock
             }
         }
     }

@@ -53,6 +53,7 @@ Item {
         when: windowShown
 
         function init() {
+            panel.visible = true
             controls.page = ""
             projection.values = ({})
             mockSession.clipboardSync = null
@@ -103,9 +104,39 @@ Item {
             compare(note.visible, false)
             mockSession.autoUnlockMessage = "已保存"
             compare(note.visible, false)
+            for (const message of ["已自动解锁远端桌面", "远端桌面已解锁"]) {
+                mockSession.autoUnlockMessage = message
+                compare(note.text, "")
+                compare(note.visible, false)
+            }
             mockSession.autoUnlockMessage = "请先保存此设备的解锁密码"
             compare(note.visible, true)
             compare(note.text, mockSession.autoUnlockMessage)
+        }
+
+        function test_safetyNoticesExpireAndDoNotReturn() {
+            controls.page = "safety"
+            const unlock = findChild(controls, "autoUnlockMessage")
+            mockSession.autoUnlockMessage = "无法读取已保存的密码，请手动解锁"
+            verify(unlock.visible)
+
+            controls.page = "input"
+            const clipboard = findChild(controls, "clipboardSyncNote")
+            mockSession.clipboardSyncMessage = "正在连接被控端辅助服务…"
+            verify(clipboard.visible)
+            wait(4650)
+            compare(clipboard.text, mockSession.clipboardSyncMessage)
+
+            controls.page = "safety"
+            compare(findChild(controls, "autoUnlockMessage").visible, false)
+            mockSession.autoUnlockMessage = "检查中…"
+            verify(findChild(controls, "autoUnlockMessage").visible)
+            mockSession.autoUnlockMessage = "自动解锁未成功，请手动输入密码"
+            verify(findChild(controls, "autoUnlockMessage").visible)
+            panel.visible = false
+            panel.visible = true
+            controls.page = "safety"
+            compare(findChild(controls, "autoUnlockMessage").visible, false)
         }
     }
 }

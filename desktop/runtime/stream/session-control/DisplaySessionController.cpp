@@ -4,6 +4,7 @@
 
 #include "../AuroraStreamSessionProtocol.h"
 
+#include <QDebug>
 #include <algorithm>
 #include <utility>
 
@@ -25,6 +26,13 @@ DisplaySessionController::DisplaySessionController(SessionControlTransport &tran
     : transport_(transport), privacyAllowsChanges_(std::move(privacyAllowsChanges)),
       restoreVideoFormat_(std::move(restoreVideoFormat))
 {
+    displayMessageTimer_.setSingleShot(true);
+    displayMessageTimer_.setTimerType(Qt::PreciseTimer);
+    displayMessageTimer_.setInterval(4500);
+    connect(&displayMessageTimer_, &QTimer::timeout, this, [this] {
+        displayMessage_.clear();
+        emit changed();
+    });
     privacyDisplayPoll_.setSingleShot(true);
     connect(&privacyDisplayPoll_, &QTimer::timeout, this, &DisplaySessionController::refreshPrivacyDisplay);
     discoveryPoll_.setSingleShot(true);
@@ -36,6 +44,16 @@ DisplaySessionController::DisplaySessionController(SessionControlTransport &tran
         else if (transport_.context().streaming)
             topologyPoll_.start(topologyPollMs);
     });
+}
+
+void DisplaySessionController::setDisplayMessage(const QString &message, bool inProgress)
+{
+    displayMessageTimer_.stop();
+    displayMessage_ = message;
+    if (!message.isEmpty() && !inProgress) {
+        qWarning() << "Session display control:" << message;
+        displayMessageTimer_.start();
+    }
 }
 
 bool DisplaySessionController::needsService() const
@@ -117,7 +135,7 @@ bool DisplaySessionController::requestDisplay(const QString &operation, const QS
     if (!context.displayAvailable || !context.controlsAvailable || !displayRequest_.isNull() ||
         displaySwitch_.active() || (!reading && !privacyAllowsChanges_())) {
         if (!reading && displayRequest_.isNull()) {
-            displayMessage_ = SessionControlText::tr("暂时无法更改显示器，请确认隐私保护已关闭。");
+            setDisplayMessage(SessionControlText::tr("暂时无法更改显示器，请确认隐私保护已关闭。"));
             emit changed();
         }
         return false;
@@ -142,14 +160,20 @@ bool DisplaySessionController::requestDisplay(const QString &operation, const QS
         if (id == displaySnapshot_.value(QStringLiteral("activeDisplayId")).toString())
             return false;
         if (!beginDisplaySwitch(id)) {
-            displayMessage_ = SessionControlText::tr("当前串流无法切换显示器。");
+            setDisplayMessage(SessionControlText::tr("当前串流无法切换显示器。"));
             emit changed();
             return false;
         }
         emit changed();
         return true;
     }
-    return startDisplayOperation(operation, id);
+    if (startDisplayOperation(operation, id))
+        return true;
+    if (!reading) {
+        setDisplayMessage(SessionControlText::tr("暂时无法更改显示器。"));
+        emit changed();
+    }
+    return false;
 }
 
 bool DisplaySessionController::beginDisplaySwitch(const QString &id, AuroraDisplayControls::VideoFormat format)
@@ -164,7 +188,7 @@ bool DisplaySessionController::beginDisplaySwitch(const QString &id, AuroraDispl
         return false;
     displaySwitch_.begin(id, format);
     displayPausePending_ = true;
-    displayMessage_.clear();
+    setDisplayMessage({});
     const auto sequence = ++displaySwitchSequence_;
     QTimer::singleShot(barrierTimeoutMs, this, [this, sequence] {
         if (displaySwitchSequence_ == sequence && displayPausePending_)
@@ -231,7 +255,7 @@ bool DisplaySessionController::startDisplayOperation(const QString &operation, c
     silentList_ = silentList;
     if (operation != QLatin1String("list")) {
         recheckingDisplays_ = false;
-        displayMessage_.clear();
+        setDisplayMessage({});
         emit changed();
     }
     return true;
@@ -253,6 +277,8 @@ void DisplaySessionController::complete(const Control::Result &result)
     if (!snapshot.isEmpty())
         displaySnapshot_ = snapshot;
     if (reading) {
+        if (snapshot.isEmpty() && (displaySnapshot_.isEmpty() || recheckingDisplays_ || !silentList))
+            qWarning() << "Session display inventory unconfirmed, result:" << static_cast<int>(result.status);
         if (result.status == Control::Status::CapabilityUnavailable) {
             topologyPoll_.stop();
             discoveryPoll_.stop();
@@ -310,18 +336,20 @@ void DisplaySessionController::complete(const Control::Result &result)
     if (!snapshot.isEmpty()) {
         const auto status = snapshot.value(QStringLiteral("status")).toString();
         if (operation == QLatin1String("create") && status == QLatin1String("capacity"))
-            displayMessage_ = SessionControlText::tr("当前会话已达到虚拟显示器上限。");
+            setDisplayMessage(SessionControlText::tr("当前会话已达到虚拟显示器上限。"));
         else if (operation == QLatin1String("create") && status == QLatin1String("unavailable"))
-            displayMessage_ = SessionControlText::tr("被控端当前没有可用的虚拟显示器。");
+            setDisplayMessage(SessionControlText::tr("被控端当前没有可用的虚拟显示器。"));
         else if (status != QLatin1String("ok") || rechecking)
-            displayMessage_ = SessionControlText::tr("被控端未确认显示器变更。");
+            setDisplayMessage(SessionControlText::tr("被控端未确认显示器变更。"));
         else
-            displayMessage_.clear();
+            setDisplayMessage({});
     } else if (operation != QLatin1String("list")) {
+        qWarning() << "Session display change unconfirmed, result:" << static_cast<int>(result.status);
         recheckingDisplays_ = requestDisplay(QStringLiteral("list"));
-        displayMessage_ = recheckingDisplays_ ? SessionControlText::tr("正在重新确认显示器状态…") : SessionControlText::tr("未收到显示器变更确认。");
+        setDisplayMessage(recheckingDisplays_ ? SessionControlText::tr("正在重新确认显示器状态…")
+                                              : SessionControlText::tr("未收到显示器变更确认。"), recheckingDisplays_);
     } else if (rechecking || !displayMessage_.isEmpty()) {
-        displayMessage_ = SessionControlText::tr("未能重新确认显示器状态。");
+        setDisplayMessage(SessionControlText::tr("未能重新确认显示器状态。"));
     }
     emit changed();
 }
@@ -368,7 +396,7 @@ void DisplaySessionController::settleDisplaySwitch(const QString &message, bool 
     const bool configuring = displaySwitch_.format().valid();
     const bool refreshInventory = std::exchange(refreshAfterRejection_, false);
     displaySwitch_.clear();
-    displayMessage_ = message;
+    setDisplayMessage(message);
     if (uncertain && !displayRequest_.isNull()) {
         transport_.cancelRequest(Channel::Display, displayRequest_);
         clearRequest();
@@ -413,7 +441,7 @@ void DisplaySessionController::reset()
     recheckingDisplays_ = false;
     displaySwitch_.clear();
     displaySnapshot_.clear();
-    displayMessage_.clear();
+    setDisplayMessage({});
     emit changed();
 }
 

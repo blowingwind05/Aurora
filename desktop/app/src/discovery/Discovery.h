@@ -52,6 +52,7 @@ struct Device
     QHostAddress address;
     QHostAddress alternateAddress;
     QHostAddress lanAddress;
+    QString ipv6Address;
     bool online = false;
     bool tailnetVisible = false;
     std::optional<StreamHost> lan;

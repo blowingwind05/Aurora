@@ -172,6 +172,7 @@ private slots:
     void privacyAppearanceAndCancellation();
     void privacyRetryAndUnsupported();
     void privacyEnableFeedback();
+    void transientFeedbackDoesNotNeedService();
     void safetyPreferencesAndFinish();
     void safetyReadsBackAfterLostWrite();
     void audioGainCoalescesAndReadsBack();
@@ -805,6 +806,68 @@ void SessionControlTests::privacyRetryAndUnsupported()
     QVERIFY(!transport.busy(Channel::Privacy));
     QVERIFY(!privacy.state().isValid());
     QVERIFY(transport.core.allowsPlaybackReplacement());
+}
+
+void SessionControlTests::transientFeedbackDoesNotNeedService()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &display = transport.core.display();
+    auto &privacy = transport.core.privacy();
+    auto &bitrate = transport.core.bitrate();
+    auto &safety = transport.core.safety();
+    transport.state.liveBitrateSupported = true;
+    bitrate.refresh();
+    replyBitrate(transport, Status::BitrateReported, 10000, 1);
+    QCOMPARE(bitrate.requestChange(15000, 10000), Change::Started);
+    transport.reply(Channel::Bitrate, {Status::BitrateRejected});
+
+    QVERIFY(display.requestDisplay("create"));
+    replyDisplay(transport, displaySnapshot(1, "capacity"));
+    privacy.setMode("screensaver");
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Off});
+    QVERIFY(privacy.requestAppearance("save", QUrl::fromLocalFile("fixture.png")));
+    transport.reply(Channel::Privacy, {Status::InvalidImage});
+
+    safety.refresh();
+    Result state{Status::SafetyReported};
+    state.safety = SessionSafetyState{};
+    state.safety->lockAvailable = true;
+    transport.reply(Channel::Safety, state);
+    replyGain(transport, 25);
+    safety.requestSafety("lock-on-end", true);
+    QVERIFY(transport.busy(Channel::Safety));
+    Result rejected{Status::SafetyRejected};
+    rejected.safety = state.safety;
+    transport.reply(Channel::Safety, rejected);
+    transport.acceptRequests = false;
+    safety.requestAudioGain(30);
+
+    const auto bitrateError = [&] {
+        QVariantMap settings;
+        bitrate.addSettings(settings);
+        return settings.value("bitrateError").toString();
+    };
+    QVERIFY(!bitrateError().isEmpty());
+    QVERIFY(!display.state().value("message").toString().isEmpty());
+    QVERIFY(!privacy.message().isEmpty());
+    QVERIFY(!privacy.appearance().value("message").toString().isEmpty());
+    QVERIFY(!safety.state().value("message").toString().isEmpty());
+    QVERIFY(!safety.audioGain().value("message").toString().isEmpty());
+    QVERIFY(!bitrate.needsService());
+    QVERIFY(!display.needsService());
+    QVERIFY(!privacy.needsService());
+    QVERIFY(!safety.needsService());
+
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QTRY_VERIFY_WITH_TIMEOUT(bitrateError().isEmpty() && display.state().value("message").toString().isEmpty()
+        && privacy.message().isEmpty() && privacy.appearance().value("message").toString().isEmpty()
+        && safety.state().value("message").toString().isEmpty()
+        && safety.audioGain().value("message").toString().isEmpty(), 5500);
+    QVERIFY(elapsed.elapsed() >= 4400);
+    QCOMPARE(privacy.state().toMap().value("mode").toString(), QStringLiteral("off"));
+    QCOMPARE(safety.audioGain().value("confirmedValue").toInt(), 25);
 }
 
 void SessionControlTests::safetyPreferencesAndFinish()

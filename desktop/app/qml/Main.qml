@@ -105,12 +105,14 @@ AuroraMainWindow {
             startupFeedback: preferences ? preferences.startupFeedback : ""
             sleepFeedback: preferences ? preferences.sleepFeedback : ""
             muteOnFocusLossFeedback: preferences ? (preferences.muteOnFocusLossFeedback || "") : ""
+            floatingBallFeedback: preferences ? (preferences.floatingBallFeedback || "") : ""
             fullScreenTopBarRevealFeedback: preferences ? (preferences.fullScreenTopBarRevealFeedback || "") : ""
 
             onCloseToTrayRequested: function(enabled) { shell.requestPreference("set-close-to-tray", enabled) }
             onStartupEnabledRequested: function(enabled) { shell.requestPreference("set-startup-enabled", enabled) }
             onSleepModeRequested: function(mode) { shell.requestPreference("set-sleep-mode", mode) }
             onMuteOnFocusLossRequested: function(enabled) { shell.requestPreference("set-mute-on-focus-loss", enabled) }
+            onFullScreenFloatingBallRequested: function(enabled) { shell.requestPreference("set-fullscreen-floating-ball", enabled) }
             onFullScreenTopBarRevealRequested: function(enabled) { shell.requestPreference("set-fullscreen-top-bar-reveal", enabled) }
         }
     }
@@ -129,7 +131,10 @@ AuroraMainWindow {
         const rows = snapshot.devices || []
         for (let i = 0; i < rows.length; ++i) {
             // Write the role every time. ListModel.set retains roles omitted by a row.
-            const row = Object.assign({}, rows[i], { supportsPower: rows[i].supportsPower === true })
+            const row = Object.assign({}, rows[i], {
+                supportsPower: rows[i].supportsPower === true,
+                ipv6Address: rows[i].ipv6Address || ""
+            })
             let existing = i
             while (existing < devices.count && devices.get(existing).deviceId !== row.deviceId)
                 ++existing

@@ -44,8 +44,16 @@ int main()
         !hostIdentityFrame(key.chopped(1)).isEmpty())
         return 5;
     const QHostAddress global(QStringLiteral("2001:db8::56"));
-    const auto advertised = hostRoutesFrame(key, {QHostAddress::LocalHostIPv6, QHostAddress(QStringLiteral("fe80::1")),
-        QHostAddress(QStringLiteral("fd7a:115c:a1e0::21")), global, global});
+    auto scoped = global;
+    scoped.setScopeId("7");
+    const QList<QHostAddress> nonGlobal{QHostAddress::LocalHostIPv6, QHostAddress("fe80::1"),
+        QHostAddress("fd7a:115c:a1e0::21"), QHostAddress("192.0.2.10"), scoped};
+    if (!globalIpv6(global))
+        return 6;
+    for (const auto &address : nonGlobal)
+        if (globalIpv6(address))
+            return 6;
+    const auto advertised = hostRoutesFrame(key, nonGlobal + QList<QHostAddress>{global, global});
     const auto routes = parseHostRoutesFrame(advertised);
     auto invalid = advertised;
     invalid[HostIdentityFrameSize] = char(HostRouteLimit + 1);
