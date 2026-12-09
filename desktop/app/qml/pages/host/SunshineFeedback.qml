@@ -7,11 +7,15 @@ Column {
     id: feedback
     property var editor
     spacing: 3
+    AuroraTransientNotice {
+        id: saveNotice
+        message: feedback.editor.failed ? qsTr("部分设置未保存。请检查对应字段。")
+            : feedback.editor.saving ? qsTr("正在保存 Sunshine 设置…") : (feedback.editor.state.feedback || "")
+    }
     Text {
         objectName: "sunshineFeedback"
         width: parent.width
-        text: feedback.editor.failed ? qsTr("部分设置未保存。请检查对应字段。")
-            : feedback.editor.saving ? qsTr("正在保存 Sunshine 设置…") : (feedback.editor.state.feedback || "")
+        text: saveNotice.text
         visible: text.length > 0
         textFormat: Text.PlainText
         wrapMode: Text.Wrap

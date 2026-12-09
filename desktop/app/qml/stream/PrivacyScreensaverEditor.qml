@@ -48,6 +48,16 @@ FocusScope {
     implicitWidth: 686
     implicitHeight: 426
 
+    Aurora.AuroraTransientNotice {
+        id: importNotice
+        message: session.importError
+    }
+    Aurora.AuroraTransientNotice {
+        id: saveNotice
+        message: session.saveMessage
+        persistent: editor.saveState === PrivacyScreensaverEditor.Unconfirmed
+    }
+
     QtObject {
         id: session
         property bool active: false
@@ -533,8 +543,8 @@ FocusScope {
                         textFormat: Text.PlainText
                         width: parent.width
                         visible: text.length > 0
-                        text: session.importError || (session.candidate ? qsTr("正在读取图片…") : editor.importHint)
-                        color: session.importError ? Aurora.AuroraTheme.danger : Aurora.AuroraTheme.muted
+                        text: importNotice.text || (session.candidate ? qsTr("正在读取图片…") : editor.importHint)
+                        color: importNotice.text ? Aurora.AuroraTheme.danger : Aurora.AuroraTheme.muted
                         wrapMode: Text.Wrap
                     }
                 }
@@ -552,9 +562,10 @@ FocusScope {
             visible: text.length > 0
             text: {
                 const reason = editor.available ? "" : editor.disabledReason || qsTr("被控端暂不支持自定义屏保")
-                return session.saveMessage && reason ? session.saveMessage + "\n" + reason : session.saveMessage || reason
+                return saveNotice.text && reason ? saveNotice.text + "\n" + reason : saveNotice.text || reason
             }
-            color: editor.saveState === PrivacyScreensaverEditor.Failed ? Aurora.AuroraTheme.danger : Aurora.AuroraTheme.muted
+            color: saveNotice.text && editor.saveState === PrivacyScreensaverEditor.Failed
+                ? Aurora.AuroraTheme.danger : Aurora.AuroraTheme.muted
             wrapMode: Text.Wrap
         }
 

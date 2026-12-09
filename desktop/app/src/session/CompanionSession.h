@@ -5,6 +5,7 @@
 #include "ClipboardSyncEngine.h"
 #include "CompanionClient.h"
 #include <QSet>
+#include <QTimer>
 
 namespace Aurora::Session {
 
@@ -29,14 +30,19 @@ signals:
 
 private:
     void applyPreferences();
+    void reportConnectionFailure(const QString &message);
     CompanionClient client_;
     ClipboardSyncEngine clipboard_;
     AutoUnlockController unlock_;
     const DeviceSecretKey key_;
-    QString connectionMessage_, unlockStatus_;
+    QString connectionMessage_, clipboardStatus_, unlockStatus_;
+    QTimer connectionMessageTimer_{this};
+    QTimer clipboardStatusTimer_{this};
+    QTimer unlockStatusTimer_{this};
     QSet<QByteArray> loggedConnectionErrors_;
     bool clipboardEnabled_ = false, unlockEnabled_ = false;
     bool videoReady_ = false;
+    bool capabilitiesKnown_ = false;
     bool clipboardSupported_ = false, lockSupported_ = false;
 };
 

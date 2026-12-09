@@ -178,6 +178,12 @@ private:
     void verifyMoonlightTrust();
     void trustCheckFinished(bool trusted);
     void initializePairingClient();
+    bool canProbePublicIpv6() const;
+    void schedulePublicIpv6Probe();
+    void probePublicIpv6();
+    void cancelPublicIpv6Probe();
+    void resetPublicIpv6();
+    void rememberPublicIpv6(const QString &peerId, const QList<QHostAddress> &addresses);
     bool beginPairing();
     bool beginHostIdentity(Aurora::Pairing::RequestKind kind = Aurora::Pairing::RequestKind::HostRoutes);
     void renewClientGrant();
@@ -383,6 +389,17 @@ private:
     };
     std::unique_ptr<Aurora::Pairing::Client::TailnetExchange> pairingClient;
     std::optional<PairingAttempt> pairingAttempt;
+    struct PublicIpv6Probe
+    {
+        quint64 exchange;
+        QString peerId;
+        QHostAddress tailnetAddress;
+    };
+    std::unique_ptr<Aurora::Pairing::Client::TailnetExchange> publicIpv6Client;
+    std::optional<PublicIpv6Probe> publicIpv6Probe;
+    QTimer publicIpv6ProbeTimer;
+    QHash<QString, QHostAddress> publicIpv6Addresses;
+    QHash<QString, QHostAddress> checkedPublicIpv6Peers;
     QTimer clientGrantRenewal;
     Aurora::Pairing::Client::ClientGrantCache clientGrantCache;
     QTimer connectionStatusRetry;

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "CompanionSession.h"
-#include <QCryptographicHash>
 #include <QDebug>
 #include <QJsonArray>
 
@@ -12,12 +11,13 @@ const char *safeConnectionError(const QString &error)
     for (const char *reason : {"TLS handshake timed out", "Host certificate pin mismatch",
              "Missing companion endpoint, certificate pin or client identity", "Companion disconnected",
              "Companion request timed out", "Companion write failed", "Invalid companion response",
-             "Oversized companion response", "Connection refused", "Host not found",
+             "Oversized companion response", "Too many companion requests", "Companion request exceeds buffer limit",
+             "Invalid clipboard response", "Clipboard write failed", "Connection refused", "Host not found",
              "The remote host closed the connection", "Network operation timed out"}) {
         if (error == QLatin1String(reason))
             return reason;
     }
-    return "Socket or TLS error";
+    return "Unrecognized companion error";
 }
 }
 
@@ -42,26 +42,78 @@ CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin
         loggedConnectionErrors_.clear();
         client_.capabilities([this](QJsonObject caps, QString error) {
             if (!client_.isReady()) return; // A disconnect already set the connection message.
+            if (!error.isEmpty()) {
+                qWarning() << "Companion capability query failed:" << safeConnectionError(error);
+                reportConnectionFailure(tr("无法读取被控端辅助功能"));
+                return;
+            }
             const auto features = caps.value("features").toArray();
-            clipboardSupported_ = error.isEmpty() && features.contains("clipboard");
-            lockSupported_ = error.isEmpty() && features.contains("lockState");
-            connectionMessage_ = error.isEmpty() ? QString{} : tr("无法读取被控端辅助功能");
+            capabilitiesKnown_ = true;
+            clipboardSupported_ = features.contains("clipboard");
+            lockSupported_ = features.contains("lockState");
+            connectionMessageTimer_.stop();
+            connectionMessage_.clear();
             applyPreferences();
         });
     });
     connect(&client_, &CompanionClient::connectionError, this, [this](const QString &error) {
-        const auto digest = QCryptographicHash::hash(error.toUtf8(), QCryptographicHash::Sha256);
-        if (!loggedConnectionErrors_.contains(digest)) {
-            loggedConnectionErrors_.insert(digest);
-            qWarning() << "Companion connection failed:" << safeConnectionError(error);
+        const auto reason = safeConnectionError(error);
+        if (!loggedConnectionErrors_.contains(reason)) {
+            loggedConnectionErrors_.insert(reason);
+            qWarning() << "Companion connection failed:" << reason;
+            reportConnectionFailure(tr("无法连接到被控端辅助服务"));
         }
-        clipboardSupported_ = lockSupported_ = false;
-        connectionMessage_ = tr("无法连接到被控端辅助服务");
-        applyPreferences();
     });
-    connect(&clipboard_, &ClipboardSyncEngine::statusMessageChanged, this, &CompanionSession::stateChanged);
+    connect(&clipboard_, &ClipboardSyncEngine::statusMessageChanged, this, [this] {
+        const auto message = clipboard_.statusMessage();
+        if (message == QStringLiteral("剪贴板文本超过 256 KB，已跳过同步"))
+            qWarning() << "Companion clipboard sync: clipboard text exceeds size limit";
+        else if (!message.isEmpty())
+            qWarning() << "Companion clipboard sync failed:" << safeConnectionError(message);
+        clipboardStatusTimer_.stop();
+        clipboardStatus_ = message.isEmpty() || message == QStringLiteral("剪贴板文本超过 256 KB，已跳过同步")
+            ? message : tr("无法同步剪贴板");
+        if (!message.isEmpty())
+            clipboardStatusTimer_.start();
+        emit stateChanged();
+    });
+    for (auto *timer : {&connectionMessageTimer_, &clipboardStatusTimer_, &unlockStatusTimer_}) {
+        timer->setSingleShot(true);
+        timer->setTimerType(Qt::PreciseTimer);
+        timer->setInterval(4500);
+    }
+    connect(&connectionMessageTimer_, &QTimer::timeout, this, [this] {
+        connectionMessage_.clear();
+        emit stateChanged();
+    });
+    connect(&clipboardStatusTimer_, &QTimer::timeout, this, [this] {
+        clipboardStatus_.clear();
+        emit stateChanged();
+    });
+    connect(&unlockStatusTimer_, &QTimer::timeout, this, [this] {
+        unlockStatus_.clear();
+        emit stateChanged();
+    });
     connect(&unlock_, &AutoUnlockController::status, this, [this](const QString &message) {
-        unlockStatus_ = message;
+        unlockStatusTimer_.stop();
+        if (message == QStringLiteral("已自动解锁远端桌面") || message == QStringLiteral("远端桌面已解锁")) {
+            qInfo() << "Companion auto-unlock:" << message;
+            unlockStatus_.clear();
+        } else {
+            // Secret-store backends can provide their own error text.
+            unlockStatus_ = message;
+            if (message == QStringLiteral("播放进程拒绝了自动解锁请求，密码未发送") ||
+                message == QStringLiteral("无法确认远端锁屏状态，请手动解锁") ||
+                message == QStringLiteral("自动解锁未成功，请手动输入密码") ||
+                message == QStringLiteral("无法读取已保存的密码，请手动解锁"))
+                qWarning() << "Companion auto-unlock:" << message;
+            else if (!message.isEmpty()) {
+                qWarning() << "Companion auto-unlock: credential store operation failed";
+                unlockStatus_ = tr("无法读取已保存的密码，请手动解锁");
+            }
+            if (!unlockStatus_.isEmpty())
+                unlockStatusTimer_.start();
+        }
         emit stateChanged();
     });
 }
@@ -70,6 +122,7 @@ CompanionSession::~CompanionSession()
 {
     // Teardown must not publish UI changes into a retiring desktop connection.
     blockSignals(true);
+    unlockStatusTimer_.stop();
     unlock_.resetSession();
     clipboardEnabled_ = unlockEnabled_ = false;
     clipboard_.setEnabled(false);
@@ -79,9 +132,18 @@ CompanionSession::~CompanionSession()
 void CompanionSession::start(bool clipboardEnabled, bool unlockEnabled)
 {
     loggedConnectionErrors_.clear();
+    connectionMessageTimer_.stop();
     connectionMessage_ = tr("正在连接被控端辅助服务…");
     setPreferences(clipboardEnabled, unlockEnabled);
     client_.start();
+}
+
+void CompanionSession::reportConnectionFailure(const QString &message)
+{
+    capabilitiesKnown_ = clipboardSupported_ = lockSupported_ = false;
+    connectionMessage_ = message;
+    connectionMessageTimer_.start();
+    applyPreferences();
 }
 
 void CompanionSession::setVideoReady(bool ready)
@@ -95,8 +157,10 @@ void CompanionSession::setPreferences(bool clipboardEnabled, bool unlockEnabled)
 {
     clipboardEnabled_ = clipboardEnabled;
     unlockEnabled_ = unlockEnabled;
-    if (!unlockEnabled_)
+    if (!unlockEnabled_) {
+        unlockStatusTimer_.stop();
         unlockStatus_.clear();
+    }
     applyPreferences();
 }
 
@@ -111,7 +175,7 @@ QString CompanionSession::clipboardMessage() const
 {
     if (!clipboardEnabled_) return {};
     if (!connectionMessage_.isEmpty()) return connectionMessage_;
-    return clipboardSupported_ ? clipboard_.statusMessage() : tr("被控端不支持剪贴板同步");
+    return capabilitiesKnown_ && !clipboardSupported_ ? tr("被控端不支持剪贴板同步") : clipboardStatus_;
 }
 
 QString CompanionSession::unlockMessage() const
@@ -119,6 +183,6 @@ QString CompanionSession::unlockMessage() const
     if (!unlockEnabled_) return {};
     if (!unlockStatus_.isEmpty()) return unlockStatus_;
     if (!connectionMessage_.isEmpty()) return connectionMessage_;
-    return lockSupported_ ? QString{} : tr("被控端不支持锁屏状态查询");
+    return capabilitiesKnown_ && !lockSupported_ ? tr("被控端不支持锁屏状态查询") : QString{};
 }
 } // namespace Aurora::Session

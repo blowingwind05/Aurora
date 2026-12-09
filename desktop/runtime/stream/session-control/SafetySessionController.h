@@ -47,6 +47,8 @@ private:
     void sendQueuedAudioGain();
     void revokeSessionSafety();
     void revokeAudioGain();
+    void reportSafetyFailure(bool userInitiated);
+    void reportAudioGainFailure(const QString &message);
 
     SessionControlTransport &transport_;
     QUuid safetyRequest_;
@@ -60,6 +62,7 @@ private:
     bool safetyConfirmed_ = false;
     QMap<QString, StreamSession::SafetyChange> safetyChanges_;
     QString safetyMessage_;
+    QTimer safetyMessageTimer_{this};
     QUuid audioGainRequest_;
     bool audioGainProbed_ = false;
     bool audioGainPreferencePending_ = false;
@@ -68,6 +71,7 @@ private:
     std::optional<int> queuedAudioGain_;
     std::optional<int> verifyingAudioGain_;
     QString audioGainMessage_;
+    QTimer audioGainMessageTimer_{this};
 };
 
 } // namespace Aurora::SessionControl

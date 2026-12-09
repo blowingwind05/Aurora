@@ -12,6 +12,7 @@ FocusScope {
     required property bool canConnect
     required property string lanAddress
     required property string tailscaleAddress
+    property string ipv6Address
     required property string wallpaperUrl
 
     property url defaultWallpaper
@@ -38,24 +39,58 @@ FocusScope {
     readonly property real coverHeight: Math.max(176, (width - 2) / 1.88)
     height: coverHeight + 47
 
-    component DeviceMenuItem: AuroraMenuItem {
-        id: menuItem
+    component DeviceToolRow: AbstractButton {
+        id: row
+        property url trailingIcon
+        property real iconRotation: 0
+        property int iconSize: 16
+        width: parent ? parent.width : 0
+        implicitHeight: 32
+        padding: 4
+        leftPadding: 8
+        rightPadding: 8
+        spacing: 8
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        font.family: AuroraTheme.font
+        font.pixelSize: 13
+        icon.width: 16
+        icon.height: 16
+        icon.color: enabled ? AuroraTheme.ink : AuroraTheme.disabled
+
+        background: Rectangle {
+            radius: 6
+            color: row.enabled && (row.hovered || row.down) ? AuroraTheme.hover : "transparent"
+            border.width: row.visualFocus ? 2 : 0
+            border.color: AuroraTheme.blue
+        }
+
         // Keep the label and glyph on the same foreground across Qt styles.
         contentItem: RowLayout {
-            spacing: menuItem.spacing
+            spacing: row.spacing
             AuroraGlyph {
-                Layout.preferredWidth: menuItem.icon.width
-                Layout.preferredHeight: menuItem.icon.height
-                icon.source: menuItem.icon.source
-                icon.color: menuItem.icon.color
+                Layout.preferredWidth: row.icon.width
+                Layout.preferredHeight: row.icon.height
+                icon.width: row.iconSize
+                icon.height: row.iconSize
+                rotation: row.iconRotation
+                icon.source: row.icon.source
+                icon.color: row.icon.color
             }
             Text {
                 Layout.fillWidth: true
-                text: menuItem.text
+                text: row.text
                 textFormat: Text.PlainText
-                font: menuItem.font
-                color: menuItem.icon.color
+                font: row.font
+                color: row.icon.color
                 elide: Text.ElideRight
+            }
+            AuroraGlyph {
+                visible: row.trailingIcon.toString().length > 0
+                Layout.preferredWidth: 13
+                Layout.preferredHeight: 13
+                icon.source: row.trailingIcon
+                icon.color: AuroraTheme.muted
             }
         }
     }
@@ -345,13 +380,23 @@ FocusScope {
                 icon.source: AuroraTheme.iconAsset("fluent/ic_fluent_apps_24_regular.svg")
                 onClicked: toolsMenu.open()
 
-                AuroraMenu {
+                Popup {
                     id: toolsMenu
                     objectName: "deviceMenu-" + card.deviceId
+                    width: 180
+                    padding: 5
+                    margins: 6
+                    focus: true
+                    closePolicy: copySubmenuOpen
+                        ? Popup.CloseOnPressOutside
+                        : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
                     x: more.width - width
                     property real anchorTop: 0
                     y: anchorTop >= height + 8 ? -height - 3 : more.height + 3
                     property var pendingChoice: null
+                    property bool copySubmenuOpen: false
+                    readonly property bool hasAddresses: card.lanAddress.length > 0
+                        || card.tailscaleAddress.length > 0 || card.ipv6Address.length > 0
                     readonly property string powerUnavailable: {
                         if (card.powerAvailable)
                             return ""
@@ -364,6 +409,45 @@ FocusScope {
                         return qsTr("被控端未声明支持远程电源操作。")
                     }
 
+                    background: Rectangle {
+                        radius: 9
+                        color: AuroraTheme.surface
+                        border.color: AuroraTheme.panelLine
+                    }
+
+                    function activeRows() {
+                        const list = copySubmenuOpen
+                            ? [copyBack, copyLan, copyTailnet, copyIpv6]
+                            : [copyAddresses, autoUnlockItem, restartItem, shutdownItem]
+                        return list.filter(function(item) { return item && item.visible && item.enabled })
+                    }
+
+                    function moveFocus(step) {
+                        const rows = activeRows()
+                        if (rows.length === 0)
+                            return
+                        let current = -1
+                        for (let i = 0; i < rows.length; ++i) {
+                            if (rows[i].activeFocus) {
+                                current = i
+                                break
+                            }
+                        }
+                        const next = current < 0
+                            ? (step > 0 ? 0 : rows.length - 1)
+                            : (current + step + rows.length) % rows.length
+                        rows[next].forceActiveFocus(Qt.TabFocusReason)
+                    }
+
+                    function showCopySubmenu(visible, keyboard) {
+                        if (visible && !hasAddresses)
+                            return
+                        copySubmenuOpen = visible
+                        const target = visible ? copyBack : (copyAddresses.visible ? copyAddresses : autoUnlockItem)
+                        if (target)
+                            target.forceActiveFocus(keyboard ? Qt.TabFocusReason : Qt.MouseFocusReason)
+                    }
+
                     function choose(action) {
                         pendingChoice = {
                             action: action,
@@ -374,11 +458,15 @@ FocusScope {
                         close()
                     }
 
+                    onHasAddressesChanged: if (!hasAddresses && copySubmenuOpen) showCopySubmenu(false, false)
                     onAboutToShow: {
                         pendingChoice = null
+                        copySubmenuOpen = false
                         anchorTop = more.mapToItem(null, 0, 0).y
                     }
+                    onOpened: toolsMenuContent.forceActiveFocus(Qt.OtherFocusReason)
                     onClosed: {
+                        copySubmenuOpen = false
                         const choice = pendingChoice
                         pendingChoice = null
                         if (!choice || choice.deviceId !== card.deviceId || choice.displayName !== card.displayName
@@ -390,65 +478,154 @@ FocusScope {
                             card.powerConfirmationRequested(choice.action === "restart", choice.epoch, more)
                     }
 
-                    DeviceMenuItem {
-                        visible: card.lanAddress.length > 0
-                        height: visible ? 32 : 0
-                        objectName: "copyLan-" + card.deviceId
-                        text: qsTr("复制局域网地址")
-                        icon.source: AuroraTheme.icon("copy")
-                        onTriggered: card.copyRequested(card.lanAddress)
-                    }
-                    DeviceMenuItem {
-                        visible: card.tailscaleAddress.length > 0
-                        height: visible ? 32 : 0
-                        objectName: "copyTailnet-" + card.deviceId
-                        text: qsTr("复制 Tailscale 地址")
-                        icon.source: AuroraTheme.icon("copy")
-                        onTriggered: card.copyRequested(card.tailscaleAddress)
-                    }
-                    MenuSeparator {
-                        visible: card.lanAddress.length > 0 || card.tailscaleAddress.length > 0
-                        height: visible ? 6 : 0
-                        contentItem: Item {}
-                    }
-                    DeviceMenuItem {
-                        objectName: "autoUnlock-" + card.deviceId
-                        text: qsTr("自动解锁…")
-                        icon.source: AuroraTheme.icon("settings")
-                        enabled: card.deviceId !== ""
-                        onTriggered: toolsMenu.choose("autoUnlock")
-                    }
-                    DeviceMenuItem {
-                        objectName: "restart-" + card.deviceId
-                        enabled: card.powerAvailable
-                        text: qsTr("重启")
-                        icon.source: AuroraTheme.icon("rotate-ccw")
-                        Accessible.description: enabled ? "" : toolsMenu.powerUnavailable
-                        onTriggered: toolsMenu.choose("restart")
-                    }
-                    DeviceMenuItem {
-                        objectName: "shutdown-" + card.deviceId
-                        enabled: card.powerAvailable
-                        text: qsTr("关机")
-                        icon.source: AuroraTheme.icon("power")
-                        Accessible.description: enabled ? "" : toolsMenu.powerUnavailable
-                        onTriggered: toolsMenu.choose("shutdown")
-                    }
-                    AuroraMenuItem {
-                        objectName: "powerUnavailable-" + card.deviceId
-                        enabled: false
-                        visible: text !== ""
-                        height: visible ? contentItem.implicitHeight + topPadding + bottomPadding : 0
-                        text: toolsMenu.powerUnavailable
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: text
-                        contentItem: Text {
-                            text: toolsMenu.powerUnavailable
-                            textFormat: Text.PlainText
-                            color: AuroraTheme.muted
-                            font.family: AuroraTheme.font
-                            font.pixelSize: 12
-                            wrapMode: Text.Wrap
+                    contentItem: FocusScope {
+                        id: toolsMenuContent
+                        implicitWidth: toolsMenu.width - toolsMenu.leftPadding - toolsMenu.rightPadding
+                        implicitHeight: toolsMenu.copySubmenuOpen ? copyMenu.implicitHeight : rootMenu.implicitHeight
+                        Keys.onUpPressed: function(event) {
+                            toolsMenu.moveFocus(-1)
+                            event.accepted = true
+                        }
+                        Keys.onDownPressed: function(event) {
+                            toolsMenu.moveFocus(1)
+                            event.accepted = true
+                        }
+                        Keys.onLeftPressed: function(event) {
+                            if (toolsMenu.copySubmenuOpen) {
+                                toolsMenu.showCopySubmenu(false, true)
+                                event.accepted = true
+                            }
+                        }
+                        Keys.onEscapePressed: function(event) {
+                            if (toolsMenu.copySubmenuOpen) {
+                                toolsMenu.showCopySubmenu(false, true)
+                                event.accepted = true
+                            }
+                        }
+
+                        Column {
+                            id: rootMenu
+                            objectName: "deviceToolsRoot-" + card.deviceId
+                            width: parent.width
+                            visible: !toolsMenu.copySubmenuOpen
+
+                            DeviceToolRow {
+                                id: copyAddresses
+                                objectName: "copyAddresses-" + card.deviceId
+                                visible: toolsMenu.hasAddresses
+                                enabled: toolsMenu.hasAddresses
+                                text: qsTr("复制 IP 地址")
+                                icon.source: AuroraTheme.icon("copy")
+                                trailingIcon: AuroraTheme.icon("chevron-right")
+                                onClicked: toolsMenu.showCopySubmenu(true, visualFocus)
+                                Keys.onRightPressed: function(event) {
+                                    if (enabled) {
+                                        toolsMenu.showCopySubmenu(true, true)
+                                        event.accepted = true
+                                    }
+                                }
+                            }
+                            Item {
+                                objectName: "copyAddressSeparator-" + card.deviceId
+                                width: parent.width
+                                visible: toolsMenu.hasAddresses
+                                height: visible ? 6 : 0
+                            }
+                            DeviceToolRow {
+                                id: autoUnlockItem
+                                objectName: "autoUnlock-" + card.deviceId
+                                text: qsTr("自动解锁")
+                                icon.source: AuroraTheme.icon("key-round")
+                                enabled: card.deviceId !== ""
+                                onClicked: toolsMenu.choose("autoUnlock")
+                            }
+                            DeviceToolRow {
+                                id: restartItem
+                                objectName: "restart-" + card.deviceId
+                                enabled: card.powerAvailable
+                                text: qsTr("重启")
+                                icon.source: AuroraTheme.icon("rotate-ccw")
+                                Accessible.description: enabled ? "" : toolsMenu.powerUnavailable
+                                onClicked: toolsMenu.choose("restart")
+                            }
+                            DeviceToolRow {
+                                id: shutdownItem
+                                objectName: "shutdown-" + card.deviceId
+                                enabled: card.powerAvailable
+                                text: qsTr("关机")
+                                icon.source: AuroraTheme.icon("power")
+                                Accessible.description: enabled ? "" : toolsMenu.powerUnavailable
+                                onClicked: toolsMenu.choose("shutdown")
+                            }
+                            Text {
+                                objectName: "powerUnavailable-" + card.deviceId
+                                visible: text !== ""
+                                width: parent.width
+                                leftPadding: 8
+                                rightPadding: 8
+                                topPadding: 4
+                                bottomPadding: 4
+                                text: toolsMenu.powerUnavailable
+                                textFormat: Text.PlainText
+                                color: AuroraTheme.muted
+                                font.family: AuroraTheme.font
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: text
+                            }
+                        }
+
+                        Column {
+                            id: copyMenu
+                            objectName: "addressMenu-" + card.deviceId
+                            width: parent.width
+                            visible: toolsMenu.copySubmenuOpen
+
+                            component CopyItem: DeviceToolRow {
+                                required property string address
+                                visible: address.length > 0
+                                enabled: address.length > 0
+                                icon.source: AuroraTheme.icon("copy")
+                                onClicked: {
+                                    card.copyRequested(address)
+                                    toolsMenu.close()
+                                }
+                            }
+
+                            DeviceToolRow {
+                                id: copyBack
+                                objectName: "copyAddressBack-" + card.deviceId
+                                text: qsTr("复制 IP 地址")
+                                font.weight: Font.DemiBold
+                                icon.source: AuroraTheme.icon("chevron-right")
+                                iconRotation: 180
+                                iconSize: 14
+                                Accessible.name: qsTr("返回更多工具")
+                                onClicked: toolsMenu.showCopySubmenu(false, true)
+                            }
+                            Item {
+                                width: parent.width
+                                height: 3
+                            }
+                            CopyItem {
+                                id: copyLan
+                                objectName: "copyLan-" + card.deviceId
+                                text: qsTr("局域网地址")
+                                address: card.lanAddress
+                            }
+                            CopyItem {
+                                id: copyTailnet
+                                objectName: "copyTailnet-" + card.deviceId
+                                text: qsTr("Tailscale 地址")
+                                address: card.tailscaleAddress
+                            }
+                            CopyItem {
+                                id: copyIpv6
+                                objectName: "copyIpv6-" + card.deviceId
+                                text: qsTr("IPv6 地址")
+                                address: card.ipv6Address
+                            }
                         }
                     }
                 }

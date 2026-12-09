@@ -185,8 +185,8 @@ Window {
                         editor.completeSave(artwork.pendingSave, PrivacyScreensaverEditor.Failed, reply.message)
                         artwork.pendingSave = 0
                         artwork.submittedStyle = null
-                    } else {
-                        artwork.reason = reply.message || qsTr("当前无法读取被控设备的屏保设置。")
+                    } else if (!artwork.ready && reply.message) {
+                        artwork.reason = reply.message
                     }
                 }
             }

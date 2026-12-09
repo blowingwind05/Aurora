@@ -71,7 +71,7 @@ Item {
     readonly property bool connected: phase === StreamSessionChrome.Connected
     readonly property bool compact: layoutWidth < 760
     readonly property bool tight: layoutWidth < 490
-    readonly property int barHeight: 44
+    property int barHeight: 44
     readonly property int contentTop: fullScreen ? 0 : barHeight
     readonly property bool controlsVisible: !fullScreen || revealControls || keyboardReveal || (!windowsOverlays && toolbar.activeFocus)
         || (!floatingPanel && fullScreenTopBarReveal && (edge.hovered || toolbar.pointerInside || (!!overlays && overlays.edgeHovered)))
@@ -274,9 +274,15 @@ Item {
         }
     }
 
+    Aurora.AuroraTransientNotice {
+        id: displayNotice
+        message: chrome.displayActionError
+    }
+
     Rectangle {
         id: displayError
-        visible: chrome.displayActionError.length > 0 && chrome.controlsVisible && !chrome.panelOpen
+        objectName: "displayError"
+        visible: displayNotice.text.length > 0 && chrome.controlsVisible && !chrome.panelOpen
         y: chrome.barHeight + 2
         x: Math.max(8, Math.min(chrome.width - width - 8,
             chrome.compact ? 8 : toolbar.addButton.mapToItem(chrome, 0, 0).x))
@@ -292,7 +298,8 @@ Item {
             y: 8
             width: parent.width - 20
             wrapMode: Text.Wrap
-            text: chrome.displayActionError
+            text: displayNotice.text
+            textFormat: Text.PlainText
             color: Aurora.AuroraTheme.danger
         }
     }

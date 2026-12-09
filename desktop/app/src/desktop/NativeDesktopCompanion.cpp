@@ -114,8 +114,11 @@ void NativeDesktop::publishCompanionState()
     const auto passwordError = unlockSaveError_.isEmpty() ? unlockReadError_ : unlockSaveError_;
     if (!passwordError.isEmpty()) unlock = passwordError;
     if (!clipboardSaveError_.isEmpty()) clipboard = clipboardSaveError_;
+    const auto general = snapshot.value(QStringLiteral("generalSettings")).toMap();
     const QVariantMap state{{"clipboardEnabled", clipboardEnabled_}, {"autoUnlockEnabled", autoUnlockEnabled_},
         {"hasUnlockPassword", hasUnlockPassword_}, {"clipboardSyncMessage", clipboard}, {"autoUnlockMessage", unlock},
+        {"fullScreenFloatingBall", general.value("fullScreenFloatingBall", true)},
+        {"floatingBallFeedback", general.value("floatingBallFeedback").toString()},
         {"unlockPasswordError", passwordError}, {"unlockDialogRevision", unlockDialogRevision_}};
     sessionWindow.setCompanionState(state);
     sessionSupervisor->publishCompanionState(state);

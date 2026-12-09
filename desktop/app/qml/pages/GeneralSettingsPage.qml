@@ -15,12 +15,14 @@ Item {
     property string startupFeedback: ""
     property string sleepFeedback: ""
     property string muteOnFocusLossFeedback: ""
+    property string floatingBallFeedback: ""
     property string fullScreenTopBarRevealFeedback: ""
 
     signal closeToTrayRequested(bool enabled)
     signal startupEnabledRequested(bool enabled)
     signal sleepModeRequested(string mode)
     signal muteOnFocusLossRequested(bool enabled)
+    signal fullScreenFloatingBallRequested(bool enabled)
     signal fullScreenTopBarRevealRequested(bool enabled)
 
     readonly property int inset: compact ? 8 : narrow ? 13 : 21
@@ -30,6 +32,7 @@ Item {
     readonly property bool closeToTray: preferences !== null && preferences.closeToTray
     readonly property bool startupEnabled: preferences !== null && preferences.startupEnabled
     readonly property bool muteOnFocusLoss: preferences !== null && preferences.muteOnFocusLoss === true
+    readonly property bool fullScreenFloatingBall: !preferences || preferences.fullScreenFloatingBall !== false
     readonly property bool fullScreenTopBarReveal: !preferences || preferences.fullScreenTopBarReveal !== false
     readonly property var sleepModes: ["System", "OnAc", "Always"]
 
@@ -129,6 +132,10 @@ Item {
     }
 
     component FieldNote: Text {
+        property alias message: notice.message
+        property alias persistent: notice.persistent
+        property string fallback
+        text: notice.text || fallback
         anchors.right: parent.right
         width: page.fieldWidth
         visible: text.length > 0
@@ -139,6 +146,11 @@ Item {
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         Accessible.role: Accessible.StaticText
+
+        AuroraTransientNotice {
+            id: notice
+            revision: page.preferences ? page.preferences.acknowledgedRequestId || 0 : 0
+        }
     }
 
     Column {
@@ -236,7 +248,11 @@ Item {
                         }
                     }
                 }
-                FieldNote { text: page.startupFeedback }
+                FieldNote {
+                    objectName: "startupFeedback"
+                    message: page.startupFeedback
+                    persistent: page.preferences !== null && page.preferences.startupFeedbackPersistent === true
+                }
 
                 SettingRow {
                     id: closeRow
@@ -256,7 +272,27 @@ Item {
                         onSelectionRequested: function(index) { page.closeToTrayRequested(index === 0) }
                     }
                 }
-                FieldNote { text: closeRow.visible ? page.closeFeedback : "" }
+                FieldNote { message: closeRow.visible ? page.closeFeedback : "" }
+
+                SettingRow {
+                    id: floatingBallRow
+                    visible: !!page.preferences && typeof page.preferences.fullScreenFloatingBall === "boolean"
+                    label: qsTr("全屏时显示悬浮球")
+
+                    SettingsSwitch {
+                        objectName: "fullScreenFloatingBallSwitch"
+                        Accessible.name: floatingBallRow.label
+                        enabled: !page.updating
+                        checked: page.fullScreenFloatingBall
+                        onToggled: {
+                            const requested = checked
+                            checked = Qt.binding(function() { return page.fullScreenFloatingBall })
+                            if (requested !== page.fullScreenFloatingBall)
+                                page.fullScreenFloatingBallRequested(requested)
+                        }
+                    }
+                }
+                FieldNote { message: floatingBallRow.visible ? page.floatingBallFeedback : "" }
 
                 SettingRow {
                     id: topBarRow
@@ -276,7 +312,7 @@ Item {
                         }
                     }
                 }
-                FieldNote { text: topBarRow.visible ? page.fullScreenTopBarRevealFeedback : "" }
+                FieldNote { message: topBarRow.visible ? page.fullScreenTopBarRevealFeedback : "" }
             }
 
             SettingsCard {
@@ -299,7 +335,7 @@ Item {
                         onSelectionRequested: function(index) { page.sleepModeRequested(page.sleepModes[index]) }
                     }
                 }
-                FieldNote { text: page.sleepFeedback }
+                FieldNote { message: page.sleepFeedback }
             }
 
             SettingsCard {
@@ -325,7 +361,9 @@ Item {
                     }
                 }
                 FieldNote {
-                    text: page.muteOnFocusLossFeedback || qsTr("下次连接生效")
+                    objectName: "muteOnFocusLossFeedback"
+                    fallback: qsTr("下次连接生效")
+                    message: page.muteOnFocusLossFeedback
                 }
             }
         }

@@ -19,6 +19,12 @@ FocusScope {
     property int heightLimit: session.floatingPanel ? Math.max(0, floatingAbove ? aboveSpace : belowSpace)
         : session.height - toolbarPanelTop - gutter
     readonly property bool controls: session.panelKind === "controls"
+    // Keep dismissal state when the panel unloads its contents.
+    StreamControlNotices {
+        id: controlNotices
+        active: panel.visible && panel.controls
+        session: panel.session
+    }
     readonly property int gutter: 8
     readonly property int preferredWidth: controls ? 344 : session.panelKind === "connection" ? 292 : 248
 
@@ -210,6 +216,7 @@ FocusScope {
         StreamControlCenter {
             id: controls
             headerHost: header
+            notices: controlNotices
             session: panel.session
             offerConnectionDetails: panel.offerConnectionDetails
             onConnectionDetailsRequested: function(reason) { panel.connectionDetailsRequested(reason) }

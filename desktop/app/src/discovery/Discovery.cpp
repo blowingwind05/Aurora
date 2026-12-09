@@ -198,6 +198,7 @@ QList<Device> merge(const QList<Device> &peers, const LanSnapshot *lan, const Ta
             device.platform = peer.platform;
             device.address = peer.address;
             device.alternateAddress = peer.alternateAddress;
+            device.ipv6Address = peer.ipv6Address;
             device.tailnetVisible = true;
             for (const auto &address : tailnetAddresses(peer)) {
                 const auto key = addressKey(address);
@@ -280,6 +281,7 @@ QJsonObject qtDeviceRow(const Device &device, const QString &wallpaperUrl)
         {QStringLiteral("supportsPower"), device.supportsPower()},
         {QStringLiteral("lanAddress"), lanAddress.toString()},
         {QStringLiteral("tailscaleAddress"), tailnetAddress.toString()},
+        {QStringLiteral("ipv6Address"), device.ipv6Address},
         {QStringLiteral("wallpaperUrl"), wallpaperUrl}
     };
 }

@@ -42,6 +42,16 @@ Item {
         + (hostState.accessibilityGranted === true ? 1 : 0)
     readonly property bool canToggle: hostState.toggleAvailable === true && !busy
 
+    AuroraTransientNotice {
+        id: hostNotice
+        message: page.hostState.feedback || ""
+    }
+    AuroraTransientNotice {
+        id: permissionsNotice
+        message: page.hostState.permissionsFeedback || ""
+        revision: page.hostState.refreshRevision || 0
+    }
+
     function statusText(status) {
         switch (status) {
         case "running": return qsTr("运行中")
@@ -319,7 +329,7 @@ Item {
             reduceMotion: page.reduceMotion
             idleLabel: qsTr("重新检测本机被控")
             busyLabel: qsTr("正在检测本机被控")
-            lastFailure: page.hostState.refreshFailed === true ? page.hostState.refreshFeedback || "" : ""
+            lastFailure: feedbackSlot.visibleFailure
             onRefreshRequested: page.actionRequested("hostRefresh")
         }
     }
@@ -472,7 +482,7 @@ Item {
                         columns: width < 420 ? 1 : 2
                         columnSpacing: 2 * page.panelInset
                         rowSpacing: 0
-                        visible: lan.value.length > 0 || tail.value.length > 0
+                        visible: lan.value.length > 0 || tail.value.length > 0 || ipv6.value.length > 0
 
                         Address {
                             id: lan
@@ -499,6 +509,19 @@ Item {
                             copyLabel: qsTr("复制 Tailscale 地址")
                             copyAction: "hostCopyTailnet"
                             copyObjectName: "hostCopyTailnet"
+                        }
+                        Address {
+                            id: ipv6
+                            objectName: "hostIpv6"
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            Layout.alignment: Qt.AlignTop
+                            visible: value.length > 0
+                            label: qsTr("公网 IPv6")
+                            value: page.hostState.ipv6Address || ""
+                            copyLabel: qsTr("复制公网 IPv6 地址")
+                            copyAction: "hostCopyIpv6"
+                            copyObjectName: "hostCopyIpv6"
                         }
                     }
                     HostText {
@@ -835,7 +858,7 @@ Item {
                         objectName: "hostPermissionsFeedback"
                         width: parent.width
                         visible: text.length > 0
-                        text: page.hostState.permissionsFeedback || ""
+                        text: permissionsNotice.text
                         font.pixelSize: 12
                         color: page.hostState.permissionsFailed ? AuroraTheme.danger : AuroraTheme.muted
                         wrapMode: Text.Wrap
@@ -858,7 +881,7 @@ Item {
                 objectName: "hostFeedback"
                 width: parent.width
                 visible: text.length > 0
-                text: page.hostState.feedback || ""
+                text: hostNotice.text
                 color: page.hostState.feedbackFailed ? AuroraTheme.danger : AuroraTheme.muted
                 wrapMode: Text.Wrap
             }

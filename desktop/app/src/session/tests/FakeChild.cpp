@@ -27,6 +27,30 @@ void report(const char *line)
 }
 
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+int fakeMacFloatingBall()
+{
+    using namespace Aurora::StreamSession;
+    report(SwitchReady);
+    report(CompanionUiReady);
+    QFile log(qEnvironmentVariable("AURORA_TEST_VIDEO_LOG"));
+    if (!log.open(QIODevice::WriteOnly))
+        return 70;
+    for (int i = 0; i < 2; ++i) {
+        char frame[PairedControlRequestLimit + 2];
+        if (!std::fgets(frame, sizeof frame, stdin))
+            return 71;
+        const QByteArray line(frame);
+        if (!line.startsWith(CompanionUiState) || !line.endsWith('\n'))
+            return 72;
+        const auto json = line.mid(sizeof CompanionUiState - 1);
+        if (log.write(json) != json.size() || !log.flush())
+            return 73;
+        if (i == 0)
+            report("aurora-stream-setting/1\tfullscreen-floating-ball\toff");
+    }
+    return 0;
+}
+
 int fakeMacReconfigure(QCoreApplication &app, const QByteArray &mode)
 {
     using namespace Aurora::StreamSession;
@@ -454,6 +478,8 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     const auto mode = qgetenv("AURORA_TEST_STREAM_MODE");
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    if (mode == "mac-floating-ball")
+        return fakeMacFloatingBall();
     if (mode.startsWith("mac-reconfigure-"))
         return fakeMacReconfigure(app, mode);
 #endif

@@ -55,7 +55,9 @@ private:
     std::optional<Stream::Control::PrivacyState> privacyTarget_;
     bool privacyPreferencePending_ = false;
     bool privacyDisplayOffConfirmed_ = false;
+    QTimer privacyFeedbackTimer_{this};
     QString privacyFeedback_;
+    QTimer appearanceFeedbackTimer_{this};
     QVariantMap privacyAppearance_;
     std::optional<Stream::Control::Operation> appearanceRequest_;
 };

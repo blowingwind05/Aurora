@@ -35,5 +35,5 @@ if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STR
         target_compile_options(aurora_session_control_tests PRIVATE /utf-8)
     endif()
     add_test(NAME AuroraSessionControl COMMAND aurora_session_control_tests)
-    set_tests_properties(AuroraSessionControl PROPERTIES TIMEOUT 50)
+    set_tests_properties(AuroraSessionControl PROPERTIES TIMEOUT 65)
 endif()

@@ -168,7 +168,7 @@ Item {
             reduceMotion: page.reduceMotion
             idleLabel: qsTr("刷新 Tailscale 状态")
             busyLabel: qsTr("正在检查 Tailscale 状态")
-            lastFailure: page.account.refreshFailed === true ? page.account.refreshFeedback || "" : ""
+            lastFailure: feedbackSlot.visibleFailure
             onRefreshRequested: page.actionRequested("tailscale.refresh", "", refresh)
         }
     }

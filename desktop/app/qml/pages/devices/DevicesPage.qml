@@ -69,7 +69,7 @@ Item {
             reduceMotion: page.reduceMotion
             idleLabel: qsTr("刷新设备列表")
             busyLabel: qsTr("正在刷新设备列表")
-            lastFailure: page.deviceRefreshResult && page.refreshFailed ? page.refreshFeedback : ""
+            lastFailure: page.deviceRefreshResult ? feedbackSlot.visibleFailure : ""
             onRefreshRequested: page.refreshRequested()
         }
     }
@@ -84,7 +84,7 @@ Item {
         pending: refresh.showingProgress
         message: page.refreshFeedback
         failed: page.refreshFailed
-        retainFailure: !page.deviceRefreshResult
+        inProgress: page.connectionPending && !page.refreshFailed && !page.deviceRefreshResult
         revision: page.refreshRevision
         reduceMotion: page.reduceMotion
     }
@@ -132,6 +132,7 @@ Item {
                     required property var model
                     deviceEpoch: page.deviceEpoch
                     supportsPower: model.supportsPower === true
+                    ipv6Address: model.ipv6Address || ""
                     autoUnlockEnabled: model.autoUnlockEnabled === true
                     hasSavedPassword: model.hasSavedPassword === true
                     objectName: "device-" + deviceId

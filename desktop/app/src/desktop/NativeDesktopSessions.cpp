@@ -46,6 +46,7 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
     const auto runtime = Aurora::Stream::findStreamRuntime(applicationDirectory);
     sessionSupervisor = std::make_unique<SessionSupervisor>(runtime, tailnet.get());
     connect(sessionSupervisor.get(), &SessionSupervisor::prepared, this, &NativeDesktop::receivePrepared);
+    connect(sessionSupervisor.get(), &SessionSupervisor::phaseChanged, this, &NativeDesktop::schedulePublicIpv6Probe);
     connect(sessionSupervisor.get(), &SessionSupervisor::finished, this, &NativeDesktop::sessionFinished);
     connect(sessionSupervisor.get(), &SessionSupervisor::videoSettingRequested, this,
             [this](const QString &option, const QString &value) { changeVideoSetting(option, value); });
@@ -61,6 +62,11 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
             return;
         if (option == QLatin1String("display-mode"))
             return;
+        if (option == QLatin1String("fullscreen-floating-ball")) {
+            if (value == "on" || value == "off")
+                setFullScreenFloatingBall(value == "on");
+            return;
+        }
         if (option == "clipboard-sync" || option == "auto-unlock") {
             if (value != "on" && value != "off") return;
             if (option == "clipboard-sync") changeClipboardSync(value == "on");
@@ -112,6 +118,7 @@ bool NativeDesktop::handleConnectAction(const QString &action, const QJsonObject
     }
 
     const auto safetySessionId = QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
+    cancelPublicIpv6Probe();
     connection.emplace(Connection{selected->id, selected->name, *tailnetStatus.account, embeddedSelected, safetySessionId, selected->platform});
     refreshDeviceWallpapers();
     localPresence->setSessionActive(true);
@@ -552,6 +559,7 @@ void NativeDesktop::cancelConnection(const QString &reason)
     }
     sessionSupervisor->cancel(prior->attempt);
     reportConnection(reason, !reason.isEmpty());
+    schedulePublicIpv6Probe();
 }
 
 void NativeDesktop::failRoute(const QString &reason, bool tryNext)
@@ -580,5 +588,6 @@ void NativeDesktop::reportConnection(const QString &message, bool failed)
     snapshot.insert(QStringLiteral("refreshFeedback"), message);
     snapshot.insert(QStringLiteral("refreshFailed"), failed);
     snapshot.insert(QStringLiteral("deviceRefreshResult"), false);
+    snapshot.insert(QStringLiteral("refreshRevision"), snapshot.value(QStringLiteral("refreshRevision")).toInt() + 1);
     emit stateChanged(snapshot);
 }

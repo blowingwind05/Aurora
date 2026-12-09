@@ -248,6 +248,24 @@ Item {
             compare(panelWhilePressed, "")
         }
 
+        function test_displayFailureExpiresAndControlCenterReopensClean() {
+            menu("safety")
+            chrome.autoUnlockMessage = "自动解锁未成功，请手动输入密码"
+            verify(lookup("autoUnlockMessage").visible)
+            chrome.closePanel(false)
+            menu("safety")
+            compare(lookup("autoUnlockMessage").visible, false)
+            chrome.closePanel(false)
+            chrome.autoUnlockMessage = ""
+
+            chrome.displayActionError = "被控端未能切换显示器。"
+            const banner = lookup("displayError")
+            verify(banner.visible)
+            tryCompare(banner, "visible", false, 5300)
+            chrome.displayActionError = "暂时无法更改显示器。"
+            verify(banner.visible)
+        }
+
         function test_fullScreenExitIsAnAction() {
             chrome.fullScreen = true
             chrome.revealControls = true

@@ -23,6 +23,7 @@ Item {
     Component { id: sessionWindow; Stream.NativeSessionWindow { session: null } }
     SignalSpy { id: requests; target: page; signalName: "muteOnFocusLossRequested" }
     SignalSpy { id: revealRequests; target: page; signalName: "fullScreenTopBarRevealRequested" }
+    SignalSpy { id: floatingBallRequests; target: page; signalName: "fullScreenFloatingBallRequested" }
 
     TestCase {
         name: "GeneralSettingsFocusMute"
@@ -32,8 +33,27 @@ Item {
             page.preferences = {closeToTray: true, startupEnabled: true, startupAvailable: true,
                                 trayAvailable: true, sleepMode: "System", muteOnFocusLoss: false}
             page.updating = false
+            page.startupFeedback = ""
+            page.muteOnFocusLossFeedback = ""
             requests.clear()
             revealRequests.clear()
+            floatingBallRequests.clear()
+        }
+
+        function test_actionErrorExpiresWhileStructuralNoteStays() {
+            page.preferences = Object.assign({}, page.preferences, {
+                startupAvailable: false, startupFeedbackPersistent: true
+            })
+            page.startupFeedback = "此系统或应用包无法登记开机自启动。"
+            const startup = findChild(page, "startupFeedback")
+            const mute = findChild(page, "muteOnFocusLossFeedback")
+            page.muteOnFocusLossFeedback = "无法保存串流失焦静音设置。"
+            compare(mute.text, page.muteOnFocusLossFeedback)
+            tryCompare(mute, "text", "下次连接生效", 5300)
+            compare(startup.text, page.startupFeedback)
+            verify(!findChild(page, "startupSwitch").enabled)
+            page.preferences = Object.assign({}, page.preferences, {acknowledgedRequestId: 1})
+            compare(mute.text, page.muteOnFocusLossFeedback)
         }
 
         function test_fullScreenTopBarReveal() {
@@ -70,6 +90,27 @@ Item {
                 compare(chrome.fullScreenFloatingBall, false)
                 compare(control.checked, true)
             }
+        }
+
+        function test_fullScreenFloatingBall() {
+            const control = findChild(page, "fullScreenFloatingBallSwitch")
+            verify(control && !control.visible)
+            page.preferences = Object.assign({}, page.preferences, {fullScreenFloatingBall: true})
+            verify(control.visible && control.enabled && control.checked)
+            compare(control.Accessible.name, "全屏时显示悬浮球")
+            mouseClick(control)
+            compare(floatingBallRequests.count, 1)
+            compare(floatingBallRequests.signalArguments[0][0], false)
+            verify(control.checked)
+
+            page.updating = true
+            verify(!control.enabled)
+            page.preferences = Object.assign({}, page.preferences, {fullScreenFloatingBall: false})
+            verify(!control.checked)
+            page.updating = false
+            mouseClick(control)
+            compare(floatingBallRequests.count, 2)
+            compare(floatingBallRequests.signalArguments[1][0], true)
         }
 
         function test_switchWaitsForSavedPreference() {

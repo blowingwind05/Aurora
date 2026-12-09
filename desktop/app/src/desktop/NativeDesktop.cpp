@@ -16,10 +16,16 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkInterface>
 #include <QSaveFile>
 #include <QTimer>
 
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_WIN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <qt_windows.h>
+#include <iphlpapi.h>
+#elif defined(Q_OS_MACOS)
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <QDrag>
@@ -68,6 +74,43 @@ QString hostAddress(const QHostAddress &address)
     const auto host = address.protocol() == QAbstractSocket::IPv6Protocol
         ? QLatin1Char('[') + literal + QLatin1Char(']') : literal;
     return host + QLatin1Char(':') + QString::number(Aurora::Discovery::BundledSunshinePort);
+}
+
+bool isPhysicalLanLink(const QNetworkInterface &link)
+{
+    if (link.type() != QNetworkInterface::Ethernet && link.type() != QNetworkInterface::Wifi)
+        return false;
+#ifdef Q_OS_WIN
+    // Windows also reports virtual Ethernet adapters as Ethernet.
+    MIB_IF_ROW2 row{};
+    row.InterfaceIndex = link.index();
+    return GetIfEntry2(&row) == NO_ERROR && row.InterfaceAndOperStatusFlags.HardwareInterface;
+#else
+    return true;
+#endif
+}
+
+QString localPublicIpv6()
+{
+    QString fallback;
+    for (const auto &link : QNetworkInterface::allInterfaces()) {
+        const auto flags = link.flags();
+        if (!flags.testFlag(QNetworkInterface::IsUp) || !flags.testFlag(QNetworkInterface::IsRunning) ||
+            flags.testFlag(QNetworkInterface::IsLoopBack))
+            continue;
+
+        const auto entries = link.addressEntries();
+        const auto address = std::find_if(entries.cbegin(), entries.cend(), [](const QNetworkAddressEntry &entry) {
+            return Aurora::Pairing::globalIpv6(entry.ip());
+        });
+        if (address == entries.cend())
+            continue;
+        if (isPhysicalLanLink(link))
+            return address->ip().toString();
+        if (fallback.isEmpty())
+            fallback = address->ip().toString();
+    }
+    return fallback;
 }
 
 #ifdef Q_OS_MACOS
@@ -217,7 +260,8 @@ void NativeDesktop::start(bool packaged)
         deviceRefreshPoll.setInterval(80);
         connect(&deviceRefreshPoll, &QTimer::timeout, this, &NativeDesktop::checkDeviceRefresh);
         connect(&tailnetPoll, &QTimer::timeout, this, [this] {
-            if (tailnetSwitch || manualRefresh || (connection && !connection->launched))
+            // An idle status poll would retire the probe's generation.
+            if (tailnetSwitch || manualRefresh || publicIpv6Probe || (connection && !connection->launched))
                 return;
             if (localPresence && localPresence->scanning())
                 return;
@@ -392,6 +436,7 @@ void NativeDesktop::publishHostState()
         {QStringLiteral("retryAvailable"), !serviceMode && available && allowed && current.phase == Phase::Failed},
         {QStringLiteral("lanAddress"), lanAddress},
         {QStringLiteral("tailscaleAddress"), tailnetAddress},
+        {QStringLiteral("ipv6Address"), ready ? localPublicIpv6() : QString()},
 #ifdef Q_OS_MACOS
         {QStringLiteral("permissionsAvailable"), permissionsAvailable},
         {QStringLiteral("permissionsGranted"), accessibilityGranted && screenRecordingGranted},
@@ -450,6 +495,9 @@ bool NativeDesktop::handleHostAction(const QString &action)
         return false;
     if (!host)
         return true;
+    const auto addressField = action == QLatin1String("hostCopyLan") ? QStringLiteral("lanAddress")
+        : action == QLatin1String("hostCopyTailnet") ? QStringLiteral("tailscaleAddress")
+        : action == QLatin1String("hostCopyIpv6") ? QStringLiteral("ipv6Address") : QString();
 #ifdef Q_OS_MACOS
     if (preferences.managedHostAllowed()) {
         if (action == QLatin1String("hostDragPermissionApp")) {
@@ -514,7 +562,7 @@ bool NativeDesktop::handleHostAction(const QString &action)
             if (!host->refreshService())
                 finishHostRefresh(tr("当前无法刷新 Aurora 锁屏服务状态。"), true);
         }
-        if (action != QLatin1String("hostCopyLan") && action != QLatin1String("hostCopyTailnet")) {
+        if (addressField.isEmpty()) {
             publishHostState();
             return true;
         }
@@ -564,9 +612,7 @@ bool NativeDesktop::handleHostAction(const QString &action)
         if (!preferences.setManagedHostAllowed(false))
             hostPreferenceFeedback = tr("无法保存允许本机被控的设置。");
         host->stop();
-    } else if (action == QLatin1String("hostCopyLan") || action == QLatin1String("hostCopyTailnet")) {
-        const auto addressField = action == QLatin1String("hostCopyLan") ? QStringLiteral("lanAddress")
-            : QStringLiteral("tailscaleAddress");
+    } else if (!addressField.isEmpty()) {
         const auto address = snapshot.value(QStringLiteral("host")).toMap().value(addressField).toString();
         if (!address.isEmpty() && QGuiApplication::clipboard())
             QGuiApplication::clipboard()->setText(address);
@@ -670,6 +716,7 @@ bool NativeDesktop::handleSunshineAction(const QString &action, const QJsonObjec
 
 void NativeDesktop::requestExit()
 {
+    cancelPublicIpv6Probe();
     settleDevicePower();
     devicesForeground = false;
     refreshDeviceWallpapers();
@@ -696,6 +743,7 @@ void NativeDesktop::startTailnetRefresh(RefreshTarget target)
         return;
     manualRefresh = TailnetRefresh{target, tailnetBusy ? tailnetGeneration : nextTailnetStatusGeneration(), std::nullopt};
     if (target == RefreshTarget::Devices) {
+        resetPublicIpv6();
         snapshot.insert(QStringLiteral("refreshFeedback"), QString{});
         snapshot.insert(QStringLiteral("refreshFailed"), false);
         snapshot.insert(QStringLiteral("deviceRefreshResult"), false);
@@ -758,6 +806,7 @@ void NativeDesktop::readTailnet(bool showRefresh)
     if (tailnetBusy || tailnetConfirmation)
         return;
 
+    cancelPublicIpv6Probe();
     const auto next = nextTailnetStatusGeneration();
     bool accepted = false;
     if (embeddedSelected && tailnet && tailnet->isAvailable()) {
@@ -977,6 +1026,7 @@ void NativeDesktop::openTailnetLogin()
 
 void NativeDesktop::startTailnetSwitch(const TailnetIntent &intent, const QString &name, const QString &login)
 {
+    cancelPublicIpv6Probe();
     tailnetFeedback.clear();
     tailnetNotice.clear();
     tailnetRuntimeNeedsLogin = false;
@@ -1057,6 +1107,7 @@ void NativeDesktop::verifyTailnetProfile(TailnetIntent intent)
 
 void NativeDesktop::clearTailnetContext()
 {
+    resetPublicIpv6();
     clientGrantCache.clear();
     settleDevicePower();
     retirePairingHost();
@@ -1304,8 +1355,10 @@ bool NativeDesktop::handleTailnetAction(const QString &action, const QJsonObject
             }
         }
     }
-    if (tailnetConfirmation)
+    if (tailnetConfirmation) {
         ++tailnetInvitation;
+        cancelPublicIpv6Probe();
+    }
     publishTailnetStatus(tailnetStatus);
     return true;
 }
@@ -1472,15 +1525,17 @@ void NativeDesktop::updateDeviceCatalog(const aurora::tailscale::Status &status)
 {
     const auto account = tailnetSwitch ? std::optional<aurora::tailscale::AccountIdentity>{} : status.account;
     if (!(catalogAccount == account)) {
+        resetPublicIpv6();
         clientGrantCache.clear();
         catalogAccount = account;
         ++deviceEpoch;
     }
     QVariantList rows;
     if (account && localPresence) {
-        const auto devices = Aurora::Discovery::visibleDevices(&localPresence->network(), &localPresence->lan(),
-                                                               &localPresence->tailnet());
-        for (const auto &device : devices) {
+        auto devices = Aurora::Discovery::visibleDevices(&localPresence->network(), &localPresence->lan(),
+                                                         &localPresence->tailnet());
+        for (auto &device : devices) {
+            device.ipv6Address = publicIpv6Addresses.value(device.id).toString();
             auto row = Aurora::Discovery::qtDeviceRow(device, cachedDeviceWallpaper(device)).toVariantMap();
             const Aurora::DeviceSecretKey key{account->tailnetId, account->ownerId, device.id};
             const auto settings = Aurora::Preferences::StreamPreferences::forDevice(directory, key.tailnetId,
@@ -1498,6 +1553,7 @@ void NativeDesktop::updateDeviceCatalog(const aurora::tailscale::Status &status)
         : signedOut ? QStringLiteral("signedOut") : QStringLiteral("loading"));
     snapshot.insert(QStringLiteral("devices"), rows);
     snapshot.insert(QStringLiteral("deviceEpoch"), deviceEpoch);
+    schedulePublicIpv6Probe();
 }
 
 void NativeDesktop::initializeTray()
@@ -1636,6 +1692,7 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
     const bool startupEnabled = startupState == StartupState::On || startupState == StartupState::NeedsApproval ||
         startupState == StartupState::OtherLocation;
     const bool startupAvailable = startupState != StartupState::Unavailable && startupState != StartupState::ReadFailed;
+    const bool startupActionFailed = !startupFeedback.isEmpty();
     if (startupFeedback.isEmpty()) {
         switch (startupState) {
         case StartupState::NeedsApproval:
@@ -1668,9 +1725,12 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
         {QStringLiteral("sleepMode"), sleepModeName(preferences.sleepMode())},
         {QStringLiteral("closeFeedback"), closeFeedback},
         {QStringLiteral("startupFeedback"), startupFeedback},
+        {QStringLiteral("startupFeedbackPersistent"), !startupActionFailed && !startupFeedback.isEmpty()},
         {QStringLiteral("sleepFeedback"), sleepFeedback},
         {QStringLiteral("muteOnFocusLoss"), streamPreferences.read().value(muteOnFocusLossOption) == QLatin1String("on")},
         {QStringLiteral("muteOnFocusLossFeedback"), muteOnFocusLossFeedback}
     });
+    if (sessionSupervisor && connection && connection->launched)
+        publishCompanionState();
     emit stateChanged(snapshot);
 }

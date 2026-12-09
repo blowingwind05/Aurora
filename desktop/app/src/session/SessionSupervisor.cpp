@@ -367,11 +367,23 @@ void SessionSupervisor::publishCompanionState(const QVariantMap &state)
     fields.insert("unlockDialogRevision", state.value("unlockDialogRevision").toInt());
     for (const auto *key : {"clipboardEnabled", "autoUnlockEnabled", "hasUnlockPassword"})
         fields.insert(key, state.value(key).toBool());
-    for (const auto *key : {"autoUnlockMessage", "clipboardSyncMessage"})
-        fields.insert(key, state.value(key).toString().left(40));
-    const auto frame = StreamSession::CompanionUiState + QJsonDocument(fields).toJson(QJsonDocument::Compact);
-    if (frame.size() <= StreamSession::PairedControlRequestLimit)
-        worker_->write(frame + '\n');
+    fields.insert("fullScreenFloatingBall", state.value("fullScreenFloatingBall", true).toBool());
+    for (const auto *key : {"floatingBallFeedback", "autoUnlockMessage", "clipboardSyncMessage"})
+        fields.insert(key, QString());
+    const auto encode = [&fields] {
+        return StreamSession::CompanionUiState + QJsonDocument(fields).toJson(QJsonDocument::Compact);
+    };
+    for (const auto *key : {"floatingBallFeedback", "autoUnlockMessage", "clipboardSyncMessage"}) {
+        auto message = state.value(key).toString().left(40);
+        fields.insert(key, message);
+        while (encode().size() > StreamSession::PairedControlRequestLimit) {
+            message.chop(1);
+            if (!message.isEmpty() && message.back().isHighSurrogate())
+                message.chop(1);
+            fields.insert(key, message);
+        }
+    }
+    worker_->write(encode() + '\n');
 }
 
 quint16 SessionSupervisor::companionPort() const
@@ -662,7 +674,8 @@ void SessionSupervisor::handleLine(QByteArray line)
         static const QList<QByteArray> options{
             "resolution", "fps", "bitrate", "video-codec", "hdr", "performance-overlay", "audio-config",
             "audio-on-host", "mute-on-focus-loss", "absolute-mouse", "mouse-buttons-swap", "reverse-scroll-direction",
-            "clipboard-sync", "auto-unlock", "lock-on-end", "mute", "restore-audio", "capture-audio-gain", "privacy-mode"
+            "clipboard-sync", "auto-unlock", "lock-on-end", "mute", "restore-audio", "capture-audio-gain", "privacy-mode",
+            "fullscreen-floating-ball"
         };
         if (fields.size() == 2 && options.contains(fields.first()) && !fields.last().isEmpty())
             emit preferenceChangeRequested(QString::fromLatin1(fields.first()), QString::fromUtf8(fields.last()));

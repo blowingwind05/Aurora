@@ -3,7 +3,8 @@ import QtQuick 2.15
 
 StreamSessionChrome {
     property bool networkPoor: false
-    implicitHeight: barHeight
+    implicitHeight: 44
+    barHeight: height > 0 ? Math.round(height) : 44
     phase: StreamSessionChrome.Connected
     networkQuality: networkPoor ? StreamSessionChrome.Poor : StreamSessionChrome.Normal
     nativePanels: true

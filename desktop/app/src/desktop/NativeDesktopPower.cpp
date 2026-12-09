@@ -146,6 +146,7 @@ void NativeDesktop::settleDevicePower(const QString &message, bool failed)
         snapshot.insert(QStringLiteral("refreshFeedback"), message);
         snapshot.insert(QStringLiteral("refreshFailed"), failed);
         snapshot.insert(QStringLiteral("deviceRefreshResult"), false);
+        snapshot.insert(QStringLiteral("refreshRevision"), snapshot.value(QStringLiteral("refreshRevision")).toInt() + 1);
         emit stateChanged(snapshot);
     }
 }

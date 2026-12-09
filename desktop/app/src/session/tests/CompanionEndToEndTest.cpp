@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -33,14 +34,18 @@ private slots:
             QCOMPARE(session.clipboardMessage(), QStringLiteral("无法连接到被控端辅助服务"));
             QCOMPARE(session.unlockMessage(), QStringLiteral("无法连接到被控端辅助服务"));
         }
+        QTRY_VERIFY_WITH_TIMEOUT(session.clipboardMessage().isEmpty() && session.unlockMessage().isEmpty(), 5500);
     }
     void pairedPlayback_data() {
         QTest::addColumn<bool>("reject");
-        QTest::newRow("delivered") << false;
-        QTest::newRow("rejected") << true;
+        QTest::addColumn<bool>("acknowledge");
+        QTest::newRow("delivered") << false << true;
+        QTest::newRow("unacknowledged") << false << false;
+        QTest::newRow("rejected") << true << true;
     }
     void pairedPlayback() {
         QFETCH(bool, reject);
+        QFETCH(bool, acknowledge);
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QDir fixtures(QStringLiteral(TLS_FIXTURES));
@@ -135,7 +140,18 @@ private slots:
             return playback.sendUnlockInput(secret);
         });
         QSignalSpy acknowledgments(&playback, &SessionSupervisor::unlockInputAcknowledged);
-        connect(&playback, &SessionSupervisor::unlockInputAcknowledged, &session, &CompanionSession::acknowledgeUnlockInput);
+        if (acknowledge)
+            connect(&playback, &SessionSupervisor::unlockInputAcknowledged, &session, &CompanionSession::acknowledgeUnlockInput);
+        QStringList displayed;
+        bool verifiedUnlock = false;
+        connect(&session, &CompanionSession::stateChanged, &session, [&] {
+            displayed.append(session.unlockMessage());
+            verifiedUnlock |= lockQueries == 2 && displayed.last().isEmpty();
+        });
+        if (!reject) {
+            const auto success = acknowledge ? QStringLiteral("已自动解锁远端桌面") : QStringLiteral("远端桌面已解锁");
+            QTest::ignoreMessage(QtInfoMsg, QRegularExpression(QStringLiteral("^Companion auto-unlock: \"%1\"$").arg(success)));
+        }
         session.start(true, true);
         QTRY_COMPARE(localText, hostText);
         QCOMPARE(writes, 0);
@@ -153,15 +169,21 @@ private slots:
         hostText = "from host";
         session.clipboard().syncNow();
         QTRY_COMPARE(localText, hostText);
-        QTRY_COMPARE(session.unlockMessage(), reject ? QStringLiteral("播放进程拒绝了自动解锁请求，密码未发送") :
-                                                      QStringLiteral("已自动解锁远端桌面"));
-        QCOMPARE(lockQueries, reject ? 1 : 2);
+        if (reject) {
+            QTRY_COMPARE(session.unlockMessage(), QStringLiteral("播放进程拒绝了自动解锁请求，密码未发送"));
+            QTRY_VERIFY_WITH_TIMEOUT(session.unlockMessage().isEmpty(), 5500);
+        } else {
+            QTRY_VERIFY(verifiedUnlock);
+            QCOMPARE(session.unlockMessage(), QString{});
+        }
         QCOMPARE(QFileInfo(receipt).size(), qint64(reject ? 0 : 1));
         relocked = true;
         session.setPreferences(true, true);
         server.clearGrants(); // Reconnect and re-negotiate both capabilities on the same session.
         const auto prior = reads;
         QTRY_VERIFY(reads > prior && session.clipboard().available());
+        QVERIFY(!displayed.contains(QStringLiteral("已自动解锁远端桌面")));
+        QVERIFY(!displayed.contains(QStringLiteral("远端桌面已解锁")));
         QCOMPARE(lockQueries, reject ? 1 : 2);
         QCOMPARE(handoffs, 1);
         QCOMPARE(writes, 1);

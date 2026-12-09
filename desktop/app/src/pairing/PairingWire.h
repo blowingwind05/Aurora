@@ -11,6 +11,8 @@
 
 namespace Aurora::Pairing {
 
+bool globalIpv6(const QHostAddress &address);
+
 inline constexpr quint16 Port = 43826;
 inline constexpr int BridgeKeySize = 32;
 

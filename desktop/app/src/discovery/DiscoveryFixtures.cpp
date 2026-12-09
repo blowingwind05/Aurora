@@ -260,7 +260,8 @@ void routes()
 
 void consumer()
 {
-    const auto desk = peer("desk", "studio", QHostAddress("100.64.2.1"), QHostAddress("fd7a:115c:a1e0::123"));
+    auto desk = peer("desk", "studio", QHostAddress("100.64.2.1"), QHostAddress("fd7a:115c:a1e0::123"));
+    desk.ipv6Address = QStringLiteral("2001:db8::56");
     const auto lap = peer("lap", "studio", QHostAddress("fd7a:115c:a1e0::124"), {}, false);
     const auto unrelated = peer("other", "studio", QHostAddress("100.64.2.3"));
     const auto self = QHostAddress("100.64.2.90");
@@ -287,18 +288,20 @@ void consumer()
     CHECK(visible.size() == 2);
     CHECK(visible[0].id == desk.id && visible[1].id == lap.id);
     const auto row = qtDeviceRow(visible[0], "file:///fixture.webp");
-    CHECK(row.size() == 8);
+    CHECK(row.size() == 9);
     CHECK(row.value("deviceId").toString() == desk.id && row.value("displayName").toString() == "studio");
     CHECK(row.value("online").toBool() && row.value("canConnect").toBool());
     CHECK(row.value("supportsPower").isBool() && !row.value("supportsPower").toBool());
     CHECK(row.value("lanAddress").toString() == Near.toString());
     CHECK(row.value("tailscaleAddress").toString() == desk.alternateAddress.toString());
+    CHECK(row.value("ipv6Address").toString() == "2001:db8::56");
     CHECK(row.value("wallpaperUrl").toString() == "file:///fixture.webp");
 
     const auto offline = qtDeviceRow(visible[1]);
     CHECK(!offline.value("online").toBool() && !offline.value("canConnect").toBool());
     CHECK(offline.value("lanAddress").isString() && offline.value("lanAddress").toString().isEmpty());
     CHECK(offline.value("tailscaleAddress").toString() == lap.address.toString());
+    CHECK(offline.value("ipv6Address").isString() && offline.value("ipv6Address").toString().isEmpty());
     auto noLanPresence = visible[0];
     noLanPresence.lanAddress = {};
     CHECK(qtDeviceRow(noLanPresence).value("lanAddress").toString() == Near.toString());

@@ -55,6 +55,7 @@ private:
     void finishDisplaySwitch(const QString &message, bool uncertain = false, bool applied = false, bool fallback = false);
     void settleDisplaySwitch(const QString &message, bool uncertain, bool applied, bool fallback);
     void refreshPrivacyDisplay();
+    void setDisplayMessage(const QString &message, bool inProgress = false);
 
     SessionControlTransport &transport_;
     std::function<bool()> privacyAllowsChanges_;
@@ -81,6 +82,7 @@ private:
     int discoveryAttempts_ = 0;
     QVariantMap displaySnapshot_;
     QString displayOperation_;
+    QTimer displayMessageTimer_{this};
     QString displayMessage_;
 };
 

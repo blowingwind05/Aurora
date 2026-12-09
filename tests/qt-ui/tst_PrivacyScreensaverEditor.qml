@@ -178,6 +178,22 @@ Item {
             compare(editor.savedId, "baikal-piano")
         }
 
+        function test_importAndSaveFailuresExpire() {
+            click("privacyPreset:baikal-piano")
+            tryVerify(function() { return control("privacyEditorSave").enabled })
+            click("privacyEditorImport")
+            verify(editor.finishImport(imports.signalArguments[0][0], "无法读取这张图片。"))
+            compare(control("privacyEditorImportFeedback").text, "无法读取这张图片。")
+            click("privacyEditorSave")
+            verify(editor.completeSave(saves.signalArguments[0][0], Stream.PrivacyScreensaverEditor.Failed, "保存失败"))
+            const status = control("privacyEditorStatus")
+            verify(status.visible)
+            tryCompare(status, "visible", false, 5300)
+            verify(control("privacyEditorImportFeedback").text !== "无法读取这张图片。")
+            compare(control("privacyEditorSave").text, "重试保存")
+            verify(control("privacyEditorSave").enabled)
+        }
+
         function test_importSavedWithCanonicalId() {
             click("privacyEditorImport")
             var token = imports.signalArguments[0][0]

@@ -30,6 +30,7 @@ Item {
     SignalSpy { id: password; target: menu; signalName: "manageUnlockPasswordRequested" }
     SignalSpy { id: restoreOpener; target: menu; signalName: "restorePasswordOpener" }
     SignalSpy { id: disconnect; target: menu; signalName: "disconnectRequested" }
+    SignalSpy { id: settings; target: menu; signalName: "settingRequested" }
 
     TestCase {
         name: "MacStreamChrome"
@@ -62,6 +63,29 @@ Item {
 
         function test_bitrateReply_data() {
             return [{tag: "confirmed", success: true}, {tag: "rejected", success: false}]
+        }
+
+        function test_floatingBallControl() {
+            connection.visible = false
+            menu.visible = true
+            menu.showControlPage("")
+            settings.clear()
+            compare(click(menu, "controlPage:controls").text, "控件")
+            const floatingBall = findChild(menu, "floatingBallSwitch")
+            compare(floatingBall.text, "显示悬浮球")
+            verify(floatingBall.Accessible.checked)
+            verify(!findChild(menu, "topBarRevealSwitch").visible)
+            mouseClick(floatingBall)
+            compare(settings.count, 1)
+            compare(Array.from(settings.signalArguments[0]), ["fullscreen-floating-ball", "off"])
+
+            menu.controlState = {companion: {fullScreenFloatingBall: false, floatingBallFeedback: "保存失败"}}
+            verify(!floatingBall.Accessible.checked)
+            compare(menu.session.floatingBallFeedback, "保存失败")
+            mouseClick(floatingBall)
+            compare(settings.count, 2)
+            compare(Array.from(settings.signalArguments[1]), ["fullscreen-floating-ball", "on"])
+            finishSettings()
         }
 
         function test_bitrateReply(data) {
@@ -231,7 +255,7 @@ Item {
             verify(findChild(menu, "detailsBack").visible)
             verify(menu.goBack(Qt.TabFocusReason))
             tryCompare(findChild(menu, "controlConnectionDetails"), "activeFocus", true)
-            compare(findChild(menu, "controlPage:controls"), null)
+            verify(findChild(menu, "controlPage:controls").visible)
             const exit = click(menu, "fullScreen")
             compare(exit.text, "退出全屏")
             compare(fullscreen.count, initial + 1)
@@ -294,8 +318,8 @@ Item {
             tryCompare(menu, "width", 344)
             tryVerify(function() { return menu.height > 160 })
 
-            var ids = ["quality", "audio", "input", "safety"]
-            var fields = ["resolution", "audioConfiguration", "mouseMode", "privacyScreen"]
+            var ids = ["quality", "audio", "input", "safety", "controls"]
+            var fields = ["resolution", "audioConfiguration", "mouseMode", "privacyScreen", "floatingBallSwitch"]
             for (var i = 0; i < ids.length; ++i) {
                 click(menu, "controlPage:" + ids[i])
                 compare(page.count, 2 * i + 1)
@@ -306,7 +330,7 @@ Item {
             }
 
             menu.focusInitial(Qt.TabFocusReason)
-            tryCompare(findChild(menu, "controlPage:safety"), "activeFocus", true)
+            tryCompare(findChild(menu, "controlPage:controls"), "activeFocus", true)
             compare(click(menu, "fullScreen").text, "全屏")
             compare(fullscreen.count, 1)
             click(menu, "disconnectRemote")

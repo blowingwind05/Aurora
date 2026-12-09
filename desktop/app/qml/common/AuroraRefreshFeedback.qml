@@ -9,13 +9,15 @@ Item {
     property bool reduceMotion: false
     property string message
     property bool failed: false
-    property bool retainFailure: false
+    property bool inProgress: false
     property var revision: 0
 
     property bool expanded: false
     property string displayedMessage
     property bool displayedFailure: false
     property var lastTimedRevision: null
+    property string lastTimedMessage
+    readonly property string visibleFailure: expanded && displayedFailure ? displayedMessage : ""
     readonly property real targetHeight: expanded ? feedbackLine.height + 8 : 0
     property real animatedHeight: targetHeight
     property real animatedOpacity: expanded ? 1 : 0
@@ -29,15 +31,16 @@ Item {
             expanded = false
             return
         }
-        const timed = !failed || !retainFailure
+        const timed = !inProgress
         // A snapshot can republish the same result after the notice expires.
-        if (timed && revision === lastTimedRevision)
+        if (timed && revision === lastTimedRevision && message === lastTimedMessage)
             return
         displayedMessage = message
         displayedFailure = failed
         expanded = true
         if (timed) {
             lastTimedRevision = revision
+            lastTimedMessage = message
             expiry.restart()
         } else {
             expiry.stop()
@@ -48,13 +51,13 @@ Item {
     onPendingChanged: Qt.callLater(updateResult)
     onMessageChanged: Qt.callLater(updateResult)
     onFailedChanged: Qt.callLater(updateResult)
-    onRetainFailureChanged: Qt.callLater(updateResult)
+    onInProgressChanged: Qt.callLater(updateResult)
     onRevisionChanged: Qt.callLater(updateResult)
     Component.onCompleted: Qt.callLater(updateResult)
 
     Timer {
         id: expiry
-        interval: 3000
+        interval: 4500
         onTriggered: slot.expanded = false
     }
 

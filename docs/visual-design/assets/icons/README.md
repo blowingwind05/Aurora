@@ -12,7 +12,7 @@ Windows、macOS 和手机端共用这套界面图标。Lucide 官方 SVG 来源�
 | 「反馈」菜单入口 | [message-square.svg](lucide/message-square.svg) |
 | 「关于」菜单入口 | [info.svg](lucide/info.svg) |
 | 反馈页的邮箱 | [mail.svg](lucide/mail.svg) |
-| 刷新设备、重新检测本机、刷新 Tailscale | [refresh-cw.svg](lucide/refresh-cw.svg) |
+| 刷新设备、重新检测本机、刷新 Tailscale、检查更新 | [refresh-cw.svg](lucide/refresh-cw.svg)，桌面原型直接内嵌同一 SVG 作为可着色遮罩。 |
 | 复制地址 | [copy.svg](lucide/copy.svg) |
 | 文件传输 | [folder-sync.svg](lucide/folder-sync.svg) |
 | 终端 | [square-terminal.svg](lucide/square-terminal.svg) |
