@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NativeDesktop.h"
+#include "HostNetworkInfo.h"
 #include "adaptors/stream/control/ControlAdapter.h"
 #include "preferences/ProviderSelection.h"
 #ifdef Q_OS_MACOS
@@ -7,7 +8,6 @@
 #endif
 
 #include <QApplication>
-#include <QClipboard>
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
@@ -16,16 +16,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QNetworkInterface>
 #include <QSaveFile>
 #include <QTimer>
 
-#ifdef Q_OS_WIN
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <qt_windows.h>
-#include <iphlpapi.h>
-#elif defined(Q_OS_MACOS)
+#ifdef Q_OS_MACOS
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <QDrag>
@@ -64,53 +58,6 @@ void quitDesktop()
 {
     auto *application = QCoreApplication::instance();
     QTimer::singleShot(0, application, [] { QCoreApplication::exit(0); });
-}
-
-QString hostAddress(const QHostAddress &address)
-{
-    if (address.isNull())
-        return {};
-    const auto literal = address.toString();
-    const auto host = address.protocol() == QAbstractSocket::IPv6Protocol
-        ? QLatin1Char('[') + literal + QLatin1Char(']') : literal;
-    return host + QLatin1Char(':') + QString::number(Aurora::Discovery::BundledSunshinePort);
-}
-
-bool isPhysicalLanLink(const QNetworkInterface &link)
-{
-    if (link.type() != QNetworkInterface::Ethernet && link.type() != QNetworkInterface::Wifi)
-        return false;
-#ifdef Q_OS_WIN
-    // Windows also reports virtual Ethernet adapters as Ethernet.
-    MIB_IF_ROW2 row{};
-    row.InterfaceIndex = link.index();
-    return GetIfEntry2(&row) == NO_ERROR && row.InterfaceAndOperStatusFlags.HardwareInterface;
-#else
-    return true;
-#endif
-}
-
-QString localPublicIpv6()
-{
-    QString fallback;
-    for (const auto &link : QNetworkInterface::allInterfaces()) {
-        const auto flags = link.flags();
-        if (!flags.testFlag(QNetworkInterface::IsUp) || !flags.testFlag(QNetworkInterface::IsRunning) ||
-            flags.testFlag(QNetworkInterface::IsLoopBack))
-            continue;
-
-        const auto entries = link.addressEntries();
-        const auto address = std::find_if(entries.cbegin(), entries.cend(), [](const QNetworkAddressEntry &entry) {
-            return Aurora::Pairing::globalIpv6(entry.ip());
-        });
-        if (address == entries.cend())
-            continue;
-        if (isPhysicalLanLink(link))
-            return address->ip().toString();
-        if (fallback.isEmpty())
-            fallback = address->ip().toString();
-    }
-    return fallback;
 }
 
 #ifdef Q_OS_MACOS
@@ -410,10 +357,19 @@ void NativeDesktop::publishHostState()
 #else
     const bool toggleAvailable = available && (!serviceMode || current.serviceStatusKnown);
 #endif
-    const bool tailnetReachable = tailnetStatus.account && (!embeddedSelected ||
-        (advertisedHost.hosting && advertisedHost.account == tailnetStatus.account));
-    const auto tailnetAddress = ready && tailnetReachable ? hostAddress(tailnetStatus.localAddress) : QString();
-    const auto lanAddress = ready && localPresence ? hostAddress(localPresence->lan().address) : QString();
+    const bool tailnetReachable = tailnetStatus.state == BackendState::Connected && tailnetStatus.account.has_value();
+    const auto tailnetAddress = tailnetReachable ? tailnetStatus.localAddress : QHostAddress{};
+    const auto network = readHostNetworkInfo(localPresence ? localPresence->lan().address : QHostAddress{},
+                                             embeddedSelected ? QHostAddress{} : tailnetAddress);
+    QString tailscaleAdapter = tr("未启动");
+    if (!tailnetAddress.isNull()) {
+        if (embeddedSelected)
+            tailscaleAdapter = tr("内置组网（无虚拟网卡）");
+        else
+            tailscaleAdapter = network.tailscaleInterface.isEmpty() ? tr("系统虚拟网卡") : network.tailscaleInterface;
+    }
+    const auto tailscaleIp = tailnetAddress.protocol() == QAbstractSocket::IPv4Protocol
+        ? tailnetAddress.toString() : QString();
 #ifdef Q_OS_MACOS
     const bool permissionsAvailable = bool(host) && allowed;
     const bool accessibilityGranted = permissionsAvailable && AXIsProcessTrusted();
@@ -434,9 +390,12 @@ void NativeDesktop::publishHostState()
         {QStringLiteral("refreshFailed"), !hostRefreshForPermissions && hostRefreshFailed},
         {QStringLiteral("refreshRevision"), hostRefreshRevision},
         {QStringLiteral("retryAvailable"), !serviceMode && available && allowed && current.phase == Phase::Failed},
-        {QStringLiteral("lanAddress"), lanAddress},
-        {QStringLiteral("tailscaleAddress"), tailnetAddress},
-        {QStringLiteral("ipv6Address"), ready ? localPublicIpv6() : QString()},
+        {QStringLiteral("networkAdapter"), network.networkAdapter},
+        {QStringLiteral("defaultGateway"), network.defaultGateway},
+        {QStringLiteral("lanIp"), network.lanIp},
+        {QStringLiteral("tailscaleAdapter"), tailscaleAdapter},
+        {QStringLiteral("tailscaleIp"), tailscaleIp},
+        {QStringLiteral("ipv6Address"), network.ipv6Address},
 #ifdef Q_OS_MACOS
         {QStringLiteral("permissionsAvailable"), permissionsAvailable},
         {QStringLiteral("permissionsGranted"), accessibilityGranted && screenRecordingGranted},
@@ -495,9 +454,6 @@ bool NativeDesktop::handleHostAction(const QString &action)
         return false;
     if (!host)
         return true;
-    const auto addressField = action == QLatin1String("hostCopyLan") ? QStringLiteral("lanAddress")
-        : action == QLatin1String("hostCopyTailnet") ? QStringLiteral("tailscaleAddress")
-        : action == QLatin1String("hostCopyIpv6") ? QStringLiteral("ipv6Address") : QString();
 #ifdef Q_OS_MACOS
     if (preferences.managedHostAllowed()) {
         if (action == QLatin1String("hostDragPermissionApp")) {
@@ -562,10 +518,8 @@ bool NativeDesktop::handleHostAction(const QString &action)
             if (!host->refreshService())
                 finishHostRefresh(tr("当前无法刷新 Aurora 锁屏服务状态。"), true);
         }
-        if (addressField.isEmpty()) {
-            publishHostState();
-            return true;
-        }
+        publishHostState();
+        return true;
     } else if (!portableHostAvailable) {
         return true;
     }
@@ -612,10 +566,6 @@ bool NativeDesktop::handleHostAction(const QString &action)
         if (!preferences.setManagedHostAllowed(false))
             hostPreferenceFeedback = tr("无法保存允许本机被控的设置。");
         host->stop();
-    } else if (!addressField.isEmpty()) {
-        const auto address = snapshot.value(QStringLiteral("host")).toMap().value(addressField).toString();
-        if (!address.isEmpty() && QGuiApplication::clipboard())
-            QGuiApplication::clipboard()->setText(address);
     } else if (action == QLatin1String("hostRetry") && preferences.managedHostAllowed() &&
                (phase == Phase::Stopped || phase == Phase::Failed)) {
         host->start();

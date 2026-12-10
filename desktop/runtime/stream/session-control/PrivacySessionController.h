@@ -22,7 +22,8 @@ public:
     QVariantMap appearance() const { return privacyAppearance_; }
     std::optional<Stream::Control::PrivacyState> reportedState() const { return privacyState_; }
     bool busy() const { return !privacyRequest_.isNull(); }
-    bool needsService() const { return busy() || privacyStatusPoll_.isActive(); }
+    bool needsService() const { return busy() || privacyStatusPoll_.isActive() ||
+        privacyFeedbackTimer_.isActive() || appearanceFeedbackTimer_.isActive(); }
     bool canEditAppearance() const;
     bool allowsDisplayChanges() const;
     bool matches(const QUuid &token) const { return !privacyRequest_.isNull() && privacyRequest_ == token; }
@@ -55,6 +56,7 @@ private:
     std::optional<Stream::Control::PrivacyState> privacyTarget_;
     bool privacyPreferencePending_ = false;
     bool privacyDisplayOffConfirmed_ = false;
+    bool privacyStatusUnsupported_ = false;
     QTimer privacyFeedbackTimer_{this};
     QString privacyFeedback_;
     QTimer appearanceFeedbackTimer_{this};

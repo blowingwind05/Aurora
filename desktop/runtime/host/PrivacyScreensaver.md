@@ -32,9 +32,9 @@ Get-AuthenticodeSignature -LiteralPath "$env:ProgramFiles\Aurora Developer\Auror
 
 ## macOS 隐私屏保
 
-标准 macOS 包默认包含隐私屏保，符合条件的串流可在控制中心开启或关闭。宿主需要屏幕录制权限，当前会话须已配对并使用加密的 SDR 4:2:0 VideoToolbox 串流。只支持一块活动、未镜像、未睡眠的内建屏，会话须先释放独占采集目标和显示器租约。Mac 只提供隐私屏保，控制中心会隐藏「关闭显示器」。构建时可设置 `AURORA_MACOS_PRIVACY_PREVIEW=OFF` 省略此功能。 [macOS 构建](../../packaging/Sunshine.md) · [Mac 遮罩实现](../../upstream/sunshine-aurora/src/platform/macos/aurora_privacy.mm)
+标准 macOS 包默认包含隐私屏保，符合条件的串流可在控制中心开启或关闭。宿主需要屏幕录制权限，当前会话须已配对并使用加密的 SDR 4:2:0 VideoToolbox 串流。遮罩覆盖活动的非镜像物理屏，Aurora 自建的虚拟屏可在屏保开启时增删和切换。Mac 提供隐私屏保，控制中心会隐藏「关闭显示器」。构建时可设置 `AURORA_MACOS_PRIVACY_PREVIEW=OFF` 省略此功能。 [macOS 构建](../../packaging/Sunshine.md) · [Mac 遮罩实现](../../upstream/sunshine-aurora/src/platform/macos/aurora_privacy.mm)
 
-宿主先用不透明 AppKit 窗口盖满物理屏，并核对本机遮罩与排除遮罩后的首帧。ScreenCaptureKit 通过 `SCContentFilter(display:excludingWindows:)` 排除遮罩窗口。串流期间遮罩尽力覆盖本机桌面，调度中心暂时盖住遮罩时继续传输画面。切换 Space 后，宿主会重新置前原来的遮罩窗口。会话失活、休眠、显示拓扑变化或采集停止仍会结束受保护流。 [Apple 的窗口排除接口](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/init%28display%3Aexcludingwindows%3A%29)
+宿主用不透明 AppKit 窗口盖满物理屏，并核对遮罩及排除后的首帧。顶部小状态窗以 WindowServer 进程身份核验，允许系统位置和尺寸变化。切换 Space 后，宿主重新置前遮罩。显示拓扑变化时重新确认物理屏覆盖，确认失败则解除遮罩。换路或重连应用画质后，按已保存的隐私模式重新开启遮罩。 [Apple 的窗口排除接口](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/init%28display%3Aexcludingwindows%3A%29)
 
 两机实测仍待完成，覆盖串流中开关屏保、物理屏遮挡、控制端画面、同层窗口、Space、断开及恢复。
 

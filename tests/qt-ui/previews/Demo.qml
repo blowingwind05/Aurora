@@ -15,9 +15,12 @@ AuroraMainWindow {
         toggleAvailable: true,
         busy: demoHostBusy,
         refreshAvailable: !demoHostBusy,
-        lanAddress: demoHostAllowed ? "192.0.2.18" : "",
-        tailscaleAddress: demoHostAllowed ? "100.100.0.18" : "",
-        ipv6Address: demoHostAllowed && !demoHostBusy ? "2001:db8::18" : "",
+        networkAdapter: AuroraTheme.mac ? "Wi-Fi (en0)" : "Wi-Fi · Intel(R) Wi-Fi 6 AX201",
+        lanIp: "192.0.2.18",
+        defaultGateway: "192.0.2.1",
+        tailscaleAdapter: qsTr("内置组网（无虚拟网卡）"),
+        tailscaleIp: "100.100.0.18",
+        ipv6Address: "2001:db8::18",
         permissionsAvailable: AuroraTheme.mac && demoHostAllowed,
         settingsAvailable: demoHostAllowed,
         feedback: demoHostFeedback
@@ -105,11 +108,6 @@ AuroraMainWindow {
         case "hostRefresh":
         case "hostContinuePermissions":
             demoHostFeedback = demoHostAllowed ? qsTr("演示 · 检测完成，Sunshine 正在运行。") : qsTr("演示 · 尚未启用 Sunshine。")
-            break
-        case "hostCopyLan":
-        case "hostCopyTailnet":
-        case "hostCopyIpv6":
-            demoHostFeedback = qsTr("演示 · 已请求复制地址。")
             break
         case "hostOpenAccessibility":
         case "hostOpenScreenRecording":

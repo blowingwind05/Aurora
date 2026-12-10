@@ -76,6 +76,12 @@ private slots:
         QSignalSpy messages(&controller, &AutoUnlockController::status);
         controller.playbackReady(key,enabled);
         controller.playbackReady(key,enabled);
+        if (enabled && saved && !error.isEmpty()) {
+            QTRY_COMPARE(queries, 3);
+            QCOMPARE(sends, 0);
+            QCOMPARE(messages.count(), 1);
+            return;
+        }
         QCOMPARE(queries, int(enabled && saved));
         QCOMPARE(sends, 0);
         QCOMPARE(messages.count(), int(!supported || !error.isEmpty()));

@@ -217,6 +217,7 @@ private:
         bool waitingForEncoder = false;
         bool launched = false;
         bool streamingConfirmed = false;
+        bool peerMissingInLastStatus = false;
         bool unlockHandedOff = false;
         bool retryRoute = false;
         bool pairingAttempted = false;

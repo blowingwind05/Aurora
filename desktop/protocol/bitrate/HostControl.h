@@ -20,6 +20,7 @@
 namespace aurora::video_bitrate {
   constexpr int min_requested_kbps = 500;  ///< Minimum Aurora client bitrate setting.
   constexpr int max_requested_kbps = 150000;  ///< Maximum Aurora client bitrate setting.
+  constexpr int max_reported_encoder_kbps = 999999;  ///< Six decimal digits on the wire.
   constexpr auto request_timeout = std::chrono::milliseconds(750);  ///< Queue and response deadline.
 
   /** @brief Read the optional ceiling from an authenticated launch or resume request. */
@@ -165,7 +166,7 @@ namespace aurora::video_bitrate {
     /** @brief Return the last confirmed encoder target for an internal capture rebuild. */
     int resume_target() {
       std::lock_guard lock {mutex_};
-      return encoder_kbps_;
+      return std::min(encoder_kbps_, max_requested_kbps);
     }
 
     /** @brief Pause control for encoder teardown while retaining the confirmed target. */
@@ -253,7 +254,7 @@ namespace aurora::video_bitrate {
 
       const int target = budget_.encoder_kbps(requested);
       const int confirmed = reconfigure(target);
-      const bool applied = confirmed > 0 && confirmed == target;
+      const bool applied = confirmed > 0 && confirmed <= max_reported_encoder_kbps;
       std::lock_guard lock {mutex_};
       if (!pending_ || revision_ != accepted_revision || encoder_ != encoder_state::ready ||
           pending_->state == change_state::finished) {

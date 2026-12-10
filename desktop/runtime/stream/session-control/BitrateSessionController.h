@@ -20,7 +20,7 @@ public:
     void refresh();
     Change requestChange(int requestedKbps, int savedKbps);
     bool statusChecked() const { return statusChecked_; }
-    bool needsService() const { return busy() || poll_.isActive(); }
+    bool needsService() const { return busy() || poll_.isActive() || errorTimer_.isActive(); }
     const std::optional<Stream::Control::VideoBitrate> &liveBitrate() const { return liveBitrate_; }
     bool busy() const { return !request_.isNull(); }
     bool matches(const QUuid &token) const { return busy() && request_ == token; }
@@ -40,6 +40,7 @@ private:
     std::optional<Stream::Control::VideoBitrate> liveBitrate_;
     bool statusChecked_ = false;
     bool capabilityReported_ = false;
+    bool unsupportedStatusSeen_ = false;
     QTimer poll_{this};
     QTimer errorTimer_{this};
     StreamSession::SafetyReadBackoff backoff_;

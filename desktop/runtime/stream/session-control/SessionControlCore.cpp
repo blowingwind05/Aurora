@@ -48,7 +48,21 @@ bool SessionControlCore::complete(Channel channel, const QUuid &token, const Str
 
 bool SessionControlCore::allowsPlaybackReplacement() const
 {
-    return !display_.blocksPlaybackReplacement() && privacy_.allowsDisplayChanges();
+    return !display_.blocksPlaybackReplacement();
+}
+
+int SessionControlCore::serviceWaitMs(int idleWaitMs) const
+{
+    if (display_.busy() || privacy_.busy() || safety_.busy() || bitrate_.busy())
+        return qMin(idleWaitMs, 16);
+    if (!display_.needsService() && !privacy_.needsService() && !safety_.needsService() && !bitrate_.needsService())
+        return idleWaitMs;
+    for (const auto *timer : findChildren<QTimer *>()) {
+        const int remaining = timer->remainingTime();
+        if (remaining >= 0)
+            idleWaitMs = qMin(idleWaitMs, qMax(1, remaining));
+    }
+    return idleWaitMs;
 }
 
 void SessionControlCore::initializePreferences(const QJsonObject &preferences)

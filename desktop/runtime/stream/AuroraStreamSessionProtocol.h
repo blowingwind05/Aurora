@@ -26,6 +26,7 @@ inline constexpr int UnlockInputLimit = 512;
 constexpr char SwitchChannel[] = "AURORA_STREAM_ROUTE_SWITCH";
 constexpr char DisplayChannel[] = "AURORA_STREAM_DISPLAY_CONTROL";
 constexpr char StderrCapture[] = "AURORA_STREAM_CAPTURE_STDERR";
+constexpr int DisplaySnapshotMaxBytes = 32 * 1024;
 constexpr char DisplayPause[] = "aurora-display/1,pause\n";
 constexpr char DisplayPaused[] = "aurora-display/1,paused";
 constexpr char DisplayPauseDenied[] = "aurora-display/1,pause-denied";
@@ -40,7 +41,7 @@ constexpr char PairedControlAvailable[] = "aurora-control/1,ready";
 constexpr char PairedControlRequest[] = "aurora-control/1,request\t";
 constexpr char PairedControlResponse[] = "aurora-control/1,result\t";
 constexpr int PairedControlRequestLimit = 512;
-constexpr int PairedControlOutputLimit = 8194;
+constexpr int PairedControlOutputLimit = DisplaySnapshotMaxBytes + 2;
 constexpr int PairedControlResponseLimit = ((PairedControlOutputLimit + 2) / 3) * 4 + 96;
 constexpr int PairedControlMaxInFlight = 5;
 

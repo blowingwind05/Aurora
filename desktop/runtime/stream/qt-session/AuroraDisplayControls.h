@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "../AuroraStreamSessionProtocol.h"
+
 #include <QDeadlineTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -24,7 +26,7 @@ struct VideoFormat {
     {
         return width >= 320 && width <= 7680 && width % 2 == 0 &&
             height >= 200 && height <= 4320 && height % 2 == 0 &&
-            (fps == 30 || fps == 60 || fps == 120 || fps == 144);
+            fps >= 30 && fps <= 240;
     }
 
     bool operator==(const VideoFormat& other) const
@@ -90,18 +92,19 @@ inline QString displayId(const QJsonValue& value)
 
 inline QVariantMap snapshot(const QByteArray& response)
 {
-    if (response.isEmpty() || response.size() > 8192)
+    if (response.isEmpty() || response.size() > Aurora::StreamSession::DisplaySnapshotMaxBytes)
         return {};
     const auto object = QJsonDocument::fromJson(response).object();
     const auto status = object.value(QStringLiteral("status")).toString();
     const auto outputs = object.value(QStringLiteral("displays")).toArray();
     const auto selected = displayId(object.value(QStringLiteral("activeDisplayId")));
-    if (status.isEmpty() || selected.isEmpty() || outputs.isEmpty() || outputs.size() > 32 ||
+    if (status.isEmpty() || outputs.isEmpty() || outputs.size() > 32 ||
         !object.value(QStringLiteral("canCreate")).isBool())
         return {};
 
     QVariantList displays;
     QSet<QString> seen;
+    QString active;
     for (const auto& entry : outputs) {
         const auto display = entry.toObject();
         const auto id = displayId(display.value(QStringLiteral("id")));
@@ -110,10 +113,11 @@ inline QVariantMap snapshot(const QByteArray& response)
         const auto removable = display.value(QStringLiteral("removable"));
         const auto name = display.value(QStringLiteral("name")).toString().trimmed();
         if (id.isEmpty() || seen.contains(id) || !ready.isBool() || !removable.isBool() ||
-            name.isEmpty() || name.size() > 128 || (kind != QStringLiteral("physical") && kind != QStringLiteral("virtual")) ||
-            (id == selected && !ready.toBool()))
+            name.isEmpty() || name.size() > 128 || (kind != QStringLiteral("physical") && kind != QStringLiteral("virtual")))
             return {};
         seen.insert(id);
+        if (id == selected && ready.toBool())
+            active = id;
 
         QVariantMap item{
             {QStringLiteral("id"), id},
@@ -138,22 +142,25 @@ inline QVariantMap snapshot(const QByteArray& response)
             item.insert(QStringLiteral("refreshRate"), QStringLiteral("%1 Hz").arg(rate));
         displays.push_back(item);
     }
-    if (!seen.contains(selected))
-        return {};
     QVariantMap result{{QStringLiteral("status"), status},
                        {QStringLiteral("displays"), displays},
-                       {QStringLiteral("activeDisplayId"), selected},
+                       {QStringLiteral("activeDisplayId"), active},
                        {QStringLiteral("canSelect"), object.value(QStringLiteral("canSelect")).toBool()},
                        {QStringLiteral("canCreate"), object.value(QStringLiteral("canCreate")).toBool()},
-                       {QStringLiteral("canConfigure"), object.value(QStringLiteral("canConfigure")).toBool()}};
+                       {QStringLiteral("canConfigure"), !active.isEmpty() &&
+                            object.value(QStringLiteral("canConfigure")).toBool()}};
     const QStringList formatKeys{QStringLiteral("videoWidth"), QStringLiteral("videoHeight"), QStringLiteral("videoFps")};
     if (object.contains(formatKeys[0]) || object.contains(formatKeys[1]) || object.contains(formatKeys[2])) {
+        QVariantMap format;
         for (const auto& key : formatKeys) {
             const auto value = frameNumber(object.value(key));
             if (!value || !*value || *value > 16384)
-                return {};
-            result.insert(key, static_cast<int>(*value));
+                break;
+            format.insert(key, static_cast<int>(*value));
         }
+        if (format.size() == formatKeys.size())
+            for (auto item = format.cbegin(); item != format.cend(); ++item)
+                result.insert(item.key(), item.value());
     }
     const auto generation = frameNumber(object.value(QStringLiteral("switchGeneration")));
     if (generation && *generation)
@@ -167,16 +174,18 @@ inline QVariantMap snapshot(const QByteArray& response)
     const auto pending = object.value(QStringLiteral("pendingDisplayId"));
     if (!pending.isUndefined() && !pending.isNull()) {
         const auto pendingId = displayId(pending);
-        if ((pendingId == selected && !object.value(QStringLiteral("canConfigure")).toBool()) ||
-            !seen.contains(pendingId) || !generation || !*generation)
-            return {};
-        result.insert(QStringLiteral("pendingDisplayId"), pendingId);
         const auto firstFrame = object.value(QStringLiteral("firstFrame"));
-        if (!firstFrame.isUndefined() && !firstFrame.isNull()) {
-            const auto frame = frameNumber(firstFrame);
-            if (!frame)
-                return {};
-            result.insert(QStringLiteral("firstFrame"), *frame);
+        const auto frame = frameNumber(firstFrame);
+        if ((pendingId == selected && !object.value(QStringLiteral("canConfigure")).toBool()) ||
+            !seen.contains(pendingId) || !generation || !*generation ||
+            (!firstFrame.isUndefined() && !firstFrame.isNull() && !frame)) {
+            result.insert(QStringLiteral("switchUnconfirmed"), true);
+            result.insert(QStringLiteral("canSelect"), false);
+            result.insert(QStringLiteral("canConfigure"), false);
+        } else {
+            result.insert(QStringLiteral("pendingDisplayId"), pendingId);
+            if (frame)
+                result.insert(QStringLiteral("firstFrame"), *frame);
         }
     }
     return result;
@@ -215,6 +224,10 @@ public:
             return;
         }
         const auto selected = snapshot.value(QStringLiteral("activeDisplayId")).toString();
+        if (selected.isEmpty()) {
+            settledTopology_.clear();
+            return;
+        }
         auto displays = snapshot.value(QStringLiteral("displays")).toList();
         if (displayOff_) {
             if (displays.size() != 1) {
@@ -300,13 +313,14 @@ public:
 
     SwitchProgress observe(const QVariantMap& state, bool configureReply = false)
     {
-        if (state.isEmpty())
+        const auto active = state.value(QStringLiteral("activeDisplayId")).toString();
+        if (active.isEmpty() || state.value(QStringLiteral("switchUnconfirmed")).toBool())
             return SwitchProgress::Poll;
         const auto pending = state.value(QStringLiteral("pendingDisplayId")).toString();
         const auto generation = state.value(QStringLiteral("switchGeneration")).toUInt();
         if (format_.valid()) {
             const auto status = state.value(QStringLiteral("status")).toString();
-            if (state.value(QStringLiteral("activeDisplayId")).toString() != target_)
+            if (active != target_)
                 return SwitchProgress::Uncertain;
             if (pending.isEmpty()) {
                 // A matching configure acknowledgment without a generation confirms
@@ -335,9 +349,13 @@ public:
             }
         }
         if (pending.isEmpty()) {
-            if (state.value(QStringLiteral("activeDisplayId")).toString() != target_)
+            if (active != target_)
                 return SwitchProgress::Rejected;
-            return presentationRequested_ ? SwitchProgress::Applied : SwitchProgress::Uncertain;
+            // A ready target reported as active has already completed the host's switch.
+            // The client still waits for the worker to release its input barrier.
+            if (state.value(QStringLiteral("status")).toString() == QLatin1String("ok"))
+                return SwitchProgress::Applied;
+            return SwitchProgress::Poll;
         }
         if (pending != target_ || !generation || (generation_ && generation != generation_))
             return SwitchProgress::Uncertain;

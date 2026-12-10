@@ -149,6 +149,10 @@ bool verifyNativeUi(QWindow &window, StreamSessionWindow &sessionWindow, Desktop
 
 int main(int argc, char *argv[])
 {
+#ifdef Q_OS_MACOS
+    // Keep Qt SecureTransport TLS private keys out of the user's permanent login keychain.
+    qputenv("QT_SSL_USE_TEMPORARY_KEYCHAIN", "1");
+#endif
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);

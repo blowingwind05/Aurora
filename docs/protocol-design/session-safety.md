@@ -65,15 +65,15 @@ POST /aurora-session-safety?session=<32位小写hex>&action=<action>
 
 隐私保护分为「隐私屏保遮罩（`screensaver`）」与 Windows 独有的「关闭显示器（`display-off`）」两种模式。Windows 宿主提供**标准遮罩**（内建 WGC + `WDA_EXCLUDEFROMCAPTURE`）和**高级 UIAccess 遮罩**（独立进程 `AuroraPrivacyOverlay.exe`，要求 `TokenUIAccess=1` 且 `TokenElevation=0`、位于受信任目录并通过签名验证），详见 [PrivacyScreensaver.md](../../desktop/runtime/host/PrivacyScreensaver.md)。
 
-针对 Windows 桌面环境中常见的显示器拓扑抖动、DPI 切换或窗口层级瞬间丢失，隐私遮罩采用**分场景精准处置**策略，在「不轻易误断流」与「绝不静默漏密」之间划清硬边界：
+隐私屏保尽力维护本机遮罩。开启屏保时可以增删和切换虚拟屏，也可以换路或重连应用画质。重连后按会话偏好恢复屏保，中间可能短暂看到本机桌面。「关闭显示器」模式独占显示器拓扑，保持与增删和切屏互斥。
 
 | 场景 | 处置机制 | 设计依据 |
 | --- | --- | --- |
 | **1. UIAccess 覆盖短暂异常（普通桌面）** | `AuroraPrivacyOverlay.exe` 持续以 **400 ms** 周期巡检覆盖状态（显示/DPI 变更事件 **150 ms** 防抖）。发现拓扑变化、几何错位、重绘缺失、层级丢失或短暂脱离输入桌面时，启动 **2.8 秒（`2800 ms`）覆盖宽限窗口**（`CoverageGrace`）并自动调用 `repairCovers` 补建/修复遮罩。 | 避免切换分辨率、热插拔副屏或系统短暂抢焦点时立刻破坏隐私状态，实现无感自愈。 |
 | **2. 宽限期耗尽仍未修复（普通桌面）** | 超过 2.8 秒仍无法恢复全屏覆盖，overlay 清理窗口并上报 `.lost` 退出；普通桌面模式下隐私状态安全**回退为关闭（`off`）**并同步给主控端。 | 绝不让用户误以为「遮罩还开着」；状态诚实回落，普通桌面串流不受无谓中断。 |
 | **3. 丢失 `WDA_EXCLUDEFROMCAPTURE`（零宽限）** | 任何可见遮罩窗口只要检测不到 `WDA_EXCLUDEFROMCAPTURE` 属性（且单次立即重设失败），**无视 2.8 秒宽限窗口，立即拆毁窗口并退出**（返回 `coverAffinityFailed`）。 | 失去捕获排除属性会导致远程画面直接录进黑屏/屏保或产生严重显示异常，必须零容忍立刻止损。 |
-| **4. Windows 受保护服务模式（`AuroraHostService`）** | 维持**严格强制执法**：普通桌面隐私须基于当前授权服务代际，并在真实 WGC 采集纹理中验证下层参考特征后才确认激活；一旦受保护会话期间普通桌面隐私遮罩丢失，宿主直接**立即终止整条串流**（`stream::session::stop`），不降级为 `off`。 | 受保护服务模式面向锁屏/高敏无人值守场景，安全优先级高于连接连续性，遮罩失效必须硬断流。 |
+| **4. Windows 受保护服务模式（`AuroraHostService`）** | 标准遮罩开启时确认本机覆盖和 WGC 采集。显示器交接期间保留遮罩，遮罩或捕获排除持续失效时解除遮罩并恢复普通采集。 | 保持串流连续，并按被控端实际状态显示隐私模式。 |
 
-此外，UIAccess 遮罩始终注册本机紧急热键 **`Ctrl+Alt+Shift+F11`**，物理机前用户随时可一键撤除遮罩并上报 `.lost`。
+UIAccess 遮罩依次尝试注册 **`Ctrl+Alt+Shift+F11`** 和 **`Ctrl+Alt+Shift+F10`**，并在遮罩上显示实际可用的组合键。两个组合键均不可用时，宿主记录警告，遮罩继续启动。退出仍受宿主会话生命周期管理。
 
 核心实现与单测：[CoverageGrace.h](../../desktop/runtime/host/privacy-overlay/CoverageGrace.h) · [PrivacyOverlay.cpp](../../desktop/runtime/host/privacy-overlay/PrivacyOverlay.cpp) · [CoverageGraceTests.cpp](../../desktop/runtime/host/privacy-overlay/CoverageGraceTests.cpp) · [SessionControlCore.h](../../desktop/runtime/stream/session-control/SessionControlCore.h)

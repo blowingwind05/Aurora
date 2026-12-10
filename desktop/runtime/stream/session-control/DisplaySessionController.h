@@ -29,6 +29,7 @@ public:
     std::optional<VideoFormatChange> planVideoFormat(QVariantMap current, QVariantMap requested,
                                                    const QSize &reportedVideoSize) const;
     bool switchActive() const { return displaySwitch_.active(); }
+    bool busy() const { return !displayRequest_.isNull() || switchActive(); }
     bool needsService() const;
     bool blocksPlaybackReplacement() const;
     bool matches(const QUuid &token) const { return !displayRequest_.isNull() && displayRequest_ == token; }
@@ -80,6 +81,7 @@ private:
     QTimer discoveryPoll_{this};
     QTimer topologyPoll_{this};
     int discoveryAttempts_ = 0;
+    bool unsupportedInventorySeen_ = false;
     QVariantMap displaySnapshot_;
     QString displayOperation_;
     QTimer displayMessageTimer_{this};
