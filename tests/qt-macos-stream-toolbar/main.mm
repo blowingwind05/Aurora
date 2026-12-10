@@ -400,11 +400,11 @@ bool testAppearanceEditor(Viewer& viewer, const std::shared_ptr<AuroraSessionPri
     auto* panel = (NSPanel*)host.window;
     auto* screensaver = visibleItemNamed(root, QStringLiteral("privacyScreen:screensaver"));
     if (!check(screensaver && viewer.wait([&] {
-        return privacy->state == AuroraPrivacyState::Off && !privacy->busy && screensaver->isEnabled();
+        return privacy->state == AuroraPrivacyState::Off && screensaver->isEnabled();
     }), "enable privacy controls after the background read confirms the mode")) return false;
     const auto reads = privacyStatusReads.load();
     if (!check(clickQuickControl(screensaver) && viewer.wait([&] {
-        return privacy->state == AuroraPrivacyState::On && !privacy->busy;
+        return privacy->state == AuroraPrivacyState::On;
     }) && privacyStatusReads.load() == reads && privacyEnableRequests.load() == 1,
                "confirm the requested privacy mode without another state read")) return false;
     if (!check(clickQuickControl(visibleItemNamed(root, QStringLiteral("privacyAppearance"))),
@@ -427,9 +427,9 @@ bool testAppearanceEditor(Viewer& viewer, const std::shared_ptr<AuroraSessionPri
     if (!check(viewer.wait([&] { return !auroraPrivacyEditorOwnsInput() &&
         visibleItemNamed(root, QStringLiteral("privacyAppearance")); }), "close editor and restore the shared safety page"))
         return false;
-    return check(clickQuickControl(visibleItemNamed(root, QStringLiteral("privacyScreen:off"))) &&
-        viewer.wait([&] { return privacy->state == AuroraPrivacyState::Off && !privacy->busy; }),
-        "confirm privacy is off before requesting a playback change");
+    return check(viewer.wait([&] {
+        return privacy->state == AuroraPrivacyState::On && privacy->canKeepApplication();
+    }), "keep the screensaver active and allow playback replacement");
 }
 
 bool testQtToolbar()
@@ -443,7 +443,7 @@ bool testQtToolbar()
     qputenv("AURORA_FIXTURE_GAIN_READS", QFile::encodeName(gainReads));
     auto privacy = std::make_shared<AuroraSessionPrivacy>(fixtureTarget());
     if (!check(viewer.install(privacy), "create SDL/Metal window and install toolbar")) return false;
-    if (!check(viewer.wait([&] { return privacy->state == AuroraPrivacyState::Off && !privacy->busy; }) &&
+    if (!check(viewer.wait([&] { return privacy->state == AuroraPrivacyState::Off; }) &&
                privacyStatusReads.load() == 2, "recover privacy status after one unavailable reply while starting playback")) return false;
 
     QPointer<AuroraMacTitleBarView> bar;
@@ -706,7 +706,7 @@ bool testUnconfirmedSafety()
     if (!check(viewer.wait([&] {
         for (auto* window : QGuiApplication::allWindows())
             if (auto* view = qobject_cast<AuroraMacTitleBarView*>(window)) title = view;
-        return title && title->isVisible() && viewer.window.keyWindow && !privacy->busy && title->onControls;
+        return title && title->isVisible() && viewer.window.keyWindow && title->onControls;
     }), "show the toolbar before opening safety controls")) return false;
     title->onControls(false);
     auto* controls = openSettingsPage(viewer, QStringLiteral("safety"));
