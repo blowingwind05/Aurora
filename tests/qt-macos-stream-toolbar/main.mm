@@ -565,8 +565,9 @@ bool testQtToolbar()
 
     [view setHidden:YES];
     return check(viewer.wait([&] {
-        return !bar && [viewer.window.toolbar.items.firstObject.itemIdentifier isEqualToString:@"AuroraSessionContext"];
-    }), "loss of the Cocoa host selects the native fallback");
+        return bar && view.window == viewer.window && !view.hiddenOrHasHiddenAncestor &&
+            viewer.video == viewer.window.contentView && reinterpret_cast<NSView*>(viewer.metal).superview == viewer.video;
+    }), "restore the Qt title bar after AppKit hides its native view");
 }
 
 bool testNativeToolbarWithQtControls()
