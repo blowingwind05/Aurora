@@ -328,6 +328,7 @@ Item {
 
     Flickable {
         id: scroll
+        objectName: "hostPageScroll"
         anchors.top: feedbackSlot.bottom
         anchors.left: parent.left
         anchors.right: parent.right
