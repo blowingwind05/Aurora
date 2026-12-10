@@ -37,12 +37,28 @@ Item {
         function click(name) {
             const item = lookup(name)
             verify(item.visible && item.enabled, name)
+            const viewport = lookup("hostPageScroll")
+            let ancestor = item.parent
+            while (ancestor && ancestor !== viewport)
+                ancestor = ancestor.parent
+            if (ancestor === viewport) {
+                const centerY = function() { return item.mapToItem(viewport, item.width / 2, item.height / 2).y }
+                const y = centerY()
+                if (y < 0 || y >= viewport.height) {
+                    const start = viewport.originY
+                    const end = start + Math.max(0, viewport.contentHeight - viewport.height)
+                    viewport.contentY = Math.max(start, Math.min(end, viewport.contentY + y - viewport.height / 2))
+                }
+                tryVerify(function() { return centerY() >= 0 && centerY() < viewport.height }, 1000, name)
+            }
             mouseClick(item)
         }
 
         function cleanup() {
             const dialog = lookup("sunshineRestartDialog")
             if (dialog.visible) dialog.close()
+            const viewport = lookup("hostPageScroll")
+            viewport.contentY = viewport.originY
             root.hostPageWidth = 950
             hostAction.clear()
             settingsAction.clear()
