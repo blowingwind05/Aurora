@@ -133,9 +133,7 @@ void CompanionSession::start(bool clipboardEnabled, bool unlockEnabled)
 {
     loggedConnectionErrors_.clear();
     connectionMessageTimer_.stop();
-    connectionMessage_ = tr("正在连接被控端辅助服务…");
     setPreferences(clipboardEnabled, unlockEnabled);
-    client_.start();
 }
 
 void CompanionSession::reportConnectionFailure(const QString &message)
@@ -155,11 +153,22 @@ void CompanionSession::setVideoReady(bool ready)
 
 void CompanionSession::setPreferences(bool clipboardEnabled, bool unlockEnabled)
 {
+    const bool wasNeeded = clipboardEnabled_ || unlockEnabled_;
     clipboardEnabled_ = clipboardEnabled;
     unlockEnabled_ = unlockEnabled;
     if (!unlockEnabled_) {
         unlockStatusTimer_.stop();
         unlockStatus_.clear();
+    }
+    const bool needed = clipboardEnabled_ || unlockEnabled_;
+    if (needed && !wasNeeded) {
+        connectionMessage_ = tr("正在连接被控端辅助服务…");
+        client_.start();
+    } else if (!needed && wasNeeded) {
+        client_.stop();
+        capabilitiesKnown_ = clipboardSupported_ = lockSupported_ = false;
+        connectionMessageTimer_.stop();
+        connectionMessage_.clear();
     }
     applyPreferences();
 }

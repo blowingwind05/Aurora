@@ -45,14 +45,16 @@ int main()
     require(control.submit(*change).empty(), "Host queues a change in the negotiated budget");
     require(control.submit(*change) == "busy", "Host only queues one change at a time");
 
-    control.apply([](int target) { return target; });
+    control.apply([](int target) { return target + 1; });
     const auto applied = QByteArray::fromStdString(control.await());
     require(!ClientBitrate::validatedLine(set, applied).isEmpty(), "Client accepts the matching encoder acknowledgement");
     const ClientBitrate::Request anotherTarget{set.session, "8000"};
     require(ClientBitrate::validatedLine(anotherTarget, applied).isEmpty(), "Client rejects an acknowledgement for another target");
 
     ClientBitrate::Confirmation confirmed;
-    require(ClientBitrate::parseConfirmation(set, applied, confirmed) && confirmed.revision == 1, "An accepted change consumes exactly one revision");
+    require(ClientBitrate::parseConfirmation(set, applied, confirmed) && confirmed.revision == 1 &&
+            confirmed.encoderKbps == budget.encoder_kbps(6000) + 1,
+            "An accepted change records the encoder's rounded rate and advances one revision");
     require(control.submit(*change) == "stale", "Repeating an old revision cannot overwrite the result");
     const ClientBitrate::Request wrongRevision{set.session, set.kbps, 1};
     require(ClientBitrate::validatedLine(wrongRevision, applied).isEmpty(), "Client rejects an acknowledgement for the wrong revision");
@@ -100,7 +102,7 @@ int main()
             recovered.requestedKbps == 8000 && recovered.revision == 5,
             "Driver rejection preserves the last confirmed rate and consumes the revision");
     control.detach();
-    const int rebuiltRate = recovered.encoderKbps - 100;
+    const int rebuiltRate = recovered.requestedKbps + 1;
     control.attach(rebuiltRate);
     require(ClientBitrate::parseConfirmation(statusRequest, QByteArray::fromStdString(control.status()), recovered) &&
             recovered.requestedKbps == 8000 && recovered.encoderKbps == rebuiltRate && recovered.revision == 5,
@@ -130,11 +132,14 @@ int main()
     require(expanded.submit({token, 150000, 0}).empty(), "The current encoder accepts a request beyond the starting rate");
     expanded.apply([&](int target) {
         require(target == separateCeiling.encoder_kbps(150000), "Increasing the rate uses the same overhead calculation");
-        return target;
+        return 150001;
     });
     const ClientBitrate::Request fullRate{QByteArray::fromStdString(token), "150000", 0};
-    require(!ClientBitrate::validatedLine(fullRate, QByteArray::fromStdString(expanded.await())).isEmpty(),
-            "The client confirms the in-session increase");
+    ClientBitrate::Confirmation fullRateReply;
+    require(ClientBitrate::parseConfirmation(fullRate, QByteArray::fromStdString(expanded.await()), fullRateReply) &&
+            fullRateReply.encoderKbps == 150001 && fullRateReply.maximumKbps == 150000 &&
+            expanded.resume_target() == 150000,
+            "Observed encoder bitrate does not raise the configured ceiling");
 
     HostBitrate::control_t unsupported(token, budget);
     unsupported.attach(0);

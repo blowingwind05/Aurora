@@ -19,7 +19,8 @@ public:
     bool canUseActiveSafetyControls() const;
     bool hasPendingAudioGainWrite() const { return writingAudioGain_ || queuedAudioGain_ || verifyingAudioGain_; }
     bool busy() const { return !safetyRequest_.isNull() || !audioGainRequest_.isNull(); }
-    bool needsService() const { return busy() || safetyRefresh_.isActive() || audioGainRefresh_.isActive(); }
+    bool needsService() const { return busy() || safetyRefresh_.isActive() || audioGainRefresh_.isActive() ||
+        safetyMessageTimer_.isActive() || audioGainMessageTimer_.isActive(); }
     bool matches(Channel channel, const QUuid &token) const;
     void initializePreferences(const QJsonObject &preferences);
     void refresh();
@@ -55,6 +56,7 @@ private:
     Stream::SessionSafetyAction safetyAction_ = Stream::SessionSafetyAction::Status;
     std::optional<Stream::Control::SessionSafetyState> safetyState_;
     bool safetyUnsupported_ = false;
+    bool unsupportedStatusSeen_ = false;
     QTimer safetyRefresh_{this};
     StreamSession::SafetyReadBackoff safetyReadBackoff_;
     QTimer audioGainRefresh_{this};
@@ -65,6 +67,7 @@ private:
     QTimer safetyMessageTimer_{this};
     QUuid audioGainRequest_;
     bool audioGainProbed_ = false;
+    bool unsupportedGainStatusSeen_ = false;
     bool audioGainPreferencePending_ = false;
     std::optional<int> confirmedAudioGain_;
     std::optional<int> writingAudioGain_;

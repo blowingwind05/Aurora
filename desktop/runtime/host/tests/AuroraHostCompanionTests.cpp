@@ -60,6 +60,26 @@ void configTests(const std::filesystem::path& profile)
     CloseHandle(raw);
     check(!Aurora::HostService::protectedPath(path, false, &nobody), "user-owned config passed privileged ACL check");
 }
+
+void pairingSnapshotTests(const std::filesystem::path& profile)
+{
+    const auto path = profile / L"pairing-snapshot-fixture.json";
+    constexpr auto pem = "paired fixture certificate";
+    const auto record = Json{{"root", {{"named_devices", Json::array({{{"cert", pem}}})}}}}.dump();
+    const auto writer = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    check(writer != INVALID_HANDLE_VALUE, "open fixture for an exclusive write");
+    Handle exclusive(writer);
+    DWORD bytes = 0;
+    check(WriteFile(writer, record.data(), static_cast<DWORD>(record.size()), &bytes, nullptr) && bytes == record.size(), "write pairing snapshot");
+    std::thread release([exclusive = std::move(exclusive)]() mutable {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        exclusive.reset();
+    });
+    const bool authorized = pairedInState(path, pem);
+    release.join();
+    check(authorized && !pairedInState(path, "other certificate"), "read fresh paired state after temporary sharing conflict");
+    std::filesystem::remove(path);
+}
 }
 
 int main(int argc, char** argv)
@@ -68,6 +88,7 @@ try {
     Options options;
     options.profile = std::filesystem::absolute(argv[1]);
     configTests(options.profile);
+    pairingSnapshotTests(options.profile);
     HANDLE raw = nullptr;
     check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw), "process token");
     Handle token(raw);

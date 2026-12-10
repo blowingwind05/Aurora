@@ -36,7 +36,12 @@ DisplaySessionController::DisplaySessionController(SessionControlTransport &tran
     privacyDisplayPoll_.setSingleShot(true);
     connect(&privacyDisplayPoll_, &QTimer::timeout, this, &DisplaySessionController::refreshPrivacyDisplay);
     discoveryPoll_.setSingleShot(true);
-    connect(&discoveryPoll_, &QTimer::timeout, this, &DisplaySessionController::discover);
+    connect(&discoveryPoll_, &QTimer::timeout, this, [this] {
+        if (unsupportedInventorySeen_)
+            refresh();
+        else
+            discover();
+    });
     topologyPoll_.setSingleShot(true);
     connect(&topologyPoll_, &QTimer::timeout, this, [this] {
         if (displayRequest_.isNull() && !displaySwitch_.active() && !privacyDisplayPoll_.isActive())
@@ -58,7 +63,8 @@ void DisplaySessionController::setDisplayMessage(const QString &message, bool in
 
 bool DisplaySessionController::needsService() const
 {
-    return !displayRequest_.isNull() || switchActive() || privacyDisplayPoll_.isActive() || discoveryPoll_.isActive();
+    return busy() || privacyDisplayPoll_.isActive() || discoveryPoll_.isActive() ||
+        topologyPoll_.isActive() || displayMessageTimer_.isActive();
 }
 
 void DisplaySessionController::discover()
@@ -95,13 +101,25 @@ QVariantMap DisplaySessionController::state() const
     state.insert(QStringLiteral("switchTarget"), displaySwitch_.target());
     state.insert(QStringLiteral("creating"), displayOperation_ == QLatin1String("create"));
     state.insert(QStringLiteral("message"), displayMessage_);
+    if (!privacyAllowsChanges_()) {
+        state.insert(QStringLiteral("canCreate"), false);
+        state.insert(QStringLiteral("canSelect"), false);
+        state.insert(QStringLiteral("canConfigure"), false);
+        auto displays = state.value(QStringLiteral("displays")).toList();
+        for (auto &entry : displays) {
+            auto display = entry.toMap();
+            display.insert(QStringLiteral("removable"), false);
+            entry = std::move(display);
+        }
+        state.insert(QStringLiteral("displays"), displays);
+    }
     return state;
 }
 
 std::optional<DisplaySessionController::VideoFormatChange> DisplaySessionController::planVideoFormat(
     QVariantMap current, QVariantMap requested, const QSize &reportedVideoSize) const
 {
-    if (!displaySnapshot_.value(QStringLiteral("canConfigure")).toBool())
+    if (!privacyAllowsChanges_() || !displaySnapshot_.value(QStringLiteral("canConfigure")).toBool())
         return {};
     const auto previousResolution = current.take(QStringLiteral("resolution")).toString();
     const auto resolution = requested.take(QStringLiteral("resolution")).toString();
@@ -135,7 +153,7 @@ bool DisplaySessionController::requestDisplay(const QString &operation, const QS
     if (!context.displayAvailable || !context.controlsAvailable || !displayRequest_.isNull() ||
         displaySwitch_.active() || (!reading && !privacyAllowsChanges_())) {
         if (!reading && displayRequest_.isNull()) {
-            setDisplayMessage(SessionControlText::tr("暂时无法更改显示器，请确认隐私保护已关闭。"));
+            setDisplayMessage(SessionControlText::tr("当前无法更改显示器，请等待会话操作完成。"));
             emit changed();
         }
         return false;
@@ -279,14 +297,18 @@ void DisplaySessionController::complete(const Control::Result &result)
     if (reading) {
         if (snapshot.isEmpty() && (displaySnapshot_.isEmpty() || recheckingDisplays_ || !silentList))
             qWarning() << "Session display inventory unconfirmed, result:" << static_cast<int>(result.status);
-        if (result.status == Control::Status::CapabilityUnavailable) {
+        const bool missingInventory = result.status == Control::Status::CapabilityUnavailable;
+        if (missingInventory && unsupportedInventorySeen_) {
             topologyPoll_.stop();
             discoveryPoll_.stop();
             privacyDisplayPoll_.stop();
             privacyDisplayRefresh_.clear();
+        } else if (missingInventory && !displaySwitch_.active()) {
+            discoveryPoll_.start(600);
         } else if (context.streaming && context.controlsAvailable) {
             topologyPoll_.start(topologyPollMs);
         }
+        unsupportedInventorySeen_ = missingInventory;
     }
     if (privacyDisplayRefresh_.pending())
         privacyDisplayPoll_.start(displayPollMs);
@@ -298,6 +320,13 @@ void DisplaySessionController::complete(const Control::Result &result)
     if (displaySwitch_.active()) {
         recheckingDisplays_ = false;
         const bool configuring = displaySwitch_.format().valid();
+        if (!reading && snapshot.isEmpty() && !result.displaySnapshot.isEmpty()) {
+            const auto status = QJsonDocument::fromJson(result.displaySnapshot).object().value(QStringLiteral("status")).toString();
+            if (status == QLatin1String("busy") || status == QLatin1String("denied")) {
+                refreshAfterRejection_ = true;
+                return finishDisplaySwitch(SessionControlText::tr("被控端当前无法更改显示器。"));
+            }
+        }
         if (configuring && operation == QLatin1String("configure") &&
             result.status == Control::Status::CapabilityUnavailable)
             return finishDisplaySwitch(SessionControlText::tr("被控端不支持热切换画面。"), false, false, true);
@@ -413,11 +442,7 @@ void DisplaySessionController::settleDisplaySwitch(const QString &message, bool 
         return;
     }
     if (refreshInventory) {
-        const auto sequence = displaySwitchSequence_;
-        QTimer::singleShot(150, this, [this, sequence] {
-            if (displaySwitchSequence_ == sequence)
-                refresh();
-        });
+        topologyPoll_.start(150);
     }
     if (configuring)
         emit formatChangeFinished(applied, fallback, message);
@@ -430,6 +455,7 @@ void DisplaySessionController::reset()
     discoveryPoll_.stop();
     topologyPoll_.stop();
     discoveryAttempts_ = 0;
+    unsupportedInventorySeen_ = false;
     privacyDisplayRefresh_.clear();
     if (!displayRequest_.isNull())
         transport_.cancelRequest(Channel::Display, displayRequest_);

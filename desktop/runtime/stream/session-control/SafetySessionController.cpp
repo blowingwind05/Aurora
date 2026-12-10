@@ -227,10 +227,12 @@ void SafetySessionController::completeSafety(const Control::Result &result)
         safetyReadBackoff_.reset();
     if (result.safety && (!result.safety->starting || !safetyState_))
         safetyState_ = result.safety;
-    if (reading && unsupported) {
+    const bool missingStatus = reading && unsupported;
+    if (missingStatus && unsupportedStatusSeen_) {
         safetyUnsupported_ = true;
         safetyState_.reset();
     }
+    unsupportedStatusSeen_ = missingStatus;
     if (!result.safety && result.status != Status::SafetyPending)
         qWarning() << "Session safety state unconfirmed, result:" << static_cast<int>(result.status);
     for (const auto &setting : StreamSession::SafetyOptions) {
@@ -269,6 +271,7 @@ void SafetySessionController::revokeSessionSafety()
     safetyState_.reset();
     safetyConfirmed_ = false;
     safetyUnsupported_ = false;
+    unsupportedStatusSeen_ = false;
     safetyMessageTimer_.stop();
     safetyMessage_.clear();
     if (!safetyRequest_.isNull())
@@ -357,6 +360,10 @@ void SafetySessionController::completeAudioGain(const Control::Result &result)
         return;
     }
 
+    const bool missingStatus = !written && result.status == Control::Status::CapabilityUnavailable;
+    const bool unsupported = missingStatus && unsupportedGainStatusSeen_;
+    unsupportedGainStatusSeen_ = missingStatus;
+
     if (result.audioGain && (!written || written == result.audioGain)) {
         const auto verified = std::exchange(verifyingAudioGain_, std::nullopt);
         audioGainReadBackoff_.reset();
@@ -373,7 +380,7 @@ void SafetySessionController::completeAudioGain(const Control::Result &result)
     } else if (written) {
         reportAudioGainFailure(SessionControlText::tr("被控端未确认采集音量调整。"));
         // A lost reply may follow a successful write. Read back before sending any queued value.
-        if (result.status == Control::Status::CapabilityUnavailable || !startAudioGain()) {
+        if (!startAudioGain()) {
             confirmedAudioGain_.reset();
             queuedAudioGain_.reset();
         } else {
@@ -382,7 +389,7 @@ void SafetySessionController::completeAudioGain(const Control::Result &result)
     } else {
         qWarning() << "Session capture audio gain unconfirmed, result:" << static_cast<int>(result.status);
         confirmedAudioGain_.reset();
-        if (result.status != Control::Status::CapabilityUnavailable) {
+        if (!unsupported) {
             audioGainProbed_ = false;
             audioGainRefresh_.start(audioGainReadBackoff_.nextDelayMs());
         } else {
@@ -399,6 +406,7 @@ void SafetySessionController::revokeAudioGain()
     audioGainRefresh_.stop();
     audioGainReadBackoff_.reset();
     audioGainProbed_ = false;
+    unsupportedGainStatusSeen_ = false;
     confirmedAudioGain_.reset();
     writingAudioGain_.reset();
     queuedAudioGain_.reset();

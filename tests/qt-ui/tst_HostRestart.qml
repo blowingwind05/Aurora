@@ -1,14 +1,15 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtTest 1.2
-import "../../desktop/app/qml/common" as Aurora
 import "../../desktop/app/qml/pages/host" as Host
 
 Item {
+    id: root
     width: 950
     height: 740
+    property int hostPageWidth: 950
 
-    Host.HostPage { id: page; anchors.fill: parent; reduceMotion: true }
+    Host.HostPage { id: page; width: root.hostPageWidth; height: root.height; reduceMotion: true }
     SignalSpy { id: hostAction; target: page; signalName: "actionRequested" }
     SignalSpy { id: settingsAction; target: page; signalName: "sunshineRequested" }
 
@@ -42,54 +43,99 @@ Item {
         function cleanup() {
             const dialog = lookup("sunshineRestartDialog")
             if (dialog.visible) dialog.close()
+            root.hostPageWidth = 950
             hostAction.clear()
             settingsAction.clear()
         }
 
-        function test_addressCopyUsesIconOnlyHover() {
-            page.hostState = Object.assign(hostState(false, "running", "ready"), {
-                lanAddress: "192.0.2.1", tailscaleAddress: "100.100.0.18"
-            })
-            wait(20)
-            const addresses = ["hostCopyLan", "hostCopyTailnet"]
-            for (const name of addresses) {
-                const button = lookup(name)
-                compare(button.hoverFill, Qt.rgba(0, 0, 0, 0))
-                mousePress(button, button.width / 2, button.height / 2)
-                verify(button.down, name)
-                compare(button.background.color, Qt.rgba(0, 0, 0, 0))
-                mouseRelease(button, button.width / 2, button.height / 2)
-            }
-            compare(hostAction.count, addresses.length)
-            compare(hostAction.signalArguments[0][0], addresses[0])
-            compare(hostAction.signalArguments[1][0], addresses[1])
-
-            const lan = lookup(addresses[0])
-            lan.forceActiveFocus(Qt.TabFocusReason)
-            verify(lan.visualFocus)
-            compare(lan.icon.color, Aurora.AuroraTheme.blue)
-            compare(lan.background.border.width, 2)
+        function test_lanDiagnostics_data() {
+            const nic = "以太网 · Intel(R) Ethernet"
+            return [
+                {tag: "LAN and gateway", adapter: nic, ip: "10.0.0.121", gateway: "10.0.0.1",
+                    expectedAdapter: nic, expectedLan: "10.0.0.121 · 网关 10.0.0.1"},
+                {tag: "LAN only", adapter: nic, ip: "10.0.0.121", gateway: "",
+                    expectedAdapter: nic, expectedLan: "10.0.0.121"},
+                {tag: "gateway only", adapter: nic, ip: "", gateway: "10.0.0.1",
+                    expectedAdapter: nic, expectedLan: "网关 10.0.0.1"},
+                {tag: "disconnected", adapter: "", ip: "", gateway: "",
+                    expectedAdapter: "未检测到", expectedLan: "未连接"}
+            ]
         }
 
-        function test_ipv6AddressCopy() {
-            const state = hostState(false, "running", "ready")
-            page.hostState = state
-            const addresses = lookup("hostAddresses")
+        function test_lanDiagnostics(data) {
+            page.hostState = Object.assign(hostState(false, "disabled"), {
+                allowed: false, networkAdapter: data.adapter, lanIp: data.ip, defaultGateway: data.gateway
+            })
+            verify(lookup("hostNetworkInfo").visible)
+            const adapter = lookup("hostNetworkAdapter")
+            compare(adapter.label, "活动网卡")
+            compare(adapter.value, data.expectedAdapter)
+            const lan = lookup("hostLanGateway")
+            compare(lan.label, "局域网 / 网关")
+            compare(lan.value, data.expectedLan)
+        }
+
+        function test_tailscaleDiagnostics_data() {
+            return [
+                {tag: "disconnected", adapter: "未启动", ip: "", expectedIp: "—"},
+                {tag: "embedded", adapter: "内置组网（无虚拟网卡）", ip: "100.107.223.82", expectedIp: "100.107.223.82"},
+                {tag: "system", adapter: "Tailscale Tunnel", ip: "100.100.0.18", expectedIp: "100.100.0.18"}
+            ]
+        }
+
+        function test_tailscaleDiagnostics(data) {
+            page.hostState = Object.assign(hostState(false, "disabled"), {
+                allowed: false, tailscaleAdapter: data.adapter, tailscaleIp: data.ip
+            })
+            const adapter = lookup("hostTailscaleAdapter")
+            compare(adapter.label, "Tailscale 网卡")
+            compare(adapter.value, data.adapter)
+            const ip = lookup("hostTailscaleIp")
+            compare(ip.label, "Tailscale IP")
+            compare(ip.value, data.expectedIp)
+        }
+
+        function test_publicIpv6Layout() {
+            const address = "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff"
+            const state = Object.assign(hostState(false, "disabled"), {allowed: false})
+            page.hostState = Object.assign({}, state, {ipv6Address: address})
+            const network = lookup("hostNetworkInfo")
+            const grid = lookup("hostNetworkGrid")
             const ipv6 = lookup("hostIpv6")
-            const button = lookup("hostCopyIpv6")
-            verify(!addresses.visible && !ipv6.visible && !button.visible)
 
-            page.hostState = Object.assign({}, state, {ipv6Address: "2001:db8::56"})
-            verify(addresses.visible && ipv6.visible && button.visible)
+            verify(ipv6.visible)
             compare(ipv6.label, "公网 IPv6")
-            compare(ipv6.value, "2001:db8::56")
-            compare(button.Accessible.name, "复制公网 IPv6 地址")
-            click("hostCopyIpv6")
-            compare(hostAction.count, 1)
-            compare(hostAction.signalArguments[0][0], "hostCopyIpv6")
+            compare(ipv6.value, address)
+            compare(grid.columns, 2)
+            tryVerify(function() { return grid.width > 0 && ipv6.width === grid.width })
+            compare(ipv6.x, 0)
+            const wideHeight = ipv6.height
 
-            page.hostState = Object.assign({}, state, {lanAddress: "192.0.2.1"})
-            verify(addresses.visible && !ipv6.visible && !button.visible)
+            root.hostPageWidth = 240
+            tryCompare(grid, "columns", 1)
+            tryVerify(function() { return ipv6.width === grid.width && ipv6.height > wideHeight })
+            const expandedHeight = grid.height
+
+            page.hostState = state
+            verify(network.visible && !ipv6.visible)
+            tryVerify(function() { return grid.height < expandedHeight })
+            page.hostState = Object.assign({}, state, {available: false})
+            verify(!network.visible)
+        }
+
+        function test_networkDiagnosticsAreReadOnly() {
+            page.hostState = Object.assign(hostState(false, "running", "ready"), {
+                lanIp: "10.0.0.121", tailscaleIp: "100.107.223.82", ipv6Address: "2001:db8::56"
+            })
+            const network = lookup("hostNetworkInfo")
+            verify(network.visible)
+            const descendants = [network]
+            while (descendants.length) {
+                const item = descendants.pop()
+                verify(!(item instanceof AbstractButton), item.objectName)
+                for (const child of item.children)
+                    descendants.push(child)
+            }
         }
 
         function test_detectionFeedbackShowsOncePerResult() {

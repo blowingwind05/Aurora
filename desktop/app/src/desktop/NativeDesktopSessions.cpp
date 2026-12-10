@@ -158,18 +158,28 @@ void NativeDesktop::connectionAccountReady(bool statusUnavailable)
     if (!connection)
         return;
     if (statusUnavailable) {
+        if (connection->streamingConfirmed)
+            return;
         cancelConnection(tr("暂时无法确认 Tailscale 网络状态，连接已停止。"));
         return;
     }
     if (!ownsConnection()) {
         if (tailnetStatus.state != aurora::tailscale::BackendState::Connected)
             cancelConnection(tr("Tailscale 已断开，连接已停止。"));
-        else if (tailnetStatus.account == connection->account && embeddedSelected == connection->embedded)
-            cancelConnection(tr("当前 Tailscale 网络中已找不到被控设备，连接已停止。"));
-        else
+        else if (!(tailnetStatus.account == connection->account) || embeddedSelected != connection->embedded)
             cancelConnection(tr("Tailscale 账号或本机设备已变化，连接已停止。"));
+        else if (connection->streamingConfirmed && !std::exchange(connection->peerMissingInLastStatus, true)) {
+            const auto attempt = connection->attempt;
+            QTimer::singleShot(1000, this, [this, attempt] {
+                if (connection && connection->attempt == attempt && connection->peerMissingInLastStatus)
+                    readTailnet(false);
+            });
+        } else {
+            cancelConnection(tr("当前 Tailscale 网络中已找不到被控设备，连接已停止。"));
+        }
         return;
     }
+    connection->peerMissingInLastStatus = false;
     if (connection->routesVerified || connection->verificationGeneration != tailnetGeneration)
         return;
     connection->routesVerified = true;
@@ -202,6 +212,7 @@ void NativeDesktop::prepareNextRoute()
     auto &next = *connection;
     next.launched = false;
     next.streamingConfirmed = false;
+    next.peerMissingInLastStatus = false;
     next.selected = next.routes.dequeue();
     next.prepared.reset();
     next.controls.reset();

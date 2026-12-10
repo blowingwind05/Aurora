@@ -81,6 +81,7 @@ public:
         overlay->ready_ = makeEvent(prefix + L".ready");
         overlay->stop_ = makeEvent(prefix + L".stop");
         overlay->lost_ = makeEvent(prefix + L".lost");
+        overlay->hotkeyUnavailable_ = makeEvent(prefix + L".hotkey-unavailable");
         if (!overlay->ready_ || !overlay->stop_ || !overlay->lost_) {
             return {};
         }
@@ -126,6 +127,11 @@ public:
             && WaitForSingleObject(lost_.get(), 0) == WAIT_TIMEOUT;
     }
 
+    bool hotkeyUnavailable() const
+    {
+        return hotkeyUnavailable_ && WaitForSingleObject(hotkeyUnavailable_.get(), 0) == WAIT_OBJECT_0;
+    }
+
 private:
     static Handle makeEvent(const std::wstring &name)
     {
@@ -157,6 +163,7 @@ private:
     Handle ready_;
     Handle stop_;
     Handle lost_;
+    Handle hotkeyUnavailable_;
     Handle process_;
 };
 

@@ -803,8 +803,7 @@ void SessionSupervisor::beginStop(SessionEnd reason)
     if (phase_ == Phase::Idle || phase_ == Phase::Stopping || pendingFinish_)
         return;
     stopReason_ = reason;
-    resumeAfterRelayStop_ = reason == SessionEnd::RelayLost &&
-        platform_ == Stream::RuntimePlatform::Windows && canKeepApplication();
+    resumeAfterRelayStop_ = reason == SessionEnd::RelayLost && canKeepApplication();
     startupDeadline_.stop();
     setPhase(Phase::Stopping);
     controls_.privacy().revoke();

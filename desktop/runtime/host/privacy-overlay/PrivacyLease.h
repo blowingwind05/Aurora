@@ -126,6 +126,7 @@ public:
         constexpr DWORD notificationAccess = EVENT_MODIFY_STATE | SYNCHRONIZE;
         ready_.reset(OpenEventW(notificationAccess, FALSE, (args.prefix + L".ready").c_str()));
         lost_.reset(OpenEventW(notificationAccess, FALSE, (args.prefix + L".lost").c_str()));
+        hotkeyUnavailable_.reset(OpenEventW(EVENT_MODIFY_STATE, FALSE, (args.prefix + L".hotkey-unavailable").c_str()));
         if (!ready_ || !lost_ || !running()) return false;
 
         // Keep a second launch for this lease from signaling .lost for the
@@ -162,11 +163,17 @@ public:
         return reportedLost_;
     }
 
+    void reportHotkeyUnavailable() const noexcept
+    {
+        if (hotkeyUnavailable_) SetEvent(hotkeyUnavailable_.get());
+    }
+
 private:
     Handle host_;
     Handle stop_;
     Handle ready_;
     Handle lost_;
+    Handle hotkeyUnavailable_;
     Handle instance_;
     bool accepted_ = false;
     bool reportedLost_ = false;

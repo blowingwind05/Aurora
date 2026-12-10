@@ -16,6 +16,8 @@ public:
     bool matches(Channel channel, const QUuid &token) const;
     bool complete(Channel channel, const QUuid &token, const Stream::Control::Result &result);
     bool allowsPlaybackReplacement() const;
+    // Bound an external event loop's sleep without polling idle timers at frame rate.
+    int serviceWaitMs(int idleWaitMs) const;
     void initializePreferences(const QJsonObject &preferences);
 
     BitrateSessionController &bitrate() { return bitrate_; }

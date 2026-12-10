@@ -103,8 +103,18 @@ bool pairedInState(const std::filesystem::path& file, std::string_view pem)
 {
     try {
         // Sunshine replaces state atomically. Retain a snapshot without blocking its rename.
-        const auto raw = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
-            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        const auto openSnapshot = [&] {
+            return CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        };
+        auto raw = openSnapshot();
+        // A short-lived writer or scanner can hold the file open. Re-read the
+        // current state after contention, keeping authorization fail-closed.
+        for (int attempt = 0; raw == INVALID_HANDLE_VALUE && attempt < 5 &&
+             GetLastError() == ERROR_SHARING_VIOLATION; ++attempt) {
+            std::this_thread::sleep_for(20ms);
+            raw = openSnapshot();
+        }
         if (raw == INVALID_HANDLE_VALUE) return false;
         Handle snapshot(raw);
         BY_HANDLE_FILE_INFORMATION info{};

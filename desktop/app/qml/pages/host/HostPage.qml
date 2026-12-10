@@ -254,51 +254,30 @@ Item {
         }
     }
 
-    component Address: Item {
-        id: address
-        property string label
-        property string value
-        property string copyLabel
-        property string copyAction
-        property alias copyObjectName: copyButton.objectName
-        implicitHeight: Math.max(34, addressText.implicitHeight) + 18
+    component NetworkField: Column {
+        id: field
+        required property string label
+        property alias value: valueText.text
+        property bool monospace: false
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        Layout.alignment: Qt.AlignTop
+        spacing: 2
 
-        Column {
-            id: addressText
-            anchors.left: parent.left
-            anchors.right: copyButton.left
-            anchors.rightMargin: 5
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 1
-
-            HostText {
-                text: address.label
-                font.pixelSize: 12
-                color: AuroraTheme.muted
-            }
-            HostText {
-                width: parent.width
-                text: address.value
-                font.family: AuroraTheme.windows ? "Consolas" : AuroraTheme.mac ? "Menlo" : "monospace"
-                font.pixelSize: 12
-                font.weight: AuroraTheme.emphasisWeight
-                wrapMode: Text.WrapAnywhere
-            }
+        HostText {
+            width: parent.width
+            text: field.label
+            font.pixelSize: 12
+            color: AuroraTheme.muted
+            wrapMode: Text.Wrap
         }
-        AuroraButton {
-            id: copyButton
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            width: 34
-            height: 34
-            quiet: true
-            hoverFill: "transparent"
-            text: address.copyLabel
-            hint: text
-            icon.source: AuroraTheme.icon("copy")
-            display: AbstractButton.IconOnly
-            enabled: !page.busy
-            onClicked: page.actionRequested(address.copyAction)
+        HostText {
+            id: valueText
+            width: parent.width
+            font.family: !field.monospace ? AuroraTheme.font
+                : AuroraTheme.windows ? "Consolas" : AuroraTheme.mac ? "Menlo" : "monospace"
+            font.weight: Font.Medium
+            wrapMode: field.monospace ? Text.WrapAnywhere : Text.Wrap
         }
     }
 
@@ -475,53 +454,63 @@ Item {
                         }
                     }
 
-                    GridLayout {
-                        objectName: "hostAddresses"
+                    Column {
+                        objectName: "hostNetworkInfo"
                         width: parent.width
-                        height: implicitHeight
-                        columns: width < 420 ? 1 : 2
-                        columnSpacing: 2 * page.panelInset
-                        rowSpacing: 0
-                        visible: lan.value.length > 0 || tail.value.length > 0 || ipv6.value.length > 0
+                        bottomPadding: 10
+                        spacing: 10
+                        visible: page.hostState.available !== false
 
-                        Address {
-                            id: lan
-                            objectName: "hostLan"
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            Layout.alignment: Qt.AlignTop
-                            visible: value.length > 0
-                            label: qsTr("局域网")
-                            value: page.hostState.lanAddress || ""
-                            copyLabel: qsTr("复制局域网地址")
-                            copyAction: "hostCopyLan"
-                            copyObjectName: "hostCopyLan"
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            color: AuroraTheme.divider
                         }
-                        Address {
-                            id: tail
-                            objectName: "hostTailnet"
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            Layout.alignment: Qt.AlignTop
-                            visible: value.length > 0
-                            label: "Tailscale"
-                            value: page.hostState.tailscaleAddress || ""
-                            copyLabel: qsTr("复制 Tailscale 地址")
-                            copyAction: "hostCopyTailnet"
-                            copyObjectName: "hostCopyTailnet"
-                        }
-                        Address {
-                            id: ipv6
-                            objectName: "hostIpv6"
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            Layout.alignment: Qt.AlignTop
-                            visible: value.length > 0
-                            label: qsTr("公网 IPv6")
-                            value: page.hostState.ipv6Address || ""
-                            copyLabel: qsTr("复制公网 IPv6 地址")
-                            copyAction: "hostCopyIpv6"
-                            copyObjectName: "hostCopyIpv6"
+
+                        GridLayout {
+                            id: hostNetworkGrid
+                            objectName: "hostNetworkGrid"
+                            width: parent.width
+                            height: implicitHeight
+                            columns: width < 420 ? 1 : 2
+                            columnSpacing: 2 * page.panelInset
+                            rowSpacing: 10
+
+                            NetworkField {
+                                objectName: "hostNetworkAdapter"
+                                label: qsTr("活动网卡")
+                                value: page.hostState.networkAdapter || qsTr("未检测到")
+                            }
+                            NetworkField {
+                                objectName: "hostLanGateway"
+                                label: qsTr("局域网 / 网关")
+                                value: {
+                                    const ip = page.hostState.lanIp
+                                    const gateway = page.hostState.defaultGateway
+                                    if (ip)
+                                        return gateway ? ip + qsTr(" · 网关 ") + gateway : ip
+                                    return gateway ? qsTr("网关 ") + gateway : qsTr("未连接")
+                                }
+                            }
+                            NetworkField {
+                                objectName: "hostTailscaleAdapter"
+                                label: qsTr("Tailscale 网卡")
+                                value: page.hostState.tailscaleAdapter || qsTr("未启动")
+                            }
+                            NetworkField {
+                                objectName: "hostTailscaleIp"
+                                label: qsTr("Tailscale IP")
+                                value: page.hostState.tailscaleIp || "—"
+                                monospace: true
+                            }
+                            NetworkField {
+                                objectName: "hostIpv6"
+                                Layout.columnSpan: hostNetworkGrid.columns
+                                visible: value.length > 0
+                                label: qsTr("公网 IPv6")
+                                value: page.hostState.ipv6Address || ""
+                                monospace: true
+                            }
                         }
                     }
                     HostText {

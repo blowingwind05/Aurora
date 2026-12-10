@@ -7,6 +7,7 @@ target_sources(Aurora PRIVATE
     src/ui/aurora-brand.qrc
     src/ui/DesktopBridge.cpp src/ui/DesktopBridge.h
     src/ui/StreamSessionWindow.cpp src/ui/StreamSessionWindow.h
+    src/desktop/HostNetworkInfo.cpp src/desktop/HostNetworkInfo.h
     src/desktop/NativeDesktop.cpp src/desktop/NativeDesktop.h
     src/desktop/NativeDesktopCompanion.cpp src/desktop/NativeDesktopSessions.cpp src/desktop/NativeDesktopRouteQuality.cpp src/desktop/NativeDesktopPairing.cpp src/desktop/NativeDesktopPairingHost.cpp
     src/desktop/NativeDesktopWallpapers.cpp src/desktop/NativeDesktopPower.cpp

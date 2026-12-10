@@ -159,8 +159,11 @@ private slots:
     void displayInventoryAndRecovery();
     void displayDiscoveryRetries();
     void displayBackgroundRefresh();
+    void displayInventorySurvivesMissingActiveOutput();
+    void displayInventoryAcceptsLargeValidSnapshot();
     void displayRefreshAfterRejection();
     void displaySelectAndPresentation();
+    void displaySwitchAcceptsAlreadyCommittedReply();
     void displayHotFormat();
     void displayReleaseResult_data();
     void displayReleaseResult();
@@ -171,8 +174,12 @@ private slots:
     void privacyDisplayRestorationSettles();
     void privacyAppearanceAndCancellation();
     void privacyRetryAndUnsupported();
+    void privacyModeFailureDoesNotDisableStatus();
+    void virtualDisplayInventoryChangesUseHostCapabilities();
     void privacyEnableFeedback();
-    void transientFeedbackDoesNotNeedService();
+    void idleServiceHonorsRefreshAndFeedbackDeadlines();
+    void screensaverAllowsDisplayChanges();
+    void screensaverRestoredAfterPlaybackReplacement();
     void safetyPreferencesAndFinish();
     void safetyReadsBackAfterLostWrite();
     void audioGainCoalescesAndReadsBack();
@@ -202,7 +209,8 @@ void SessionControlTests::sameDisplayPendingRequiresConfiguration()
     snapshot.insert("pendingDisplayId", pending);
     snapshot.insert("switchGeneration", 10);
     const auto parsed = AuroraDisplayControls::snapshot(json(snapshot));
-    QCOMPARE(!parsed.isEmpty(), accepted);
+    QCOMPARE(parsed.value("displays").toList().size(), 2);
+    QCOMPARE(parsed.value("switchUnconfirmed").toBool(), !accepted);
     if (accepted)
         QCOMPARE(parsed.value("pendingDisplayId").toString(), QString::number(pending));
 }
@@ -317,6 +325,8 @@ void SessionControlTests::bitrateRetriesAndCancellation()
     transport.state.finishing = false;
     bitrate.refresh();
     transport.reply(Channel::Bitrate, {Status::CapabilityUnavailable});
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Bitrate), 1200);
+    transport.reply(Channel::Bitrate, {Status::CapabilityUnavailable});
     bitrate.refresh();
     QVERIFY(!transport.busy(Channel::Bitrate));
     QCOMPARE(bitrate.requestChange(18000, 15000), Change::Unavailable);
@@ -339,8 +349,13 @@ void SessionControlTests::bitrateReportsUnsupportedLiveChange()
     QCOMPARE(unsupported.first().first().toInt(), 16000);
     QCOMPARE(transport.request(Channel::Bitrate).operation, Operation::BitrateStatus);
     transport.reply(Channel::Bitrate, {Status::CapabilityUnavailable});
+    QVERIFY(bitrate.liveBitrate().has_value());
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Bitrate), 1200);
+    transport.reply(Channel::Bitrate, {Status::CapabilityUnavailable});
     QVERIFY(!bitrate.liveBitrate());
-    QVERIFY(!bitrate.needsService());
+    QVERIFY(bitrate.needsService());
+    QVERIFY(!bitrate.busy());
+    QTRY_VERIFY_WITH_TIMEOUT(!bitrate.needsService(), 5000);
 }
 
 void SessionControlTests::displayInventoryAndRecovery()
@@ -378,13 +393,15 @@ void SessionControlTests::displayDiscoveryRetries()
     QCOMPARE(transport.sent(Channel::Display), 1);
     QTRY_COMPARE_WITH_TIMEOUT(transport.sent(Channel::Display), 2, 1500);
     transport.reply(Channel::Display, {Status::CapabilityUnavailable});
+    QTRY_COMPARE_WITH_TIMEOUT(transport.sent(Channel::Display), 3, 1200);
+    transport.reply(Channel::Display, {Status::CapabilityUnavailable});
     QVERIFY(!display.needsService());
 
     display.reset();
     display.discover();
     replyDisplay(transport);
     display.discover();
-    QCOMPARE(transport.sent(Channel::Display), 3);
+    QCOMPARE(transport.sent(Channel::Display), 4);
 }
 
 void SessionControlTests::displayBackgroundRefresh()
@@ -409,14 +426,61 @@ void SessionControlTests::displayBackgroundRefresh()
     replyDisplay(transport, {{"status", "not-ready"}});
     QCOMPARE(display.state().value("message").toString(), message);
     QCOMPARE(display.state().value("displays").toList().size(), 2);
-    QVERIFY(!display.needsService());
+    QVERIFY(display.needsService());
 
     QTRY_COMPARE_WITH_TIMEOUT(transport.sent(Channel::Display), sent + 1, 5000);
     QCOMPARE(transport.request(Channel::Display).display.operation, QStringLiteral("list"));
     replyDisplay(transport, displaySnapshot(2));
     QCOMPARE(display.state().value("activeDisplayId").toString(), QStringLiteral("2"));
     QCOMPARE(display.state().value("message").toString(), message);
-    QVERIFY(!display.needsService());
+    QVERIFY(display.needsService());
+}
+
+void SessionControlTests::displayInventorySurvivesMissingActiveOutput()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &display = transport.core.display();
+    display.refresh();
+
+    auto waiting = displaySnapshot(2, QStringLiteral("not-ready"));
+    auto outputs = waiting.value("displays").toArray();
+    auto waking = outputs[1].toObject();
+    waking.insert("ready", false);
+    outputs[1] = waking;
+    waiting.insert("displays", outputs);
+    replyDisplay(transport, waiting);
+    QCOMPARE(display.state().value("displays").toList().size(), 2);
+    QVERIFY(display.state().value("activeDisplayId").toString().isEmpty());
+    QVERIFY(!display.state().value("canConfigure").toBool());
+    QVERIFY(!display.state().value("displays").toList().last().toMap().value("selectable").toBool());
+
+    waiting.remove("activeDisplayId");
+    const auto parsed = AuroraDisplayControls::snapshot(json(waiting));
+    QVERIFY(!parsed.isEmpty());
+    QCOMPARE(parsed.value("displays").toList().size(), 2);
+}
+
+void SessionControlTests::displayInventoryAcceptsLargeValidSnapshot()
+{
+    auto inventory = displaySnapshot();
+    const auto sample = inventory.value("displays").toArray().first().toObject();
+    QJsonArray outputs;
+    for (int id = 1; id <= 32; ++id) {
+        auto output = sample;
+        output.insert("id", id);
+        output.insert("name", QString(128, QChar(0x663e)));
+        outputs.append(output);
+    }
+    inventory.insert("displays", outputs);
+    const auto payload = json(inventory);
+    QVERIFY(payload.size() > 8192);
+    QCOMPARE(AuroraDisplayControls::snapshot(payload).value("displays").toList().size(), 32);
+    inventory.remove("videoFps");
+    const auto partial = AuroraDisplayControls::snapshot(json(inventory));
+    QCOMPARE(partial.value("displays").toList().size(), 32);
+    QVERIFY(!partial.contains("videoWidth"));
+    QVERIFY(AuroraDisplayControls::snapshot(payload + QByteArray(StreamSession::DisplaySnapshotMaxBytes, ' ')).isEmpty());
 }
 
 void SessionControlTests::displayRefreshAfterRejection()
@@ -443,7 +507,7 @@ void SessionControlTests::displayRefreshAfterRejection()
     QCOMPARE(display.state().value("displays").toList().size(), 1);
     QCOMPARE(display.state().value("message").toString(), message);
     QVERIFY(!display.requestDisplay("select", "2"));
-    QVERIFY(!display.needsService());
+    QVERIFY(display.needsService());
 }
 
 void SessionControlTests::displaySelectAndPresentation()
@@ -469,6 +533,25 @@ void SessionControlTests::displaySelectAndPresentation()
     replyDisplay(transport, displaySnapshot(2));
     QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayRelease));
     QVERIFY(transport.core.allowsPlaybackReplacement());
+    QCOMPARE(display.state().value("activeDisplayId").toString(), QStringLiteral("2"));
+}
+
+void SessionControlTests::displaySwitchAcceptsAlreadyCommittedReply()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    transport.releaseNeedsReply = true;
+    auto &display = transport.core.display();
+    QSignalSpy stopped(&display, &DisplaySessionController::stopRequested);
+    QVERIFY(display.requestDisplay("select", "2"));
+    display.beginPausedDisplaySwitch(true);
+    replyDisplay(transport, displaySnapshot(2));
+    QCOMPARE(stopped.size(), 0);
+    QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayRelease));
+    QVERIFY(display.switchActive());
+    display.confirmDisplayRelease(true);
+    QVERIFY(!display.switchActive());
+    QCOMPARE(stopped.size(), 0);
     QCOMPARE(display.state().value("activeDisplayId").toString(), QStringLiteral("2"));
 }
 
@@ -647,13 +730,13 @@ void SessionControlTests::privacyModeAndDisplayRefresh()
     transport.core.initializePreferences(transport.saved);
     auto &privacy = transport.core.privacy();
     QSignalSpy saved(&privacy, &PrivacySessionController::preferenceChangeRequested);
-    QVERIFY(!transport.core.allowsPlaybackReplacement());
+    QVERIFY(transport.core.allowsPlaybackReplacement());
     privacy.refresh();
     transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Off});
     QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyDisplayOff);
     transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::DisplayOff});
     QCOMPARE(privacy.state().toMap().value("mode").toString(), QStringLiteral("display-off"));
-    QVERIFY(!transport.core.allowsPlaybackReplacement());
+    QVERIFY(transport.core.allowsPlaybackReplacement());
     QCOMPARE(transport.request(Channel::Display).display.operation, QStringLiteral("list"));
     replyDisplay(transport, displaySnapshot(2));
     QCOMPARE(saved.size(), 1);
@@ -711,7 +794,7 @@ void SessionControlTests::privacyDisplayRestorationSettles()
     QVERIFY(display.needsService());
     QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
     replyDisplay(transport, restored);
-    QVERIFY(!display.needsService());
+    QVERIFY(display.needsService());
     QCOMPARE(display.state().value("displays").toList().size(), 2);
 
     privacy.setMode("screensaver");
@@ -721,7 +804,7 @@ void SessionControlTests::privacyDisplayRestorationSettles()
     QVERIFY(display.needsService());
     QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
     replyDisplay(transport, restored);
-    QVERIFY(!display.needsService());
+    QVERIFY(display.needsService());
 }
 
 void SessionControlTests::privacyAppearanceAndCancellation()
@@ -802,13 +885,119 @@ void SessionControlTests::privacyRetryAndUnsupported()
     QVERIFY(!privacy.state().toMap().contains("mode"));
     QTRY_COMPARE_WITH_TIMEOUT(transport.sent(Channel::Privacy), 3, 2500);
     transport.reply(Channel::Privacy, {Status::CapabilityUnavailable});
+    QVERIFY(privacy.state().isValid());
+    QTRY_COMPARE_WITH_TIMEOUT(transport.sent(Channel::Privacy), 4, 2400);
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Unsupported});
     privacy.refresh();
     QVERIFY(!transport.busy(Channel::Privacy));
     QVERIFY(!privacy.state().isValid());
     QVERIFY(transport.core.allowsPlaybackReplacement());
 }
 
-void SessionControlTests::transientFeedbackDoesNotNeedService()
+void SessionControlTests::privacyModeFailureDoesNotDisableStatus()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &privacy = transport.core.privacy();
+    privacy.setMode("display-off");
+    transport.reply(Channel::Privacy, {Status::CapabilityUnavailable});
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Privacy), 1000);
+    QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyStatus);
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Off});
+    privacy.setMode("screensaver");
+    QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyOn);
+}
+
+void SessionControlTests::virtualDisplayInventoryChangesUseHostCapabilities()
+{
+    FakeTransport transport;
+    auto &display = transport.core.display();
+    QVERIFY(display.requestDisplay("list"));
+    replyDisplay(transport);
+    QVERIFY(transport.core.allowsPlaybackReplacement());
+    QVERIFY(display.requestDisplay("select", "2"));
+    display.beginPausedDisplaySwitch(true);
+    replyDisplay(transport, {{"status", "busy"}});
+    QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayRelease));
+    QVERIFY(!display.switchActive());
+    QVERIFY(display.requestDisplay("create"));
+    replyDisplay(transport);
+    QVERIFY(display.requestDisplay("remove", "2"));
+    auto blocked = displaySnapshot();
+    auto outputs = blocked.value("displays").toArray();
+    auto virtualDisplay = outputs[1].toObject();
+    virtualDisplay.insert("removable", false);
+    outputs[1] = virtualDisplay;
+    blocked.insert("displays", outputs);
+    blocked.insert("canCreate", false);
+    replyDisplay(transport, blocked);
+    QVERIFY(!display.requestDisplay("create"));
+    QVERIFY(!display.requestDisplay("remove", "2"));
+}
+
+void SessionControlTests::screensaverAllowsDisplayChanges()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &display = transport.core.display();
+    auto &privacy = transport.core.privacy();
+    privacy.setMode("screensaver");
+    QVERIFY(transport.core.allowsPlaybackReplacement());
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::On});
+    replyDisplay(transport, displaySnapshot());
+
+    QVERIFY(display.requestDisplay("create"));
+    auto expanded = displaySnapshot();
+    auto outputs = expanded.value("displays").toArray();
+    auto extra = outputs[1].toObject();
+    extra.insert("id", 3);
+    outputs.append(extra);
+    expanded.insert("displays", outputs);
+    replyDisplay(transport, expanded);
+    QVERIFY(display.requestDisplay("remove", "3"));
+    replyDisplay(transport, displaySnapshot());
+    QVERIFY(display.requestDisplay("select", "2"));
+    display.beginPausedDisplaySwitch(true);
+    replyDisplay(transport, displaySnapshot(2));
+    QCOMPARE(display.state().value("activeDisplayId").toString(), QStringLiteral("2"));
+    QCOMPARE(privacy.state().toMap().value("mode").toString(), QStringLiteral("screensaver"));
+    QVERIFY(transport.core.allowsPlaybackReplacement());
+
+    privacy.setMode("display-off");
+    QVERIFY(!display.requestDisplay("create"));
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::DisplayOff});
+    // A cached inventory may still advertise the old capabilities.
+    replyDisplay(transport, displaySnapshot(1));
+    QVERIFY(!display.requestDisplay("create"));
+    QVERIFY(!display.requestDisplay("select", "2"));
+    QVERIFY(!display.requestDisplay("remove", "2"));
+    QVERIFY(transport.core.allowsPlaybackReplacement());
+}
+
+void SessionControlTests::screensaverRestoredAfterPlaybackReplacement()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &privacy = transport.core.privacy();
+    transport.saved.insert("privacy-mode", "screensaver");
+    privacy.setMode("screensaver");
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::On});
+    replyDisplay(transport);
+    QVERIFY(transport.core.allowsPlaybackReplacement());
+
+    transport.state.privacyAvailable = false;
+    privacy.revoke();
+    privacy.initializePreferences(transport.saved);
+    transport.state.privacyAvailable = true;
+    privacy.refresh();
+    QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyStatus);
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Off});
+    QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyOn);
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::On});
+    QCOMPARE(privacy.state().toMap().value("mode").toString(), QStringLiteral("screensaver"));
+}
+
+void SessionControlTests::idleServiceHonorsRefreshAndFeedbackDeadlines()
 {
     FakeTransport transport;
     prepareDisplay(transport);
@@ -854,10 +1043,12 @@ void SessionControlTests::transientFeedbackDoesNotNeedService()
     QVERIFY(!privacy.appearance().value("message").toString().isEmpty());
     QVERIFY(!safety.state().value("message").toString().isEmpty());
     QVERIFY(!safety.audioGain().value("message").toString().isEmpty());
-    QVERIFY(!bitrate.needsService());
-    QVERIFY(!display.needsService());
-    QVERIFY(!privacy.needsService());
-    QVERIFY(!safety.needsService());
+    QVERIFY(bitrate.needsService());
+    QVERIFY(display.needsService());
+    QVERIFY(privacy.needsService());
+    QVERIFY(safety.needsService());
+    const auto idleWait = transport.core.serviceWaitMs(6000);
+    QVERIFY(idleWait > 16 && idleWait <= 4500);
 
     QElapsedTimer elapsed;
     elapsed.start();

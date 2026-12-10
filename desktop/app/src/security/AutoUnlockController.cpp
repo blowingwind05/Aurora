@@ -75,10 +75,20 @@ void AutoUnlockController::query(const DeviceSecretKey &key, bool verify)
 
 void AutoUnlockController::checked(const DeviceSecretKey &key, bool verify, bool locked, bool supported, const QString &error)
 {
+    // A failed status read has not sent any input. Retry the read with the
+    // same session guard before deciding whether an unlock can be attempted.
+    if (!verify && query_ && !error.isEmpty() && verificationReads_ < 2) {
+        ++verificationReads_;
+        QTimer::singleShot(delayMs_, this, [this, gen = generation_, key] {
+            if (gen == generation_ && stage_ == Stage::Checking) query(key, false);
+        });
+        return;
+    }
     if (verify && (locked || !supported || !error.isEmpty()) && verificationReads_ < 3) {
         scheduleVerification(key);
         return;
     }
+    if (!verify) verificationReads_ = 0;
     stage_ = Stage::Done;
     if (!error.isEmpty() || !supported) {
         emit status(QStringLiteral("无法确认远端锁屏状态，请手动解锁"));

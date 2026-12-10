@@ -125,7 +125,7 @@ void drawLabel(HDC dc, RECT bounds, const wchar_t *text, int size, int weight, U
     if (font) DeleteObject(font);
 }
 
-bool paintCover(HWND window, HDC dc, const Artwork &artwork) noexcept
+bool paintCover(HWND window, HDC dc, const Artwork &artwork, const wchar_t *hotkey) noexcept
 {
     RECT bounds{};
     if (!GetClientRect(window, &bounds) || IsRectEmpty(&bounds)) return false;
@@ -143,16 +143,16 @@ bool paintCover(HWND window, HDC dc, const Artwork &artwork) noexcept
     const int margin = MulDiv(24, dpi, 96);
     const int hintWidth = MulDiv(168, dpi, 96);
     const int hintHeight = MulDiv(32, dpi, 96);
-    if (bounds.right >= hintWidth + margin * 2 && bounds.bottom >= hintHeight + margin * 2) {
+    if (hotkey && bounds.right >= hintWidth + margin * 2 && bounds.bottom >= hintHeight + margin * 2) {
         RECT hint{margin, bounds.bottom - margin - hintHeight, margin + hintWidth, bounds.bottom - margin};
         SetDCBrushColor(dc, RGB(14, 21, 31));
         FillRect(dc, &hint, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-        drawLabel(dc, hint, L"Ctrl+Alt+Shift+F11", MulDiv(16, dpi, 96), FW_NORMAL, DT_CENTER);
+        drawLabel(dc, hint, hotkey, MulDiv(16, dpi, 96), FW_NORMAL, DT_CENTER);
     }
     return true;
 }
 
-bool composeCover(HWND window, const Artwork &artwork) noexcept
+bool composeCover(HWND window, const Artwork &artwork, const wchar_t *hotkey) noexcept
 {
     RECT bounds{};
     if (!GetClientRect(window, &bounds) || IsRectEmpty(&bounds)) return false;
@@ -173,7 +173,7 @@ bool composeCover(HWND window, const Artwork &artwork) noexcept
     POINT origin{};
     // A layered UIAccess window may not receive a usable WM_PAINT on startup.
     // Give DWM the completed opaque image before making the curtain visible.
-    const bool composed = previous && previous != HGDI_ERROR && paintCover(window, memory, artwork) &&
+    const bool composed = previous && previous != HGDI_ERROR && paintCover(window, memory, artwork, hotkey) &&
         UpdateLayeredWindow(window, nullptr, nullptr, &size, memory, &origin, 0, nullptr, ULW_OPAQUE);
     if (previous && previous != HGDI_ERROR) SelectObject(memory, previous);
     if (bitmap) DeleteObject(bitmap);
@@ -231,11 +231,14 @@ LRESULT CALLBACK curtainProc(HWND window, UINT message, WPARAM wParam, LPARAM lP
 
 class EmergencyKey {
 public:
-    bool registerKey() noexcept
+    const wchar_t *registerKey() noexcept
     {
-        registered_ = RegisterHotKey(nullptr, emergencyHotkey,
-            MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_F11) != FALSE;
-        return registered_;
+        constexpr UINT modifiers = MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT;
+        if ((registered_ = RegisterHotKey(nullptr, emergencyHotkey, modifiers, VK_F11) != FALSE))
+            return L"Ctrl+Alt+Shift+F11";
+        if ((registered_ = RegisterHotKey(nullptr, emergencyHotkey, modifiers, VK_F10) != FALSE))
+            return L"Ctrl+Alt+Shift+F10";
+        return nullptr;
     }
     ~EmergencyKey()
     {
@@ -294,7 +297,7 @@ int coverageFailure(const std::vector<Monitor> &current, const std::list<Cover> 
     return 0;
 }
 
-int createCover(HINSTANCE instance, const Artwork &artwork, Cover &cover)
+int createCover(HINSTANCE instance, const Artwork &artwork, Cover &cover, const wchar_t *hotkey)
 {
     constexpr DWORD styles = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
         WS_EX_LAYERED | WS_EX_TRANSPARENT;
@@ -305,7 +308,7 @@ int createCover(HINSTANCE instance, const Artwork &artwork, Cover &cover)
     const HWND window = cover.window.get();
     if (!window) return unavailable;
     cover.repaint = false;
-    cover.painted = composeCover(window, artwork);
+    cover.painted = composeCover(window, artwork, hotkey);
     if (!cover.painted) return coverPaintFailed;
     return excludeCapture(window) ? 0 : coverAffinityFailed;
 }
@@ -326,7 +329,7 @@ bool restoreCaptureExclusion(const std::list<Cover> &covers) noexcept
 }
 
 int repairCovers(HINSTANCE instance, const Artwork &artwork, const std::vector<Monitor> &current,
-                 std::list<Cover> &covers, CoverageGrace::Clock::time_point &displayChangeDue)
+                 std::list<Cover> &covers, CoverageGrace::Clock::time_point &displayChangeDue, const wchar_t *hotkey)
 {
     if (!restoreCaptureExclusion(covers)) return coverAffinityFailed;
     if (current.empty() || !onInputDesktop()) return 0;
@@ -340,7 +343,7 @@ int repairCovers(HINSTANCE instance, const Artwork &artwork, const std::vector<M
             [&](const Cover &cover) { return sameDisplay(cover.monitor, monitor); });
         if (found == covers.end()) {
             auto &cover = covers.emplace_back(monitor, displayChangeDue);
-            const int failure = createCover(instance, artwork, cover);
+            const int failure = createCover(instance, artwork, cover, hotkey);
             if (failure) {
                 covers.pop_back();
                 if (failure == coverAffinityFailed) return failure;
@@ -361,7 +364,7 @@ int repairCovers(HINSTANCE instance, const Artwork &artwork, const std::vector<M
         cover.monitor = monitor;
         if (cover.repaint || !cover.painted) {
             cover.repaint = false;
-            cover.painted = composeCover(window, artwork);
+            cover.painted = composeCover(window, artwork, hotkey);
         }
         if (!captureExcluded(window) && !excludeCapture(window)) return coverAffinityFailed;
         if (cover.painted && !visibleTopmost(window)) showCover(window);
@@ -371,7 +374,7 @@ int repairCovers(HINSTANCE instance, const Artwork &artwork, const std::vector<M
 
 /** @brief Keep the curtain open until the host, lease, or local emergency shortcut stops it. */
 int runLoop(HINSTANCE instance, Lease &lease, const Artwork &artwork, std::list<Cover> &covers,
-            CoverageGrace::Clock::time_point &displayChangeDue)
+            CoverageGrace::Clock::time_point &displayChangeDue, const wchar_t *hotkey)
 {
     using Clock = CoverageGrace::Clock;
     using Coverage = CoverageGrace::Coverage;
@@ -389,7 +392,7 @@ int runLoop(HINSTANCE instance, Lease &lease, const Artwork &artwork, std::list<
 
         MSG message{};
         if (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
-            if (message.message == WM_HOTKEY && !message.hwnd && message.wParam == emergencyHotkey) return 0;
+            if (hotkey && message.message == WM_HOTKEY && !message.hwnd && message.wParam == emergencyHotkey) return 0;
             if (message.message == WM_QUIT) return static_cast<int>(message.wParam);
             TranslateMessage(&message);
             DispatchMessageW(&message);
@@ -403,7 +406,7 @@ int runLoop(HINSTANCE instance, Lease &lease, const Artwork &artwork, std::list<
         const auto current = desktopMonitors();
         int failure = coverageFailure(current, covers);
         if (failure) {
-            failure = repairCovers(instance, artwork, current, covers, displayChangeDue);
+            failure = repairCovers(instance, artwork, current, covers, displayChangeDue, hotkey);
             if (!failure) {
                 const auto repairedMonitors = desktopMonitors();
                 failure = coverageFailure(repairedMonitors, covers);
@@ -436,13 +439,17 @@ int runCurtain(HINSTANCE instance, Lease &lease, const std::wstring &prefix)
     type.lpszClassName = windowClass;
     if (!RegisterClassW(&type)) return unavailable;
     EmergencyKey key;
-    if (!key.registerKey()) return unavailable;
+    const auto *hotkey = key.registerKey();
+    if (!hotkey) {
+        OutputDebugStringW(L"[warning] Aurora privacy overlay: neither emergency hotkey could be registered.\n");
+        lease.reportHotkeyUnavailable();
+    }
 
     auto displayChangeDue = CoverageGrace::Clock::time_point::max();
     std::list<Cover> covers;
     for (const auto &monitor : monitors) {
         if (!lease.running()) return unavailable;
-        if (const int failure = createCover(instance, artwork, covers.emplace_back(monitor, displayChangeDue)))
+        if (const int failure = createCover(instance, artwork, covers.emplace_back(monitor, displayChangeDue), hotkey))
             return failure;
     }
     for (const auto &cover : covers) {
@@ -454,7 +461,7 @@ int runCurtain(HINSTANCE instance, Lease &lease, const std::wstring &prefix)
     if (FAILED(DwmFlush())) return compositionFailed;
     if (const int failure = coverageFailure(desktopMonitors(), covers)) return failure;
     if (!lease.reportReady()) return readySignalFailed;
-    const int result = runLoop(instance, lease, artwork, covers, displayChangeDue);
+    const int result = runLoop(instance, lease, artwork, covers, displayChangeDue, hotkey);
     covers.clear();
     lease.reportLost();
     return result;

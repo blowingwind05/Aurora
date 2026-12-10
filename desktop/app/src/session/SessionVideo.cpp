@@ -119,11 +119,14 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
         }
     }
 
-    if (allowHotFormat && platform_ == Stream::RuntimePlatform::Windows) {
+    // The live format command only applies resolution and frame rate. Resume
+    // once with the full settings if the same request also changes bitrate.
+    if (allowHotFormat && requestedKbps == savedKbps && platform_ == Stream::RuntimePlatform::Windows) {
         if (const auto plan = controls_.display().planVideoFormat(previous, replacement, reportedVideoSize_)) {
-            if (!canUseSessionControls() || sessionControlBusy() || !controls_.allowsPlaybackReplacement() ||
+            if (!canUseSessionControls() || controls_.bitrate().busy() || !controls_.privacy().allowsDisplayChanges() ||
+                controls_.display().blocksPlaybackReplacement() ||
                 controls_.safety().hasPendingAudioGainWrite())
-                return reject(tr("请等待当前会话操作完成并确认隐私保护已关闭。"));
+                return reject(tr("当前无法热切换画面，请等待会话操作完成。"));
             videoChange_ = VideoChange{std::move(settings), VideoStep::UpdatingFormat};
             if (plan->alreadyCurrent) {
                 finishVideoFormatChange(true, false, {});
@@ -143,7 +146,7 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
     if (platform_ == Stream::RuntimePlatform::Windows && quitsRemoteApp(worker_->arguments()))
         return reject(tr("停止串流会退出远端应用，当前会话无法更改画面设置。"));
     if (platform_ == Stream::RuntimePlatform::Windows && !controls_.allowsPlaybackReplacement())
-        return reject(tr("请先关闭隐私屏保并确认状态，再更改画面设置。"));
+        return reject(tr("请等待当前显示器操作完成，再更改画面设置。"));
     if (platform_ == Stream::RuntimePlatform::Windows && quitsRemoteApp(arguments))
         return reject(tr("无法应用这组画面设置。"));
     if (controls_.safety().hasPendingAudioGainWrite())
@@ -310,6 +313,13 @@ void SessionSupervisor::playbackReady()
         return beginStop(platform_ == Stream::RuntimePlatform::MacOS || view_.owner ? SessionEnd::RelayLost : SessionEnd::SurfaceLost);
     const auto token = attempt_;
     startupDeadline_.stop();
+    if (videoChange_ && platform_ == Stream::RuntimePlatform::Windows) {
+        // Each playback process owns its own host-side curtain. Replay the
+        // saved mode after the replacement can read the new session's status.
+        const auto &settings = videoChange_->step == VideoStep::Applying
+            ? videoChange_->requested.sessionPreferences : view_.sessionPreferences;
+        controls_.privacy().initializePreferences(settings);
+    }
     if (!videoChange_)
         confirmedVideoSettings_ = view_.sessionPreferences;
     if (networkPoor_)

@@ -44,8 +44,7 @@ bool PrivacySessionController::privacyModeConfirmed() const
 
 bool PrivacySessionController::allowsDisplayChanges() const
 {
-    return privacyRequest_.isNull() && (!transport_.context().privacyAvailable ||
-        privacyState_ == PrivacyState::Off || privacyState_ == PrivacyState::Unsupported);
+    return privacyState_ != PrivacyState::DisplayOff && privacyTarget_ != PrivacyState::DisplayOff;
 }
 
 QVariant PrivacySessionController::state() const
@@ -255,12 +254,21 @@ void PrivacySessionController::complete(const Control::Result &result)
     }
     if (context.activePlayback && context.privacyAvailable) {
         privacyState_ = result.status == Control::Status::PrivacyReported ? result.privacy : std::nullopt;
-        if (result.status == Control::Status::CapabilityUnavailable)
-            privacyState_ = PrivacyState::Unsupported;
+        const bool unsupported = result.status == Control::Status::CapabilityUnavailable ||
+            privacyState_ == PrivacyState::Unsupported;
+        const bool statusUnsupported = unsupported && !requestedMode;
+        // A rejected mode or a lone missing status endpoint does not disable every privacy control.
+        if (unsupported) {
+            if (statusUnsupported && privacyStatusUnsupported_)
+                privacyState_ = PrivacyState::Unsupported;
+            else
+                privacyState_.reset();
+        }
+        privacyStatusUnsupported_ = statusUnsupported;
         if (privacyState_ && privacyState_ != PrivacyState::Unavailable)
             privacyStatusBackoff_.reset();
         if (requestedMode && requestedMode != privacyState_) {
-            if (privacyState_ == PrivacyState::Unavailable || privacyState_ == PrivacyState::Unsupported)
+            if (privacyState_ == PrivacyState::Unavailable || unsupported)
                 privacyFeedback_ = SessionControlText::tr("被控端当前无法控制隐私保护。");
             else if (!privacyState_)
                 privacyFeedback_ = SessionControlText::tr("未收到被控端的隐私保护状态，状态暂未确认。");
@@ -298,11 +306,10 @@ void PrivacySessionController::revoke()
     privacyStatusPoll_.stop();
     privacyStatusBackoff_.reset();
     privacyDisplayOffConfirmed_ = false;
+    privacyStatusUnsupported_ = false;
     privacyFeedbackTimer_.stop();
     appearanceFeedbackTimer_.stop();
     privacyFeedback_.clear();
-    if (!transport_.context().privacyAvailable)
-        return;
     privacyState_.reset();
     privacyAppearance_.clear();
     emit appearanceChanged();

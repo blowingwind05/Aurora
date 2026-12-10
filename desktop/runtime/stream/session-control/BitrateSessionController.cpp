@@ -119,7 +119,9 @@ void BitrateSessionController::complete(const Control::Result &result)
     updating_.reset();
     if (confirmed && (!updating || applied))
         liveBitrate_ = result.bitrate;
-    const bool unsupported = !updating && result.status == Control::Status::CapabilityUnavailable;
+    const bool missingStatus = !updating && result.status == Control::Status::CapabilityUnavailable;
+    const bool unsupported = missingStatus && unsupportedStatusSeen_;
+    unsupportedStatusSeen_ = missingStatus;
     if (unsupported)
         liveBitrate_.reset();
     const bool rejected = updating && (result.status == Control::Status::BitrateExpired ||
@@ -173,6 +175,7 @@ void BitrateSessionController::reset()
     liveBitrate_.reset();
     statusChecked_ = false;
     capabilityReported_ = false;
+    unsupportedStatusSeen_ = false;
     updating_.reset();
 }
 

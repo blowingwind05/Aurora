@@ -12,6 +12,7 @@ namespace AuroraBitrate {
 constexpr int MaxReplyBytes = 96;
 constexpr int MinRequestedKbps = 500;
 constexpr int MaxKbps = 150000;
+constexpr int MaxReportedEncoderKbps = 999999; // Six decimal digits on the wire.
 
 struct Request
 {
@@ -32,13 +33,13 @@ inline bool validSession(const QByteArray& session)
     });
 }
 
-inline int canonicalKbps(const QByteArray& value, int minimum)
+inline int canonicalKbps(const QByteArray& value, int minimum, int maximum = MaxKbps)
 {
     if (value.isEmpty() || value.size() > 6) {
         return 0;
     }
     const int parsed = value.toInt();
-    return parsed >= minimum && parsed <= MaxKbps && QByteArray::number(parsed) == value ? parsed : 0;
+    return parsed >= minimum && parsed <= maximum && QByteArray::number(parsed) == value ? parsed : 0;
 }
 
 inline bool parseRevision(const QByteArray& value, quint32& revision)
@@ -98,10 +99,10 @@ inline bool parseConfirmation(const Request& request, const QByteArray& line, Co
     }
 
     const int requested = canonicalKbps(fields[2], MinRequestedKbps);
-    const int encoder = canonicalKbps(fields[3], 1);
+    const int encoder = canonicalKbps(fields[3], 1, MaxReportedEncoderKbps);
     const int maximum = canonicalKbps(fields[4], MinRequestedKbps);
     quint32 revision;
-    if (!parseRevision(fields[5], revision) || !requested || !encoder || requested > maximum || encoder > requested) {
+    if (!parseRevision(fields[5], revision) || !requested || !encoder || requested > maximum) {
         return false;
     }
     if (request.setting() &&
