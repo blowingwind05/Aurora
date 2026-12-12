@@ -18,6 +18,8 @@ esac
   { echo 'Prepare the staging Contents directory with Info.plist and MacOS before building.' >&2; exit 1; }
 xcrun --sdk macosx --find clang++ > /dev/null
 command -v cmake > /dev/null || { echo 'CMake is required to build the Aurora Qt interface.' >&2; exit 1; }
+jobs="${AURORA_MACOS_BUILD_JOBS:-$(sysctl -n hw.logicalcpu)}"
+[[ "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo 'AURORA_MACOS_BUILD_JOBS must be a positive integer.' >&2; exit 1; }
 
 qt_version="$("$qmake" -query QT_VERSION)"
 [[ "$qt_version" == 6.* ]] || { echo 'Use qmake from Qt 6 for macOS (upstream uses Qt 6.6).' >&2; exit 1; }
@@ -81,7 +83,7 @@ if [[ "${AURORA_VERIFY_COCOA_TOOLBAR:-0}" == 1 ]]; then
   fixture="$work/cocoa-toolbar"
   cmake -S "$repository/tests/qt-macos-stream-toolbar" -B "$fixture" -DCMAKE_BUILD_TYPE=Release \
     "-DCMAKE_PREFIX_PATH=$qt_prefix" "-DMOONLIGHT_SOURCE=$source"
-  cmake --build "$fixture" --config Release --parallel
+  cmake --build "$fixture" --config Release --parallel "$jobs"
   ctest --test-dir "$fixture" -C Release --output-on-failure
 fi
 
@@ -91,7 +93,7 @@ mkdir "$build"
   cd "$build"
   "$qmake" "$source/moonlight-qt.pro" "QMAKE_APPLE_DEVICE_ARCHS=$native_arch" \
     'DEFINES+=AURORA_STREAM_RUNTIME'
-  make_args=(-j"$(sysctl -n hw.logicalcpu)" release)
+  make_args=(-j"$jobs" release)
   if [[ "${AURORA_MACOS_QMAKE_CCACHE:-0}" == 1 ]]; then
     make_args+=("CC=ccache $(xcrun --sdk macosx --find clang)" "CXX=ccache $(xcrun --sdk macosx --find clang++)")
   fi
@@ -105,7 +107,7 @@ aurora_build="$work/aurora"
 cmake -S "$desktop" -B "$aurora_build" -DCMAKE_BUILD_TYPE=Release \
   "-DCMAKE_PREFIX_PATH=$qt_prefix" "-DCMAKE_OSX_ARCHITECTURES=$native_arch" \
   "-DCMAKE_OSX_DEPLOYMENT_TARGET=$min_os"
-cmake --build "$aurora_build" --config Release --target Aurora --parallel "$(sysctl -n hw.logicalcpu)"
+cmake --build "$aurora_build" --config Release --target Aurora --parallel "$jobs"
 /usr/bin/ditto "$aurora_build/bin/Aurora" "$stage/MacOS/Aurora"
 
 /usr/bin/lipo "$stage/MacOS/Moonlight" -verify_arch "$native_arch"
@@ -124,7 +126,7 @@ if [[ "$expected_arch" == "$native_arch" ]]; then
     { echo 'The private Aurora streaming entry point is missing.' >&2; exit 1; }
   cmake -S "$repository/tests/qt-native-instance" -B "$work/instance-test" -DCMAKE_BUILD_TYPE=Release \
     "-DCMAKE_PREFIX_PATH=$qt_prefix" "-DCMAKE_OSX_ARCHITECTURES=$native_arch"
-  cmake --build "$work/instance-test" --config Release
+  cmake --build "$work/instance-test" --config Release --parallel "$jobs"
   (cd "$work/instance-test" && ctest -C Release --output-on-failure)
 fi
 

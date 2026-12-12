@@ -23,6 +23,8 @@ if [[ "$(uname -s)" != Darwin || "$(uname -m)" != "$native_arch" ]]; then
   echo "Build the Sunshine host using a native $native_arch macOS toolchain." >&2
   exit 1
 fi
+jobs="${AURORA_MACOS_BUILD_JOBS:-$(sysctl -n hw.logicalcpu)}"
+[[ "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo 'AURORA_MACOS_BUILD_JOBS must be a positive integer.' >&2; exit 1; }
 
 mkdir -p "$desktop/obj"
 if [[ -n "${AURORA_MACOS_WORK_ROOT:-}" ]]; then
@@ -63,7 +65,7 @@ BRANCH="$tag" BUILD_VERSION="$tag" COMMIT="$revision" \
     -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
     -DOpus_ROOT_DIR="$(brew --prefix opus)" \
     -DSUNSHINE_PUBLISHER_NAME=Aurora
-cmake --build "$build" --parallel "$(sysctl -n hw.logicalcpu)"
+cmake --build "$build" --parallel "$jobs"
 SHOULD_SIGN=false cmake --install "$build" --prefix "$staged"
 
 original="$staged/Sunshine.app"

@@ -213,12 +213,31 @@ jobs:
           restore-keys: |
             aurora-ccache-macos-v1-${{ matrix.architecture }}-${{ steps.native-inputs.outputs.toolchain }}-
 
+      - name: Identify the pinned Sunshine Boost archive
+        id: boost
+        if: steps.components.outputs.host != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          engine=desktop/upstream/sunshine-aurora
+          git submodule update --init --depth 1 -- "$engine"
+          pin="$engine/cmake/dependencies/Boost_Sunshine.cmake"
+          version="$(sed -nE 's/^set\(BOOST_VERSION "([0-9]+\.[0-9]+\.[0-9]+)"\).*$/\1/p' "$pin")"
+          checksum="$(sed -nE 's/^[[:space:]]*set\(BOOST_HASH "SHA256=([[:xdigit:]]{64})"\).*$/\1/p' "$pin")"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! "$checksum" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "Could not read the Boost version and SHA-256 from $pin." >&2
+            exit 1
+          fi
+          printf 'version=%s\nsha256=%s\n' "$version" "$checksum" >> "$GITHUB_OUTPUT"
+
       - name: Cache the Sunshine Boost download
         if: steps.components.outputs.host != 'true'
         uses: actions/cache@v4
         with:
-          path: ${{ env.AURORA_MACOS_WORK_ROOT }}/sunshine/build/_deps/boost-subbuild/boost-populate-prefix/src/boost-*-cmake.tar.xz
-          key: aurora-boost-archive-macos-${{ steps.native-inputs.outputs.sunshine }}
+          path: ${{ env.AURORA_MACOS_WORK_ROOT }}/sunshine/build/_deps/boost-subbuild/boost-populate-prefix/src/boost-${{ steps.boost.outputs.version }}-cmake.tar.xz
+          key: aurora-boost-archive-macos-v2-${{ steps.boost.outputs.version }}-${{ steps.boost.outputs.sha256 }}
+          restore-keys: |
+            aurora-boost-archive-macos-${{ steps.native-inputs.outputs.sunshine }}
 
       - uses: actions/setup-python@v5
         if: steps.components.outputs.host != 'true'
@@ -263,9 +282,13 @@ jobs:
           path: ${{ env.AURORA_MACOS_COMPONENTS }}/tailnet
           key: ${{ steps.tailnet-cache.outputs.cache-primary-key }}
 
-      - name: Build and test AuroraStream and launcher
-        if: steps.components.outputs.streamer != 'true'
+      - name: Build missing macOS runtime components
+        id: native-build
+        if: steps.components.outputs.streamer != 'true' || steps.components.outputs.host != 'true'
+        shell: bash
         env:
+          BUILD_STREAMER: ${{ steps.components.outputs.streamer != 'true' }}
+          BUILD_HOST: ${{ steps.components.outputs.host != 'true' }}
           AURORA_VERIFY_COCOA_TOOLBAR: '1'
           AURORA_MACOS_QMAKE_CCACHE: '1'
           CMAKE_C_COMPILER_LAUNCHER: ccache
@@ -273,32 +296,61 @@ jobs:
           CMAKE_OBJC_COMPILER_LAUNCHER: ccache
           CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
         run: |
-          streamer="$AURORA_MACOS_STREAMER_CONTENTS"
-          mkdir -p "$streamer/MacOS"
-          cp desktop/packaging/Info.plist "$streamer/Info.plist"
-          bash desktop/packaging/Build-Mac-Streamer.sh "$AURORA_ARCHITECTURE" "$streamer" "$QT_ROOT_DIR/bin/qmake"
-          # Assembly stages fresh UI from this checkout. Retain the deployed Qt
-          # modules and binaries in the cache.
-          rm -rf -- "$streamer/Resources/ui"
+          set -euo pipefail
+          jobs="$(sysctl -n hw.logicalcpu)"
+          streamer_jobs="$jobs"
+          host_jobs="$jobs"
+          if [[ "$BUILD_STREAMER" == true && "$BUILD_HOST" == true && "$jobs" -gt 1 ]]; then
+            streamer_jobs=$(((jobs + 1) / 2))
+            host_jobs=$((jobs / 2))
+          fi
+
+          build_streamer() {
+            local streamer="$AURORA_MACOS_STREAMER_CONTENTS"
+            mkdir -p "$streamer/MacOS"
+            cp desktop/packaging/Info.plist "$streamer/Info.plist"
+            AURORA_MACOS_BUILD_JOBS="$streamer_jobs" bash desktop/packaging/Build-Mac-Streamer.sh \
+              "$AURORA_ARCHITECTURE" "$streamer" "$QT_ROOT_DIR/bin/qmake"
+            # Assembly stages fresh UI from this checkout.
+            rm -rf -- "$streamer/Resources/ui"
+          }
+
+          streamer_pid=""
+          host_pid=""
+          if [[ "$BUILD_STREAMER" == true ]]; then
+            (build_streamer 2>&1 | awk '{print "[AuroraStream] " $0; fflush()}') &
+            streamer_pid=$!
+          fi
+          if [[ "$BUILD_HOST" == true ]]; then
+            (AURORA_MACOS_BUILD_JOBS="$host_jobs" bash desktop/packaging/Build-Mac-Sunshine.sh \
+              "$AURORA_ARCHITECTURE" "$AURORA_MACOS_COMPONENTS/host" 2>&1 |
+              awk '{print "[AuroraHost] " $0; fflush()}') &
+            host_pid=$!
+          fi
+
+          status=0
+          for component in streamer host; do
+            pid=""
+            if [[ "$component" == streamer ]]; then pid="$streamer_pid"; else pid="$host_pid"; fi
+            [[ -n "$pid" ]] || continue
+            if wait "$pid"; then
+              printf '%s=true\n' "$component" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::The $component build failed."
+              status=1
+            fi
+          done
+          exit "$status"
 
       - name: Save tested AuroraStream and launcher
-        if: steps.components.outputs.streamer != 'true' && steps.streamer-cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.native-build.outputs.streamer == 'true' && steps.streamer-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: ${{ env.AURORA_MACOS_COMPONENTS }}/streamer
           key: ${{ steps.streamer-cache.outputs.cache-primary-key }}
 
-      - name: Build and sign AuroraHost
-        if: steps.components.outputs.host != 'true'
-        env:
-          CMAKE_C_COMPILER_LAUNCHER: ccache
-          CMAKE_CXX_COMPILER_LAUNCHER: ccache
-          CMAKE_OBJC_COMPILER_LAUNCHER: ccache
-          CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
-        run: bash desktop/packaging/Build-Mac-Sunshine.sh "$AURORA_ARCHITECTURE" "$AURORA_MACOS_COMPONENTS/host"
-
       - name: Save verified AuroraHost
-        if: steps.components.outputs.host != 'true' && steps.host-cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.native-build.outputs.host == 'true' && steps.host-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: ${{ env.AURORA_MACOS_COMPONENTS }}/host
