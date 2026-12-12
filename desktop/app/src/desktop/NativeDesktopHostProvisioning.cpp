@@ -25,6 +25,10 @@ void NativeDesktop::initializeHostProvisioning()
         if (!hostProvision)
             return;
         const auto failure = hostProvision->mode == Mode::Remove ? HostProvisionFailure::Remove : HostProvisionFailure::Install;
+        if (hostProvision->upgrade && host->state().servicePayload == Aurora::Host::InstalledHostService::Payload::Different) {
+            finishHostProvisioning(tr("安装程序已退出，但被控服务仍与当前 Aurora 包版本不一致。"), failure);
+            return;
+        }
         finishHostProvisioning(tr("安装程序已退出，但暂未能确认 Windows 服务状态。"), failure);
     });
 }
@@ -75,7 +79,8 @@ void NativeDesktop::advanceHostProvisioning()
                 finishHostProvisioning(tr("锁屏服务已升级，但未能启动。"), HostProvisionFailure::Install);
             return;
         }
-        if (state.phase != Phase::Ready || state.serviceCompanion != Aurora::Host::InstalledHostService::Companion::Ready)
+        if (state.phase != Phase::Ready || state.serviceCompanion != Aurora::Host::InstalledHostService::Companion::Ready ||
+            state.servicePayload == Aurora::Host::InstalledHostService::Payload::Different)
             return;
     }
     const bool remembered = preferences.setManagedHostAllowed(install);

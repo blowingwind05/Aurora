@@ -147,6 +147,12 @@ void checkCommands(const QDir &root)
     CHECK(result.command->arguments.contains(QStringLiteral("windowed")));
     CHECK(result.command->environment.value(QStringLiteral("AURORA_STREAM_DEVICE_NAME")) == "Device Name");
     CHECK(result.command->environment.value(QStringLiteral("AURORA_STREAM_PREFERENCES")) == "{\"hdr\":\"off\"}");
+    request.sessionPreferences.insert(QStringLiteral("resolution"), QStringLiteral("1920x1080"));
+    result = makeCommand(program, request, windows, environment);
+    CHECK(result.command && result.command->environment.value(QStringLiteral("AURORA_STREAM_PREFERENCES"))
+          == "{\"hdr\":\"off\",\"resolution\":\"1920x1080\"}");
+    result = makeCommand(fallback, request, windows, environment);
+    CHECK(result.command && !result.command->environment.contains(QStringLiteral("AURORA_STREAM_PREFERENCES")));
 
     request = Request{};
     request.route = {QHostAddress(QStringLiteral("fd7a:115c:a1e0::123")), 48989, uuid, false};
@@ -197,7 +203,12 @@ void checkCommands(const QDir &root)
             QStringLiteral("--aurora-runtime|display-control|192.0.2.4:48989|") + uuid +
             QStringLiteral("|configure|4|2560|1440|") + QString::number(fps));
     }
-    display.display.fps = 90;
+    display.display = {QStringLiteral("configure"), 4, 0, 1728, 1080, 60};
+    result = makeCommand(program, display, windows);
+    CHECK(result.command && result.command->arguments.join('|') ==
+        QStringLiteral("--aurora-runtime|display-control|192.0.2.4:48989|") + uuid +
+        QStringLiteral("|configure|4|1728|1080|60"));
+    display.display.fps = 241;
     CHECK(makeCommand(program, display, windows).error == CommandError::InvalidArguments);
 
     Request safety;

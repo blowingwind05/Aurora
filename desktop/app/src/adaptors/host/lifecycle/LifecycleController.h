@@ -72,7 +72,12 @@ public:
         bool serviceStatusKnown = false;
         bool serviceInstalled = false;
         InstalledHostService::Companion serviceCompanion = InstalledHostService::Companion::Unknown;
-        bool serviceUpgradeNeeded() const { return serviceCompanion == InstalledHostService::Companion::Missing; }
+        InstalledHostService::Payload servicePayload = InstalledHostService::Payload::Unknown;
+        bool serviceUpgradeNeeded() const
+        {
+            return serviceCompanion == InstalledHostService::Companion::Missing ||
+                servicePayload == InstalledHostService::Payload::Different;
+        }
     };
 
     LifecycleController(std::optional<HostLayout> layout, bool restoreHosting, QObject *parent = nullptr);

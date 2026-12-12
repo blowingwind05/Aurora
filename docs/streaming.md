@@ -9,7 +9,7 @@
 - **路由与转发租约**：macOS 的 Tailscale 路径走内置节点；Windows 可选内置节点或系统客户端。局域网直连复用已保存的设备信任和 Sunshine 证书校验。使用内置节点时，配对检查与后续串流共享同一条转发租约，由 [SessionSupervisor.cpp](../desktop/app/src/session/SessionSupervisor.cpp) 统一管理生命周期；账号变化或换路时立刻释放旧租约。
 - **单进程核验与启动**：已配对主机在同一个 Moonlight 进程内完成证书核对、目标应用解析与串流启动，通过退出状态区分未配对、证书变更、网络不可达与启动失败，未配对时转入首次授权。
 - **子进程诊断日志**：[StreamProcess.cpp](../desktop/app/src/adaptors/stream/StreamProcess.cpp) 持续排空子进程 `stderr`，在内存中维护一段**有界、脱敏的 64 KiB 尾部缓存**（自动脱敏私钥等敏感片段）。这套机制既不干扰 Windows 播放日志，又能在异常退出或建连失败时保留现场诊断信息。
-- **默认画幅适配**：[DesktopPreferences.cpp](../desktop/app/src/preferences/DesktopPreferences.cpp) 持久化用户的手动偏好；默认的「跟随被控端」会在建连时读取被控主机上报的采集尺寸，按实际宽高比建立视频流，窗口化时自动贴合比例。
+- **分辨率与画幅**：「跟随被控端」使用宿主上报的采集尺寸。Windows 被控服务在配对连接的普通桌面上报所选输出的尺寸，自动选择时使用主显示器。720p、1080p、1440p 和 2160p 以档位高度为目标，按当前远端输出的比例计算宽度，并以编码器支持的偶数尺寸协商。会话内只改帧率时沿用当前视频尺寸。 [分辨率计算](../desktop/runtime/stream/qt-session/AuroraDisplayControls.h) · [宿主上报](../desktop/upstream/sunshine-aurora/src/nvhttp.cpp)
 
 ## 统一会话控制核心与控制通道
 
