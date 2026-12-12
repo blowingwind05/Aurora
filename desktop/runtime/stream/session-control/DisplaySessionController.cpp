@@ -135,9 +135,10 @@ std::optional<DisplaySessionController::VideoFormatChange> DisplaySessionControl
         active.height = reportedVideoSize.height();
     }
     const int targetFps = fps != previousFps || active.fps == 0 ? fps : active.fps;
-    const auto format = changesSize && resolution == QLatin1String("host")
-        ? AuroraDisplayControls::activeDisplayVideoFormat(displaySnapshot_, targetFps)
-        : AuroraDisplayControls::requestedVideoFormat(resolution, targetFps, active);
+    const auto format = changesSize
+        ? AuroraDisplayControls::requestedVideoFormat(resolution, targetFps,
+              AuroraDisplayControls::activeDisplayVideoFormat(displaySnapshot_, targetFps))
+        : AuroraDisplayControls::VideoFormat{active.width, active.height, targetFps};
     if (!format.valid())
         return {};
     return VideoFormatChange{displaySnapshot_.value(QStringLiteral("activeDisplayId")).toString(),
@@ -288,6 +289,11 @@ void DisplaySessionController::complete(const Control::Result &result)
     const auto context = transport_.context();
     if (context.finishing || !context.displayAvailable)
         return;
+
+    if (reading && std::exchange(discardPrivacyInventory_, false)) {
+        refreshPrivacyDisplay();
+        return;
+    }
 
     auto snapshot = AuroraDisplayControls::snapshot(result.displaySnapshot);
     if (reading)
@@ -476,10 +482,12 @@ void DisplaySessionController::clearRequest()
     displayRequest_ = {};
     displayOperation_.clear();
     silentList_ = false;
+    discardPrivacyInventory_ = false;
 }
 
 void DisplaySessionController::refreshAfterPrivacyChange(bool displayOff)
 {
+    discardPrivacyInventory_ = !displaySwitch_.active() && displayOperation_ == QLatin1String("list");
     privacyDisplayRefresh_.begin(displaySnapshot_.value(QStringLiteral("activeDisplayId")).toString(), displayOff);
     refreshPrivacyDisplay();
 }

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "InstalledHostService.h"
 
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 
 #define WIN32_LEAN_AND_MEAN
@@ -29,6 +33,45 @@ using EventHandle = std::unique_ptr<void, CloseEvent>;
 
 using Phase = InstalledHostService::Phase;
 using Status = InstalledHostService::Status;
+
+QString knownFolder(REFKNOWNFOLDERID folder)
+{
+    wchar_t *path = nullptr;
+    if (FAILED(SHGetKnownFolderPath(folder, 0, nullptr, &path)))
+        return {};
+    const auto result = QString::fromWCharArray(path);
+    CoTaskMemFree(path);
+    return result;
+}
+
+struct ExecutableDigest
+{
+    QByteArray read(const QString &path)
+    {
+        const QFileInfo info(path);
+        if (!info.isFile()) {
+            digest.clear();
+            return {};
+        }
+        const auto modified = info.lastModified();
+        const auto created = info.birthTime();
+        if (!digest.isEmpty() && size == info.size() && lastModified == modified && birthTime == created)
+            return digest;
+
+        size = info.size();
+        lastModified = modified;
+        birthTime = created;
+        QFile file(path);
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        digest = file.open(QIODevice::ReadOnly) && hash.addData(&file) ? hash.result() : QByteArray{};
+        return digest;
+    }
+
+    qint64 size = -1;
+    QDateTime lastModified;
+    QDateTime birthTime;
+    QByteArray digest;
+};
 
 QString serviceError(const QString &operation, DWORD code)
 {
@@ -85,6 +128,12 @@ bool controlService(bool start, QString &error)
 class WindowsHostService final : public InstalledHostService
 {
 public:
+    WindowsHostService()
+        : programFiles_(knownFolder(FOLDERID_ProgramFiles)),
+          bundledHost_(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("Components/Host/AuroraHost.exe")))
+    {
+    }
+
     Status status() override
     {
         const ServiceHandle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
@@ -97,6 +146,8 @@ public:
                 Status{Phase::Unavailable, 0, false, serviceError(QStringLiteral("查询"), code)};
         }
         auto observed = queryStatus(service.get());
+        if (observed.phase == Phase::Stopped || observed.phase == Phase::Running)
+            observed.payload = comparePayload();
         if (observed.phase != Phase::Running || !observed.processId)
             return observed;
 
@@ -124,6 +175,8 @@ public:
 
         // SCM must still report the same live process after sampling the event.
         auto confirmed = queryStatus(service.get());
+        if (confirmed.phase == Phase::Running && confirmed.processId == observed.processId)
+            confirmed.payload = observed.payload;
         confirmed.ready = confirmed.phase == Phase::Running && confirmed.processId == observed.processId &&
             WaitForSingleObject(event.get(), 0) == WAIT_OBJECT_0;
         if (confirmed.ready) {
@@ -144,14 +197,33 @@ public:
 
     QString controlDirectory() const override
     {
-        wchar_t *path = nullptr;
-        if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramData, 0, nullptr, &path)))
+        const auto programData = knownFolder(FOLDERID_ProgramData);
+        if (programData.isEmpty())
             return {};
-        const auto directory = QDir(QString::fromWCharArray(path)).filePath(QStringLiteral("Aurora Host Control"));
-        CoTaskMemFree(path);
+        const auto directory = QDir(programData).filePath(QStringLiteral("Aurora Host Control"));
         const QFileInfo info(directory);
         return info.isDir() && !info.isSymLink() ? directory : QString{};
     }
+
+private:
+    Payload comparePayload()
+    {
+        if (programFiles_.isEmpty())
+            return Payload::Unknown;
+        const auto bundled = bundledDigest_.read(bundledHost_);
+        if (bundled.isEmpty())
+            return Payload::Unknown;
+        const auto installed = installedDigest_.read(
+            QDir(programFiles_).filePath(QStringLiteral("Aurora Host Service/AuroraHost.exe")));
+        if (installed.isEmpty())
+            return Payload::Unknown;
+        return bundled == installed ? Payload::Current : Payload::Different;
+    }
+
+    QString programFiles_;
+    QString bundledHost_;
+    ExecutableDigest installedDigest_;
+    ExecutableDigest bundledDigest_;
 };
 
 } // namespace

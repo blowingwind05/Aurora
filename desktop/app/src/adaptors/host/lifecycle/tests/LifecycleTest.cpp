@@ -454,6 +454,7 @@ struct ServiceReplay {
     std::atomic<quint32> pid{10};
     std::atomic<bool> signaled{false};
     std::atomic<InstalledHostService::Companion> companion{InstalledHostService::Companion::Ready};
+    std::atomic<InstalledHostService::Payload> payload{InstalledHostService::Payload::Unknown};
     std::atomic<int> starts{0};
     std::atomic<int> stops{0};
     QString controlDirectory;
@@ -468,7 +469,8 @@ public:
     {
         const auto phase = replay_->phase.load();
         return {phase, replay_->pid.load(), replay_->signaled.load(),
-                phase == Phase::Unavailable ? QStringLiteral("Fixture SCM access denied.") : QString{}, replay_->companion.load()};
+                phase == Phase::Unavailable ? QStringLiteral("Fixture SCM access denied.") : QString{},
+                replay_->companion.load(), replay_->payload.load()};
     }
 
     bool start(QString &) override
@@ -571,6 +573,13 @@ void testInstalledService(const QDir &fixtures, const QDir &identities)
     service->companion = InstalledHostService::Companion::Ready;
     await([&] { return controller.state().serviceCompanion == InstalledHostService::Companion::Ready; },
           QStringLiteral("Companion readiness was not confirmed."));
+    service->payload = InstalledHostService::Payload::Different;
+    await([&] { return controller.state().serviceUpgradeNeeded(); },
+          QStringLiteral("A stale host with a working companion did not offer an upgrade."));
+    require(controller.state().settingsSession == session, QStringLiteral("An upgrade notice interrupted hosting."));
+    service->payload = InstalledHostService::Payload::Current;
+    await([&] { return !controller.state().serviceUpgradeNeeded(); },
+          QStringLiteral("The upgrade notice stayed after the installed host matched the bundle."));
     require(controller.state().phase == Phase::Ready && controller.state().adminIdentity.port == server.serverPort() &&
             controller.state().adminIdentity.certificateSha256.size() == 32 &&
             server.authorization == "Basic " + (QByteArray("aurora-local:") + firstToken).toBase64(),

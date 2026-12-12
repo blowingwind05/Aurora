@@ -420,10 +420,13 @@ CommandResult makeCommand(const QString &program, const Request &request, Runtim
         command.captureOutput = request.readConnectionDetails || platform == RuntimePlatform::MacOS;
         if (request.readConnectionDetails)
             command.environment.insert(detailsKey, QStringLiteral("1"));
-        if (platform == RuntimePlatform::MacOS && !request.deviceName.trimmed().isEmpty()) {
+        const bool namedMacSession = platform == RuntimePlatform::MacOS && !request.deviceName.trimmed().isEmpty();
+        if (namedMacSession) {
             if (request.deviceName.contains(QChar::Null))
                 return failure(CommandError::InvalidArguments);
             command.environment.insert(deviceNameKey, request.deviceName);
+        }
+        if (namedMacSession || (bundled && !request.sessionPreferences.isEmpty())) {
             command.environment.insert(preferencesKey,
                 QString::fromUtf8(QJsonDocument(request.sessionPreferences).toJson(QJsonDocument::Compact)));
         }

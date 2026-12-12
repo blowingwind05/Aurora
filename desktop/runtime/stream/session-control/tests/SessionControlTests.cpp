@@ -165,13 +165,16 @@ private slots:
     void displaySelectAndPresentation();
     void displaySwitchAcceptsAlreadyCommittedReply();
     void displayHotFormat();
+    void resolutionPresetsFollowDisplayAspect();
     void displayReleaseResult_data();
     void displayReleaseResult();
     void displayRestoresFormatWhenPresentationFails();
     void displayBarriersTimeoutAndReset();
     void displaySwitchDeadline();
     void privacyModeAndDisplayRefresh();
+    void privacyProtectionModesSwitchDirectly();
     void privacyDisplayRestorationSettles();
+    void privacyTransitionIgnoresInventoryRequestedBeforeConfirmation();
     void privacyAppearanceAndCancellation();
     void privacyRetryAndUnsupported();
     void privacyModeFailureDoesNotDisableStatus();
@@ -605,6 +608,36 @@ void SessionControlTests::displayHotFormat()
     QCOMPARE(finished.last().at(1).toBool(), true);
 }
 
+void SessionControlTests::resolutionPresetsFollowDisplayAspect()
+{
+    using namespace AuroraDisplayControls;
+    QCOMPARE(videoSizeForPreset(QSize(1920, 1200), resolutionPreset("1280x720")), QSize(1152, 720));
+    QCOMPARE(videoSizeForPreset(QSize(3440, 1440), resolutionPreset("1920x1080")), QSize(2580, 1080));
+    QCOMPARE(videoSizeForPreset(QSize(1080, 1920), resolutionPreset("2560x1440")), QSize(810, 1440));
+    QCOMPARE(videoSizeForPreset(QSize(7680, 1440), resolutionPreset("3840x2160")), QSize(7680, 1440));
+
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &display = transport.core.display();
+    auto snapshot = displaySnapshot();
+    auto rows = snapshot.value("displays").toArray();
+    auto primary = rows.at(0).toObject();
+    primary.insert("width", 1920);
+    primary.insert("height", 1200);
+    rows.replace(0, primary);
+    snapshot.insert("displays", rows);
+    QVERIFY(display.requestDisplay("list"));
+    replyDisplay(transport, snapshot);
+    const QVariantMap requested{{"resolution", "1920x1080"}, {"fps", 60}};
+    const auto resized = display.planVideoFormat({{"resolution", "host"}, {"fps", 60}}, requested, {});
+    QVERIFY(resized && resized->format == (VideoFormat{1728, 1080, 60}));
+
+    auto faster = requested;
+    faster.insert("fps", 120);
+    const auto rateOnly = display.planVideoFormat(requested, faster, {});
+    QVERIFY(rateOnly && rateOnly->format == (VideoFormat{1920, 1080, 120}));
+}
+
 void SessionControlTests::displayReleaseResult_data()
 {
     QTest::addColumn<QByteArray>("outcome");
@@ -805,6 +838,72 @@ void SessionControlTests::privacyDisplayRestorationSettles()
     QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
     replyDisplay(transport, restored);
     QVERIFY(display.needsService());
+}
+
+void SessionControlTests::privacyProtectionModesSwitchDirectly()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &privacy = transport.core.privacy();
+    privacy.setMode("screensaver");
+    QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyOn);
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::On});
+    replyDisplay(transport);
+
+    privacy.setMode("display-off");
+    QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyDisplayOff);
+    QCOMPARE(privacy.state().toMap().value("mode").toString(), QStringLiteral("screensaver"));
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::DisplayOff});
+    auto virtualOnly = displaySnapshot(2);
+    virtualOnly.insert("displays", QJsonArray{virtualOnly.value("displays").toArray().at(1)});
+    replyDisplay(transport, virtualOnly);
+
+    privacy.setMode("screensaver");
+    QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyOn);
+    QCOMPARE(privacy.state().toMap().value("mode").toString(), QStringLiteral("display-off"));
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::DisplayOff});
+    QCOMPARE(privacy.state().toMap().value("mode").toString(), QStringLiteral("display-off"));
+    QVERIFY(!privacy.message().isEmpty());
+
+    privacy.setMode("screensaver");
+    QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyOn);
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::On});
+    QCOMPARE(privacy.state().toMap().value("mode").toString(), QStringLiteral("screensaver"));
+    replyDisplay(transport);
+}
+
+void SessionControlTests::privacyTransitionIgnoresInventoryRequestedBeforeConfirmation()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &display = transport.core.display();
+    auto &privacy = transport.core.privacy();
+
+    QVERIFY(display.requestDisplay("list"));
+    const auto originalRead = transport.request(Channel::Display).token;
+    privacy.setMode("display-off");
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::DisplayOff});
+    QCOMPARE(transport.request(Channel::Display).token, originalRead);
+    replyDisplay(transport);
+    QVERIFY(transport.busy(Channel::Display));
+    QVERIFY(transport.request(Channel::Display).token != originalRead);
+    auto virtualOnly = displaySnapshot(2);
+    virtualOnly.insert("displays", QJsonArray{virtualOnly.value("displays").toArray().at(1)});
+    replyDisplay(transport, virtualOnly);
+    QCOMPARE(display.state().value("displays").toList().size(), 1);
+
+    QVERIFY(display.requestDisplay("list"));
+    const auto whileClosed = transport.request(Channel::Display).token;
+    privacy.setMode("off");
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Off});
+    replyDisplay(transport, virtualOnly);
+    QVERIFY(transport.request(Channel::Display).token != whileClosed);
+    replyDisplay(transport, displaySnapshot(0, "not-ready"));
+    QCOMPARE(display.state().value("displays").toList().size(), 2);
+    QVERIFY(display.state().value("activeDisplayId").toString().isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+    replyDisplay(transport);
+    QCOMPARE(display.state().value("activeDisplayId").toString(), QStringLiteral("1"));
 }
 
 void SessionControlTests::privacyAppearanceAndCancellation()

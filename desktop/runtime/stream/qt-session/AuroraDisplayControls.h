@@ -8,9 +8,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
+#include <QSize>
 #include <QStringList>
 #include <QVariantMap>
 
+#include <algorithm>
 #include <limits>
 #include <optional>
 #include <utility>
@@ -61,14 +63,36 @@ inline VideoFormat activeDisplayVideoFormat(const QVariantMap& state, int fps)
     return {};
 }
 
-inline VideoFormat requestedVideoFormat(const QString& resolution, int fps, VideoFormat active)
+inline QSize resolutionPreset(const QString& resolution)
+{
+    if (resolution == QLatin1String("1280x720")) return {1280, 720};
+    if (resolution == QLatin1String("1920x1080")) return {1920, 1080};
+    if (resolution == QLatin1String("2560x1440")) return {2560, 1440};
+    if (resolution == QLatin1String("3840x2160")) return {3840, 2160};
+    return {};
+}
+
+inline QSize videoSizeForPreset(const QSize& source, const QSize& preset)
+{
+    if (source.isEmpty() || preset.isEmpty())
+        return {};
+    // Fit the preset height within the encoder's frame limits, preserving the source ratio.
+    const double minimumScale = std::max(320.0 / source.width(), 200.0 / source.height());
+    const double maximumScale = std::min(7680.0 / source.width(), 4320.0 / source.height());
+    if (minimumScale > maximumScale)
+        return {};
+    const double scale = std::clamp(double(preset.height()) / source.height(), minimumScale, maximumScale);
+    const int width = qRound(source.width() * scale / 2) * 2;
+    const int height = qRound(source.height() * scale / 2) * 2;
+    return QSize(width, height);
+}
+
+inline VideoFormat requestedVideoFormat(const QString& resolution, int fps, VideoFormat source)
 {
     if (resolution == QLatin1String("host") || resolution.isEmpty())
-        return {active.width, active.height, fps};
-    const auto parts = resolution.split(QLatin1Char('x'));
-    if (parts.size() != 2)
-        return {};
-    return {parts[0].toInt(), parts[1].toInt(), fps};
+        return {source.width & ~1, source.height & ~1, fps};
+    const auto size = videoSizeForPreset({source.width, source.height}, resolutionPreset(resolution));
+    return {size.width(), size.height(), fps};
 }
 
 inline std::optional<quint32> frameNumber(const QJsonValue& value)

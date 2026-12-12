@@ -357,7 +357,7 @@ private:
             const bool ready = phase == Phase::Ready && settings_ && admin_;
             const auto identity = ready ? admin_->identity() : AdminIdentity{};
             emit progressed({request_, phase, error, cleanupPending, ready ? settings_->id() : QString{}, identity,
-                             backend_, serviceActive_, serviceStatusKnown_, serviceInstalled_, serviceCompanion_});
+                             backend_, serviceActive_, serviceStatusKnown_, serviceInstalled_, serviceCompanion_, servicePayload_});
         }
     }
 
@@ -668,6 +668,7 @@ private:
         serviceActive_ = serviceInstalled_ && serviceStatusKnown_ && observed.phase != ServicePhase::Stopped;
         using Companion = InstalledHostService::Companion;
         serviceCompanion_ = observed.phase == ServicePhase::Running ? observed.companion : Companion::Unknown;
+        servicePayload_ = observed.payload;
         // The current worker signals the companion before publishing host readiness.
         if (observed.ready && serviceCompanion_ == Companion::Starting)
             serviceCompanion_ = Companion::Missing;
@@ -755,6 +756,7 @@ private:
     Backend backend_ = Backend::Portable;
     bool serviceInstalled_ = false;
     InstalledHostService::Companion serviceCompanion_ = InstalledHostService::Companion::Unknown;
+    InstalledHostService::Payload servicePayload_ = InstalledHostService::Payload::Unknown;
     bool serviceActive_ = false;
     bool serviceStatusKnown_ = false;
     quint32 serviceProcessId_ = 0;
@@ -991,7 +993,7 @@ void LifecycleController::setState(State state)
         state_.adminIdentity.certificateSha256 == state.adminIdentity.certificateSha256 &&
         state_.backend == state.backend && state_.serviceActive == state.serviceActive &&
         state_.serviceStatusKnown == state.serviceStatusKnown && state_.serviceInstalled == state.serviceInstalled &&
-        state_.serviceCompanion == state.serviceCompanion)
+        state_.serviceCompanion == state.serviceCompanion && state_.servicePayload == state.servicePayload)
         return;
 
     if (pendingAdmin_ && state.settingsSession != state_.settingsSession) {

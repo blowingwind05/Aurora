@@ -350,8 +350,10 @@ void NativeDesktop::publishHostState()
     if (current.backend == Backend::WindowsService && !current.serviceInstalled)
         hint = tr("开启本机被控需要安装 Aurora Windows 服务（仅安装时确认一次管理员权限，日常使用无需弹窗）。");
     if (current.serviceUpgradeNeeded()) {
-        hint = tr("当前被控服务缺少自动解锁和剪贴板同步所需的辅助服务。") +
-            (hostProvisioner ? tr("请升级被控服务。") : tr("请运行新版 Aurora 安装程序升级被控服务。"));
+        hint = current.servicePayload == Aurora::Host::InstalledHostService::Payload::Different
+            ? tr("已安装的被控服务与当前 Aurora 包版本不一致。")
+            : tr("当前被控服务缺少自动解锁和剪贴板同步所需的辅助服务。");
+        hint += hostProvisioner ? tr("请升级被控服务。") : tr("请运行 Aurora 安装程序更新被控服务。");
     }
     const bool toggleAvailable = available && !busy && (!current.serviceInstalled || current.serviceStatusKnown);
 #else

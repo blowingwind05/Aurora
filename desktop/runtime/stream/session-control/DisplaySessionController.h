@@ -75,6 +75,7 @@ private:
     bool refreshAfterRejection_ = false;
     bool recheckingDisplays_ = false;
     bool silentList_ = false;
+    bool discardPrivacyInventory_ = false;
     AuroraDisplayControls::DisplaySwitch displaySwitch_;
     AuroraDisplayControls::PrivacyDisplayRefresh privacyDisplayRefresh_;
     QTimer privacyDisplayPoll_{this};
