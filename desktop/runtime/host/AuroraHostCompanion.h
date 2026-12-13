@@ -19,6 +19,7 @@ struct Options {
     unsigned short port = 43827;
     std::wstring pipeName = LR"(\\.\pipe\AuroraHostCompanion.Clipboard.v1)";
     std::function<AuroraHostServiceDesktop()> desktopState = auroraHostServiceDesktop;
+    std::function<bool()> consoleLocked = auroraHostConsoleLocked;
     std::function<AuroraHostLockFocus()> lockFocus = auroraHostServiceLockFocus;
     ClientAuthorizer clients;
 #ifdef AURORA_COMPANION_TEST

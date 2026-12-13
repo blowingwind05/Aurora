@@ -236,23 +236,27 @@ private slots:
 
     void wakeThenPoll_data() {
         QTest::addColumn<bool>("locked");
+        QTest::addColumn<bool>("focusSupported");
         QTest::addColumn<bool>("focused");
         QTest::addColumn<QString>("expectedStatus");
-        QTest::newRow("focused-on-final-poll") << true << true << QStringLiteral("远端桌面已解锁");
-        QTest::newRow("never-focused") << true << false << QStringLiteral("未检测到锁屏密码框聚焦，请手动解锁");
-        QTest::newRow("unlocked-during-poll") << false << false << QStringLiteral("远端桌面已解锁");
+        QTest::newRow("focused-on-final-poll") << true << true << true << QStringLiteral("远端桌面已解锁");
+        QTest::newRow("never-focused") << true << true << false << QStringLiteral("未检测到锁屏密码框聚焦，请手动解锁");
+        QTest::newRow("focus-probe-unavailable") << true << false << false << QStringLiteral("未检测到锁屏密码框聚焦，请手动解锁");
+        QTest::newRow("unlocked-during-poll") << false << false << false << QStringLiteral("远端桌面已解锁");
     }
 
     void wakeThenPoll() {
         QFETCH(bool, locked);
+        QFETCH(bool, focusSupported);
         QFETCH(bool, focused);
         QFETCH(QString, expectedStatus);
         auto store = createMemorySecretStore();
         QVERIFY(store->savePassword(key, "sample"));
         int queries = 0, wakes = 0, sends = 0;
         AutoUnlockController controller(*store, [&](auto reply) {
-            if (++queries <= 2) reply(true, true, true, false, {});
-            else if (queries == 3) reply(locked, true, locked, focused, {});
+            if (++queries == 1) reply(true, true, true, false, {});
+            else if (queries == 2) reply(false, false, false, false, {});
+            else if (queries == 3) reply(locked, true, focusSupported, focused, {});
             else reply(false, true, false, false, {});
         }, [&](const QByteArray &bytes, UnlockInputMode mode) {
             ++sends;
@@ -385,7 +389,7 @@ private slots:
         QTRY_COMPARE(messages.count(), 1);
         QCOMPARE(messages.first().first().toString(), QStringLiteral("远端桌面已解锁"));
         controller.playbackReady(key, true);
-        QCOMPARE(sends, 1);
+        QCOMPARE(sends, int(!duringPoll));
         QCOMPARE(queries, duringPoll ? 3 : 2);
     }
 };

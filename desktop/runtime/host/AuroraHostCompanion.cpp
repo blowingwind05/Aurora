@@ -200,6 +200,9 @@ struct Server::State {
             const auto state = options.desktopState();
             const bool locked = state == AuroraHostServiceDesktop::Locked;
             Json reply{{"locked", locked}, {"supported", state != AuroraHostServiceDesktop::Denied}};
+            // Older controllers treat locked=true without focus data as permission to type.
+            if (state == AuroraHostServiceDesktop::Ordinary && options.consoleLocked())
+                reply["lockCurtain"] = true;
             if (locked && options.lockFocus) {
                 const auto focus = options.lockFocus();
                 if (focus.supported) {

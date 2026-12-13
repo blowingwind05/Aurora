@@ -217,8 +217,14 @@ class CompanionTests(unittest.TestCase):
                                  {"locked": True, "supported": True, **extra})
         self.control("ordinary")
         self.assertEqual(conn.rpc("system.lockState")["result"], {"locked": False, "supported": True})
+        self.control("console-locked")
+        self.assertEqual(conn.rpc("system.lockState")["result"],
+                         {"locked": False, "supported": True, "lockCurtain": True})
         self.control("denied")
         self.assertEqual(conn.rpc("system.lockState")["result"], {"locked": False, "supported": False})
+        self.control("ordinary")
+        self.control("console-unlocked")
+        self.assertEqual(conn.rpc("system.lockState")["result"], {"locked": False, "supported": True})
 
     def test_fatal_frames(self):
         for frame, code in ((b"POST / HTTP/1.1\r\n", -32700), (b"[]\n", -32600),
