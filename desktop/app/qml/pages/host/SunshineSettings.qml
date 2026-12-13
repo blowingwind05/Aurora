@@ -7,6 +7,7 @@ import "../../common"
 Column {
     id: settings
     property var editor
+    property string pairingFeedback
     property int inset: 14
     property bool active: false
     property bool showRestart: false
@@ -32,6 +33,12 @@ Column {
             pin.clear()
     }
     signal restartRequested()
+
+    AuroraTransientNotice {
+        id: settingsNotice
+        message: settings.editor.state.status === "idle" || settings.editor.state.status === "loading"
+            ? qsTr("正在读取本机 Sunshine 设置…") : settings.editor.state.note || ""
+    }
 
     spacing: 12
     onActiveChanged: {
@@ -137,7 +144,7 @@ Column {
             CopyText {
                 width: parent.width
                 visible: access.certificate && text.length > 0
-                text: settings.editor.state.note || ""
+                text: settingsNotice.text
             }
             SunshineInput {
                 id: username
@@ -246,8 +253,7 @@ Column {
         CopyText {
             width: parent.width
             visible: text.length > 0
-            text: settings.editor.state.status === "idle" || settings.editor.state.status === "loading"
-                ? qsTr("正在读取本机 Sunshine 设置…") : (settings.editor.state.note || "")
+            text: settingsNotice.text
         }
         AuroraButton {
             visible: settings.editor.state.status === "unavailable"
@@ -272,7 +278,7 @@ Column {
     CopyText {
         width: parent.width
         visible: text.length > 0
-        text: settings.editor.state.pairingFeedback || ""
+        text: settings.pairingFeedback
     }
     AuroraButton {
         visible: settings.editor.state.reauthorizeAvailable === true

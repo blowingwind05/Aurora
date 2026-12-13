@@ -560,18 +560,19 @@ int main(int argc, char **argv)
     if (supervisor) {
         if (!deferReady)
             QTimer::singleShot(40, &app, showVideo);
-        QTimer::singleShot(75, &app, [usePairedPlaybackControl] {
+        // Command acknowledgments must share stdout with complete telemetry records.
+        const bool splitTelemetry = !usePairedPlaybackControl && mode != "companion";
+        QTimer::singleShot(75, &app, [splitTelemetry] {
             const QByteArray noise(800, 'x');
             report(noise.constData());
-            // Replies from the paired worker share stdout with complete telemetry records.
-            if (!usePairedPlaybackControl) {
+            if (splitTelemetry) {
                 std::fputs("aurora-connection/1,1920,1080,2,", stdout);
                 std::fflush(stdout);
             }
         });
-        QTimer::singleShot(105, &app, [usePairedPlaybackControl] {
-            report(usePairedPlaybackControl ? "aurora-connection/1,1920,1080,2,5994,18000,100,4200,30,1"
-                                            : "5994,18000,100,4200,30,1");
+        QTimer::singleShot(105, &app, [splitTelemetry] {
+            report(splitTelemetry ? "5994,18000,100,4200,30,1"
+                                  : "aurora-connection/1,1920,1080,2,5994,18000,100,4200,30,1");
         });
         if (mode == "fullscreen")
             QTimer::singleShot(220, &app, [fullscreen] {
@@ -625,19 +626,35 @@ int main(int argc, char **argv)
                 pending.append(buffer, static_cast<int>(count));
         }
         while (pending.contains('\n')) {
+            using namespace Aurora::StreamSession;
             const auto newline = pending.indexOf('\n');
             const auto command = pending.left(newline).trimmed();
             pending.remove(0, newline + 1);
-            if (mode == "companion" && command.startsWith(Aurora::StreamSession::UnlockInputPrefix)) {
-                const auto encoded = command.mid(sizeof(Aurora::StreamSession::UnlockInputPrefix) - 1);
+            const char *unlockPrefix = nullptr;
+            if (mode == "companion") {
+                for (const auto *prefix : {UnlockInputPrefix, UnlockDirectInputPrefix, UnlockWindowsInputPrefix}) {
+                    if (command.startsWith(prefix)) {
+                        unlockPrefix = prefix;
+                        break;
+                    }
+                }
+            }
+            if (mode == "companion" && command == UnlockWakeCommand) {
+                QFile receipt(qEnvironmentVariable("AURORA_TEST_WAKE_RECEIPT"));
+                const bool delivered = receipt.open(QIODevice::WriteOnly | QIODevice::NewOnly);
+                receipt.close();
+                report(delivered ? UnlockWakeDelivered : UnlockWakeRejected);
+            } else if (unlockPrefix) {
+                const auto encoded = command.mid(qstrlen(unlockPrefix));
                 auto plain = QByteArray::fromBase64(encoded, QByteArray::AbortOnBase64DecodingErrors);
-                const bool matches = !plain.isEmpty() && QCryptographicHash::hash(plain, QCryptographicHash::Sha256)
+                const bool matches = qgetenv("AURORA_TEST_UNLOCK_PREFIX") == unlockPrefix &&
+                    !plain.isEmpty() && QCryptographicHash::hash(plain, QCryptographicHash::Sha256)
                     .toHex() == qgetenv("AURORA_TEST_UNLOCK_DIGEST");
                 SecureZeroMemory(plain.data(), plain.size());
                 QFile receipt(qEnvironmentVariable("AURORA_TEST_UNLOCK_RECEIPT"));
                 const bool delivered = matches && receipt.open(QIODevice::Append) && receipt.write("1") == 1;
                 receipt.close();
-                report(delivered ? Aurora::StreamSession::UnlockInputDelivered : Aurora::StreamSession::UnlockInputRejected);
+                report(delivered ? UnlockInputDelivered : UnlockInputRejected);
             } else if (command == "ready" && !video) {
                 showVideo();
             } else if (command == "fullscreen") {
@@ -646,7 +663,6 @@ int main(int argc, char **argv)
                 app.exit(74);
                 return;
             } else if (formatPlayback) {
-                using namespace Aurora::StreamSession;
                 if (usePairedPlaybackControl && command.startsWith(PairedControlRequest)) {
                     auto args = command.mid(sizeof(PairedControlRequest) - 1).split('\t');
                     const auto id = args.takeFirst();

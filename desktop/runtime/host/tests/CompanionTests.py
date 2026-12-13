@@ -113,6 +113,7 @@ class CompanionTests(unittest.TestCase):
         self.state()
         self.control("grant")
         self.control("ordinary")
+        self.control("focus-unsupported")
 
     def connect(self, name="paired", port=None):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -202,6 +203,22 @@ class CompanionTests(unittest.TestCase):
             self.assertEqual(conn.rpc("system.power", action=action, dryRun=True)["result"],
                              {"action": action, "accepted": True})
         self.assertEqual(conn.rpc("system.power", action="shutdown", dryRun="true")["error"]["code"], -32602)
+
+    def test_lock_focus(self):
+        conn = self.connect()
+        self.control("locked")
+        for mode, extra in (
+                ("focus-unsupported", {}),
+                ("focus-curtain", {"focusSupported": True, "passwordFocused": False}),
+                ("focus-password", {"focusSupported": True, "passwordFocused": True})):
+            with self.subTest(mode=mode):
+                self.control(mode)
+                self.assertEqual(conn.rpc("system.lockState")["result"],
+                                 {"locked": True, "supported": True, **extra})
+        self.control("ordinary")
+        self.assertEqual(conn.rpc("system.lockState")["result"], {"locked": False, "supported": True})
+        self.control("denied")
+        self.assertEqual(conn.rpc("system.lockState")["result"], {"locked": False, "supported": False})
 
     def test_fatal_frames(self):
         for frame, code in ((b"POST / HTTP/1.1\r\n", -32700), (b"[]\n", -32600),

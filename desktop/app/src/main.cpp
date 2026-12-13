@@ -49,7 +49,8 @@ void diagnosticsMessageHandler(QtMsgType type, const QMessageLogContext &context
         previous = gPreviousMessageHandler;
         // Only these categories emit bounded, structured control diagnostics.
         const QLatin1String category(context.category ? context.category : "");
-        if (category == QLatin1String("aurora.session.control") || category == QLatin1String("aurora.stream.control")) {
+        if (category == QLatin1String("aurora.session.control") || category == QLatin1String("aurora.stream.control") ||
+            category == QLatin1String("aurora.session.unlock")) {
             const auto line = QStringLiteral("%1 [%2] %3\n")
                 .arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs), category, message);
             gDiagnosticsLogFile->write(line.toUtf8());
@@ -75,7 +76,8 @@ void installDiagnosticsLogIfRequested()
         gDiagnosticsLogFile = file;
         gPreviousMessageHandler = qInstallMessageHandler(diagnosticsMessageHandler);
     }
-    QLoggingCategory::setFilterRules(QStringLiteral("aurora.session.control.info=true\naurora.stream.control.info=true"));
+    QLoggingCategory::setFilterRules(QStringLiteral("aurora.session.control.info=true\naurora.stream.control.info=true\n"
+                                                    "aurora.session.unlock.info=true"));
 }
 
 class ToolTipEnvironment final : public QObject

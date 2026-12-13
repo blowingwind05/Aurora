@@ -176,7 +176,8 @@ void CompanionClient::lockState(Reply<LockState> reply)
     request("system.lockState", {}, [reply](QJsonObject result, QString error) {
         const auto locked = result.value("locked"), supported = result.value("supported");
         if (error.isEmpty() && !(locked.isBool() && supported.isBool())) error = "Invalid lock state response";
-        reply({locked.toBool(), error.isEmpty() && supported.toBool()}, error);
+        reply({locked.toBool(), error.isEmpty() && supported.toBool(),
+               result.value("focusSupported").toBool(), result.value("passwordFocused").toBool()}, error);
     });
 }
 

@@ -337,7 +337,7 @@ Column {
             SettingError { key: "fps" }
             SafetyNote {
                 objectName: "nextConnectionNote"
-                text: !center.session.videoSettingsApplyDuringSession ? qsTr("下次连接生效") : ""
+                reminder: !center.session.videoSettingsApplyDuringSession ? qsTr("下次连接生效") : ""
             }
             StreamBitrate {
                 width: parent.width
@@ -430,12 +430,9 @@ Column {
                 onRequested: value => center.submit("audio-config", value, v => center.session.audioConfigurationRequested(v))
             }
             SettingError { key: "audio-config" }
-            StreamText {
+            SafetyNote {
                 objectName: "nextConnectionNote"
-                visible: !center.session.audioSettingsApplyDuringSession
-                text: qsTr("音频配置下次连接生效")
-                color: Aurora.AuroraTheme.muted
-                font.pixelSize: 11
+                reminder: !center.session.audioSettingsApplyDuringSession ? qsTr("音频配置下次连接生效") : ""
             }
             StreamToggle {
                 width: parent.width
@@ -445,7 +442,7 @@ Column {
                 setting: center.nextConnectionMute
                 onChangeRequested: function(muted) { center.session.remoteAudioMutedRequested(muted) }
             }
-            SafetyNote { text: center.offersNextConnectionMute ? qsTr("下次连接生效") : "" }
+            SafetyNote { reminder: center.offersNextConnectionMute ? qsTr("下次连接生效") : "" }
         }
     }
 
@@ -508,15 +505,17 @@ Column {
                 setting: center.session.preferences.reverseScroll || null
                 onChangeRequested: function(enabled) { center.session.reverseScrollRequested(enabled) }
             }
-            SafetyNote { text: (center.session.preferences.swapMouseButtons || center.session.preferences.reverseScroll) && !center.session.inputSettingsApplyDuringSession ? qsTr("下次连接生效") : "" }
+            SafetyNote { reminder: (center.session.preferences.swapMouseButtons || center.session.preferences.reverseScroll) && !center.session.inputSettingsApplyDuringSession ? qsTr("下次连接生效") : "" }
 
         }
     }
 
     component SafetyNote: StreamText {
         property Aurora.AuroraTransientNotice notice
+        property alias reminder: inlineNotice.message
+        Aurora.AuroraTransientNotice { id: inlineNotice }
         width: parent.width
-        text: notice ? notice.text : ""
+        text: notice ? notice.text : inlineNotice.text
         visible: text.length > 0
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
@@ -548,7 +547,7 @@ Column {
                 width: parent.width
                 objectName: "sessionSafetyLockOnEnd"
                 text: qsTr("远程结束后自动锁屏")
-                Accessible.description: lockNote.text
+                Accessible.description: lockNote.reminder
                 setting: safety.settingFor("lockOnEnd", "lockAvailable", false)
                 onChangeRequested: function(enabled) {
                     center.session.sessionSafetyRequested("lock-on-end", enabled)
@@ -556,14 +555,14 @@ Column {
             }
             SafetyNote {
                 id: lockNote
-                text: center.safetyCapabilitiesKnown && safety.snapshot.lockAvailable !== true
+                reminder: center.safetyCapabilitiesKnown && safety.snapshot.lockAvailable !== true
                     ? qsTr("被控端暂不支持结束后锁屏。") : ""
             }
             StreamToggle {
                 width: parent.width
                 objectName: "sessionSafetyMute"
                 text: qsTr("被控端静音")
-                Accessible.description: muteNote.text
+                Accessible.description: muteNote.reminder
                 setting: safety.settingFor("muted", "muteAvailable", false)
                 onChangeRequested: function(enabled) {
                     center.session.sessionSafetyRequested("mute", enabled)
@@ -572,7 +571,7 @@ Column {
             SafetyNote {
                 id: muteNote
                 objectName: "sessionSafetyMuteNote"
-                text: !center.safetyCapabilitiesKnown || center.canMuteHostLive ? ""
+                reminder: !center.safetyCapabilitiesKnown || center.canMuteHostLive ? ""
                     : center.offersNextConnectionMute ? qsTr("被控端暂不支持即时静音。可在「声音」中设置下次连接时静音。")
                     : qsTr("被控端暂不支持即时静音。")
             }
@@ -580,7 +579,7 @@ Column {
                 width: parent.width
                 objectName: "sessionSafetyRestoreAudio"
                 text: qsTr("结束后恢复被控端声音")
-                Accessible.description: restoreNote.text
+                Accessible.description: restoreNote.reminder
                 setting: safety.settingFor("restoreAudio", "keepMutedAvailable", true)
                 onChangeRequested: function(enabled) {
                     center.session.sessionSafetyRequested("restore-audio", enabled)
@@ -589,7 +588,7 @@ Column {
             SafetyNote {
                 id: restoreNote
                 objectName: "sessionSafetyRestoreNote"
-                text: center.safetyCapabilitiesKnown && safety.snapshot.keepMutedAvailable !== true
+                reminder: center.safetyCapabilitiesKnown && safety.snapshot.keepMutedAvailable !== true
                     ? qsTr("被控端暂不支持在远控结束后保持静音。") : ""
             }
             SafetyNote {
@@ -599,7 +598,7 @@ Column {
             }
             SafetyNote {
                 objectName: "sessionSafetyStatus"
-                text: center.safetyCapabilitiesKnown ? ""
+                reminder: center.safetyCapabilitiesKnown ? ""
                     : safety.snapshot && safety.snapshot.unsupported === true ? qsTr("当前会话不支持即时安全设置。")
                     : qsTr("安全设置状态暂未确认。")
             }

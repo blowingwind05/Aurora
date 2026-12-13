@@ -55,7 +55,10 @@ FocusScope {
     Aurora.AuroraTransientNotice {
         id: saveNotice
         message: session.saveMessage
-        persistent: editor.saveState === PrivacyScreensaverEditor.Unconfirmed
+    }
+    Aurora.AuroraTransientNotice {
+        id: unavailableNotice
+        message: editor.available ? "" : editor.disabledReason || qsTr("被控端暂不支持自定义屏保")
     }
 
     QtObject {
@@ -561,7 +564,7 @@ FocusScope {
             Layout.bottomMargin: 9
             visible: text.length > 0
             text: {
-                const reason = editor.available ? "" : editor.disabledReason || qsTr("被控端暂不支持自定义屏保")
+                const reason = unavailableNotice.text
                 return saveNotice.text && reason ? saveNotice.text + "\n" + reason : saveNotice.text || reason
             }
             color: saveNotice.text && editor.saveState === PrivacyScreensaverEditor.Failed

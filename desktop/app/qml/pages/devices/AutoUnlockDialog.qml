@@ -42,6 +42,10 @@ Popup {
         close()
     }
 
+    AuroraTransientNotice {
+        id: lookupNotice
+        message: dialog.visible ? dialog.lookupError : ""
+    }
     onOpened: (showToggle ? toggle : password).forceActiveFocus()
     onAboutToHide: {
         password.clear()
@@ -91,7 +95,7 @@ Popup {
         Text {
             width: parent.width
             visible: text.length > 0
-            text: dialog.lookupError
+            text: lookupNotice.text
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: AuroraTheme.danger

@@ -7,6 +7,7 @@
 #include "StreamSurface.h"
 #include "EmbeddedStatusClient.h"
 #include "SessionControlCore.h"
+#include "../../../runtime/stream/AuroraStreamSessionProtocol.h"
 
 #include <QQueue>
 #include <QElapsedTimer>
@@ -139,7 +140,8 @@ public:
     // A grant is accepted once, and only for the current prepared attempt.
     bool start(const SessionAuthorization &authorization, SessionView view = {});
     bool cancel(const QUuid &attempt);
-    bool sendUnlockInput(const QByteArray &passwordUtf8);
+    bool sendUnlockWake();
+    bool sendUnlockInput(const QByteArray &passwordUtf8, UnlockInputMode mode = UnlockInputMode::Generic);
     quint16 companionPort() const;
     void publishCompanionState(const QVariantMap &state);
     const Stream::Route &activeRoute() const { return resolved_; }
@@ -197,6 +199,7 @@ signals:
     void phaseChanged();
     void videoReadyChanged();
     void unlockInputAcknowledged(bool delivered);
+    void unlockWakeAcknowledged(bool delivered);
     void companionUiReady();
     void topBarRevealRequested();
     void manageUnlockPasswordRequested(bool enableAfterSave);
@@ -248,6 +251,7 @@ private:
     static SessionPlaybackSettings freezePlayback(SessionPlaybackSettings settings);
     static bool quitsRemoteApp(const QStringList &arguments);
     void launchWorker(const Stream::Command &command, bool probing, bool bindSurface);
+    bool canSendUnlockCommand() const;
     Stream::Control::Adapter::PlaybackDispatch sendPairedPlaybackControl(const QUuid &token, const QStringList &arguments);
     bool handlePairedPlaybackControlLine(const QByteArray &line);
     void drainOutput();
@@ -285,6 +289,7 @@ private:
     QByteArray output_;
     bool probing_ = false;
     bool unlockAckPending_ = false;
+    bool unlockWakeAckPending_ = false;
     bool companionUiReady_ = false;
     bool verifiesHostIdentity_ = false;
     bool resumeOnly_ = false;

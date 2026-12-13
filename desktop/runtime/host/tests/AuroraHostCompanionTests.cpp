@@ -85,6 +85,8 @@ void pairingSnapshotTests(const std::filesystem::path& profile)
 int main(int argc, char** argv)
 try {
     check(argc >= 2, "profile argument required");
+    const auto serviceFocus = auroraHostServiceLockFocus();
+    check(!serviceFocus.supported && !serviceFocus.passwordFocused, "focus unavailable outside service mode");
     Options options;
     options.profile = std::filesystem::absolute(argv[1]);
     configTests(options.profile);
@@ -109,7 +111,9 @@ try {
     const auto state = options.profile / L"sunshine_state.json";
     std::atomic<bool> grant{true};
     std::atomic<AuroraHostServiceDesktop> desktop{AuroraHostServiceDesktop::Ordinary};
+    std::atomic<AuroraHostLockFocus> lockFocus{AuroraHostLockFocus{}};
     options.desktopState = [&] { return desktop.load(); };
+    options.lockFocus = [&] { return lockFocus.load(); };
     options.clients.stillPaired = [state](auto pem) { return pairedInState(state, pem); };
     options.clients.authorizeNewConnection = [&](auto pem) { return grant && pairedInState(state, pem); };
     Server server(std::move(options));
@@ -123,6 +127,9 @@ try {
         else if (line == "ordinary") desktop = AuroraHostServiceDesktop::Ordinary;
         else if (line == "locked") desktop = AuroraHostServiceDesktop::Locked;
         else if (line == "denied") desktop = AuroraHostServiceDesktop::Denied;
+        else if (line == "focus-unsupported") lockFocus = AuroraHostLockFocus{};
+        else if (line == "focus-curtain") lockFocus = AuroraHostLockFocus{true, false};
+        else if (line == "focus-password") lockFocus = AuroraHostLockFocus{true, true};
         else return 2;
         std::cout << "ok" << std::endl;
     }

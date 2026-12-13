@@ -337,7 +337,15 @@ QJsonObject HostCompanionServer::dispatch(const QString &method, const QJsonObje
         if (!params.isEmpty()) return rpcError(-32602, "lockState takes no parameters");
         bool locked = false, supported = false;
         const auto error = platform_.lockState ? platform_.lockState(locked, supported) : QString{};
-        return error.isEmpty() ? rpcResult({{"locked", locked}, {"supported", supported}}) : rpcError(-32000, error);
+        if (!error.isEmpty()) return rpcError(-32000, error);
+        QJsonObject result{{"locked", locked}, {"supported", supported}};
+        if (locked && platform_.passwordFocus) {
+            if (const auto focused = platform_.passwordFocus()) {
+                result.insert("focusSupported", true);
+                result.insert("passwordFocused", *focused);
+            }
+        }
+        return rpcResult(result);
     }
     if (method == "system.power") {
         if (!platform_.power) return rpcError(-32601, "power unavailable");

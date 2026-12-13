@@ -124,8 +124,8 @@ Item {
             const clipboard = findChild(controls, "clipboardSyncNote")
             mockSession.clipboardSyncMessage = "正在连接被控端辅助服务…"
             verify(clipboard.visible)
-            wait(4650)
             compare(clipboard.text, mockSession.clipboardSyncMessage)
+            tryCompare(clipboard, "visible", false, 5300)
 
             controls.page = "safety"
             compare(findChild(controls, "autoUnlockMessage").visible, false)

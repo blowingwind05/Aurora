@@ -109,10 +109,12 @@ Item {
     component OperationStatus: Column {
         id: operation
         property string progress: ""
-        property string message: ""
+        property alias message: feedback.message
         property bool retryAvailable: false
-        visible: progress.length > 0 || message.length > 0 || retryAvailable
+        visible: progress.length > 0 || feedback.text.length > 0 || retryAvailable
         spacing: 4
+
+        AuroraTransientNotice { id: feedback }
 
         RowLayout {
             width: parent.width
@@ -126,7 +128,7 @@ Item {
         }
         Body {
             width: parent.width
-            text: operation.message
+            text: feedback.text
             visible: text.length > 0
             color: operation.retryAvailable ? AuroraTheme.danger : AuroraTheme.muted
         }
@@ -235,11 +237,16 @@ Item {
                         }
                     }
 
+                    AuroraTransientNotice {
+                        id: runtimeNotice
+                        message: page.account.runtimeNotice || ""
+                    }
+
                     Body {
                         objectName: "tailscaleRuntimeNotice"
                         Layout.columnSpan: runtime.columns
                         Layout.fillWidth: true
-                        text: page.account.runtimeNotice || ""
+                        text: runtimeNotice.text
                         color: AuroraTheme.muted
                         visible: text.length > 0
                     }

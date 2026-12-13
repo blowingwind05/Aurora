@@ -865,10 +865,22 @@ void SessionControlTests::privacyProtectionModesSwitchDirectly()
     QCOMPARE(privacy.state().toMap().value("mode").toString(), QStringLiteral("display-off"));
     QVERIFY(!privacy.message().isEmpty());
 
+    QSignalSpy saved(&privacy, &PrivacySessionController::preferenceChangeRequested);
     privacy.setMode("screensaver");
     QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyOn);
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Unavailable});
+    QCOMPARE(saved.size(), 0);
+    QVERIFY(privacy.message().contains(QStringLiteral("正在恢复显示器")));
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Privacy), 1200);
+    QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyStatus);
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Unavailable});
+    QCOMPARE(saved.size(), 0);
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Privacy), 1200);
+    QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyStatus);
     transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::On});
     QCOMPARE(privacy.state().toMap().value("mode").toString(), QStringLiteral("screensaver"));
+    QCOMPARE(saved.size(), 1);
+    QCOMPARE(saved.first().at(1).toString(), QStringLiteral("screensaver"));
     replyDisplay(transport);
 }
 

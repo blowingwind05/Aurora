@@ -39,13 +39,19 @@ private slots:
     void pairedPlayback_data() {
         QTest::addColumn<bool>("reject");
         QTest::addColumn<bool>("acknowledge");
-        QTest::newRow("delivered") << false << true;
-        QTest::newRow("unacknowledged") << false << false;
-        QTest::newRow("rejected") << true << true;
+        QTest::addColumn<bool>("focusSupported");
+        QTest::addColumn<bool>("curtain");
+        QTest::newRow("delivered") << false << true << false << false;
+        QTest::newRow("unacknowledged") << false << false << false << false;
+        QTest::newRow("rejected") << true << true << false << false;
+        QTest::newRow("password-focused") << false << true << true << false;
+        QTest::newRow("curtain") << false << true << true << true;
     }
     void pairedPlayback() {
         QFETCH(bool, reject);
         QFETCH(bool, acknowledge);
+        QFETCH(bool, focusSupported);
+        QFETCH(bool, curtain);
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QDir fixtures(QStringLiteral(TLS_FIXTURES));
@@ -77,12 +83,17 @@ private slots:
         QVERIFY(identity);
         QString hostText = "initial remote", localText;
         const auto receipt = dir.filePath("worker-received-input");
+        const auto wakeReceipt = dir.filePath("worker-received-wake");
         bool relocked = false;
         int reads = 0, writes = 0, lockQueries = 0;
         HostCompanionServer server(*layout, dir.path(), {
             [&](QString &text) { ++reads; text = hostText; return QString{}; },
             [&](const QString &text) { ++writes; hostText = text; return QString{}; }, {},
-            [&](bool &value, bool &supported) { ++lockQueries; value = relocked || !QFileInfo::exists(receipt); supported = true; return QString{}; }
+            [&](bool &value, bool &supported) { ++lockQueries; value = relocked || !QFileInfo::exists(receipt); supported = true; return QString{}; },
+            [&]() -> std::optional<bool> {
+                if (!focusSupported) return std::nullopt;
+                return !curtain || QFileInfo::exists(wakeReceipt);
+            }
         });
         QString error;
         QVERIFY2(server.start(error, QHostAddress::LocalHost, 0, pin), qPrintable(error));
@@ -107,6 +118,8 @@ private slots:
         qputenv("AURORA_TEST_STREAM_LAUNCHED", QFile::encodeName(dir.filePath("started")));
         qputenv("AURORA_TEST_STREAM_MODE", "companion");
         qputenv("AURORA_TEST_UNLOCK_RECEIPT", QFile::encodeName(receipt));
+        qputenv("AURORA_TEST_WAKE_RECEIPT", QFile::encodeName(wakeReceipt));
+        qputenv("AURORA_TEST_UNLOCK_PREFIX", focusSupported ? StreamSession::UnlockDirectInputPrefix : StreamSession::UnlockWindowsInputPrefix);
         qputenv("AURORA_TEST_UNLOCK_DIGEST", reject ? QByteArray{} : QCryptographicHash::hash(password, QCryptographicHash::Sha256).toHex());
 
         QWindow window;
@@ -125,7 +138,7 @@ private slots:
         QTRY_COMPARE(playback.phase(), SessionSupervisor::Phase::Streaming);
         QCOMPARE(playback.companionPort(), quint16(43827));
 
-        int handoffs = 0;
+        int handoffs = 0, wakes = 0;
         bool matches = false;
         CompanionSession session("127.0.0.1", server.serverPort(), pin, *identity, {
             [&](QString &out, bool &hidden) { out = localText; hidden = false; return QString{}; },
@@ -134,22 +147,27 @@ private slots:
                 session.clipboard().notifyLocalClipboardChanged();
                 return QString{};
             }
-        }, *store, key, [&](const QByteArray &secret) {
+        }, *store, key, [&](const QByteArray &secret, UnlockInputMode mode) {
             ++handoffs;
             matches = secret == password;
-            return playback.sendUnlockInput(secret);
+            return playback.sendUnlockInput(secret, mode);
+        }, [&] {
+            ++wakes;
+            return playback.sendUnlockWake();
         });
         QSignalSpy acknowledgments(&playback, &SessionSupervisor::unlockInputAcknowledged);
         if (acknowledge)
             connect(&playback, &SessionSupervisor::unlockInputAcknowledged, &session, &CompanionSession::acknowledgeUnlockInput);
+        connect(&playback, &SessionSupervisor::unlockWakeAcknowledged, &session, &CompanionSession::acknowledgeUnlockWake);
         QStringList displayed;
         bool verifiedUnlock = false;
+        const int expectedQueries = reject ? 1 : curtain ? 3 : 2;
         connect(&session, &CompanionSession::stateChanged, &session, [&] {
             displayed.append(session.unlockMessage());
-            verifiedUnlock |= lockQueries == 2 && displayed.last().isEmpty();
+            verifiedUnlock |= lockQueries == expectedQueries && displayed.last().isEmpty();
         });
         if (!reject) {
-            const auto success = acknowledge ? QStringLiteral("已自动解锁远端桌面") : QStringLiteral("远端桌面已解锁");
+            const auto success = QStringLiteral("远端桌面已解锁");
             QTest::ignoreMessage(QtInfoMsg, QRegularExpression(QStringLiteral("^Companion auto-unlock: \"%1\"$").arg(success)));
         }
         session.start(true, true);
@@ -184,8 +202,10 @@ private slots:
         QTRY_VERIFY(reads > prior && session.clipboard().available());
         QVERIFY(!displayed.contains(QStringLiteral("已自动解锁远端桌面")));
         QVERIFY(!displayed.contains(QStringLiteral("远端桌面已解锁")));
-        QCOMPARE(lockQueries, reject ? 1 : 2);
+        QCOMPARE(lockQueries, expectedQueries);
         QCOMPARE(handoffs, 1);
+        QCOMPARE(wakes, curtain ? 1 : 0);
+        QCOMPARE(QFileInfo::exists(wakeReceipt), curtain);
         QCOMPARE(writes, 1);
         playback.requestStop();
         QTRY_COMPARE(playback.phase(), SessionSupervisor::Phase::Idle);

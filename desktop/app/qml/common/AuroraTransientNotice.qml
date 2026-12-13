@@ -6,21 +6,17 @@ QtObject {
 
     property string message
     property bool active: true
-    property bool persistent: false
     property var revision: 0
-    readonly property bool inProgress: /^(正在|检查中)/.test(message)
-    readonly property string text: active && (persistent || inProgress || expiry.running) ? message : ""
+    readonly property string text: active && expiry.running ? message : ""
 
     function update() {
-        if (active && message.length && !inProgress && !persistent)
+        if (active && message.length)
             expiry.restart()
         else
             expiry.stop()
     }
 
     onMessageChanged: update()
-    onInProgressChanged: update()
-    onPersistentChanged: update()
     onRevisionChanged: update()
     onActiveChanged: if (!active) expiry.stop()
     Component.onCompleted: update()

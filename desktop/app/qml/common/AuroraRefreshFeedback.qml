@@ -9,7 +9,6 @@ Item {
     property bool reduceMotion: false
     property string message
     property bool failed: false
-    property bool inProgress: false
     property var revision: 0
 
     property bool expanded: false
@@ -31,27 +30,21 @@ Item {
             expanded = false
             return
         }
-        const timed = !inProgress
         // A snapshot can republish the same result after the notice expires.
-        if (timed && revision === lastTimedRevision && message === lastTimedMessage)
+        if (revision === lastTimedRevision && message === lastTimedMessage)
             return
         displayedMessage = message
         displayedFailure = failed
         expanded = true
-        if (timed) {
-            lastTimedRevision = revision
-            lastTimedMessage = message
-            expiry.restart()
-        } else {
-            expiry.stop()
-        }
+        lastTimedRevision = revision
+        lastTimedMessage = message
+        expiry.restart()
     }
 
     onAvailableChanged: Qt.callLater(updateResult)
     onPendingChanged: Qt.callLater(updateResult)
     onMessageChanged: Qt.callLater(updateResult)
     onFailedChanged: Qt.callLater(updateResult)
-    onInProgressChanged: Qt.callLater(updateResult)
     onRevisionChanged: Qt.callLater(updateResult)
     Component.onCompleted: Qt.callLater(updateResult)
 

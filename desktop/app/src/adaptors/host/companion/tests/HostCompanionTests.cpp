@@ -78,6 +78,7 @@ void run(const QDir &tls)
     QString clipboard, marker, powerAction;
     int clipboardReads = 0;
     bool locked = true, supported = true;
+    std::optional<bool> passwordFocus;
     QString queryError;
     CompanionPlatform platform{
         [&](QString &text){
@@ -86,7 +87,8 @@ void run(const QDir &tls)
         },
         [&](const QString &text){ clipboard = text; return QString{}; },
         [&](const QString &action){ powerAction = action; return QString{}; },
-        [&](bool &out, bool &available){ out = locked; available = supported; return queryError; }
+        [&](bool &out, bool &available){ out = locked; available = supported; return queryError; },
+        [&]{ return passwordFocus; }
     };
     HostCompanionServer server(layout, share, platform);
     QString error;
@@ -152,6 +154,11 @@ void run(const QDir &tls)
     check(result("ping")["protocol"] == QStringLiteral("AURORA/AGENT/1"), "authenticated ping");
     check(result("system.capabilities")["features"] == QJsonArray{"clipboard","files","power","lockState"}, "capabilities");
     check(result("system.lockState") == QJsonObject{{"locked",true},{"supported",true}}, "locked state");
+    for (bool focused : {false, true}) {
+        passwordFocus = focused;
+        check(result("system.lockState") == QJsonObject{{"locked",true},{"supported",true},
+            {"focusSupported",true},{"passwordFocused",focused}}, "locked state with password focus");
+    }
     locked = false;
     check(result("system.lockState") == QJsonObject{{"locked",false},{"supported",true}}, "unlocked state");
     supported = false;

@@ -15,11 +15,12 @@ class CompanionSession final : public QObject {
 public:
     CompanionSession(QString address, quint16 port, QByteArray pin, QSslConfiguration identity,
                      LocalClipboardAdapter local, LocalSecretStore &store, DeviceSecretKey key,
-                     AutoUnlockController::SendUnlockSecret send);
+                     AutoUnlockController::SendUnlockSecret send, AutoUnlockController::SendUnlockWake wake = {});
     ~CompanionSession() override;
     void start(bool clipboardEnabled, bool unlockEnabled);
     void setVideoReady(bool ready);
     void acknowledgeUnlockInput(bool delivered) { unlock_.acknowledgeInput(delivered); }
+    void acknowledgeUnlockWake(bool delivered) { unlock_.acknowledgeWake(delivered); }
     void setPreferences(bool clipboardEnabled, bool unlockEnabled);
     ClipboardSyncEngine &clipboard() { return clipboard_; }
     QString clipboardMessage() const;

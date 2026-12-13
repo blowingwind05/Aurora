@@ -66,19 +66,24 @@ void NativeDesktop::attachCompanion()
     const auto attempt = connection->attempt;
     companion_ = std::make_unique<Aurora::Session::CompanionSession>(route.address.toString(), port,
         route.certificateSha256, *identity, Aurora::Session::nativeLocalClipboardAdapter(), *secretStore_, key,
-        [this, attempt](const QByteArray &secret) {
+        [this, attempt](const QByteArray &secret, Aurora::UnlockInputMode mode) {
             if (!ownsConnection() || connection->attempt != attempt || connection->unlockHandedOff || !autoUnlockEnabled_)
                 return false;
             // This latch survives worker restarts, route recovery and companion reconnects.
-            if (!sessionSupervisor->sendUnlockInput(secret)) return false;
+            if (!sessionSupervisor->sendUnlockInput(secret, mode)) return false;
             connection->unlockHandedOff = true;
             return true;
+        }, [this, attempt] {
+            return ownsConnection() && connection->attempt == attempt && !connection->unlockHandedOff &&
+                autoUnlockEnabled_ && sessionSupervisor->sendUnlockWake();
         });
     connect(sessionSupervisor.get(), &SessionSupervisor::videoReadyChanged, companion_.get(), [this] {
         companion_->setVideoReady(sessionSupervisor->videoReady());
     });
     connect(sessionSupervisor.get(), &SessionSupervisor::unlockInputAcknowledged,
             companion_.get(), &Aurora::Session::CompanionSession::acknowledgeUnlockInput);
+    connect(sessionSupervisor.get(), &SessionSupervisor::unlockWakeAcknowledged,
+            companion_.get(), &Aurora::Session::CompanionSession::acknowledgeUnlockWake);
     companion_->setVideoReady(sessionSupervisor->videoReady());
     auto &clipboard = companion_->clipboard();
     connect(QApplication::clipboard(), &QClipboard::dataChanged, &clipboard,

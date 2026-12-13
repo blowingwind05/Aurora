@@ -13,7 +13,12 @@ class CompanionClient final : public QObject {
     Q_OBJECT
 public:
     template<typename T> using Reply = std::function<void(T, QString error)>;
-    struct LockState { bool locked = false; bool supported = false; };
+    struct LockState {
+        bool locked = false;
+        bool supported = false;
+        bool focusSupported = false;
+        bool passwordFocused = false;
+    };
 
     CompanionClient(QString host, quint16 port, QByteArray hostCertificateSha256,
                     QSslConfiguration controllerIdentity, QObject *parent = nullptr, int timeoutMs = 5000);
