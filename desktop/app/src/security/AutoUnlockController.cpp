@@ -161,6 +161,10 @@ void AutoUnlockController::checked(const DeviceSecretKey &key, Stage stage, bool
         scheduleVerification(key);
         return;
     }
+    if (stage == Stage::Focusing && (!supported || !error.isEmpty()) && focusPolls_ < maxFocusPolls_) {
+        scheduleFocusPoll(key);
+        return;
+    }
     if (stage == Stage::Checking) verificationReads_ = 0;
     if (!error.isEmpty() || !supported) {
         finish(QStringLiteral("无法确认远端锁屏状态，请手动解锁"));
@@ -176,9 +180,9 @@ void AutoUnlockController::checked(const DeviceSecretKey &key, Stage stage, bool
     if (!locked) {
         stage_ = Stage::Done;
         if (stage == Stage::Focusing) emit status(QStringLiteral("远端桌面已解锁"));
-    } else if (!focusSupported) {
+    } else if (!focusSupported && stage == Stage::Checking) {
         sendSecret(key, remoteIsWindows_ ? UnlockInputMode::WindowsFallback : UnlockInputMode::Generic);
-    } else if (passwordFocused) {
+    } else if (focusSupported && passwordFocused) {
         sendSecret(key, UnlockInputMode::Direct);
     } else if (stage == Stage::Checking) {
         wake(key);
