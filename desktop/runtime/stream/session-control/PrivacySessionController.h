@@ -3,6 +3,7 @@
 
 #include "SessionControlTransport.h"
 
+#include <QDeadlineTimer>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
@@ -54,6 +55,7 @@ private:
     StreamSession::SafetyReadBackoff privacyStatusBackoff_;
     QUuid privacyRequest_;
     std::optional<Stream::Control::PrivacyState> privacyTarget_;
+    std::optional<QDeadlineTimer> screensaverRestore_;
     bool privacyPreferencePending_ = false;
     bool privacyDisplayOffConfirmed_ = false;
     bool privacyStatusUnsupported_ = false;

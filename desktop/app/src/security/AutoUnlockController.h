@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "LocalSecretStore.h"
+#include "../../../runtime/stream/AuroraStreamSessionProtocol.h"
 #include <QObject>
 #include <functional>
 
@@ -9,14 +10,19 @@ class AutoUnlockController final : public QObject {
     Q_OBJECT
 public:
     // Complete on the controller's thread. An empty error means the host replied.
-    using LockReply = std::function<void(bool locked, bool supported, QString error)>;
+    using LockReply = std::function<void(bool locked, bool supported, bool focusSupported, bool passwordFocused,
+                                         QString error)>;
     using QueryLockState = std::function<void(LockReply)>;
     // Synchronous handoff to the active playback process. Do not retain the buffer.
-    using SendUnlockSecret = std::function<bool(const QByteArray &)>;
+    using SendUnlockSecret = std::function<bool(const QByteArray &, UnlockInputMode)>;
+    using SendUnlockWake = std::function<bool()>;
     AutoUnlockController(LocalSecretStore &store, QueryLockState queryLockState, SendUnlockSecret sendUnlockSecret,
-                         int verificationDelayMs = 1600, QObject *parent = nullptr);
+                         SendUnlockWake sendUnlockWake = {}, int verificationDelayMs = 1600,
+                         int focusPollMs = 120, int maxFocusPolls = 15, QObject *parent = nullptr);
+    void setRemoteIsWindows(bool windows) { remoteIsWindows_ = windows; }
     void playbackReady(const DeviceSecretKey &key, bool enabled, bool ready = true);
     void acknowledgeInput(bool delivered);
+    void acknowledgeWake(bool delivered);
     // Call on stream teardown, before changing the active host/account.
     void resetSession();
 
@@ -25,17 +31,29 @@ signals:
 
 private:
     enum class Delivery { None, Pending, Delivered, Rejected };
-    enum class Stage { Idle, Checking, Waiting, Verifying, Done };
+    enum class Stage { Idle, Checking, Waking, FocusWaiting, Focusing, Waiting, Verifying, Done };
+    void wake(const DeviceSecretKey &key);
+    void scheduleFocusPoll(const DeviceSecretKey &key);
+    void sendSecret(const DeviceSecretKey &key, UnlockInputMode mode);
     void scheduleVerification(const DeviceSecretKey &key);
-    void query(const DeviceSecretKey &key, bool verify);
-    void checked(const DeviceSecretKey &key, bool verify, bool locked, bool supported, const QString &error);
+    void query(const DeviceSecretKey &key);
+    void checked(const DeviceSecretKey &key, Stage stage, bool locked, bool supported, bool focusSupported,
+                 bool passwordFocused, const QString &error);
+    void finish(const QString &message);
     LocalSecretStore &store_;
     QueryLockState query_;
     SendUnlockSecret send_;
+    SendUnlockWake wake_;
+    DeviceSecretKey wakeKey_;
     int delayMs_;
+    int focusPollMs_;
+    int maxFocusPolls_;
     int verificationReads_ = 0;
+    int focusPolls_ = 0;
     quint64 generation_ = 0;
+    quint64 requestId_ = 0;
     Stage stage_ = Stage::Idle;
     Delivery delivery_ = Delivery::None;
+    bool remoteIsWindows_ = false;
 };
 }

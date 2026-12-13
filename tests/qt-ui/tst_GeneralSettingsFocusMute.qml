@@ -40,17 +40,18 @@ Item {
             floatingBallRequests.clear()
         }
 
-        function test_actionErrorExpiresWhileStructuralNoteStays() {
+        function test_actionErrorAndStartupNoticeExpire() {
             page.preferences = Object.assign({}, page.preferences, {
-                startupAvailable: false, startupFeedbackPersistent: true
+                startupAvailable: false
             })
             page.startupFeedback = "此系统或应用包无法登记开机自启动。"
             const startup = findChild(page, "startupFeedback")
             const mute = findChild(page, "muteOnFocusLossFeedback")
             page.muteOnFocusLossFeedback = "无法保存串流失焦静音设置。"
             compare(mute.text, page.muteOnFocusLossFeedback)
-            tryCompare(mute, "text", "下次连接生效", 5300)
             compare(startup.text, page.startupFeedback)
+            tryCompare(mute, "text", "", 5300)
+            tryCompare(startup, "text", "", 5300)
             verify(!findChild(page, "startupSwitch").enabled)
             page.preferences = Object.assign({}, page.preferences, {acknowledgedRequestId: 1})
             compare(mute.text, page.muteOnFocusLossFeedback)

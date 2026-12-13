@@ -31,6 +31,11 @@ bool auroraHostServiceMode();
 enum class AuroraHostServiceDesktop { Denied, Ordinary, Locked };
 // Read the desktop admitted by the service policy for its current console.
 AuroraHostServiceDesktop auroraHostServiceDesktop();
+struct AuroraHostLockFocus {
+    bool supported = false;
+    bool passwordFocused = false;
+};
+AuroraHostLockFocus auroraHostServiceLockFocus();
 // Compatibility for engine versions that still consume boolean admission.
 bool auroraHostServiceDesktopAllowed();
 using AuroraHostAuthorize = bool (*)(std::string_view);

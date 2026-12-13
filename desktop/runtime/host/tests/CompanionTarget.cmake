@@ -19,5 +19,5 @@ function(target_host_companion target)
     endif()
     target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
     target_link_libraries(${target} PRIVATE OpenSSL::SSL OpenSSL::Crypto ws2_32 wtsapi32 shell32
-        user32 advapi32 ole32 uuid ntdll powrprof)
+        user32 advapi32 ole32 oleaut32 uuid ntdll powrprof)
 endfunction()

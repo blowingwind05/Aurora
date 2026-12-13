@@ -133,9 +133,7 @@ Item {
 
     component FieldNote: Text {
         property alias message: notice.message
-        property alias persistent: notice.persistent
-        property string fallback
-        text: notice.text || fallback
+        text: notice.text
         anchors.right: parent.right
         width: page.fieldWidth
         visible: text.length > 0
@@ -251,7 +249,6 @@ Item {
                 FieldNote {
                     objectName: "startupFeedback"
                     message: page.startupFeedback
-                    persistent: page.preferences !== null && page.preferences.startupFeedbackPersistent === true
                 }
 
                 SettingRow {
@@ -362,7 +359,6 @@ Item {
                 }
                 FieldNote {
                     objectName: "muteOnFocusLossFeedback"
-                    fallback: qsTr("下次连接生效")
                     message: page.muteOnFocusLossFeedback
                 }
             }

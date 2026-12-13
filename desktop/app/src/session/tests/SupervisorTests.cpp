@@ -3,6 +3,7 @@
 #include "DesktopPreferences.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
@@ -192,6 +193,7 @@ private slots:
     void macPlaybackReconfiguration();
 #endif
 #ifdef Q_OS_WIN
+    void unlockWakeAndInputAcknowledgments();
     void weakRouteObservationResets();
     void bitrateStatusReads_data();
     void bitrateStatusReads();
@@ -227,6 +229,52 @@ private slots:
 #endif
 };
 
+#ifdef Q_OS_WIN
+void SupervisorTests::unlockWakeAndInputAcknowledgments()
+{
+    using namespace Aurora::StreamSession;
+    Fixture fixture;
+    QVERIFY(fixture.install("companion"));
+    const QByteArray password = "fixture-password";
+    qputenv("AURORA_TEST_WAKE_RECEIPT", QFile::encodeName(fixture.temp.filePath("wake")));
+    qputenv("AURORA_TEST_UNLOCK_RECEIPT", QFile::encodeName(fixture.temp.filePath("input")));
+    qputenv("AURORA_TEST_UNLOCK_PREFIX", UnlockInputPrefix);
+    qputenv("AURORA_TEST_UNLOCK_DIGEST", QCryptographicHash::hash(password, QCryptographicHash::Sha256).toHex());
+
+    QWindow owner;
+    SessionSupervisor session(fixture.program);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy wake(&session, &SessionSupervisor::unlockWakeAcknowledged);
+    QSignalSpy input(&session, &SessionSupervisor::unlockInputAcknowledged);
+    const auto attempt = session.prepare(directCandidate());
+    QTRY_COMPARE(prepared.size(), 1);
+    QVERIFY(!session.sendUnlockWake());
+    QVERIFY(!session.sendUnlockInput(password));
+    QVERIFY(session.start({attempt, generation, {}, QByteArray(32, 'f')}, makeView(owner)));
+    QTRY_COMPARE(session.phase(), SessionSupervisor::Phase::Streaming);
+
+    QVERIFY(session.sendUnlockWake());
+    QVERIFY(!session.sendUnlockWake());
+    QVERIFY(!session.sendUnlockInput(password));
+    QTRY_COMPARE(wake.size(), 1);
+    QVERIFY(wake.first().first().toBool());
+    QVERIFY(input.isEmpty());
+
+    QVERIFY(session.sendUnlockWake());
+    QTRY_COMPARE(wake.size(), 2);
+    QVERIFY(!wake.last().first().toBool());
+    QVERIFY(input.isEmpty());
+
+    QVERIFY(session.sendUnlockInput(password));
+    QVERIFY(!session.sendUnlockInput(password));
+    QTRY_COMPARE(input.size(), 1);
+    QVERIFY(input.first().first().toBool());
+    QCOMPARE(wake.size(), 2);
+    session.requestStop();
+    QTRY_COMPARE(session.phase(), SessionSupervisor::Phase::Idle);
+    QVERIFY(!session.sendUnlockWake());
+}
+#endif
 
 void SupervisorTests::displayCutoverRequiresThePendingGeneration()
 {

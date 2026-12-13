@@ -2,6 +2,9 @@
 #pragma once
 
 namespace Aurora {
+
+enum class UnlockInputMode { Generic, Direct, WindowsFallback };
+
 namespace StreamSession {
 
 constexpr int TransportLost = 76;
@@ -20,6 +23,11 @@ inline constexpr char EnableAfterPasswordSave[] = "aurora-companion/1,enable-aft
 inline constexpr char ManageUnlockPassword[] = "aurora-companion/1,manage";
 inline constexpr char PlaybackActivated[] = "aurora-companion/1,activated";
 inline constexpr char UnlockInputPrefix[] = "aurora-unlock/1 ";
+inline constexpr char UnlockDirectInputPrefix[] = "aurora-unlock/1,direct ";
+inline constexpr char UnlockWindowsInputPrefix[] = "aurora-unlock/1,win ";
+inline constexpr char UnlockWakeCommand[] = "aurora-unlock/1,wake";
+inline constexpr char UnlockWakeDelivered[] = "aurora-unlock/1,wake-delivered";
+inline constexpr char UnlockWakeRejected[] = "aurora-unlock/1,wake-rejected";
 inline constexpr char UnlockInputDelivered[] = "aurora-unlock/1,delivered";
 inline constexpr char UnlockInputRejected[] = "aurora-unlock/1,rejected";
 inline constexpr int UnlockInputLimit = 512;

@@ -47,6 +47,14 @@ Item {
         message: page.hostState.feedback || ""
     }
     AuroraTransientNotice {
+        id: hostHint
+        message: page.hostState.hint || ""
+    }
+    AuroraTransientNotice {
+        id: pairingNotice
+        message: sunshineEditor.state.pairingFeedback || ""
+    }
+    AuroraTransientNotice {
         id: permissionsNotice
         message: page.hostState.permissionsFeedback || ""
         revision: page.hostState.refreshRevision || 0
@@ -519,14 +527,14 @@ Item {
                         topPadding: page.panelInset
                         bottomPadding: page.panelInset
                         visible: text.length > 0
-                        text: page.hostState.hint || ""
+                        text: hostHint.text
                         color: AuroraTheme.muted
                         wrapMode: Text.Wrap
                     }
                     HostText {
                         width: parent.width
-                        visible: page.serviceMode && text.length > 0
-                        text: sunshineEditor.state.pairingFeedback || ""
+                        visible: page.serviceMode && !sunshineEditor.state.status && text.length > 0
+                        text: pairingNotice.text
                         color: AuroraTheme.muted
                         wrapMode: Text.Wrap
                     }
@@ -859,6 +867,7 @@ Item {
 
             SunshineSettings {
                 width: parent.width
+                pairingFeedback: pairingNotice.text
                 visible: !!sunshineEditor.state.status
                 active: page.visible
                 inset: page.panelInset

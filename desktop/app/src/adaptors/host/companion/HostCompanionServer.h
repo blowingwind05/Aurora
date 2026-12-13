@@ -9,6 +9,7 @@
 #include <QSslConfiguration>
 #include <QTcpServer>
 #include <functional>
+#include <optional>
 
 class QDir;
 class QSslSocket;
@@ -24,6 +25,7 @@ struct CompanionPlatform {
     std::function<QString(const QString &)> writeClipboard;
     std::function<QString(const QString &)> power;
     std::function<QString(bool &locked, bool &supported)> lockState;
+    std::function<std::optional<bool>()> passwordFocus;
 };
 
 CompanionPlatform nativeCompanionPlatform();

@@ -75,6 +75,8 @@ QString PrivacySessionController::message() const
         return SessionControlText::tr("当前连接无法确认隐私保护状态。");
     if (!context.privacyAvailable)
         return SessionControlText::tr("被控端未提供隐私保护。");
+    if (screensaverRestore_)
+        return SessionControlText::tr("正在恢复显示器并启动隐私屏保…");
     if (!privacyRequest_.isNull())
         return privacyTarget_ ? SessionControlText::tr("正在切换隐私保护…") : SessionControlText::tr("正在检查隐私保护…");
     if (!privacyFeedback_.isEmpty())
@@ -103,6 +105,10 @@ void PrivacySessionController::schedulePrivacyStatusRead()
     if (context.streaming && context.privacyAvailable &&
         privacyRequest_.isNull() && !privacyStatusPoll_.isActive() &&
         !privacyModeConfirmed() && privacyState_ != PrivacyState::Unsupported) {
+        if (screensaverRestore_ && !screensaverRestore_->hasExpired()) {
+            privacyStatusPoll_.start(750);
+            return;
+        }
         if (const auto delay = privacyStatusBackoff_.nextRetryMs())
             privacyStatusPoll_.start(*delay);
     }
@@ -194,6 +200,8 @@ bool PrivacySessionController::startPrivacy(Operation operation, const QString &
         if (operation != Operation::PrivacyStatus) {
             privacyFeedbackTimer_.stop();
             privacyFeedback_.clear();
+            if (operation != Operation::PrivacyOn)
+                screensaverRestore_.reset();
         }
         switch (operation) {
         case Operation::PrivacyOn: privacyTarget_ = PrivacyState::On; break;
@@ -253,6 +261,7 @@ void PrivacySessionController::complete(const Control::Result &result)
         return;
     }
     if (context.activePlayback && context.privacyAvailable) {
+        const bool reopening = requestedMode == PrivacyState::On && privacyState_ == PrivacyState::DisplayOff;
         privacyState_ = result.status == Control::Status::PrivacyReported ? result.privacy : std::nullopt;
         const bool unsupported = result.status == Control::Status::CapabilityUnavailable ||
             privacyState_ == PrivacyState::Unsupported;
@@ -267,27 +276,35 @@ void PrivacySessionController::complete(const Control::Result &result)
         privacyStatusUnsupported_ = statusUnsupported;
         if (privacyState_ && privacyState_ != PrivacyState::Unavailable)
             privacyStatusBackoff_.reset();
-        if (requestedMode && requestedMode != privacyState_) {
+        if (reopening && !unsupported && (!privacyState_ || privacyState_ == PrivacyState::Unavailable))
+            screensaverRestore_.emplace(22000);
+        const bool validMode = privacyModeConfirmed();
+        const bool restoring = screensaverRestore_ && !validMode && !unsupported && !screensaverRestore_->hasExpired();
+        const bool restoreFinished = screensaverRestore_ && !restoring;
+        if (restoreFinished)
+            screensaverRestore_.reset();
+        if (!restoring && ((requestedMode && requestedMode != privacyState_) ||
+                          (restoreFinished && privacyState_ != PrivacyState::On))) {
             if (privacyState_ == PrivacyState::Unavailable || unsupported)
                 privacyFeedback_ = SessionControlText::tr("被控端当前无法控制隐私保护。");
             else if (!privacyState_)
                 privacyFeedback_ = SessionControlText::tr("未收到被控端的隐私保护状态，状态暂未确认。");
-            else if (*requestedMode == PrivacyState::On && privacyState_ == PrivacyState::Off)
+            else if ((requestedMode == PrivacyState::On || restoreFinished) && privacyState_ == PrivacyState::Off)
                 privacyFeedback_ = SessionControlText::tr("被控端当前无法开启隐私屏保，已保持关闭。");
-            else if (*requestedMode == PrivacyState::DisplayOff)
+            else if (requestedMode == PrivacyState::DisplayOff)
                 privacyFeedback_ = SessionControlText::tr("被控端未能准备好用于关屏的虚拟显示器。");
             else
                 privacyFeedback_ = SessionControlText::tr("被控端未切换到请求的隐私保护模式。");
             qWarning() << "Session privacy control:" << privacyFeedback_;
             privacyFeedbackTimer_.start();
-        } else if (!requestedMode && !privacyModeConfirmed()) {
+        } else if (!restoring && !requestedMode && !validMode) {
             qWarning() << "Session privacy status unavailable, result:" << static_cast<int>(result.status);
         }
-        const bool validMode = privacyModeConfirmed();
-        const bool appliedMode = requestedMode && validMode && requestedMode == privacyState_;
+        const bool appliedMode = validMode && (requestedMode == privacyState_ ||
+            (restoreFinished && privacyState_ == PrivacyState::On));
         if (appliedMode) {
-            const auto mode = *requestedMode == PrivacyState::DisplayOff ? QStringLiteral("display-off")
-                : *requestedMode == PrivacyState::On ? QStringLiteral("screensaver") : QStringLiteral("off");
+            const auto mode = privacyState_ == PrivacyState::DisplayOff ? QStringLiteral("display-off")
+                : privacyState_ == PrivacyState::On ? QStringLiteral("screensaver") : QStringLiteral("off");
             emit preferenceChangeRequested(QStringLiteral("privacy-mode"), mode);
         }
         const bool isDisplayOff = privacyState_ == PrivacyState::DisplayOff;
@@ -304,6 +321,7 @@ void PrivacySessionController::complete(const Control::Result &result)
 void PrivacySessionController::revoke()
 {
     privacyStatusPoll_.stop();
+    screensaverRestore_.reset();
     privacyStatusBackoff_.reset();
     privacyDisplayOffConfirmed_ = false;
     privacyStatusUnsupported_ = false;

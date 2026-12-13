@@ -1644,7 +1644,6 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
     const bool startupEnabled = startupState == StartupState::On || startupState == StartupState::NeedsApproval ||
         startupState == StartupState::OtherLocation;
     const bool startupAvailable = startupState != StartupState::Unavailable && startupState != StartupState::ReadFailed;
-    const bool startupActionFailed = !startupFeedback.isEmpty();
     if (startupFeedback.isEmpty()) {
         switch (startupState) {
         case StartupState::NeedsApproval:
@@ -1677,7 +1676,6 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
         {QStringLiteral("sleepMode"), sleepModeName(preferences.sleepMode())},
         {QStringLiteral("closeFeedback"), closeFeedback},
         {QStringLiteral("startupFeedback"), startupFeedback},
-        {QStringLiteral("startupFeedbackPersistent"), !startupActionFailed && !startupFeedback.isEmpty()},
         {QStringLiteral("sleepFeedback"), sleepFeedback},
         {QStringLiteral("muteOnFocusLoss"), streamPreferences.read().value(muteOnFocusLossOption) == QLatin1String("on")},
         {QStringLiteral("muteOnFocusLossFeedback"), muteOnFocusLossFeedback}

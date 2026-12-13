@@ -33,10 +33,12 @@ class CompanionClientTests : public QObject {
     QByteArray pin;
     QSslConfiguration identity;
     QString clipboard;
+    std::optional<bool> passwordFocus;
     HostCompanionServer server{layout, dir.path(), {
         [this](QString &out){ out = clipboard; return QString{}; },
         [this](const QString &in){ clipboard = in; return QString{}; }, {},
-        [](bool &locked, bool &supported){ locked = supported = true; return QString{}; }
+        [](bool &locked, bool &supported){ locked = supported = true; return QString{}; },
+        [this]{ return passwordFocus; }
     }};
 private slots:
     void initTestCase() {
@@ -99,7 +101,8 @@ private slots:
             QVERIFY(error.isEmpty()); QVERIFY(caps["features"].toArray().contains("lockState")); ++replies;
         });
         client.lockState([&](CompanionClient::LockState state, QString error){
-            QVERIFY(error.isEmpty()); QVERIFY(state.supported && state.locked); ++replies;
+            QVERIFY(error.isEmpty()); QVERIFY(state.supported && state.locked);
+            QVERIFY(!state.focusSupported && !state.passwordFocused); ++replies;
         });
         client.writeClipboard("test", [&](bool ok, QString error){ QVERIFY(error.isEmpty() && ok); ++replies; });
         client.readClipboard([&](QString value, QString error){
@@ -111,6 +114,23 @@ private slots:
         QTRY_COMPARE(reconnect.count(), 1);
         client.stop();
         QVERIFY(!client.isReady());
+    }
+    void readsPasswordFocus() {
+        CompanionClient client("127.0.0.1", server.serverPort(), pin, identity);
+        client.start();
+        QTRY_VERIFY(client.isReady());
+        int replies = 0;
+        for (bool focused : {false, true}) {
+            passwordFocus = focused;
+            client.lockState([&, focused](CompanionClient::LockState state, QString error) {
+                QVERIFY(error.isEmpty());
+                QVERIFY(state.locked && state.supported && state.focusSupported);
+                QCOMPARE(state.passwordFocused, focused);
+                ++replies;
+            });
+            QTRY_COMPARE(replies, focused ? 2 : 1);
+        }
+        passwordFocus.reset();
     }
     void requestDeadline() {
         CompanionClient client("127.0.0.1", server.serverPort(), pin, identity, nullptr, 500);

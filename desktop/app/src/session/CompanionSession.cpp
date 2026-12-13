@@ -23,7 +23,7 @@ const char *safeConnectionError(const QString &error)
 
 CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin, QSslConfiguration identity,
                                    LocalClipboardAdapter local, LocalSecretStore &store, DeviceSecretKey key,
-                                   AutoUnlockController::SendUnlockSecret send)
+                                   AutoUnlockController::SendUnlockSecret send, AutoUnlockController::SendUnlockWake wake)
     : client_(std::move(address), port, std::move(pin), std::move(identity)),
       clipboard_(std::move(local), {
           [this](RemoteClipboardTransport::ReadDone done) {
@@ -34,9 +34,9 @@ CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin
           }}),
       unlock_(store, [this](AutoUnlockController::LockReply reply) {
           client_.lockState([reply](CompanionClient::LockState state, QString error) {
-              reply(state.locked, state.supported, error);
+              reply(state.locked, state.supported, state.focusSupported, state.passwordFocused, std::move(error));
           });
-      }, std::move(send)), key_(std::move(key))
+      }, std::move(send), std::move(wake)), key_(std::move(key))
 {
     connect(&client_, &CompanionClient::connected, this, [this] {
         loggedConnectionErrors_.clear();
@@ -51,6 +51,7 @@ CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin
             capabilitiesKnown_ = true;
             clipboardSupported_ = features.contains("clipboard");
             lockSupported_ = features.contains("lockState");
+            unlock_.setRemoteIsWindows(caps.value("os").toString().compare("windows", Qt::CaseInsensitive) == 0);
             connectionMessageTimer_.stop();
             connectionMessage_.clear();
             applyPreferences();
@@ -96,7 +97,7 @@ CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin
     });
     connect(&unlock_, &AutoUnlockController::status, this, [this](const QString &message) {
         unlockStatusTimer_.stop();
-        if (message == QStringLiteral("已自动解锁远端桌面") || message == QStringLiteral("远端桌面已解锁")) {
+        if (message == QStringLiteral("远端桌面已解锁")) {
             qInfo() << "Companion auto-unlock:" << message;
             unlockStatus_.clear();
         } else {
@@ -104,6 +105,7 @@ CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin
             unlockStatus_ = message;
             if (message == QStringLiteral("播放进程拒绝了自动解锁请求，密码未发送") ||
                 message == QStringLiteral("无法确认远端锁屏状态，请手动解锁") ||
+                message == QStringLiteral("未检测到锁屏密码框聚焦，请手动解锁") ||
                 message == QStringLiteral("自动解锁未成功，请手动输入密码") ||
                 message == QStringLiteral("无法读取已保存的密码，请手动解锁"))
                 qWarning() << "Companion auto-unlock:" << message;
@@ -132,7 +134,9 @@ CompanionSession::~CompanionSession()
 void CompanionSession::start(bool clipboardEnabled, bool unlockEnabled)
 {
     loggedConnectionErrors_.clear();
-    connectionMessageTimer_.stop();
+    // Retry an earlier synchronous connection failure on an explicit start.
+    if ((clipboardEnabled_ || unlockEnabled_) && (clipboardEnabled || unlockEnabled))
+        client_.start();
     setPreferences(clipboardEnabled, unlockEnabled);
 }
 

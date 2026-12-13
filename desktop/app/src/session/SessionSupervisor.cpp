@@ -3,7 +3,6 @@
 #include "LocalSecretStore.h"
 #include "ControlAdapter.h"
 #include "StreamProcess.h"
-#include "../../../runtime/stream/AuroraStreamSessionProtocol.h"
 
 #include <QCloseEvent>
 #include <QJsonDocument>
@@ -395,16 +394,35 @@ quint16 SessionSupervisor::companionPort() const
     return 43827;
 }
 
-bool SessionSupervisor::sendUnlockInput(const QByteArray &passwordUtf8)
+bool SessionSupervisor::canSendUnlockCommand() const
 {
-    if (unlockAckPending_ || !companionPort() || !videoReady() || probing_ || !worker_ || worker_->state() != QProcess::Running ||
-        worker_->inputChannelMode() != QProcess::ManagedInputChannel || passwordUtf8.isEmpty() ||
+    return companionPort() && videoReady() && !probing_ && worker_ && worker_->state() == QProcess::Running &&
+        worker_->inputChannelMode() == QProcess::ManagedInputChannel;
+}
+
+bool SessionSupervisor::sendUnlockWake()
+{
+    if (unlockWakeAckPending_ || unlockAckPending_ || !canSendUnlockCommand())
+        return false;
+    const auto frame = QByteArray(StreamSession::UnlockWakeCommand) + '\n';
+    unlockWakeAckPending_ = worker_->write(frame) == frame.size();
+    return unlockWakeAckPending_;
+}
+
+bool SessionSupervisor::sendUnlockInput(const QByteArray &passwordUtf8, UnlockInputMode mode)
+{
+    if (unlockAckPending_ || unlockWakeAckPending_ || !canSendUnlockCommand() || passwordUtf8.isEmpty() ||
         passwordUtf8.size() > StreamSession::UnlockInputLimit)
         return false;
+    const char *prefix = StreamSession::UnlockInputPrefix;
+    if (mode == UnlockInputMode::Direct)
+        prefix = StreamSession::UnlockDirectInputPrefix;
+    else if (mode == UnlockInputMode::WindowsFallback)
+        prefix = StreamSession::UnlockWindowsInputPrefix;
     auto encoded = passwordUtf8.toBase64();
-    QByteArray frame;
-    frame.reserve(sizeof(StreamSession::UnlockInputPrefix) + encoded.size());
-    frame.append(StreamSession::UnlockInputPrefix).append(encoded).append('\n');
+    QByteArray frame(prefix);
+    frame.reserve(frame.size() + encoded.size() + 1);
+    frame.append(encoded).append('\n');
     wipeBytes(encoded);
     const bool sent = worker_->write(frame.constData(), frame.size()) == frame.size();
     wipeBytes(frame);
@@ -416,6 +434,7 @@ void SessionSupervisor::launchWorker(const Stream::Command &command, bool probin
 {
     probing_ = probing;
     unlockAckPending_ = false;
+    unlockWakeAckPending_ = false;
     companionUiReady_ = false;
     pinnedControlAvailable_ = false;
     pairedPlaybackControlAvailable_ = false;
@@ -570,6 +589,11 @@ void SessionSupervisor::handleLine(QByteArray line)
     if (line == StreamSession::UnlockInputDelivered || line == StreamSession::UnlockInputRejected) {
         if (std::exchange(unlockAckPending_, false))
             emit unlockInputAcknowledged(line == StreamSession::UnlockInputDelivered);
+        return;
+    }
+    if (line == StreamSession::UnlockWakeDelivered || line == StreamSession::UnlockWakeRejected) {
+        if (std::exchange(unlockWakeAckPending_, false))
+            emit unlockWakeAcknowledged(line == StreamSession::UnlockWakeDelivered);
         return;
     }
     if (platform_ == Stream::RuntimePlatform::Windows && handlePairedPlaybackControlLine(line))

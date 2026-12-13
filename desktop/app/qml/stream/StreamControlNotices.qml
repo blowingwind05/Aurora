@@ -16,9 +16,6 @@ QtObject {
     component ControlNotice: Aurora.AuroraTransientNotice {
         active: notices.active
     }
-    component CompanionNotice: ControlNotice {
-        persistent: /^(被控端不支持|辅助服务不可用：)/.test(message)
-    }
 
     readonly property Aurora.AuroraTransientNotice video: ControlNotice {
         message: {
@@ -44,12 +41,11 @@ QtObject {
     }
     readonly property Aurora.AuroraTransientNotice privacy: ControlNotice {
         message: notices.session ? notices.session.privacyScreenMessage || "" : ""
-        persistent: /^(当前连接无法确认隐私保护状态|被控端未提供隐私保护|当前会话不支持隐私保护|被控端当前无法控制隐私保护|隐私保护状态暂未确认)/.test(message)
     }
-    readonly property Aurora.AuroraTransientNotice clipboard: CompanionNotice {
+    readonly property Aurora.AuroraTransientNotice clipboard: ControlNotice {
         message: notices.session ? notices.settingNotice(notices.session.clipboardSyncMessage) : ""
     }
-    readonly property Aurora.AuroraTransientNotice unlock: CompanionNotice {
+    readonly property Aurora.AuroraTransientNotice unlock: ControlNotice {
         message: notices.session ? notices.settingNotice(notices.session.autoUnlockMessage) : ""
     }
 }

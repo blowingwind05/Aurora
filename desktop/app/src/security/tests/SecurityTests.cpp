@@ -71,8 +71,8 @@ private slots:
         auto store = createMemorySecretStore();
         if (saved) QVERIFY(store->savePassword(key, "sample"));
         int queries = 0, sends = 0;
-        AutoUnlockController controller(*store, [&](auto reply){ ++queries; reply(locked,supported,error); },
-                                        [&](const QByteArray &){ ++sends; return true; }, 0);
+        AutoUnlockController controller(*store, [&](auto reply){ ++queries; reply(locked, supported, false, false, error); },
+                                        [&](const QByteArray &, UnlockInputMode){ ++sends; return true; }, {}, 0);
         QSignalSpy messages(&controller, &AutoUnlockController::status);
         controller.playbackReady(key,enabled);
         controller.playbackReady(key,enabled);
@@ -97,8 +97,8 @@ private slots:
         QVERIFY(store->savePassword(key,"sample"));
         int queries = 0, sends = 0;
         bool secretMatched = true;
-        AutoUnlockController controller(*store, [&](auto reply){ reply(++queries % 2 || stillLocked, true, {}); },
-            [&](const QByteArray &bytes){ secretMatched &= bytes == "sample"; ++sends; return true; }, 1);
+        AutoUnlockController controller(*store, [&](auto reply){ reply(++queries % 2 || stillLocked, true, false, false, {}); },
+            [&](const QByteArray &bytes, UnlockInputMode){ secretMatched &= bytes == "sample"; ++sends; return true; }, {}, 1);
         QSignalSpy messages(&controller, &AutoUnlockController::status);
         for (int session = 1; session <= 2; ++session) {
             controller.resetSession();
@@ -119,13 +119,13 @@ private slots:
         int queries = 0, sends = 0;
         AutoUnlockController controller(*store, [&](auto reply) {
             ++queries;
-            reply(queries < 4, true, queries == 2 ? QStringLiteral("timeout") : QString{});
-        }, [&](const QByteArray &) { ++sends; return true; }, 1);
+            reply(queries < 4, true, false, false, queries == 2 ? QStringLiteral("timeout") : QString{});
+        }, [&](const QByteArray &, UnlockInputMode) { ++sends; return true; }, {}, 1);
         QSignalSpy messages(&controller, &AutoUnlockController::status);
         controller.playbackReady(key, true);
         controller.acknowledgeInput(true);
         QTRY_COMPARE(messages.count(), 1);
-        QCOMPARE(messages.first().first().toString(), QStringLiteral("已自动解锁远端桌面"));
+        QCOMPARE(messages.first().first().toString(), QStringLiteral("远端桌面已解锁"));
         QCOMPARE(queries, 4);
         QCOMPARE(sends, 1);
     }
@@ -133,14 +133,15 @@ private slots:
         auto store = createMemorySecretStore();
         QVERIFY(store->savePassword(key, "sample"));
         int queries = 0, sends = 0;
-        AutoUnlockController controller(*store, [&](auto reply) { reply(++queries == 1, true, {}); },
-            [&](const QByteArray &) { ++sends; return true; }, 1);
+        AutoUnlockController controller(*store, [&](auto reply) { reply(++queries == 1, true, false, false, {}); },
+            [&](const QByteArray &, UnlockInputMode) { ++sends; return true; }, {}, 1);
         QSignalSpy messages(&controller, &AutoUnlockController::status);
         controller.playbackReady(key, true);
         QTRY_COMPARE(messages.count(), 1);
         QCOMPARE(messages.last().first().toString(), QStringLiteral("远端桌面已解锁"));
         controller.acknowledgeInput(false);
-        QCOMPARE(messages.last().first().toString(), QStringLiteral("播放进程拒绝了自动解锁请求，密码未发送"));
+        QCOMPARE(messages.count(), 1);
+        QCOMPARE(messages.last().first().toString(), QStringLiteral("远端桌面已解锁"));
         controller.playbackReady(key, true);
         QCOMPARE(sends, 1);
     }
@@ -150,15 +151,15 @@ private slots:
         int queries = 0, sends = 0;
         AutoUnlockController::LockReply late;
         AutoUnlockController controller(*store, [&](auto reply) {
-            if (++queries == 1) reply(true, true, {});
+            if (++queries == 1) reply(true, true, false, false, {});
             else late = reply;
-        }, [&](const QByteArray &) { ++sends; return true; }, 1);
+        }, [&](const QByteArray &, UnlockInputMode) { ++sends; return true; }, {}, 1);
         QSignalSpy messages(&controller, &AutoUnlockController::status);
         controller.playbackReady(key, true);
         QTRY_COMPARE_WITH_TIMEOUT(messages.count(), 1, 3000);
         QCOMPARE(messages.first().first().toString(), QStringLiteral("无法确认远端锁屏状态，请手动解锁"));
         QVERIFY(late);
-        late(false, true, {});
+        late(false, true, false, false, {});
         controller.playbackReady(key, true);
         QCOMPARE(messages.count(), 1);
         QCOMPARE(sends, 1);
@@ -169,18 +170,18 @@ private slots:
         AutoUnlockController::LockReply complete;
         int sends = 0;
         AutoUnlockController controller(*store, [&](auto reply){complete = reply;},
-                                        [&](const QByteArray &){ ++sends; return true; }, 0);
+                                        [&](const QByteArray &, UnlockInputMode){ ++sends; return true; }, {}, 0);
         controller.playbackReady(key,true);
         controller.resetSession();
-        complete(true,true,{});
+        complete(true, true, false, false, {});
         QCOMPARE(sends,0);
         controller.playbackReady(key,true);
-        complete(true,true,{});
-        complete(true,true,{});
+        complete(true, true, false, false, {});
+        complete(true, true, false, false, {});
         QCOMPARE(sends,1);
         controller.resetSession();
         QCoreApplication::processEvents();
-        complete(true,true,{});
+        complete(true, true, false, false, {});
         QCOMPARE(sends,1);
     }
     void readinessLostDuringLockQuery() {
@@ -189,7 +190,7 @@ private slots:
         AutoUnlockController::LockReply pending;
         int queries = 0, sends = 0;
         AutoUnlockController controller(*store, [&](auto reply) { ++queries; pending = reply; },
-            [&](const QByteArray &) { ++sends; return true; }, 1);
+            [&](const QByteArray &, UnlockInputMode) { ++sends; return true; }, {}, 1);
         controller.playbackReady(key, true, false);
         QCOMPARE(queries, 0);
         controller.playbackReady(key, true, true);
@@ -197,15 +198,195 @@ private slots:
         controller.playbackReady(key, true, false);
         controller.playbackReady(key, true, true);
         QCOMPARE(queries, 2);
-        oldReply(true, true, {});
+        oldReply(true, true, false, false, {});
         QCOMPARE(sends, 0);
-        pending(true, true, {});
+        pending(true, true, false, false, {});
         QCOMPARE(sends, 1);
         controller.playbackReady(key, true, false);
         controller.playbackReady(key, true, true);
         QTRY_COMPARE(queries, 3);
-        pending(false, true, {});
+        pending(false, true, false, false, {});
         QCOMPARE(sends, 1);
+    }
+
+    void passwordAlreadyFocused() {
+        auto store = createMemorySecretStore();
+        QVERIFY(store->savePassword(key, "sample"));
+        int queries = 0, wakes = 0, sends = 0;
+        AutoUnlockController controller(*store, [&](auto reply) {
+            const bool locked = ++queries == 1;
+            reply(locked, true, locked, locked, {});
+        }, [&](const QByteArray &bytes, UnlockInputMode mode) {
+            ++sends;
+            return bytes == "sample" && mode == UnlockInputMode::Direct;
+        }, [&] { ++wakes; return true; }, 1);
+        QSignalSpy messages(&controller, &AutoUnlockController::status);
+
+        controller.playbackReady(key, true);
+        QCOMPARE(sends, 1);
+        QCOMPARE(wakes, 0);
+        QCOMPARE(queries, 1);
+        controller.acknowledgeInput(true);
+        QTRY_COMPARE(messages.count(), 1);
+        QCOMPARE(messages.first().first().toString(), QStringLiteral("远端桌面已解锁"));
+        controller.playbackReady(key, true);
+        QCOMPARE(sends, 1);
+        QCOMPARE(queries, 2);
+    }
+
+    void wakeThenPoll_data() {
+        QTest::addColumn<bool>("locked");
+        QTest::addColumn<bool>("focused");
+        QTest::addColumn<QString>("expectedStatus");
+        QTest::newRow("focused-on-final-poll") << true << true << QStringLiteral("远端桌面已解锁");
+        QTest::newRow("never-focused") << true << false << QStringLiteral("未检测到锁屏密码框聚焦，请手动解锁");
+        QTest::newRow("unlocked-during-poll") << false << false << QStringLiteral("远端桌面已解锁");
+    }
+
+    void wakeThenPoll() {
+        QFETCH(bool, locked);
+        QFETCH(bool, focused);
+        QFETCH(QString, expectedStatus);
+        auto store = createMemorySecretStore();
+        QVERIFY(store->savePassword(key, "sample"));
+        int queries = 0, wakes = 0, sends = 0;
+        AutoUnlockController controller(*store, [&](auto reply) {
+            if (++queries <= 2) reply(true, true, true, false, {});
+            else if (queries == 3) reply(locked, true, locked, focused, {});
+            else reply(false, true, false, false, {});
+        }, [&](const QByteArray &bytes, UnlockInputMode mode) {
+            ++sends;
+            return bytes == "sample" && mode == UnlockInputMode::Direct;
+        }, [&] { ++wakes; return true; }, 1, 1, 2);
+        QSignalSpy messages(&controller, &AutoUnlockController::status);
+
+        controller.playbackReady(key, true);
+        controller.playbackReady(key, true);
+        QCOMPARE(wakes, 1);
+        QCOMPARE(queries, 1);
+        QCOMPARE(sends, 0);
+        controller.acknowledgeWake(true);
+        controller.acknowledgeWake(true);
+        QTRY_COMPARE(messages.count(), 1);
+        QCOMPARE(messages.first().first().toString(), expectedStatus);
+        controller.playbackReady(key, true);
+        QCOMPARE(wakes, 1);
+        QCOMPARE(sends, int(focused));
+        QCOMPARE(queries, focused ? 4 : 3);
+    }
+
+    void wakeRejected_data() {
+        QTest::addColumn<bool>("synchronous");
+        QTest::newRow("write-failed") << true;
+        QTest::newRow("playback-rejected") << false;
+    }
+
+    void wakeRejected() {
+        QFETCH(bool, synchronous);
+        auto store = createMemorySecretStore();
+        QVERIFY(store->savePassword(key, "sample"));
+        int queries = 0, wakes = 0, sends = 0;
+        AutoUnlockController controller(*store, [&](auto reply) {
+            reply(true, true, true, ++queries > 1, {});
+        }, [&](const QByteArray &, UnlockInputMode) { ++sends; return true; },
+           [&] { ++wakes; return !synchronous; }, 1, 0);
+        QSignalSpy messages(&controller, &AutoUnlockController::status);
+
+        controller.playbackReady(key, true);
+        if (!synchronous) {
+            QCoreApplication::processEvents();
+            QCOMPARE(messages.count(), 0);
+            QCOMPARE(queries, 1);
+            controller.acknowledgeWake(false);
+        }
+        QCOMPARE(messages.count(), 1);
+        QCOMPARE(messages.first().first().toString(), QStringLiteral("播放进程拒绝了自动解锁请求，密码未发送"));
+        controller.acknowledgeWake(true);
+        controller.playbackReady(key, true);
+        QCoreApplication::processEvents();
+        QCOMPARE(wakes, 1);
+        QCOMPARE(queries, 1);
+        QCOMPARE(sends, 0);
+    }
+
+    void wakeMissingAcknowledgment() {
+        auto store = createMemorySecretStore();
+        QVERIFY(store->savePassword(key, "sample"));
+        int queries = 0, wakes = 0, sends = 0;
+        AutoUnlockController controller(*store, [&](auto reply) {
+            reply(true, true, true, ++queries > 1, {});
+        }, [&](const QByteArray &, UnlockInputMode) { ++sends; return true; },
+           [&] { ++wakes; return true; }, 1, 0);
+        QSignalSpy messages(&controller, &AutoUnlockController::status);
+
+        controller.playbackReady(key, true);
+        QTRY_COMPARE_WITH_TIMEOUT(messages.count(), 1, 3000);
+        QCOMPARE(messages.first().first().toString(), QStringLiteral("自动解锁未成功，请手动输入密码"));
+        controller.acknowledgeWake(true);
+        QCoreApplication::processEvents();
+        QCOMPARE(wakes, 1);
+        QCOMPARE(queries, 1);
+        QCOMPARE(sends, 0);
+    }
+
+    void focusReplyAfterPlaybackStops() {
+        auto store = createMemorySecretStore();
+        QVERIFY(store->savePassword(key, "sample"));
+        int queries = 0, sends = 0;
+        AutoUnlockController::LockReply pending;
+        AutoUnlockController controller(*store, [&](auto reply) {
+            if (++queries == 1) reply(true, true, true, false, {});
+            else pending = reply;
+        }, [&](const QByteArray &, UnlockInputMode) { ++sends; return true; }, [] { return true; }, 1, 0);
+        QSignalSpy messages(&controller, &AutoUnlockController::status);
+
+        controller.playbackReady(key, true);
+        controller.acknowledgeWake(true);
+        QTRY_COMPARE(queries, 2);
+        QVERIFY(pending);
+        controller.playbackReady(key, true, false);
+        pending(true, true, true, true, {});
+        controller.playbackReady(key, true);
+        QCOMPARE(queries, 2);
+        QCOMPARE(sends, 0);
+        QCOMPARE(messages.count(), 0);
+    }
+
+    void focusUnavailable_data() {
+        QTest::addColumn<bool>("windows");
+        QTest::addColumn<bool>("duringPoll");
+        QTest::newRow("windows") << true << false;
+        QTest::newRow("generic") << false << false;
+        QTest::newRow("windows-during-poll") << true << true;
+        QTest::newRow("generic-during-poll") << false << true;
+    }
+
+    void focusUnavailable() {
+        QFETCH(bool, windows);
+        QFETCH(bool, duringPoll);
+        auto store = createMemorySecretStore();
+        QVERIFY(store->savePassword(key, "sample"));
+        int queries = 0, wakes = 0, sends = 0;
+        const auto expectedMode = windows ? UnlockInputMode::WindowsFallback : UnlockInputMode::Generic;
+        AutoUnlockController controller(*store, [&](auto reply) {
+            ++queries;
+            reply(queries <= (duringPoll ? 2 : 1), true, duringPoll && queries == 1, false, {});
+        }, [&](const QByteArray &bytes, UnlockInputMode mode) {
+            ++sends;
+            return bytes == "sample" && mode == expectedMode;
+        }, [&] { ++wakes; return true; }, 1, 0);
+        controller.setRemoteIsWindows(windows);
+        QSignalSpy messages(&controller, &AutoUnlockController::status);
+
+        controller.playbackReady(key, true);
+        QCOMPARE(sends, int(!duringPoll));
+        QCOMPARE(wakes, int(duringPoll));
+        if (duringPoll) controller.acknowledgeWake(true);
+        QTRY_COMPARE(messages.count(), 1);
+        QCOMPARE(messages.first().first().toString(), QStringLiteral("远端桌面已解锁"));
+        controller.playbackReady(key, true);
+        QCOMPARE(sends, 1);
+        QCOMPARE(queries, duringPoll ? 3 : 2);
     }
 };
 QTEST_GUILESS_MAIN(SecurityTests)

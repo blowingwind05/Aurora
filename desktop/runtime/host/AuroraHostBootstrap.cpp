@@ -8,9 +8,12 @@
 #ifdef _WIN32
 #include "AuroraHostServiceSecurity.h"
 #include "AuroraHostCompanion.h"
+#include <uiautomationclient.h>
+#include <wrl/client.h>
 #include <algorithm>
 #include <mutex>
 #include <set>
+#include <thread>
 #include <openssl/rand.h>
 #include <filesystem>
 #else
@@ -287,6 +290,54 @@ bool prepareServiceConfig(const std::filesystem::path& profile)
     const auto sanitized = sanitizeServiceSunshineConfig(input);
     return sanitized.size() <= ConfigLimit && (sanitized == input || publishControlFile(file, noAdditionalReader, sanitized));
 }
+
+bool isLogonUiProcess(int pid)
+{
+    if (pid <= 0)
+        return false;
+    const Aurora::HostService::Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
+                                                          FALSE, static_cast<DWORD>(pid)));
+    wchar_t image[MAX_PATH];
+    DWORD length = _countof(image);
+    if (!process || !QueryFullProcessImageNameW(process.get(), 0, image, &length))
+        return false;
+    std::wstring_view name(image, length);
+    const auto separator = name.find_last_of(L"\\/");
+    if (separator != name.npos)
+        name.remove_prefix(separator + 1);
+    return Aurora::HostService::equal(name, L"LogonUI.exe");
+}
+
+AuroraHostLockFocus readWinlogonFocus()
+{
+    struct ComApartment {
+        const HRESULT result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        ~ComApartment() { if (SUCCEEDED(result)) CoUninitialize(); }
+    };
+    const ComApartment apartment;
+    if (FAILED(apartment.result))
+        return {};
+
+    Microsoft::WRL::ComPtr<IUIAutomation> uia;
+    if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(uia.GetAddressOf()))))
+        return {};
+
+    AuroraHostLockFocus result{true, false};
+    Microsoft::WRL::ComPtr<IUIAutomationElement> focused;
+    if (SUCCEEDED(uia->GetFocusedElement(focused.GetAddressOf())) && focused) {
+        CONTROLTYPEID controlType = 0;
+        BOOL isPassword = FALSE;
+        BOOL isEnabled = FALSE;
+        int processId = 0;
+        result.passwordFocused =
+            SUCCEEDED(focused->get_CurrentControlType(&controlType)) && controlType == UIA_EditControlTypeId &&
+            SUCCEEDED(focused->get_CurrentIsPassword(&isPassword)) && isPassword &&
+            SUCCEEDED(focused->get_CurrentIsEnabled(&isEnabled)) && isEnabled &&
+            SUCCEEDED(focused->get_CurrentProcessId(&processId)) && isLogonUiProcess(processId);
+    }
+    return result;
+}
 #endif
 }
 
@@ -334,6 +385,40 @@ AuroraHostServiceDesktop auroraHostServiceDesktop()
 #else
     return Desktop::Denied;
 #endif
+}
+
+AuroraHostLockFocus auroraHostServiceLockFocus()
+{
+    AuroraHostLockFocus result;
+#ifdef _WIN32
+    if (auroraHostServiceDesktop() != AuroraHostServiceDesktop::Locked)
+        return {};
+
+    HDESK input = nullptr;
+    try {
+        std::thread worker([&] {
+            input = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS | DESKTOP_SWITCHDESKTOP);
+            if (!input)
+                input = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+            if (!input)
+                return;
+
+            wchar_t name[128]{};
+            if (!GetUserObjectInformationW(input, UOI_NAME, name, sizeof(name), nullptr) ||
+                !Aurora::HostService::equal(name, L"Winlogon") || !SetThreadDesktop(input))
+                return;
+
+            result = readWinlogonFocus();
+        });
+        worker.join();
+    } catch (const std::system_error&) {
+        return {};
+    }
+    // A desktop handle cannot be closed while the worker thread is attached to it.
+    if (input)
+        CloseDesktop(input);
+#endif
+    return result;
 }
 
 bool auroraHostServiceDesktopAllowed()

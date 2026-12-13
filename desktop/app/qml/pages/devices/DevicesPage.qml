@@ -84,7 +84,6 @@ Item {
         pending: refresh.showingProgress
         message: page.refreshFeedback
         failed: page.refreshFailed
-        inProgress: page.connectionPending && !page.refreshFailed && !page.deviceRefreshResult
         revision: page.refreshRevision
         reduceMotion: page.reduceMotion
     }

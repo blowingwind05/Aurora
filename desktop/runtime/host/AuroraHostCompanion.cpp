@@ -198,8 +198,16 @@ struct Server::State {
         }
         if (method == "system.lockState") {
             const auto state = options.desktopState();
-            return {{"locked", state == AuroraHostServiceDesktop::Locked},
-                    {"supported", state != AuroraHostServiceDesktop::Denied}};
+            const bool locked = state == AuroraHostServiceDesktop::Locked;
+            Json reply{{"locked", locked}, {"supported", state != AuroraHostServiceDesktop::Denied}};
+            if (locked && options.lockFocus) {
+                const auto focus = options.lockFocus();
+                if (focus.supported) {
+                    reply["focusSupported"] = true;
+                    reply["passwordFocused"] = focus.passwordFocused;
+                }
+            }
+            return reply;
         }
         if (method == "system.power") {
             const auto action = params.at("action").get<std::string>();

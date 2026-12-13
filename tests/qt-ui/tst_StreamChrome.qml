@@ -491,6 +491,22 @@ Item {
             verify(!note.visible)
         }
 
+        function test_safetyUnavailableNoticesExpireWithoutChangingCapabilities() {
+            chrome.sessionSafety = ({capabilitiesKnown: true, muteAvailable: false, keepMutedAvailable: false})
+            chrome.autoUnlockMessage = "辅助服务不可用：连接中断"
+            menu("safety")
+            const mute = lookup("sessionSafetyMute")
+            const muteNote = lookup("sessionSafetyMuteNote")
+            const restoreNote = lookup("sessionSafetyRestoreNote")
+            chrome.autoUnlockMessage = "被控端不支持锁屏状态查询"
+            const unlockNote = lookup("autoUnlockMessage")
+            verify(muteNote.visible && restoreNote.visible && unlockNote.visible)
+            tryCompare(unlockNote, "visible", false, 5300)
+            verify(!muteNote.visible && !restoreNote.visible)
+            verify(!mute.enabled && mute.Accessible.description.length > 0)
+            chrome.autoUnlockMessage = ""
+        }
+
         function test_startingSafetyShowsKnownPolicy() {
             chrome.sessionSafety = ({starting: true, confirmed: false, commandAvailable: true,
                                      lockOnEnd: true, restoreAudio: true, lockAvailable: true})

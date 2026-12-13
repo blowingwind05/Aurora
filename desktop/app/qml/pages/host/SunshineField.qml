@@ -16,7 +16,10 @@ Column {
     property bool managed: false
     property var editor
     readonly property string value: editor.value(settingKey)
-    readonly property string error: editor.errorFor(settingKey)
+    AuroraTransientNotice {
+        id: fieldError
+        message: row.editor.errorFor(row.settingKey)
+    }
     readonly property bool writable: editor.ready && !managed && !editor.continuation
     readonly property bool checked: ["on", "yes", "true", "enable", "enabled", "1"].indexOf(value.trim().toLowerCase()) >= 0
 
@@ -61,8 +64,8 @@ Column {
 
     Text {
         width: parent.width
-        visible: row.error.length > 0
-        text: row.error
+        visible: text.length > 0
+        text: fieldError.text
         textFormat: Text.PlainText
         Accessible.name: text
         wrapMode: Text.Wrap
