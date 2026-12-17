@@ -75,9 +75,10 @@ fun AuroraSheetHost(
     onOpenExternalUrl: (String) -> Unit,
 ) {
     val activeSheet = state.activeSheet ?: return
-    // Never fall back to the first device if discovery removed the original target.
-    val targetDevice = state.activeSession?.device ?: state.devices.firstOrNull { it.id == state.selectedDeviceId }
-    var addressesOpen by rememberSaveable(activeSheet, state.selectedDeviceId) { mutableStateOf(false) }
+    // Discovery can select the first remaining host. Keep the original identity through confirmation.
+    val deviceId = rememberSaveable { state.activeSession?.device?.id ?: state.selectedDeviceId }
+    val targetDevice = (state.activeSession?.device ?: state.selectedDevice)?.takeIf { it.id == deviceId }
+    var addressesOpen by rememberSaveable(activeSheet, deviceId) { mutableStateOf(false) }
     val showAddresses = activeSheet == SheetKind.DeviceMore && addressesOpen
     val title = when (activeSheet) {
         SheetKind.DeviceMore -> if (showAddresses) "复制 IP 地址" else targetDevice?.name ?: "设备工具"
@@ -237,7 +238,7 @@ fun AuroraSheetHost(
                         AuroraSettingRow("关机", leadingIcon = AuroraIconKind.Power, enabled = powerEnabled) {
                             onRequestPower(PowerActionKind.Shutdown)
                         }
-                        if (targetDevice.online && !targetDevice.supportsPower) SheetNote("本机未提供远程电源控制。")
+                        if (targetDevice.online && !targetDevice.supportsPower) SheetNote("被控端未提供远程电源控制。")
                         if (targetDevice.online && targetDevice.supportsPower) {
                             listOf(PowerActionKind.Lock, PowerActionKind.Sleep).forEach { action ->
                                 AuroraSettingRow(action.label) { onRequestPower(action) }
@@ -347,8 +348,8 @@ fun AuroraSheetHost(
                     }
                     if (!canSync) SheetNote("请先配对，并确认被控端支持自定义屏保。")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        AuroraSecondaryButton(text = "恢复默认", onClick = onRestoreWallpaper, modifier = Modifier.weight(1f))
-                        AuroraSecondaryButton(text = "从相册选择", onClick = onImportWallpaperClick, modifier = Modifier.weight(1f))
+                        AuroraSecondaryButton(text = "恢复默认", onClick = onRestoreWallpaper, modifier = Modifier.weight(1f), enabled = !state.savingWallpaper)
+                        AuroraSecondaryButton(text = "从相册选择", onClick = onImportWallpaperClick, modifier = Modifier.weight(1f), enabled = !state.savingWallpaper)
                     }
                     AuroraPrimaryButton(
                         text = if (state.savingWallpaper) "正在同步…" else "保存并同步到电脑",

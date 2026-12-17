@@ -411,31 +411,23 @@ fun AuroraStreamScreen(
         }
 
         if (hostProfile.showCornerStats && decoderStats.decodedFrames > 0L) {
+            val metrics = session.metrics
+            val reading = "${metrics.height}p · ${metrics.fps} FPS · ${metrics.bitrateKbps / 1000f}M"
             Text(
-                text = "${decoderStats.rttMs}ms · ${session.metrics.fps}fps · ${decoderStats.codecFamily} · 解码 ${"%.1f".format(decoderStats.lastDecodeMs)}ms",
-                color = Color.White.copy(alpha = 0.58f),
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
-                modifier = Modifier
-                    .align(if (gaming) Alignment.TopCenter else Alignment.TopStart)
-                    .padding(
-                        start = safePadding.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr) + 10.dp,
-                        top = safePadding.calculateTopPadding() + 6.dp,
-                    )
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color.Black.copy(alpha = 0.32f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                text = "$reading · ${decoderStats.rttMs}ms · ${decoderStats.codecFamily} · 解码 ${"%.1f".format(decoderStats.lastDecodeMs)}ms",
+                color = Color(0xFFF1F5F9), fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                modifier = Modifier.align(if (gaming) Alignment.TopCenter else Alignment.TopEnd)
+                    .padding(safePadding)
+                    .padding(end = if (gaming) 0.dp else 66.dp,
+                        top = if (gaming && session.privacyMode != PrivacyProtectionMode.Off) 30.dp else 8.dp)
+                    .background(AuroraColors.StreamHudBg, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
             )
         }
-
-        if (session.privacyMode != PrivacyProtectionMode.Off && !session.privacyBusy) {
-            Text(
-                session.privacyMode.label,
-                Modifier.align(Alignment.TopCenter).padding(safePadding)
-                    .padding(top = if (gaming && hostProfile.showCornerStats) 26.dp else 6.dp)
-                    .background(AuroraColors.StreamHudBg, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                color = Color.White, fontSize = 11.sp,
+        if (session.privacyMode != PrivacyProtectionMode.Off) {
+            StreamPrivacyBadge(
+                session.privacyMode,
+                Modifier.align(Alignment.TopStart).padding(safePadding).padding(start = 10.dp, top = 8.dp),
             )
         }
 

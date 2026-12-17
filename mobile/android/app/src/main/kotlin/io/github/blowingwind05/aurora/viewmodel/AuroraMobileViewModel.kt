@@ -1030,6 +1030,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             apps = mappedApps,
             supportsPower = probed.supportsPower || device.agentAvailable,
             supportsPrivacy = probed.supportsSessionPrivacy,
+            supportsCustomScreensaver = probed.supportsSessionPrivacy,
         )
         val profileKey = hostProfileKey(enrichedDevice)
         val hostProfile = loadHostProfile(profileKey)

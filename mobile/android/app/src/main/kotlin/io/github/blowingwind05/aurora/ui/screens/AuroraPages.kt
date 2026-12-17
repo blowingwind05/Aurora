@@ -116,7 +116,8 @@ fun DevicesPage(
                 AuroraEmptyStateCard(
                     icon = { AuroraIcon(AuroraIconKind.Monitor, AuroraColors.Muted, size = 35.dp) },
                     title = "还没有发现其他极光设备",
-                    subtitle = "请在另一台设备上打开极光，连接同一局域网或登录同一个 Tailscale 账户。",
+                    subtitle = if (state.signedIn) "请在另一台设备上打开极光，并登录同一个 Tailscale 账户。"
+                        else "请连接同一局域网，或从底栏的 Tailscale 登录后查看跨网设备。",
                     actionText = "手动输入电脑 IP",
                     onAction = onAddHost,
                 )
@@ -463,6 +464,15 @@ fun MorePage(
             AuroraSettingRow("反馈", leadingIcon = AuroraIconKind.MessageSquare, showChevron = true, minHeight = 51.dp, onClick = onOpenFeedback)
             AuroraSettingRow("关于", leadingIcon = AuroraIconKind.Info, showChevron = true, minHeight = 51.dp) {
                 onNavigate(MobileView.About)
+            }
+        }
+        // Existing tunnels can still be stopped when their source device has gone offline.
+        if (state.portForwards.isNotEmpty()) {
+            AuroraCard(Modifier.padding(top = 14.dp)) {
+                AuroraSettingRow(
+                    "端口映射", leadingIcon = AuroraIconKind.PanelsTopLeft,
+                    valueText = "${state.portForwards.size} 条", showChevron = true,
+                ) { onNavigate(MobileView.PortForward) }
             }
         }
     }

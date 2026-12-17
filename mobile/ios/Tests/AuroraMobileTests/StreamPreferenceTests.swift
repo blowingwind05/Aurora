@@ -29,6 +29,6 @@ final class StreamPreferenceTests: XCTestCase {
     func testTabSelection() {
         XCTAssertEqual(BottomTab.active(for: .settings), .more)
         XCTAssertEqual(BottomTab.active(for: .accounts), .account)
-        XCTAssertEqual(BottomTab.active(for: .portForward), .devices)
+        XCTAssertEqual(BottomTab.active(for: .portForward, portFromDevice: true), .devices)
     }
 }

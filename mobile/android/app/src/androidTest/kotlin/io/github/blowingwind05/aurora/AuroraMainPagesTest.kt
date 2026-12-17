@@ -85,6 +85,22 @@ class AuroraMainPagesTest {
     }
 
     @Test
+    fun powerConfirmationCannotFollowAChangedSelection() {
+        val state = mutableStateOf(AuroraUiState(
+            devices = listOf(host), selectedDeviceId = host.id, activeSheet = SheetKind.DeviceMore,
+        ))
+        showTools(host, model = state) {}
+        ui.onNodeWithText("重启").performClick()
+        ui.onNodeWithText("确认重启").assertIsDisplayed()
+        ui.runOnIdle {
+            val other = host.copy(id = "other", name = "另一台电脑")
+            state.value = state.value.copy(devices = listOf(other), selectedDeviceId = other.id)
+        }
+        ui.onNodeWithText("确认重启").assertDoesNotExist()
+        ui.onNodeWithText("设备当前无法执行这项操作。").assertIsDisplayed()
+    }
+
+    @Test
     fun dragFromContentTopSnapsBackOrCloses() {
         showTools(host) {}
         val item = ui.onNodeWithText("复制 IP 地址")
@@ -137,10 +153,15 @@ class AuroraMainPagesTest {
         ui.runOnIdle { assertEquals(second.id, state.switchingAccountId) }
     }
 
-    private fun showTools(device: AuroraDevice, selectedId: String = device.id, onCopy: (String) -> Unit) {
-        var state by mutableStateOf(AuroraUiState(
+    private fun showTools(
+        device: AuroraDevice,
+        selectedId: String = device.id,
+        model: androidx.compose.runtime.MutableState<AuroraUiState> = mutableStateOf(AuroraUiState(
             devices = listOf(device), selectedDeviceId = selectedId, activeSheet = SheetKind.DeviceMore,
-        ))
+        )),
+        onCopy: (String) -> Unit,
+    ) {
+        var state by model
         ui.setContent {
             AuroraSheetHost(
                 state, onDismiss = { state = state.copy(activeSheet = null) },

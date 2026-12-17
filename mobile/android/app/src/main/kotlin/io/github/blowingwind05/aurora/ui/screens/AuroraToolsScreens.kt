@@ -36,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -73,7 +75,8 @@ private fun ToolSubpageHeader(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(44.dp)
+                    .semantics { contentDescription = "返回我的设备" }
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(role = Role.Button, onClick = onBack),
             ) {
@@ -117,7 +120,13 @@ fun AuroraTerminalScreen(
     onReconnectSession: () -> Unit,
     onClearOutput: () -> Unit,
 ) {
-    var commandDraft by rememberSaveable { mutableStateOf("") }
+    var commandDraft by rememberSaveable(device.id) { mutableStateOf("") }
+    val initialId = rememberSaveable { device.id }
+    if (device.id != initialId || !device.online) {
+        ToolSubpageHeader("终端", "设备已离线，请返回我的设备。", onBack)
+        return
+    }
+    val connected = state.terminalConnected && !state.terminalSessionId.isNullOrBlank()
     val quickSnippets = remember(device.platform) {
         if (device.platform.equals("macOS", ignoreCase = true)) {
             listOf("uname -a", "top -l 1 | head -n 12", "tmux ls", "df -h", "git status", "ps aux | head -n 10")
@@ -132,13 +141,14 @@ fun AuroraTerminalScreen(
     Column(modifier = Modifier.fillMaxWidth()) {
         ToolSubpageHeader(
             title = "${device.name} · 远程终端",
-            subtitle = if (state.terminalConnected) "AURORA/AGENT/1 持久会话在线（断线不丢上下文）" else "加密通道待命 · 自动回退离线命令沙盒",
+            subtitle = if (connected) "终端已连接" else "尚未连接，请点重连",
             onBack = onBack,
             trailing = {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .heightIn(min = 44.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(AuroraColors.Frame)
                             .clickable(role = Role.Button, onClick = onClearOutput)
@@ -149,6 +159,7 @@ fun AuroraTerminalScreen(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .heightIn(min = 44.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(AuroraColors.PresetSelectedFill)
                             .clickable(role = Role.Button, onClick = onReconnectSession)
@@ -171,15 +182,16 @@ fun AuroraTerminalScreen(
             quickSnippets.forEach { snippet ->
                 Box(
                     modifier = Modifier
+                        .heightIn(min = 44.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(AuroraColors.White)
                         .border(1.dp, AuroraColors.Line, RoundedCornerShape(999.dp))
-                        .clickable { onRunCommand(snippet) }
+                        .clickable(enabled = connected, role = Role.Button) { onRunCommand(snippet) }
                         .padding(horizontal = 11.dp, vertical = 6.dp),
                 ) {
                     Text(
                         text = snippet,
-                        color = AuroraColors.Ink,
+                        color = if (connected) AuroraColors.Ink else AuroraColors.DisabledText,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                     )
@@ -228,10 +240,10 @@ fun AuroraTerminalScreen(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .heightIn(min = 34.dp)
+                        .heightIn(min = 44.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0xFF1D293A))
-                        .clickable {
+                        .clickable(enabled = connected || (keyLabel.length == 1 && keyLabel in "|~/-"), role = Role.Button) {
                             if (keyLabel.length == 1 && keyLabel in "|~/-") {
                                 commandDraft += keyLabel
                             } else {
@@ -286,7 +298,7 @@ fun AuroraTerminalScreen(
                         fontSize = 13.sp,
                         fontFamily = FontFamily.Monospace,
                     ),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "终端命令" },
                 )
             }
 
@@ -295,8 +307,8 @@ fun AuroraTerminalScreen(
                 modifier = Modifier
                     .height(44.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(AuroraColors.Blue)
-                    .clickable(role = Role.Button) {
+                    .background(if (connected && commandDraft.isNotBlank()) AuroraColors.Blue else AuroraColors.DisabledText)
+                    .clickable(enabled = connected && commandDraft.isNotBlank(), role = Role.Button) {
                         val cmd = commandDraft.trim()
                         if (cmd.isNotEmpty()) {
                             onRunCommand(cmd)
@@ -326,10 +338,13 @@ fun AuroraPortForwardScreen(
     onOpenLocalBrowser: (localPort: Int) -> Unit,
     onCopyText: (String) -> Unit,
 ) {
-    var customLabel by rememberSaveable { mutableStateOf("自定义服务") }
-    var remotePortText by rememberSaveable { mutableStateOf("8080") }
-    var localPortText by rememberSaveable { mutableStateOf("18080") }
+    var customLabel by rememberSaveable(device.id) { mutableStateOf("自定义服务") }
+    var remotePortText by rememberSaveable(device.id) { mutableStateOf("8080") }
+    var localPortText by rememberSaveable(device.id) { mutableStateOf("18080") }
 
+    val initialId = rememberSaveable { device.id }
+    val canCreate = device.id == initialId && device.online && (!device.tailscaleAddress.isNullOrBlank() || !device.lanAddress.isNullOrBlank()) &&
+        (state.selectedDeviceId.isBlank() || state.selectedDeviceId == device.id)
     val servicePresets = remember {
         listOf(
             Triple("Vite 前端开发", 5173, 5173),
@@ -346,8 +361,8 @@ fun AuroraPortForwardScreen(
         modifier = Modifier.fillMaxWidth(),
     ) {
         ToolSubpageHeader(
-            title = "${device.name} · 端口映射",
-            subtitle = "Tailscale / 局域网隧道 -> 本机 127.0.0.1（零公网暴露）",
+            title = if (canCreate) "${device.name} · 端口映射" else "端口映射",
+            subtitle = if (canCreate) "本机 127.0.0.1 → 远端服务" else "请先选择在线设备",
             onBack = onBack,
         )
 
@@ -361,7 +376,7 @@ fun AuroraPortForwardScreen(
                 .padding(12.dp),
         ) {
             Text(
-                text = "隧道仅监听手机回环地址 127.0.0.1，公共 Wi-Fi 下的其他设备无法探测或访问。支持一键在手机浏览器打开远端开发环境、AI 面板或内网服务。",
+                text = "连接后，用手机浏览器打开本机地址即可访问电脑上的网页服务。",
                 color = AuroraColors.StrongBlue,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
@@ -381,7 +396,7 @@ fun AuroraPortForwardScreen(
                         .clip(RoundedCornerShape(10.dp))
                         .background(AuroraColors.White)
                         .border(1.dp, AuroraColors.Line, RoundedCornerShape(10.dp))
-                        .clickable { onCreateTunnel(label, rPort, lPort) }
+                        .clickable(enabled = canCreate, role = Role.Button) { onCreateTunnel(label, rPort, lPort) }
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                 ) {
                     Column {
@@ -404,15 +419,16 @@ fun AuroraPortForwardScreen(
                     PortInputBox("远端端口", remotePortText, { remotePortText = it.filter(Char::isDigit) }, Modifier.weight(0.85f))
                     PortInputBox("本地端口", localPortText, { localPortText = it.filter(Char::isDigit) }, Modifier.weight(0.85f))
                 }
+                val remote = remotePortText.toIntOrNull() ?: 0
+                val local = localPortText.toIntOrNull() ?: 0
+                val validPorts = remote in 1..65535 && local in 1024..65535
+                if (!validPorts) {
+                    Text("远端端口范围 1–65535，本地端口范围 1024–65535。", color = AuroraColors.DangerText, fontSize = 12.sp)
+                }
                 AuroraPrimaryButton(
-                    text = "启动安全映射隧道",
-                    onClick = {
-                        val rPort = remotePortText.toIntOrNull() ?: 0
-                        val lPort = localPortText.toIntOrNull() ?: 0
-                        if (rPort in 1..65535) {
-                            onCreateTunnel(customLabel.ifBlank { "端口 $rPort" }, rPort, lPort)
-                        }
-                    },
+                    text = "启动端口映射",
+                    enabled = canCreate && validPorts,
+                    onClick = { onCreateTunnel(customLabel.ifBlank { "端口 $remote" }, remote, local) },
                 )
             }
         }
@@ -432,7 +448,7 @@ fun AuroraPortForwardScreen(
                         .fillMaxWidth()
                         .padding(vertical = 24.dp),
                 ) {
-                    Text("当前没有运行中的端口映射，点击上方预设即可秒级开通", color = AuroraColors.Muted, fontSize = 12.sp)
+                    Text("暂无运行中的端口映射", color = AuroraColors.Muted, fontSize = 12.sp)
                 }
             }
         } else {
@@ -461,7 +477,7 @@ private fun PortInputBox(
             contentAlignment = Alignment.CenterStart,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .heightIn(min = 44.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(AuroraColors.Paper)
                 .border(1.dp, AuroraColors.InputBorder, RoundedCornerShape(8.dp))
@@ -472,7 +488,7 @@ private fun PortInputBox(
                 onValueChange = onValueChange,
                 singleLine = true,
                 textStyle = TextStyle(color = AuroraColors.Ink, fontSize = 13.sp, fontFamily = FontFamily.Monospace),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
             )
         }
     }
@@ -519,7 +535,7 @@ private fun ActiveTunnelCard(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .height(40.dp)
+                        .heightIn(min = 44.dp)
                         .clip(RoundedCornerShape(9.dp))
                         .background(AuroraColors.DangerFill)
                         .clickable(role = Role.Button, onClick = onStop)
@@ -546,13 +562,18 @@ fun AuroraFileClipboardScreen(
     onPickFileToSend: () -> Unit,
     onRefreshRemoteFiles: () -> Unit,
 ) {
+    val initialId = rememberSaveable { device.id }
+    if (device.id != initialId || !device.online) {
+        ToolSubpageHeader("文件传输", "设备已离线，请返回我的设备。", onBack)
+        return
+    }
     Column(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         ToolSubpageHeader(
-            title = "${device.name} · 文件与剪贴板",
-            subtitle = "端到端加密点对点直传 · 自动 SHA-256 完整性校验",
+            title = "${device.name} · 文件传输",
+            subtitle = "文件与剪贴板",
             onBack = onBack,
         )
 
@@ -562,11 +583,12 @@ fun AuroraFileClipboardScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.padding(14.dp),
             ) {
-                Text("跨端剪贴板瞬时同步", color = AuroraColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("跨端剪贴板", color = AuroraColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 if (state.remoteClipboardPreview.isNotBlank()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 44.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(AuroraColors.Paper)
                             .padding(10.dp),
@@ -581,7 +603,7 @@ fun AuroraFileClipboardScreen(
                         )
                     }
                 } else {
-                    Text("在电脑复制的链接、代码或验证码可一键拉取到手机，反之亦然。", color = AuroraColors.Muted, fontSize = 12.sp)
+                    Text("可从电脑读取剪贴板，或将手机剪贴板发送到电脑。", color = AuroraColors.Muted, fontSize = 12.sp)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     AuroraSecondaryButton(text = "拉取电脑剪贴板", onClick = onPullRemoteClipboard, modifier = Modifier.weight(1f))
@@ -601,7 +623,7 @@ fun AuroraFileClipboardScreen(
             ) {
                 AuroraIcon(kind = AuroraIconKind.FolderSync, tint = AuroraColors.Blue, size = 28.dp)
                 Text("发送照片、文档或安装包到电脑", color = AuroraColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("默认存放在被控电脑 ~/Downloads/AuroraShare 安全沙盒目录", color = AuroraColors.Muted, fontSize = 12.sp)
+                Text("发送到被控电脑的共享目录", color = AuroraColors.Muted, fontSize = 12.sp)
                 Spacer(modifier = Modifier.height(2.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     AuroraPrimaryButton(text = "选择手机文件发送", onClick = onPickFileToSend, modifier = Modifier.weight(1.3f))
@@ -614,6 +636,9 @@ fun AuroraFileClipboardScreen(
         Text("传输记录与共享目录", color = AuroraColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         AuroraCard {
             Column(modifier = Modifier.fillMaxWidth()) {
+                if (state.remoteFiles.isEmpty()) {
+                    Text("暂无传输记录或共享文件", Modifier.padding(12.dp), color = AuroraColors.Muted, fontSize = 13.sp)
+                }
                 state.remoteFiles.forEachIndexed { idx, item ->
                     if (idx > 0) HorizontalDivider(thickness = 1.dp, color = AuroraColors.SubtleDivider)
                     Row(
