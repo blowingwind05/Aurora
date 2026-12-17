@@ -8,10 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,6 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -46,13 +46,12 @@ import io.github.blowingwind05.aurora.ui.components.AuroraPrimaryButton
 import io.github.blowingwind05.aurora.ui.components.AuroraSecondaryButton
 import io.github.blowingwind05.aurora.ui.components.AuroraSettingRow
 import io.github.blowingwind05.aurora.ui.components.AuroraWallpaperImage
+import io.github.blowingwind05.aurora.ui.icons.AuroraIcon
+import io.github.blowingwind05.aurora.ui.icons.AuroraIconKind
 import io.github.blowingwind05.aurora.ui.theme.AuroraColors
 
-/**
- * Clean, Restrained Modal Sheet Host for Home/Device Management Only:
- * All per-host stream settings (resolution, FPS, bitrate, codec, audio, input mode)
- * now live inside the stream screen's edge-peeking floating ball 2-level menu.
- */
+// Device tools are also accessible directly from the four-action card.
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun AuroraSheetHost(
     state: AuroraUiState,
@@ -76,17 +75,26 @@ fun AuroraSheetHost(
     onOpenExternalUrl: (String) -> Unit,
 ) {
     val activeSheet = state.activeSheet ?: return
-    val targetDevice = state.activeSession?.device ?: state.selectedDevice
-
+    // Never fall back to the first device if discovery removed the original target.
+    val targetDevice = state.activeSession?.device ?: state.devices.firstOrNull { it.id == state.selectedDeviceId }
+    var addressesOpen by rememberSaveable(activeSheet, state.selectedDeviceId) { mutableStateOf(false) }
+    val showAddresses = activeSheet == SheetKind.DeviceMore && addressesOpen
     val title = when (activeSheet) {
-        SheetKind.DeviceMore -> targetDevice?.name ?: "电脑选项"
-        SheetKind.DevicePower -> state.pendingPowerAction?.label ?: "电源操作"
+        SheetKind.DeviceMore -> if (showAddresses) "复制 IP 地址" else targetDevice?.name ?: "设备工具"
+        SheetKind.DevicePower -> {
+            val action = state.pendingPowerAction
+            if (targetDevice != null && action != null) "要${action.label}「${targetDevice.name}」吗？" else "电源操作"
+        }
+        SheetKind.Feedback -> "反馈"
+        SheetKind.AddAccount -> "添加 Tailscale 账户"
         else -> activeSheet.defaultTitle
     }
 
     AuroraModalSheet(
         title = title,
         onDismiss = onDismiss,
+        onBack = if (showAddresses) ({ addressesOpen = false }) else null,
+        message = state.toastMessage,
     ) {
         when (activeSheet) {
             SheetKind.AddHost -> {
@@ -102,6 +110,8 @@ fun AuroraSheetHost(
                     )
                     BasicTextField(
                         value = hostDraft,
+                        modifier = Modifier.semantics { contentDescription = "电脑 IP 地址" },
+                        singleLine = true,
                         onValueChange = { hostDraft = it },
                         textStyle = TextStyle(color = AuroraColors.Ink, fontSize = 14.sp, fontFamily = FontFamily.Monospace),
                         decorationBox = { inner ->
@@ -129,7 +139,11 @@ fun AuroraSheetHost(
             }
 
             SheetKind.PinPairing -> {
-                val pin = state.activePairingPin ?: "0000"
+                val pin = state.activePairingPin
+                if (pin.isNullOrBlank()) {
+                    SheetNote("正在等待配对码…")
+                    return@AuroraModalSheet
+                }
                 val hostName = state.activePairingHostName ?: "被控电脑"
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -152,7 +166,7 @@ fun AuroraSheetHost(
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(width = 56.dp, height = 64.dp)
+                                    .weight(1f).heightIn(min = 64.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(AuroraColors.PresetSelectedFill)
                                     .border(1.dp, AuroraColors.Blue, RoundedCornerShape(12.dp)),
@@ -181,77 +195,80 @@ fun AuroraSheetHost(
             }
 
             SheetKind.DeviceMore -> {
-                if (targetDevice != null) {
-                    Column(modifier = Modifier.padding(horizontal = 4.dp)) {
-                        targetDevice.lanAddress?.let { lan ->
-                            AuroraSettingRow(
-                                label = "局域网地址",
-                                valueText = lan,
-                                onClick = { onCopyAddress(lan) },
-                            )
-                        }
-                        targetDevice.tailscaleAddress?.let { ts ->
-                            AuroraSettingRow(
-                                label = "Tailscale 地址",
-                                valueText = ts,
-                                onClick = { onCopyAddress(ts) },
-                            )
-                        }
-                        if (targetDevice.online) {
-                            HorizontalDivider(color = AuroraColors.Line, modifier = Modifier.padding(vertical = 4.dp))
-                            AuroraSettingRow(
-                                label = "远程终端",
-                                showChevron = true,
-                                onClick = { onNavigateTool(targetDevice, MobileView.Terminal) },
-                            )
-                            AuroraSettingRow(
-                                label = "文件与剪贴板",
-                                showChevron = true,
-                                onClick = { onNavigateTool(targetDevice, MobileView.FileHub) },
-                            )
-                            if (targetDevice.supportsPrivacy) {
-                                AuroraSettingRow(
-                                    label = "隐私屏保壁纸",
-                                    showChevron = true,
-                                    onClick = { onOpenSheet(SheetKind.Screensaver, targetDevice.id) },
-                                )
-                            }
-                            if (targetDevice.supportsPower) {
-                                HorizontalDivider(color = AuroraColors.Line, modifier = Modifier.padding(vertical = 4.dp))
-                                PowerActionKind.entries.forEach { action ->
-                                    AuroraSettingRow(
-                                        label = action.label,
-                                        onClick = { onRequestPower(action) },
-                                    )
+                if (targetDevice == null) {
+                    SheetNote("设备已不在列表中，请关闭后刷新。")
+                } else {
+                    val addresses = buildList {
+                        targetDevice.lanAddress?.trim()?.takeIf { it.isNotEmpty() }?.let { add("局域网" to it) }
+                        targetDevice.tailscaleAddress?.trim()?.takeIf { it.isNotEmpty() }?.let { add("Tailscale" to it) }
+                    }
+                    if (addressesOpen) {
+                        if (addresses.isEmpty()) SheetNote("暂无可复制的地址")
+                        addresses.forEach { (kind, address) ->
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(6.dp))
+                                    .clickable(role = Role.Button, onClickLabel = "复制$kind 地址") {
+                                        onDismiss()
+                                        onCopyAddress(address)
+                                    }.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(kind, color = AuroraColors.Ink, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(address, color = AuroraColors.Muted, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp)
                                 }
+                                AuroraIcon(AuroraIconKind.Copy, AuroraColors.Muted, size = 18.dp)
                             }
-                        } else if (!targetDevice.macAddress.isNullOrBlank()) {
-                            AuroraSettingRow(
-                                label = "发送远程开机唤醒包 (WOL)",
-                                onClick = {
-                                    onDismiss()
-                                    onWakeDevice(targetDevice)
-                                },
-                            )
+                        }
+                    } else {
+                        AuroraSettingRow(
+                            "复制 IP 地址", leadingIcon = AuroraIconKind.Copy, enabled = addresses.isNotEmpty(),
+                            valueText = if (addresses.isEmpty()) "暂无地址" else "${addresses.size} 个", showChevron = true,
+                        ) { addressesOpen = true }
+                        AuroraSettingRow(
+                            "自动解锁", leadingIcon = AuroraIconKind.KeyRound,
+                            enabled = false, valueText = "暂不支持",
+                        ) {}
+                        val powerEnabled = targetDevice.online && targetDevice.supportsPower
+                        AuroraSettingRow("重启", leadingIcon = AuroraIconKind.RotateCcw, enabled = powerEnabled) {
+                            onRequestPower(PowerActionKind.Restart)
+                        }
+                        AuroraSettingRow("关机", leadingIcon = AuroraIconKind.Power, enabled = powerEnabled) {
+                            onRequestPower(PowerActionKind.Shutdown)
+                        }
+                        if (targetDevice.online && !targetDevice.supportsPower) SheetNote("本机未提供远程电源控制。")
+                        if (targetDevice.online && targetDevice.supportsPower) {
+                            listOf(PowerActionKind.Lock, PowerActionKind.Sleep).forEach { action ->
+                                AuroraSettingRow(action.label) { onRequestPower(action) }
+                            }
+                        }
+                        if (!targetDevice.online && !targetDevice.macAddress.isNullOrBlank()) {
+                            AuroraSettingRow("远程开机", leadingIcon = AuroraIconKind.Power) {
+                                onDismiss()
+                                onWakeDevice(targetDevice)
+                            }
+                        }
+                        if (targetDevice.online && targetDevice.supportsPrivacy) {
+                            AuroraSettingRow("隐私屏保壁纸", showChevron = true) {
+                                onOpenSheet(SheetKind.Screensaver, targetDevice.id)
+                            }
                         }
                         HorizontalDivider(color = AuroraColors.Line, modifier = Modifier.padding(vertical = 4.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 44.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .clickable(role = Role.Button) { onRemoveDevice(targetDevice) }
-                                .padding(horizontal = 8.dp),
-                        ) {
-                            Text(text = "从列表移除", color = AuroraColors.DestructiveRowText, fontSize = 14.sp)
+                        val details = buildList {
+                            if (!targetDevice.certSha256Hex.isNullOrBlank()) add("已配对")
+                            targetDevice.rttMs?.takeIf { targetDevice.online }?.let { add("延迟 ${it} ms") }
                         }
+                        if (details.isNotEmpty()) SheetNote(details.joinToString(" · "))
+                        AuroraSettingRow("从列表移除", destructive = true) { onRemoveDevice(targetDevice) }
                     }
                 }
             }
 
             SheetKind.DeviceApps -> {
-                if (targetDevice != null) {
+                if (targetDevice == null || !targetDevice.online || !targetDevice.canStream) {
+                    SheetNote("设备当前无法串流。")
+                } else {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
@@ -263,7 +280,7 @@ fun AuroraSheetHost(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
                                     .border(1.dp, AuroraColors.Line, RoundedCornerShape(10.dp))
-                                    .clickable { onLaunchApp(targetDevice, app) }
+                                    .clickable(role = Role.Button) { onLaunchApp(targetDevice, app) }
                                     .padding(horizontal = 12.dp, vertical = 11.dp),
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -281,45 +298,61 @@ fun AuroraSheetHost(
 
             SheetKind.DevicePower -> {
                 val action = state.pendingPowerAction
-                if (action != null && targetDevice != null) {
-                    Text(
-                        text = "确定要对「${targetDevice.name}」执行「${action.label}」吗？",
-                        color = AuroraColors.Muted,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                    ) {
-                        AuroraSecondaryButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
-                        AuroraDangerButton(text = "确认${action.label}", onClick = onConfirmPower, modifier = Modifier.weight(1f))
+                if (action == null || targetDevice == null || !targetDevice.online ||
+                    (state.activeSession == null && !targetDevice.supportsPower)
+                ) {
+                    SheetNote("设备当前无法执行这项操作。")
+                } else {
+                    val note = when (action) {
+                        PowerActionKind.Shutdown -> "关机将断开当前连接。重新开机后才能再次连接，请先保存远端工作。"
+                        PowerActionKind.Restart -> "重启将断开当前连接，请先保存远端工作。"
+                        PowerActionKind.Lock -> "远端设备将进入锁屏状态。"
+                        PowerActionKind.Sleep -> "睡眠将断开当前连接，请先保存远端工作。"
                     }
+                    ConfirmAction(note, "确认${action.label}", onDismiss, onConfirmPower)
                 }
             }
 
             SheetKind.Screensaver -> {
+                if (targetDevice == null || !targetDevice.online) {
+                    SheetNote("设备当前不可用。")
+                    return@AuroraModalSheet
+                }
+                val canSync = targetDevice.supportsCustomScreensaver && !targetDevice.certSha256Hex.isNullOrBlank()
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 ) {
                     AuroraWallpaperImage(
                         wallpaperIdOrAsset = state.draftWallpaper.assetPath ?: state.draftWallpaper.id,
+                        customUri = state.draftWallpaper.customUri,
                         contentDescription = state.draftWallpaper.title,
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(16f / 9f)
                             .clip(RoundedCornerShape(10.dp)),
                     )
+                    WallpaperChoice.BuiltInPresets.chunked(4).forEach { choices ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            choices.forEach { choice ->
+                                val selected = choice.id == state.draftWallpaper.id
+                                AuroraWallpaperImage(
+                                    choice.assetPath ?: choice.id, contentDescription = choice.title,
+                                    modifier = Modifier.weight(1f).aspectRatio(1.4f).clip(RoundedCornerShape(6.dp))
+                                        .border(if (selected) 2.dp else 1.dp, if (selected) AuroraColors.Blue else AuroraColors.Line, RoundedCornerShape(6.dp))
+                                        .clickable(enabled = !state.savingWallpaper, role = Role.Button) { onSelectDraftWallpaper(choice) },
+                                )
+                            }
+                        }
+                    }
+                    if (!canSync) SheetNote("请先配对，并确认被控端支持自定义屏保。")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         AuroraSecondaryButton(text = "恢复默认", onClick = onRestoreWallpaper, modifier = Modifier.weight(1f))
                         AuroraSecondaryButton(text = "从相册选择", onClick = onImportWallpaperClick, modifier = Modifier.weight(1f))
                     }
                     AuroraPrimaryButton(
                         text = if (state.savingWallpaper) "正在同步…" else "保存并同步到电脑",
-                        enabled = !state.savingWallpaper,
+                        enabled = canSync && !state.savingWallpaper,
                         onClick = onSaveWallpaper,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -327,79 +360,54 @@ fun AuroraSheetHost(
             }
 
             SheetKind.Feedback -> {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = "如有连接体验或机型适配问题，欢迎在 GitHub Issues 反馈。",
-                        color = AuroraColors.Muted,
-                        fontSize = 13.sp,
-                    )
-                    AuroraPrimaryButton(
-                        text = "打开 GitHub Issues",
-                        onClick = {
-                            onDismiss()
-                            onOpenExternalUrl("https://github.com/blowingwind05/Aurora/issues")
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                val address = "blowingwind05@mail.ustc.edu.cn"
+                AuroraSettingRow(address, leadingIcon = AuroraIconKind.Mail) {
+                    onDismiss()
+                    onOpenExternalUrl("mailto:$address")
+                }
+                AuroraSettingRow("GitHub Issues", leadingIcon = AuroraIconKind.GitHub) {
+                    onDismiss()
+                    onOpenExternalUrl("$projectUrl/issues")
                 }
             }
 
-            SheetKind.Disconnect -> {
-                Text(
-                    text = "退出当前远控画面？电脑端运行中的程序不会关闭。",
-                    color = AuroraColors.Muted,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                ) {
-                    AuroraSecondaryButton(text = "继续远控", onClick = onDismiss, modifier = Modifier.weight(1f))
-                    AuroraDangerButton(text = "退出远控", onClick = onConfirmDisconnect, modifier = Modifier.weight(1f))
-                }
-            }
-
-            SheetKind.AddAccount -> {
-                Text(
-                    text = "将在浏览器打开 Tailscale 授权页以绑定新账户。",
-                    color = AuroraColors.Muted,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                ) {
-                    AuroraSecondaryButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
-                    AuroraPrimaryButton(text = "继续授权", onClick = onConfirmAddAccount, modifier = Modifier.weight(1f))
-                }
-            }
-
-            SheetKind.Logout -> {
-                Text(
-                    text = "退出后异地组网将断开，同一 Wi-Fi 下的局域网远控不受影响。",
-                    color = AuroraColors.Muted,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                ) {
-                    AuroraSecondaryButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
-                    AuroraDangerButton(text = "退出登录", onClick = onConfirmLogout, modifier = Modifier.weight(1f))
-                }
-            }
+            SheetKind.Disconnect -> ConfirmAction(
+                "退出当前远控画面？电脑端运行中的程序不会关闭。",
+                "退出远控", onDismiss, onConfirmDisconnect, cancelLabel = "继续远控",
+            )
+            SheetKind.AddAccount -> ConfirmAction(
+                "在浏览器登录 Tailscale 并完成授权后，返回 Aurora。",
+                "前往登录", onDismiss, onConfirmAddAccount, destructive = false,
+            )
+            SheetKind.Logout -> ConfirmAction(
+                "退出后需要重新登录才能跨网连接。局域网直连不受影响。",
+                "退出登录", onDismiss, onConfirmLogout,
+            )
         }
+    }
+}
+
+@Composable
+private fun SheetNote(text: String) {
+    Text(
+        text, Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 10.dp),
+        color = AuroraColors.Muted, fontSize = 13.sp, lineHeight = 18.sp,
+    )
+}
+
+@Composable
+private fun ConfirmAction(
+    note: String,
+    label: String,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+    cancelLabel: String = "取消",
+    destructive: Boolean = true,
+) {
+    SheetNote(note)
+    Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+        AuroraSecondaryButton(cancelLabel, onCancel)
+        if (destructive) AuroraDangerButton(label, onConfirm)
+        else AuroraPrimaryButton(label, onConfirm)
     }
 }

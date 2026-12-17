@@ -755,7 +755,7 @@ class AuroraProtocolClient(
         httpsPort: Int,
         expectedCertSha256Hex: String,
         targetKbps: Int,
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Int? = withContext(Dispatchers.IO) {
         val clampedKbps = targetKbps.coerceIn(500, 150_000)
         val statusLine = httpsPinnedRequest(
             host = host,
@@ -765,15 +765,15 @@ class AuroraProtocolClient(
             path = "aurora-video-bitrate-v2",
             query = "action=status",
             includeUniqueId = false,
-        )?.toString(Charsets.UTF_8)?.trim() ?: return@withContext false
+        )?.toString(Charsets.UTF_8)?.trim() ?: return@withContext null
 
         // Expected format: "status <32-hex-session> <requested> <encoder> <maximum> <revision>"
         val parts = statusLine.split(' ')
-        if (parts.size != 6 || parts[0] != "status") return@withContext false
+        if (parts.size != 6 || parts[0] != "status" || !Regex("[0-9a-f]{32}").matches(parts[1])) return@withContext null
         val sessionHex = parts[1]
-        val maxKbps = parts[4].toIntOrNull() ?: 150_000
-        val revision = parts[5].toLongOrNull() ?: return@withContext false
-        val reqKbps = clampedKbps.coerceAtMost(maxKbps.coerceAtLeast(500))
+        val maxKbps = parts[4].toIntOrNull()?.takeIf { it in 500..150_000 } ?: return@withContext null
+        val revision = parts[5].toLongOrNull()?.takeIf { it in 0L until 0xffffffffL } ?: return@withContext null
+        val reqKbps = clampedKbps.coerceAtMost(maxKbps)
 
         val setReply = httpsPinnedRequest(
             host = host,
@@ -783,8 +783,11 @@ class AuroraProtocolClient(
             path = "aurora-video-bitrate-v2",
             query = "action=set&session=$sessionHex&revision=$revision&kbps=$reqKbps",
             includeUniqueId = false,
-        )?.toString(Charsets.UTF_8)?.trim() ?: return@withContext false
-        setReply.startsWith("applied ")
+        )?.toString(Charsets.UTF_8)?.trim()?.split(' ') ?: return@withContext null
+        reqKbps.takeIf {
+            setReply.size == 6 && setReply[0] == "applied" && setReply[1] == sessionHex &&
+                setReply[2] == reqKbps.toString() && setReply[5] == (revision + 1).toString()
+        }
     }
 
     suspend fun queryOrSelectDisplays(

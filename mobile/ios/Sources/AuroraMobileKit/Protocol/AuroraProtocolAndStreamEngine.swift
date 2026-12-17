@@ -20,13 +20,11 @@ import CoreMotion
 public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unchecked Sendable {
 
     public let displayLayer = AVSampleBufferDisplayLayer()
-    private let audioEngine = AVAudioEngine()
-    private let playerNode = AVAudioPlayerNode()
+    private let streamAudio = AuroraStreamAudio()
 
     private var vtSession: VTDecompressionSession?
     private var formatDesc: CMVideoFormatDescription?
     private var watchOnly: Bool = false
-    private var audioMuted: Bool = false
     private var gyroEnabled: Bool = false
 
     private var presentedFrames: UInt32 = 0
@@ -42,7 +40,6 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
 
     public init() {
         displayLayer.videoGravity = .resizeAspect
-        audioEngine.attach(playerNode)
         prepareHaptics()
     }
 
@@ -80,6 +77,7 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         riAesIv16: Data
     ) {
         self.watchOnly = watchOnly
+        streamAudio.beginSession(watchOnly: watchOnly)
         self.presentedFrames = 0
         let hw = Self.detectHardwareCodecs()
         let mask = AuroraNativeBridge.shared.buildVideoFormatMask(
@@ -115,8 +113,11 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     }
 
     public func setAudioMuted(_ muted: Bool) {
-        audioMuted = muted
-        playerNode.volume = muted ? 0.0 : 1.0
+        streamAudio.setMuted(muted)
+    }
+
+    public func setStreamVolume(_ percent: Int) {
+        streamAudio.setVolume(percent)
     }
 
     public func setGyroAimingEnabled(_ enabled: Bool) {
@@ -178,17 +179,12 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     }
 
     public func onAudioSetup(sampleRate: Int32, channels: Int32, samplesPerFrame: Int32, opusHead19: Data) {
-        guard !watchOnly else { return }
-        if let format = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate), channels: AVAudioChannelCount(max(1, channels))) {
-            audioEngine.connect(playerNode, to: audioEngine.mainMixerNode, format: format)
-            try? audioEngine.start()
-            playerNode.volume = audioMuted ? 0.0 : 1.0
-            playerNode.play()
-        }
+        streamAudio.configure(sampleRate: sampleRate, channels: channels,
+                              samplesPerFrame: samplesPerFrame, opusHead: opusHead19)
     }
 
     public func onAudioPacket(opusPayload: Data) {
-        // Decoded via AudioToolbox / AVAudioConverter when active host Opus stream is attached
+        streamAudio.submit(opusPayload)
     }
 
     public func onStageStatus(stage: Int32, errorCode: Int32, stageName: String) {}
@@ -315,6 +311,7 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     }
 
     public func stopSession() {
+        streamAudio.stop()
         updateMotionUpdates(shouldRun: false)
         AuroraNativeBridge.shared.stopMoonlightSession()
         if let vt = vtSession {
@@ -322,10 +319,6 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
             vtSession = nil
         }
         displayLayer.flushAndRemoveImage()
-        if audioEngine.isRunning {
-            playerNode.stop()
-            audioEngine.stop()
-        }
     }
 }
 

@@ -75,6 +75,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     private var toastClearJob: Job? = null
     private var pairingJob: Job? = null
     private var streamLaunchJob: Job? = null
+    private var bitrateJob: Job? = null
+    private var streamEpoch = 0L
     private var accountAction: Job? = null
     private var accountObserver: Job? = null
     private var discoveryJob: Job? = null
@@ -91,9 +93,6 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     private fun loadInitialState(app: Application): AuroraUiState {
         val defaultInput = TouchInputMode.fromLabel(prefs.getString("default_input_mode", null))
         val lowLatencyDecode = prefs.getBoolean("low_latency_hw_decode", true)
-        val savedWpId = prefs.getString("saved_wallpaper_id", "mountain-valley") ?: "mountain-valley"
-        val wp = WallpaperChoice.BuiltInPresets.firstOrNull { it.id == savedWpId }
-            ?: WallpaperChoice.BuiltInPresets.first()
 
         val vkPresets = AuroraVkPlanRepository.loadBuiltInPresets(app)
         val keyboards = AuroraVkPlanRepository.loadKeyboards(app)
@@ -103,8 +102,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             lowLatencyHwDecode = lowLatencyDecode,
             vkPresets = vkPresets,
             keyboardLayouts = keyboards,
-            savedWallpaper = wp,
-            draftWallpaper = wp,
+            defaultResolution = HostResolutionMode.fromKey(prefs.getString("default_resolution", "1080p")),
+            defaultShowStats = prefs.getBoolean("default_show_stats", false),
         )
     }
 
@@ -117,20 +116,23 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
 
     private fun loadHostProfile(hostKey: String): HostStreamProfile {
         val prefix = "hp_${hostKey}_"
-        val defaultInput = _uiState.value.defaultInputMode
+        val defaults = _uiState.value
+        val defaultInput = defaults.defaultInputMode
+        val previousMbps = prefs.getInt("${prefix}bitrate", 25).coerceIn(1, 150)
         return HostStreamProfile(
             hostKey = hostKey,
-            resolutionMode = HostResolutionMode.fromKey(prefs.getString("${prefix}res", "host")),
+            resolutionMode = HostResolutionMode.fromKey(prefs.getString("${prefix}res", defaults.defaultResolution.wireKey)),
             fps = prefs.getInt("${prefix}fps", 60).coerceIn(30, 144),
-            bitrateMbps = prefs.getInt("${prefix}bitrate", 20).coerceIn(2, 150),
+            bitrateKbps = prefs.getInt("${prefix}bitrate_kbps", previousMbps * 1000).coerceIn(500, 150_000),
             codec = VideoCodecOption.fromBadgeOrLabel(prefs.getString("${prefix}codec", "自动")),
             hdrEnabled = prefs.getBoolean("${prefix}hdr", false),
             yuv444Enabled = prefs.getBoolean("${prefix}yuv444", false),
             playAudioOnPhone = prefs.getBoolean("${prefix}phone_audio", true),
-            muteHostSpeakers = prefs.getBoolean("${prefix}mute_host", true),
+            streamVolumePercent = prefs.getInt("${prefix}volume_percent", 80).coerceIn(0, 100),
+            muteHostSpeakers = prefs.getBoolean("${prefix}mute_host", false),
             inputMode = TouchInputMode.fromLabel(prefs.getString("${prefix}input", defaultInput.label)),
             activeVkPresetId = prefs.getString("${prefix}vk", "fps-pro") ?: "fps-pro",
-            showCornerStats = prefs.getBoolean("${prefix}stats", false),
+            showCornerStats = prefs.getBoolean("${prefix}stats", defaults.defaultShowStats),
         )
     }
 
@@ -139,7 +141,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         prefs.edit()
             .putString("${prefix}res", profile.resolutionMode.wireKey)
             .putInt("${prefix}fps", profile.fps)
-            .putInt("${prefix}bitrate", profile.bitrateMbps)
+            .putInt("${prefix}bitrate_kbps", profile.bitrateKbps)
+            .putInt("${prefix}volume_percent", profile.streamVolumePercent)
             .putString("${prefix}codec", profile.codec.badge)
             .putBoolean("${prefix}hdr", profile.hdrEnabled)
             .putBoolean("${prefix}yuv444", profile.yuv444Enabled)
@@ -679,6 +682,16 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update { it.copy(defaultInputMode = mode) }
     }
 
+    fun setDefaultResolution(mode: HostResolutionMode) {
+        prefs.edit().putString("default_resolution", mode.wireKey).apply()
+        _uiState.update { it.copy(defaultResolution = mode) }
+    }
+
+    fun setDefaultShowStats(enabled: Boolean) {
+        prefs.edit().putBoolean("default_show_stats", enabled).apply()
+        _uiState.update { it.copy(defaultShowStats = enabled) }
+    }
+
     fun setLowLatencyHwDecode(enabled: Boolean) {
         prefs.edit().putBoolean("low_latency_hw_decode", enabled).apply()
         _uiState.update { it.copy(lowLatencyHwDecode = enabled) }
@@ -720,20 +733,25 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         restartActiveStreamWithProfile(updated)
     }
 
-    fun updateHostBitrateMbps(mbps: Int) {
-        val clamped = mbps.coerceIn(2, 150)
+    fun updateHostBitrateKbps(kbps: Int) {
         val sess = _uiState.value.activeSession ?: return
-        val updated = sess.hostProfile.copy(bitrateMbps = clamped)
-        saveHostProfile(updated)
-
-        val targetKbps = clamped * 1000
-        _uiState.update { st ->
-            val s = st.activeSession ?: return@update st
-            st.copy(activeSession = s.copy(metrics = s.metrics.copy(bitrateKbps = targetKbps)))
-        }
-        viewModelScope.launch {
-            val cert = sess.device.certSha256Hex ?: return@launch
-            protocolClient.sendLiveBitrate(sess.controlHost, sess.controlPort, cert, targetKbps)
+        val target = ((kbps.coerceIn(500, 150_000) + 250) / 500) * 500
+        saveHostProfile(sess.hostProfile.copy(bitrateKbps = target))
+        bitrateJob?.cancel()
+        bitrateJob = viewModelScope.launch {
+            delay(200)
+            val applied = sess.device.certSha256Hex?.let {
+                protocolClient.sendLiveBitrate(sess.controlHost, sess.controlPort, it, target)
+            }
+            if (_uiState.value.activeSession?.device?.id != sess.device.id) return@launch
+            if (applied == null) {
+                showToast("远端未确认码率，已保留设置")
+                return@launch
+            }
+            _uiState.update { st ->
+                val s = st.activeSession ?: return@update st
+                st.copy(activeSession = s.copy(metrics = s.metrics.copy(bitrateKbps = applied)))
+            }
         }
     }
 
@@ -749,6 +767,14 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         val sess = _uiState.value.activeSession ?: return
         streamEngine.setAudioMuted(!enabled)
         saveHostProfile(sess.hostProfile.copy(playAudioOnPhone = enabled))
+    }
+
+    fun updateHostVolume(percent: Int) {
+        val profile = _uiState.value.activeSession?.hostProfile ?: return
+        val clamped = percent.coerceIn(0, 100)
+        if (!profile.playAudioOnPhone || profile.streamVolumePercent == clamped) return
+        streamEngine.setStreamVolume(clamped)
+        saveHostProfile(profile.copy(streamVolumePercent = clamped))
     }
 
     fun updateHostCornerStats(enabled: Boolean) {
@@ -1007,6 +1033,10 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         )
         val profileKey = hostProfileKey(enrichedDevice)
         val hostProfile = loadHostProfile(profileKey)
+        val savedId = prefs.getString("hp_${profileKey}_wallpaper", null)
+        val wallpaper = WallpaperChoice.BuiltInPresets.firstOrNull { it.id == savedId } ?: WallpaperChoice.Default
+        ++streamEpoch
+        bitrateJob?.cancel()
         val primaryDisplay = liveDisplays.first()
         val (streamW, streamH) = hostProfile.resolutionMode.resolveDimensions(
             hostWidth = primaryDisplay.width,
@@ -1022,6 +1052,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         } else {
             hostProfile.codec.badge
         }
+        streamEngine.setStreamVolume(hostProfile.streamVolumePercent)
         streamEngine.setAudioMuted(!hostProfile.playAudioOnPhone)
 
         val initialSession = ActiveStreamSession(
@@ -1037,7 +1068,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 width = streamW,
                 height = streamH,
                 fps = hostProfile.fps,
-                bitrateKbps = hostProfile.bitrateMbps * 1000,
+                bitrateKbps = hostProfile.bitrateKbps,
                 codecLabel = chosenCodecBadge,
                 chromaLabel = if (effectiveYuv444) "4:4:4" else "4:2:0",
                 hdrActive = effectiveHdr,
@@ -1052,6 +1083,9 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 devices = st.devices.map { if (it.id == enrichedDevice.id) enrichedDevice else it },
                 hostProfiles = st.hostProfiles + (profileKey to hostProfile),
                 selectedDeviceId = enrichedDevice.id,
+                savedWallpaper = wallpaper,
+                draftWallpaper = wallpaper,
+                savingWallpaper = false,
                 activeSession = initialSession,
                 currentView = MobileView.Stream,
                 activeSheet = null,
@@ -1088,7 +1122,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             width = streamW,
             height = streamH,
             fps = hostProfile.fps,
-            bitrateKbps = hostProfile.bitrateMbps * 1000,
+            bitrateKbps = hostProfile.bitrateKbps,
             codecPref = hostProfile.codec.coreCode,
             hdrEnabled = effectiveHdr,
             yuv444Enabled = effectiveYuv444,
@@ -1111,6 +1145,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun disconnectStream() {
+        ++streamEpoch
+        bitrateJob?.cancel()
         releaseAllVkWheelKeys()
         streamLaunchJob?.cancel()
         streamLaunchJob = null
@@ -1155,20 +1191,23 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
 
     fun setPrivacyMode(mode: PrivacyProtectionMode) {
         val session = _uiState.value.activeSession ?: return
+        if (session.privacyBusy || session.watchOnly) return
+        val epoch = streamEpoch
         _uiState.update { st ->
             val s = st.activeSession ?: return@update st
-            st.copy(activeSession = s.copy(privacyMode = mode, privacyBusy = true))
+            st.copy(activeSession = s.copy(privacyBusy = true))
         }
         viewModelScope.launch {
-            val cert = session.device.certSha256Hex
-            if (!cert.isNullOrBlank()) {
+            val response = session.device.certSha256Hex?.let { cert ->
                 protocolClient.sendAuroraPrivacy(session.controlHost, session.controlPort, cert, mode)
             }
+            if (epoch != streamEpoch) return@launch
+            val confirmed = PrivacyProtectionMode.entries.firstOrNull { it.wireAction == response }
             _uiState.update { st ->
                 val s = st.activeSession ?: return@update st
-                st.copy(activeSession = s.copy(privacyBusy = false))
+                st.copy(activeSession = s.copy(privacyMode = confirmed ?: s.privacyMode, privacyBusy = false))
             }
-            showToast("隐私保护：${mode.label}")
+            if (confirmed != mode) showToast("远端未确认隐私保护状态")
         }
     }
 
@@ -1231,33 +1270,39 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun restoreDefaultWallpaper() {
-        _uiState.update { it.copy(draftWallpaper = WallpaperChoice.BuiltInPresets.first()) }
+        _uiState.update { it.copy(draftWallpaper = WallpaperChoice.Default) }
     }
 
     fun savePrivacyWallpaper() {
+        if (_uiState.value.savingWallpaper) return
         val choice = _uiState.value.draftWallpaper
         val session = _uiState.value.activeSession
-        val targetDev = session?.device ?: _uiState.value.selectedDevice
+        val targetDev = session?.device ?: _uiState.value.selectedDevice ?: return
+        val epoch = streamEpoch
         _uiState.update { it.copy(savingWallpaper = true) }
         viewModelScope.launch {
-            if (choice.assetPath != null) {
-                prefs.edit().putString("saved_wallpaper_id", choice.id).apply()
+            val host = session?.controlHost ?: targetDev.lanAddress ?: targetDev.tailscaleAddress
+            val cert = targetDev.certSha256Hex
+            val pngBytes = encodeWallpaperPngForHost(choice)
+            if (epoch != streamEpoch) return@launch
+            val valid = choice == WallpaperChoice.Default || (pngBytes != null && pngBytes.size in 1..8_388_608)
+            val saved = valid && host != null && !cert.isNullOrBlank() &&
+                protocolClient.saveAuroraPrivacyAppearance(host, session?.controlPort ?: targetDev.httpsPort, cert, pngBytes)
+            if (epoch != streamEpoch) return@launch
+            if (!saved) {
+                _uiState.update { it.copy(savingWallpaper = false) }
+                showToast(if (valid) "远端未确认保存，已保留所选图片" else "图片读取失败或过大")
+                return@launch
             }
-            if (targetDev != null) {
-                val host = session?.controlHost ?: targetDev.lanAddress ?: targetDev.tailscaleAddress
-                val cert = targetDev.certSha256Hex
-                if (host != null && !cert.isNullOrBlank()) {
-                    val pngBytes = encodeWallpaperPngForHost(choice)
-                    protocolClient.saveAuroraPrivacyAppearance(host, session?.controlPort ?: targetDev.httpsPort, cert, pngBytes)
-                }
-            }
-            _uiState.update { it.copy(savedWallpaper = choice, savingWallpaper = false, activeSheet = null) }
+            prefs.edit().putString("hp_${hostProfileKey(targetDev)}_wallpaper", choice.id.takeUnless { choice.isCustom }).apply()
+            _uiState.update { it.copy(savedWallpaper = choice, savingWallpaper = false,
+                activeSheet = it.activeSheet.takeUnless { sheet -> sheet == SheetKind.Screensaver }) }
             showToast("隐私屏保壁纸已更新")
         }
     }
 
     private suspend fun encodeWallpaperPngForHost(choice: WallpaperChoice): ByteArray? = withContext(Dispatchers.IO) {
-        if (choice.id == WallpaperChoice.BuiltInPresets.first().id && !choice.isCustom) return@withContext null
+        if (choice == WallpaperChoice.Default) return@withContext null
         runCatching {
             val app = getApplication<Application>()
             val rawStream = when {
@@ -1733,13 +1778,14 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
 
     fun handleDeviceToolClick(device: AuroraDevice, toolLabel: String) {
         if (!device.online) {
-            wakeDevice(device)
+            showToast("电脑当前不在线")
             return
         }
         when (toolLabel) {
             "远控桌面" -> enterStream(device, watchOnly = false)
             "终端" -> navigate(MobileView.Terminal, device.id)
-            "文件" -> navigate(MobileView.FileHub, device.id)
+            "文件", "文件传输" -> navigate(MobileView.FileHub, device.id)
+            "端口映射" -> navigate(MobileView.PortForward, device.id)
             else -> openSheet(SheetKind.DeviceMore, device.id)
         }
     }

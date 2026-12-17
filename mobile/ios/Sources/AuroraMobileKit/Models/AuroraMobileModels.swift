@@ -7,6 +7,7 @@ public enum MobileView: String, Sendable {
     case account
     case accounts
     case more
+    case settings
     case about
     case stream
     case terminal
@@ -15,15 +16,15 @@ public enum MobileView: String, Sendable {
 }
 
 public enum BottomTab: String, CaseIterable, Sendable {
-    case devices = "设备"
-    case account = "组网"
+    case devices = "我的设备"
+    case account = "Tailscale"
     case more = "更多"
 
     public static func active(for view: MobileView) -> BottomTab {
         switch view {
-        case .devices, .stream, .terminal, .fileHub: return .devices
+        case .devices, .stream, .terminal, .fileHub, .portForward: return .devices
         case .account, .accounts: return .account
-        case .more, .about, .portForward: return .more
+        case .more, .settings, .about: return .more
         }
     }
 }
@@ -81,12 +82,13 @@ public struct HostStreamProfile: Equatable, Codable, Sendable {
     public var hostKey: String
     public var resolutionMode: HostResolutionMode = .followHost
     public var fps: Int = 60
-    public var bitrateMbps: Int = 20
+    public var bitrateKbps: Int = 25_000
     public var codec: VideoCodecOption = .auto
     public var hdrEnabled: Bool = false
     public var yuv444Enabled: Bool = false
     public var playAudioOnPhone: Bool = true
-    public var muteHostSpeakers: Bool = true
+    public var streamVolumePercent: Int = 80
+    public var muteHostSpeakers: Bool = false
     public var inputMode: TouchInputMode = .touchpad
     public var activeVkPresetId: String = "fps-pro"
     public var showCornerStats: Bool = false
@@ -94,6 +96,35 @@ public struct HostStreamProfile: Equatable, Codable, Sendable {
     public init(hostKey: String, inputMode: TouchInputMode = .touchpad) {
         self.hostKey = hostKey
         self.inputMode = inputMode
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case hostKey, resolutionMode, fps, bitrateKbps, codec, hdrEnabled, yuv444Enabled
+        case playAudioOnPhone, streamVolumePercent, muteHostSpeakers, inputMode, activeVkPresetId, showCornerStats
+    }
+    private enum LegacyKey: String, CodingKey { case bitrateMbps }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(hostKey: try c.decode(String.self, forKey: .hostKey))
+        resolutionMode = try c.decodeIfPresent(HostResolutionMode.self, forKey: .resolutionMode) ?? resolutionMode
+        fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? fps
+        if let kbps = try c.decodeIfPresent(Int.self, forKey: .bitrateKbps) {
+            bitrateKbps = min(max(kbps, 500), 150_000)
+        } else {
+            let old = try decoder.container(keyedBy: LegacyKey.self)
+            let mbps = try old.decodeIfPresent(Int.self, forKey: .bitrateMbps) ?? 25
+            bitrateKbps = min(max(mbps, 1), 150) * 1_000
+        }
+        codec = try c.decodeIfPresent(VideoCodecOption.self, forKey: .codec) ?? codec
+        hdrEnabled = try c.decodeIfPresent(Bool.self, forKey: .hdrEnabled) ?? hdrEnabled
+        yuv444Enabled = try c.decodeIfPresent(Bool.self, forKey: .yuv444Enabled) ?? yuv444Enabled
+        playAudioOnPhone = try c.decodeIfPresent(Bool.self, forKey: .playAudioOnPhone) ?? playAudioOnPhone
+        streamVolumePercent = min(100, max(0, try c.decodeIfPresent(Int.self, forKey: .streamVolumePercent) ?? 80))
+        muteHostSpeakers = try c.decodeIfPresent(Bool.self, forKey: .muteHostSpeakers) ?? muteHostSpeakers
+        inputMode = try c.decodeIfPresent(TouchInputMode.self, forKey: .inputMode) ?? inputMode
+        activeVkPresetId = try c.decodeIfPresent(String.self, forKey: .activeVkPresetId) ?? activeVkPresetId
+        showCornerStats = try c.decodeIfPresent(Bool.self, forKey: .showCornerStats) ?? showCornerStats
     }
 }
 
@@ -156,8 +187,8 @@ public enum TouchInputMode: String, CaseIterable, Codable, Sendable {
 
 public enum PrivacyProtectionMode: String, CaseIterable, Sendable {
     case off = "关闭"
-    case screensaver = "隐私屏保遮罩"
-    case displayOff = "关闭物理显示器"
+    case screensaver = "隐私屏保"
+    case displayOff = "关闭显示器"
 
     public var wireAction: String {
         switch self {
@@ -574,6 +605,7 @@ public struct WallpaperChoice: Identifiable, Equatable, Sendable {
         self.customImageData = customImageData
     }
 
+    public static let auroraDefault = WallpaperChoice(id: "aurora-gradient", title: "Aurora 默认")
     public static let builtInPresets: [WallpaperChoice] = [
         WallpaperChoice(id: "mountain-valley", title: "晴空山谷"),
         WallpaperChoice(id: "forest-path", title: "林间小径"),
@@ -598,7 +630,7 @@ public struct ActiveStreamSession: Equatable, Sendable {
     public var chromaLabel: String
     public var hdrActive: Bool
     public var fps: Int
-    public var bitrateMbps: Int
+    public var bitrateKbps: Int
     public var rttMs: Int
     public var cursorX: CGFloat
     public var cursorY: CGFloat
@@ -614,7 +646,8 @@ public struct ActiveStreamSession: Equatable, Sendable {
     public var statusText: String { watchOnly ? "观看模式" : "已连接" }
     public var capsuleSummary: String { "\(rttMs)ms · \(fps) FPS" }
     public var hudText: String {
-        "\(resolutionLabel) · \(fps) FPS · \(codecLabel) \(chromaLabel)\(hdrActive ? " HDR10" : "") · \(bitrateMbps) Mbps"
+        let rate = bitrateKbps % 1000 == 0 ? String(bitrateKbps / 1000) : String(format: "%.1f", Double(bitrateKbps) / 1000)
+        return "\(resolutionLabel) · \(fps) FPS · \(codecLabel) \(chromaLabel)\(hdrActive ? " HDR10" : "") · \(rate) Mbps"
     }
 
     public init(
@@ -626,7 +659,7 @@ public struct ActiveStreamSession: Equatable, Sendable {
         chromaLabel: String = "4:2:0",
         hdrActive: Bool = false,
         fps: Int = 60,
-        bitrateMbps: Int = 25,
+        bitrateKbps: Int = 25_000,
         rttMs: Int = 4
     ) {
         self.device = device
@@ -640,7 +673,7 @@ public struct ActiveStreamSession: Equatable, Sendable {
         self.chromaLabel = chromaLabel
         self.hdrActive = hdrActive
         self.fps = fps
-        self.bitrateMbps = bitrateMbps
+        self.bitrateKbps = bitrateKbps
         self.rttMs = rttMs
         self.cursorX = 0.5
         self.cursorY = 0.5

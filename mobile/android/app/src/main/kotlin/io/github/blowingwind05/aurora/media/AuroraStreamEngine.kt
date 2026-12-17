@@ -72,6 +72,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
     @Volatile private var audioTrack: AudioTrack? = null
     @Volatile private var watchOnlySession: Boolean = false
     @Volatile private var audioMuted: Boolean = false
+    @Volatile private var streamGain: Float = 0.8f
     @Volatile private var gyroManuallyEnabled: Boolean = false
 
     private val presentedFrames = AtomicLong(0L)
@@ -303,7 +304,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
 
     override fun onAudioSetup(sampleRate: Int, channels: Int, samplesPerFrame: Int, opusHead19: ByteArray) {
         stopAudio()
-        if (watchOnlySession || audioMuted) return
+        if (watchOnlySession) return
         runCatching {
             val channelMask = if (channels > 2) AudioFormat.CHANNEL_OUT_5POINT1 else AudioFormat.CHANNEL_OUT_STEREO
             val minBuf = AudioTrack.getMinBufferSize(
@@ -331,7 +332,10 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             }
-            audioTrack = trackBuilder.build().also { it.play() }
+            val track = trackBuilder.build()
+            audioTrack = track
+            updatePlaybackGain()
+            track.play()
 
             // Configure built-in Android MediaCodec Opus decoder with RFC 7845 OpusHead CSD-0
             val fmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, sampleRate, channels).apply {
@@ -439,6 +443,16 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
 
     fun setAudioMuted(muted: Boolean) {
         audioMuted = muted
+        updatePlaybackGain()
+    }
+
+    fun setStreamVolume(percent: Int) {
+        streamGain = percent.coerceIn(0, 100) / 100f
+        updatePlaybackGain()
+    }
+
+    private fun updatePlaybackGain() {
+        audioTrack?.setVolume(if (audioMuted) 0f else streamGain)
     }
 
     fun setWatchOnly(watchOnly: Boolean) {

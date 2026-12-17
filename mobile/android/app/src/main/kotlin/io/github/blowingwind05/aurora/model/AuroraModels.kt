@@ -12,6 +12,7 @@ enum class MobileView {
     Account,
     Accounts,
     More,
+    Settings,
     About,
     Stream,
     Terminal,
@@ -20,15 +21,15 @@ enum class MobileView {
 }
 
 enum class BottomTab(val title: String) {
-    Devices("设备"),
-    Account("组网"),
+    Devices("我的设备"),
+    Account("Tailscale"),
     More("更多");
 
     companion object {
         fun activeFor(view: MobileView): BottomTab = when (view) {
-            MobileView.Devices, MobileView.Stream, MobileView.Terminal, MobileView.FileHub -> Devices
+            MobileView.Devices, MobileView.Stream, MobileView.Terminal, MobileView.FileHub, MobileView.PortForward -> Devices
             MobileView.Account, MobileView.Accounts -> Account
-            MobileView.More, MobileView.About, MobileView.PortForward -> More
+            MobileView.More, MobileView.About, MobileView.Settings -> More
         }
     }
 }
@@ -91,14 +92,14 @@ enum class VideoCodecOption(val label: String, val coreCode: Int, val badge: Str
 }
 
 enum class TouchInputMode(val label: String, val shortLabel: String, val subtitle: String) {
-    Touchpad("触控指针", "指针", "单指移动点击 · 双指轻点右键 · 双指滑动滚轮"),
-    DirectTouch("触屏直连", "触屏", "点哪指哪 · 支持多点触控与压感手写笔"),
+    Touchpad("触控板", "指针", "单指移动点击 · 双指轻点右键 · 双指滑动滚轮"),
+    DirectTouch("直接触控", "触屏", "点哪指哪 · 支持多点触控与压感手写笔"),
     GamingVkPlan("游戏键位", "游戏", "WASD 轮盘与自定义游戏按键"),
     VirtualGamepad("虚拟手柄", "手柄", "标准双摇杆手柄布局");
 
     companion object {
         fun fromLabel(label: String?): TouchInputMode =
-            entries.firstOrNull { it.label == label || it.shortLabel == label } ?: Touchpad
+            if (label == "触屏直连") DirectTouch else entries.firstOrNull { it.label == label || it.shortLabel == label } ?: Touchpad
     }
 }
 
@@ -111,12 +112,13 @@ data class HostStreamProfile(
     val hostKey: String,
     val resolutionMode: HostResolutionMode = HostResolutionMode.FollowHost,
     val fps: Int = 60,
-    val bitrateMbps: Int = 20,
+    val bitrateKbps: Int = 25_000,
     val codec: VideoCodecOption = VideoCodecOption.Auto,
     val hdrEnabled: Boolean = false,
     val yuv444Enabled: Boolean = false,
     val playAudioOnPhone: Boolean = true,
-    val muteHostSpeakers: Boolean = true,
+    val streamVolumePercent: Int = 80,
+    val muteHostSpeakers: Boolean = false,
     val inputMode: TouchInputMode = TouchInputMode.Touchpad,
     val activeVkPresetId: String = "fps-pro",
     val showCornerStats: Boolean = false,
@@ -125,7 +127,7 @@ data class HostStreamProfile(
 enum class PrivacyProtectionMode(val label: String, val wireAction: String) {
     Off("关闭", "off"),
     Screensaver("隐私屏保", "on"),
-    DisplayOff("黑屏防窥", "display-off");
+    DisplayOff("关闭显示器", "display-off");
 }
 
 enum class PowerActionKind(val label: String, val wireAction: String) {
@@ -225,6 +227,7 @@ data class WallpaperChoice(
     val isCustom: Boolean get() = customUri != null
 
     companion object {
+        val Default = WallpaperChoice("aurora-gradient", "Aurora 默认", "wallpapers/aurora-gradient.webp")
         val BuiltInPresets: List<WallpaperChoice> = listOf(
             WallpaperChoice("mountain-valley", "晴空山谷", "wallpapers/mountain-valley.webp"),
             WallpaperChoice("forest-path", "林间小径", "wallpapers/forest-path.webp"),
@@ -339,6 +342,8 @@ data class AuroraUiState(
 
     // Minimal sensible global defaults for newly discovered hosts
     val defaultInputMode: TouchInputMode = TouchInputMode.Touchpad,
+    val defaultResolution: HostResolutionMode = HostResolutionMode.P1080,
+    val defaultShowStats: Boolean = false,
     val lowLatencyHwDecode: Boolean = true,
 
     // Virtual Keymaps (`vkplan`) & Extended Keyboards
@@ -358,8 +363,8 @@ data class AuroraUiState(
     val activePairingHostName: String? = null,
     val selectedDeviceId: String = "",
     val pendingPowerAction: PowerActionKind? = null,
-    val savedWallpaper: WallpaperChoice = WallpaperChoice.BuiltInPresets.first(),
-    val draftWallpaper: WallpaperChoice = WallpaperChoice.BuiltInPresets.first(),
+    val savedWallpaper: WallpaperChoice = WallpaperChoice.Default,
+    val draftWallpaper: WallpaperChoice = WallpaperChoice.Default,
     val savingWallpaper: Boolean = false,
     val activeSession: ActiveStreamSession? = null,
     val toastMessage: String? = null,
@@ -373,6 +378,8 @@ data class AuroraUiState(
         return hostProfiles[key] ?: HostStreamProfile(
             hostKey = key,
             inputMode = defaultInputMode,
+            resolutionMode = defaultResolution,
+            showCornerStats = defaultShowStats,
         )
     }
 
