@@ -69,6 +69,17 @@ private fun Glyph(symbol: Symbol, tint: Color = AuroraColors.Muted, size: Int = 
     }
 }
 
+@Composable
+internal fun StreamPrivacyBadge(mode: PrivacyProtectionMode, modifier: Modifier) {
+    Row(modifier.background(AuroraColors.StreamHudBg, RoundedCornerShape(6.dp))
+        .padding(horizontal = 8.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Glyph(Symbol.Privacy, Color(0xFF38BDF8), 13)
+        Text(if (mode == PrivacyProtectionMode.DisplayOff) "已关闭本地显示器" else "隐私屏保运行中",
+            color = Color(0xFFE2E8F0), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
 private val HostResolutionMode.shortName get() = when (this) {
     HostResolutionMode.FollowHost -> "跟随主机"
     HostResolutionMode.FitScreen -> "铺满全屏"
@@ -214,7 +225,7 @@ internal fun StreamHint(message: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StreamSlider(
-    label: String, value: Int, range: IntProgression, enabled: Boolean, live: Boolean = false,
+    label: String, value: Int, range: IntProgression, enabled: Boolean, live: Boolean,
     format: (Int) -> String, commit: (Int) -> Unit,
 ) {
     // Local audio follows the finger. Send only the final bitrate to the remote encoder.
@@ -295,8 +306,8 @@ internal fun VideoSettings(
             }
         }
     }
-    StreamSlider("视频码率", p.bitrateKbps, 500..150_000 step 500, true, false,
-        { if (it % 1000 == 0) "${it / 1000} Mbps" else "${it / 1000}.5 Mbps" }, bitrate)
+    StreamSlider("视频码率", p.bitrateKbps, 500..150_000 step 500, enabled = true, live = false,
+        format = { if (it % 1000 == 0) "${it / 1000} Mbps" else "${it / 1000}.5 Mbps" }, commit = bitrate)
     Group("更多分辨率") {
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Choice("铺满全屏", p.resolutionMode == HostResolutionMode.FitScreen) {
@@ -337,7 +348,8 @@ internal fun AudioSettings(
         Setting("被控端静音", Symbol.Mute, checked = profile.muteHostSpeakers) { mute(!profile.muteHostSpeakers) }
         Setting("同步声音到手机", Symbol.Audio, checked = profile.playAudioOnPhone) { sync(!profile.playAudioOnPhone) }
     }
-    StreamSlider("串流音量", profile.streamVolumePercent, 0..100, profile.playAudioOnPhone, true, { "$it%" }, volume)
+    StreamSlider("串流音量", profile.streamVolumePercent, 0..100, enabled = profile.playAudioOnPhone,
+        live = true, format = { "$it%" }, commit = volume)
 }
 
 @Composable

@@ -20,9 +20,10 @@ public enum BottomTab: String, CaseIterable, Sendable {
     case account = "Tailscale"
     case more = "更多"
 
-    public static func active(for view: MobileView) -> BottomTab {
+    public static func active(for view: MobileView, portFromDevice: Bool = false) -> BottomTab {
         switch view {
-        case .devices, .stream, .terminal, .fileHub, .portForward: return .devices
+        case .devices, .stream, .terminal, .fileHub: return .devices
+        case .portForward: return portFromDevice ? .devices : .more
         case .account, .accounts: return .account
         case .more, .settings, .about: return .more
         }

@@ -216,8 +216,7 @@ struct HomeTabs: View {
     let navigate: (MobileView) -> Void
 
     private var active: BottomTab {
-        if store.currentView == .portForward { return portFromDevice ? .devices : .more }
-        return BottomTab.active(for: store.currentView)
+        BottomTab.active(for: store.currentView, portFromDevice: portFromDevice)
     }
 
     var body: some View {

@@ -215,7 +215,7 @@ class AuroraMobileProtocolAndTouchTest {
         assertEquals(8, WallpaperChoice.BuiltInPresets.size)
         assertEquals("晴空山谷", WallpaperChoice.BuiltInPresets.first().title)
         assertEquals(BottomTab.Devices, BottomTab.activeFor(MobileView.Terminal))
-        assertEquals(BottomTab.More, BottomTab.activeFor(MobileView.PortForward))
+        assertEquals(BottomTab.Devices, BottomTab.activeFor(MobileView.PortForward))
         assertEquals(BottomTab.Devices, BottomTab.activeFor(MobileView.FileHub))
         assertEquals(BottomTab.More, BottomTab.activeFor(MobileView.More))
         assertEquals(BottomTab.More, BottomTab.activeFor(MobileView.About))

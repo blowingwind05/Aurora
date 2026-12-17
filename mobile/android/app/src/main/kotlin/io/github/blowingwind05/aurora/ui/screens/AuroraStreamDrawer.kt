@@ -223,6 +223,7 @@ internal fun StreamDrawer(
             val focus = remember { FocusRequester() }
             LaunchedEffect(current) { focus.requestFocus() }
             var translation by remember { mutableFloatStateOf(0f) }
+            LaunchedEffect(page) { if (page != null) translation = 0f }
             var start by remember { mutableLongStateOf(0L) }
             Column(
                 Modifier.width(width).fillMaxHeight().offset { IntOffset(translation.roundToInt(), 0) }
@@ -242,8 +243,7 @@ internal fun StreamDrawer(
                             onDragEnd = {
                                 val ms = (android.os.SystemClock.uptimeMillis() - start).coerceAtLeast(1)
                                 val dx = translation / density
-                                if (dx >= 76 || (dx >= 32 && dx / ms >= .45f)) close()
-                                translation = 0f
+                                if (dx >= 76 || (dx >= 32 && dx / ms >= .45f)) close() else translation = 0f
                             },
                         )
                     }
