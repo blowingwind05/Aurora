@@ -122,8 +122,20 @@ jobs:
           key: mobile-go-ios-1.27.4-${{ hashFiles('mobile/tailnet/Build-MobileTailnet.ps1', 'mobile/tailnet/*.go', 'desktop/tailnet/*.go') }}
           restore-keys: mobile-go-ios-1.27.4-
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Prepare pinned XcodeGen
+        env:
+          XCODEGEN_VERSION: 2.49.1
+          XCODEGEN_SHA256: ff0f326038509375ba0406181d6c3c395250c0a451e0a4cf4e7f918a6ee27529
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --max-time 90 -o xcodegen.zip \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.artifactbundle.zip"
+          echo "$XCODEGEN_SHA256  xcodegen.zip" | shasum -a 256 -c -
+          ditto -x -k xcodegen.zip .
+          bin="$RUNNER_TEMP/xcodegen.artifactbundle/xcodegen-$XCODEGEN_VERSION-macosx/bin"
+          chmod +x "$bin/xcodegen"
+          "$bin/xcodegen" version
+          echo "$bin" >> "$GITHUB_PATH"
 
       - name: Build & Test Aurora iOS
         run: bash ./mobile/ios/Build-iOS.sh
@@ -132,7 +144,7 @@ jobs:
         run: |
           app="mobile/ios/DerivedData/Build/Products/Debug-iphonesimulator/Aurora.app"
           test -x "$app/Aurora"
-          lipo -verify_arch arm64 "$app/Aurora"
+          lipo "$app/Aurora" -verify_arch arm64
           ditto -c -k --keepParent "$app" Aurora-iOS-Simulator-arm64.zip
 
       - uses: actions/upload-artifact@v4
