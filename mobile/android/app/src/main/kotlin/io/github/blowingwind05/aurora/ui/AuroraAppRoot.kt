@@ -192,6 +192,7 @@ fun AuroraAppRoot(
                         MobileView.Devices -> DevicesPage(
                             state = state,
                             onRefresh = vm::refreshDevices,
+                            onLoginTailscale = vm::signInTailscale,
                             onAddHost = { vm.openSheet(SheetKind.AddHost) },
                             onConnectDevice = { dev ->
                                 vm.enterStream(

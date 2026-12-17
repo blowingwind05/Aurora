@@ -7,8 +7,8 @@ param(
     [string] $Runtime = 'host-test',
     [string] $OutputDirectory = (Join-Path $PSScriptRoot '../obj/tailnet-mobile'),
     [string] $SourceDirectory,
-    [string] $GoExecutable = (Join-Path $env:USERPROFILE 'sdk/go1.27.4/bin/go.exe'),
-    [string] $NdkDirectory = (Join-Path $env:LOCALAPPDATA 'Android/Sdk/ndk/27.3.13750724'),
+    [string] $GoExecutable = (Join-Path $HOME 'sdk/go1.27.4/bin/go.exe'),
+    [string] $NdkDirectory,
     [string] $BuildDirectory = (Join-Path $PSScriptRoot '../../desktop/obj/aurora-tsnet'),
     [switch] $RunTests
 )
@@ -74,6 +74,10 @@ $envOverrides = @{
 if ($Runtime -eq 'host-test') {
     $envOverrides['CGO_ENABLED'] = '0'
 } elseif ($Runtime -like 'android-*') {
+    if (-not $NdkDirectory) {
+        $sdk = if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } elseif ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($IsWindows) { Join-Path $env:LOCALAPPDATA 'Android/Sdk' } else { throw 'Set ANDROID_HOME or pass -NdkDirectory.' }
+        $NdkDirectory = Join-Path $sdk 'ndk/27.3.13750724'
+    }
     $hostTag = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'windows-x86_64' } elseif ($IsMacOS) { 'darwin-x86_64' } else { 'linux-x86_64' }
     $llvmBin = Join-Path $NdkDirectory "toolchains/llvm/prebuilt/$hostTag/bin"
     $ext = if ($IsWindows -or $env:OS -eq 'Windows_NT') { '.cmd' } else { '' }
@@ -90,6 +94,13 @@ if ($Runtime -eq 'host-test') {
     }
     $envOverrides['CGO_LDFLAGS'] = '-Wl,-z,max-page-size=16384'
 } elseif ($Runtime -like 'ios-*') {
+    $sdk = if ($Runtime -eq 'ios-sim-arm64') { 'iphonesimulator' } else { 'iphoneos' }
+    $target = if ($sdk -eq 'iphonesimulator') { 'arm64-apple-ios16.0-simulator' } else { 'arm64-apple-ios16.0' }
+    $sdkPath = & xcrun --sdk $sdk --show-sdk-path
+    if ($LASTEXITCODE -ne 0) { throw "Missing Xcode SDK: $sdk" }
+    $envOverrides['CC'] = & xcrun --sdk $sdk --find clang
+    $envOverrides['CGO_CFLAGS'] = "-target $target -isysroot `"$sdkPath`""
+    $envOverrides['CGO_LDFLAGS'] = $envOverrides['CGO_CFLAGS']
     $envOverrides['CGO_ENABLED'] = '1'
     $envOverrides['GOOS'] = 'ios'
     $envOverrides['GOARCH'] = 'arm64'
