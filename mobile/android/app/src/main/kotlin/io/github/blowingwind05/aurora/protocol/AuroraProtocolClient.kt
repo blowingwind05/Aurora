@@ -80,14 +80,20 @@ class AuroraIdentityStore(private val storageDir: File) {
     private val random = SecureRandom()
     @Volatile private var cached: ClientIdentity? = null
 
-    fun loadOrCreate(): ClientIdentity {
+    fun loadOrCreate(): ClientIdentity = checkNotNull(load(create = true))
+
+    // Companion discovery must not mint or replace a pairing identity.
+    internal fun loadExisting(): ClientIdentity? = load(create = false)
+
+    private fun load(create: Boolean): ClientIdentity? {
         cached?.let { return it }
         synchronized(this) {
             cached?.let { return it }
-            storageDir.mkdirs()
+            if (create) storageDir.mkdirs()
             val certFile = File(storageDir, "client_cert.der")
             val keyFile = File(storageDir, "client_key.pkcs8")
             val uuidFile = File(storageDir, "presence_uuid.txt")
+            if (!create && (!certFile.isFile || !keyFile.isFile || !uuidFile.isFile)) return null
 
             val presenceUuid = if (uuidFile.isFile) {
                 uuidFile.readText().trim().ifEmpty { UUID.randomUUID().toString() }
@@ -107,6 +113,7 @@ class AuroraIdentityStore(private val storageDir: File) {
                 }
             }
 
+            if (!create) return null
             val kpg = KeyPairGenerator.getInstance("RSA")
             kpg.initialize(2048, random)
             val kp = kpg.generateKeyPair()
@@ -269,7 +276,11 @@ class AuroraProtocolClient(
 
     data class RemoteSunshineApp(val id: Int, val title: String, val isHdrSupported: Boolean, val isDesktop: Boolean)
 
-    data class StreamLaunchResult(val sessionUrl0: String, val riKey16: ByteArray, val riKeyId: Int, val riIv16: ByteArray)
+    data class StreamLaunchResult(
+        val sessionUrl0: String, val riKey16: ByteArray, val riKeyId: Int, val riIv16: ByteArray,
+        // Sunshine does not echo the ID. Only the subsequent paired status POST confirms ownership.
+        val safetySessionId: String? = null,
+    )
 
     data class GrantExchangeResult(
         val accepted: Boolean,
@@ -790,13 +801,14 @@ class AuroraProtocolClient(
         }
     }
 
-    suspend fun queryOrSelectDisplays(
+    internal suspend fun queryOrSelectDisplays(
         host: String,
         httpsPort: Int,
         expectedCertSha256Hex: String,
         operation: String = "list",
         displayId: String? = null,
-    ): List<RemoteDisplay>? = withContext(Dispatchers.IO) {
+    ): DisplayInventory? = withContext(Dispatchers.IO) {
+        if (displayId != null && displayId.toUIntOrNull() == null) return@withContext null
         val q = buildString {
             append("operation=").append(operation)
             if (!displayId.isNullOrEmpty()) append("&id=").append(displayId)
@@ -811,21 +823,7 @@ class AuroraProtocolClient(
             includeUniqueId = false,
         )?.toString(Charsets.UTF_8) ?: return@withContext null
 
-        runCatching {
-            val root = json.parseToJsonElement(raw).jsonObject
-            val arr = root["displays"]?.jsonArray ?: return@runCatching emptyList()
-            arr.mapIndexed { idx, el ->
-                val obj = el.jsonObject
-                RemoteDisplay(
-                    id = obj["id"]?.jsonPrimitive?.content ?: "${idx + 1}",
-                    name = obj["name"]?.jsonPrimitive?.content ?: "显示器 ${idx + 1}",
-                    width = obj["width"]?.jsonPrimitive?.intOrNull ?: 1920,
-                    height = obj["height"]?.jsonPrimitive?.intOrNull ?: 1080,
-                    selectable = obj["selectable"]?.jsonPrimitive?.booleanOrNull ?: true,
-                    wallpaperId = if (idx % 2 == 0) "mountain-valley" else "baikal-piano",
-                )
-            }
-        }.getOrNull()
+        DisplayInventory.parse(raw)
     }
 
     suspend fun queryAppList(
@@ -858,6 +856,7 @@ class AuroraProtocolClient(
         surround51: Boolean = false,
         muteHostSpeakers: Boolean = true,
         resume: Boolean = false,
+        safetySessionId: String? = null,
     ): StreamLaunchResult? = withContext(Dispatchers.IO) {
         runCatching {
             require(width > 0 && height > 0 && fps > 0)
@@ -883,6 +882,7 @@ class AuroraProtocolClient(
                 "&remoteControllersBitmap=1&gcmap=1&gcpersist=0" +
                 "&chromaSamplingType=${if (yuv444Enabled) 1 else 0}" +
                 "&auroraClientCursor=1&auroraDisplaySwitch=1&auroraVideoBitrateLimitKbps=150000" +
+                safetySessionId?.let(SafetyWire::launchField).orEmpty() +
                 AuroraNative.getLaunchQueryParams()
             val root = sunshineRequest(
                 host = host,
@@ -892,11 +892,12 @@ class AuroraProtocolClient(
                 query = query,
                 timeoutMs = 30_000,
             ) ?: return@runCatching null
-            if (root.tagText("gamesession") != "1" && root.tagText("resume") != "1") return@runCatching null
+            if (root.tagText(if (resume) "resume" else "gamesession") != "1") return@runCatching null
             val formattedHost = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
             val sessionUrl = root.tagText("sessionUrl0")?.takeIf { it.isNotBlank() }
                 ?: "rtsp://$formattedHost:${httpsPort + 26}"
-            StreamLaunchResult(sessionUrl, riKey16, riKeyId, riIv16)
+            val encryptedId = safetySessionId?.takeIf { sessionUrl.startsWith("rtspenc://") }
+            StreamLaunchResult(sessionUrl, riKey16, riKeyId, riIv16, encryptedId)
         }.getOrNull()
     }
 
@@ -1034,34 +1035,6 @@ class AuroraProtocolClient(
         }
     }.getOrNull()
 
-    private fun createPinnedMutualTlsContext(
-        identity: AuroraIdentityStore.ClientIdentity,
-        expectedServerSha256Hex: String,
-    ): SSLContext {
-        val ks = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-            load(null, null)
-            setKeyEntry("client", identity.privateKey, charArrayOf(), arrayOf(identity.certificate))
-        }
-        val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
-            init(ks, charArrayOf())
-        }
-        val expectedBytes = expectedServerSha256Hex.hexToBytes()
-        val pinTm = object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-                if (chain.isNullOrEmpty()) throw CertificateException("Missing server certificate")
-                val actual = MessageDigest.getInstance("SHA-256").digest(chain[0].encoded)
-                if (!MessageDigest.isEqual(actual, expectedBytes)) {
-                    throw CertificateException("Host TLS certificate does not match pinned Tailscale digest")
-                }
-            }
-            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-        }
-        return SSLContext.getInstance("TLS").apply {
-            init(kmf.keyManagers, arrayOf<TrustManager>(pinTm), random)
-        }
-    }
-
     private fun aes128EcbEncrypt(plain: ByteArray, key16: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AES/ECB/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key16, "AES"))
@@ -1075,6 +1048,43 @@ class AuroraProtocolClient(
     }
 
     companion object {
+        private val certificatePin = Regex("[0-9a-fA-F]{64}")
+        internal fun isCertificatePin(value: String?): Boolean = value != null && certificatePin.matches(value)
+
+        // HTTPS and companion RPC share the paired identity and the exact same DER leaf pin.
+        internal fun createPinnedMutualTlsContext(
+            identity: AuroraIdentityStore.ClientIdentity,
+            expectedServerSha256Hex: String,
+        ): SSLContext {
+            require(isCertificatePin(expectedServerSha256Hex)) { "Invalid host certificate pin" }
+            identity.certificate.checkValidity()
+            val ks = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+                load(null, null)
+                setKeyEntry("client", identity.privateKey, charArrayOf(), arrayOf(identity.certificate))
+            }
+            val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
+                init(ks, charArrayOf())
+            }
+            val expectedBytes = expectedServerSha256Hex.hexToBytes()
+            val pinTm = object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+                    throw CertificateException("Client-only TLS context")
+                }
+                override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+                    if (chain.isNullOrEmpty()) throw CertificateException("Missing server certificate")
+                    chain[0].checkValidity()
+                    val actual = MessageDigest.getInstance("SHA-256").digest(chain[0].encoded)
+                    if (!MessageDigest.isEqual(actual, expectedBytes)) {
+                        throw CertificateException("Host TLS certificate does not match pinned Tailscale digest")
+                    }
+                }
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            }
+            return SSLContext.getInstance("TLS").apply {
+                init(kmf.keyManagers, arrayOf<TrustManager>(pinTm), null)
+            }
+        }
+
         fun extractXmlTag(xml: String, tag: String): String? {
             val open = "<$tag>"
             val close = "</$tag>"

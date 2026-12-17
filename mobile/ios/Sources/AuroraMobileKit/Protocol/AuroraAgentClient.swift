@@ -1,4 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
 import Darwin
+import Security
 import Foundation
 import Network
 
@@ -21,6 +23,8 @@ public struct AuroraAgentDisplayInfo: Decodable, Sendable {
 }
 
 public struct AuroraAgentCapabilities: Decodable, Sendable {
+    public static let wireProtocol = "AURORA/AGENT/1"
+    public let `protocol`: String
     public let hostname: String
     public let os: String
     public let arch: String
@@ -29,12 +33,32 @@ public struct AuroraAgentCapabilities: Decodable, Sendable {
     public let displays: [AuroraAgentDisplayInfo]
 
     public init(hostname: String, os: String, arch: String, agentVersion: String, features: [String], displays: [AuroraAgentDisplayInfo]) {
+        self.`protocol` = Self.wireProtocol
         self.hostname = hostname
         self.os = os
         self.arch = arch
         self.agentVersion = agentVersion
         self.features = features
         self.displays = displays
+    }
+}
+
+public struct AuroraAgentLockState: Decodable, Sendable, Equatable {
+    /// nil means the host could not determine the session state.
+    public let locked: Bool?
+
+    private enum CodingKeys: CodingKey { case locked, supported, sessionStateKnown, lockCurtain }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let observed = try values.decode(Bool.self, forKey: .locked)
+        let supported = try values.decode(Bool.self, forKey: .supported)
+        if values.contains(.sessionStateKnown) {
+            locked = try values.decode(Bool.self, forKey: .sessionStateKnown) ? observed : nil
+        } else {
+            let curtain = try values.decodeIfPresent(Bool.self, forKey: .lockCurtain) ?? false
+            locked = supported ? (observed || curtain) : nil
+        }
     }
 }
 
@@ -117,70 +141,83 @@ public actor AuroraAgentClient {
 
     public init() {}
 
-    public func queryCapabilities(host: String, port: UInt16 = DEFAULT_PORT, authToken: String? = nil) async -> AuroraAgentCapabilities? {
-        try? await rpc(host: host, port: port, authToken: authToken, method: "system.capabilities")
+    public func queryCapabilities(host: String, port: UInt16 = DEFAULT_PORT, certSha256Hex: String) async -> AuroraAgentCapabilities? {
+        let result: AuroraAgentCapabilities? = try? await rpc(host: host, port: port, certSha256Hex: certSha256Hex, method: "system.capabilities")
+        guard result?.`protocol` == AuroraAgentCapabilities.wireProtocol else { return nil }
+        return result
     }
 
-    public func sendPowerAction(host: String, port: UInt16 = DEFAULT_PORT, action: String, dryRun: Bool = false, authToken: String? = nil) async -> Bool {
-        let result: PowerResult? = try? await rpc(host: host, port: port, authToken: authToken, method: "system.power", params: ["action": action, "dryRun": dryRun])
-        return result?.accepted == true
+    public func queryLockState(host: String, port: UInt16 = DEFAULT_PORT, certSha256Hex: String) async -> AuroraAgentLockState? {
+        try? await rpc(host: host, port: port, certSha256Hex: certSha256Hex, method: "system.lockState")
     }
 
-    public func getClipboard(host: String, port: UInt16 = DEFAULT_PORT, authToken: String? = nil) async -> String? {
-        let result: ClipboardResult? = try? await rpc(host: host, port: port, authToken: authToken, method: "clipboard.get")
-        return result?.text
+    public func sendPowerAction(host: String, port: UInt16 = DEFAULT_PORT, action: String, dryRun: Bool = false, certSha256Hex: String) async -> Bool {
+        guard ["lock", "sleep", "restart", "shutdown"].contains(action) else { return false }
+        let result: PowerResult? = try? await rpc(host: host, port: port, certSha256Hex: certSha256Hex, method: "system.power", params: ["action": action, "dryRun": dryRun])
+        return result?.accepted == true && result?.action == action
     }
 
-    public func setClipboard(host: String, port: UInt16 = DEFAULT_PORT, text: String, authToken: String? = nil) async -> Bool {
-        let result: OKResult? = try? await rpc(host: host, port: port, authToken: authToken, method: "clipboard.set", params: ["text": text])
+    public func getClipboard(host: String, port: UInt16 = DEFAULT_PORT, certSha256Hex: String) async -> String? {
+        let result: ClipboardResult? = try? await rpc(host: host, port: port, certSha256Hex: certSha256Hex, method: "clipboard.get")
+        guard let text = result?.text, Self.validClipboard(text) else { return nil }
+        return text
+    }
+
+    static func validClipboard(_ text: String) -> Bool {
+        text.utf8.count <= 256 * 1024 && !text.utf8.contains(0)
+    }
+
+    public func setClipboard(host: String, port: UInt16 = DEFAULT_PORT, text: String, certSha256Hex: String) async -> Bool {
+        guard Self.validClipboard(text) else { return false }
+        let result: OKResult? = try? await rpc(host: host, port: port, certSha256Hex: certSha256Hex, method: "clipboard.set", params: ["text": text])
         return result?.ok == true
     }
 
-    public func createTerminal(host: String, port: UInt16 = DEFAULT_PORT, name: String = "main", cols: Int = 100, rows: Int = 32, authToken: String? = nil) async -> AuroraAgentTerminalSession? {
+    public func createTerminal(host: String, port: UInt16 = DEFAULT_PORT, name: String = "main", cols: Int = 100, rows: Int = 32, certSha256Hex: String) async -> AuroraAgentTerminalSession? {
         guard cols > 0, rows > 0 else { return nil }
-        return try? await rpc(host: host, port: port, authToken: authToken, method: "terminal.create", params: ["name": name, "cols": cols, "rows": rows, "shell": ""])
+        return try? await rpc(host: host, port: port, certSha256Hex: certSha256Hex, method: "terminal.create", params: ["name": name, "cols": cols, "rows": rows, "shell": ""])
     }
 
-    public func listTerminals(host: String, port: UInt16 = DEFAULT_PORT, authToken: String? = nil) async -> [AuroraAgentTerminalSession] {
-        let result: SessionsResult? = try? await rpc(host: host, port: port, authToken: authToken, method: "terminal.list")
+    public func listTerminals(host: String, port: UInt16 = DEFAULT_PORT, certSha256Hex: String) async -> [AuroraAgentTerminalSession] {
+        let result: SessionsResult? = try? await rpc(host: host, port: port, certSha256Hex: certSha256Hex, method: "terminal.list")
         return result?.sessions ?? []
     }
 
-    public func writeTerminal(host: String, port: UInt16 = DEFAULT_PORT, sessionId: String, data: String, authToken: String? = nil) async -> Bool {
-        let result: WrittenResult? = try? await rpc(host: host, port: port, authToken: authToken, method: "terminal.write", params: ["sessionId": sessionId, "data": data])
+    public func writeTerminal(host: String, port: UInt16 = DEFAULT_PORT, sessionId: String, data: String, certSha256Hex: String) async -> Bool {
+        let result: WrittenResult? = try? await rpc(host: host, port: port, certSha256Hex: certSha256Hex, method: "terminal.write", params: ["sessionId": sessionId, "data": data])
         return result?.written == data.utf8.count
     }
 
-    public func readTerminal(host: String, port: UInt16 = DEFAULT_PORT, sessionId: String, offset: Int64, maxBytes: Int = 16384, authToken: String? = nil) async -> AuroraAgentTerminalChunk? {
+    public func readTerminal(host: String, port: UInt16 = DEFAULT_PORT, sessionId: String, offset: Int64, maxBytes: Int = 16384, certSha256Hex: String) async -> AuroraAgentTerminalChunk? {
         guard offset >= 0, maxBytes > 0 else { return nil }
-        return try? await rpc(host: host, port: port, authToken: authToken, method: "terminal.read", params: ["sessionId": sessionId, "offset": offset, "maxBytes": maxBytes])
+        return try? await rpc(host: host, port: port, certSha256Hex: certSha256Hex, method: "terminal.read", params: ["sessionId": sessionId, "offset": offset, "maxBytes": maxBytes])
     }
 
-    public func resizeTerminal(host: String, port: UInt16 = DEFAULT_PORT, sessionId: String, cols: Int, rows: Int, authToken: String? = nil) async -> Bool {
+    public func resizeTerminal(host: String, port: UInt16 = DEFAULT_PORT, sessionId: String, cols: Int, rows: Int, certSha256Hex: String) async -> Bool {
         guard cols > 0, rows > 0 else { return false }
-        let result: OKResult? = try? await rpc(host: host, port: port, authToken: authToken, method: "terminal.resize", params: ["sessionId": sessionId, "cols": cols, "rows": rows])
+        let result: OKResult? = try? await rpc(host: host, port: port, certSha256Hex: certSha256Hex, method: "terminal.resize", params: ["sessionId": sessionId, "cols": cols, "rows": rows])
         return result?.ok == true
     }
 
-    public func closeTerminal(host: String, port: UInt16 = DEFAULT_PORT, sessionId: String, authToken: String? = nil) async -> Bool {
-        let result: ClosedResult? = try? await rpc(host: host, port: port, authToken: authToken, method: "terminal.close", params: ["sessionId": sessionId])
+    public func closeTerminal(host: String, port: UInt16 = DEFAULT_PORT, sessionId: String, certSha256Hex: String) async -> Bool {
+        let result: ClosedResult? = try? await rpc(host: host, port: port, certSha256Hex: certSha256Hex, method: "terminal.close", params: ["sessionId": sessionId])
         return result?.closed == true
     }
 
-    public func listFiles(host: String, port: UInt16 = DEFAULT_PORT, remotePath: String = ".", authToken: String? = nil) async -> [AuroraAgentFileEntry]? {
-        let result: FilesResult? = try? await rpc(host: host, port: port, authToken: authToken, method: "fs.list", params: ["path": remotePath])
+    public func listFiles(host: String, port: UInt16 = DEFAULT_PORT, remotePath: String = ".", certSha256Hex: String) async -> [AuroraAgentFileEntry]? {
+        let result: FilesResult? = try? await rpc(host: host, port: port, certSha256Hex: certSha256Hex, method: "fs.list", params: ["path": remotePath])
         guard let result else { return nil }
         return result.entries ?? []
     }
 
-    public func uploadFile(host: String, port: UInt16 = DEFAULT_PORT, remotePath: String, bytes: Data, authToken: String? = nil) async -> Bool {
+    public func uploadFile(host: String, port: UInt16 = DEFAULT_PORT, remotePath: String, bytes: Data, certSha256Hex: String) async -> Bool {
         var offset = 0
         repeat {
             guard !Task.isCancelled else { return false }
             let end = offset + min(Self.chunkSize, bytes.count - offset)
             let startIndex = bytes.index(bytes.startIndex, offsetBy: offset)
             let endIndex = bytes.index(bytes.startIndex, offsetBy: end)
-            let result: WrittenResult? = try? await rpc(host: host, port: port, authToken: authToken, method: "fs.upload", params: [
+            let result: WrittenResult? = try? await rpc(host: host, port: port, certSha256Hex: certSha256Hex, method: "fs.upload", params: [
                 "path": remotePath, "offset": offset, "dataBase64": bytes[startIndex..<endIndex].base64EncodedString(), "truncate": offset == 0
             ])
             guard result?.written == end - offset else { return false }
@@ -189,12 +226,12 @@ public actor AuroraAgentClient {
         return true
     }
 
-    public func downloadFile(host: String, port: UInt16 = DEFAULT_PORT, remotePath: String, authToken: String? = nil) async -> Data? {
+    public func downloadFile(host: String, port: UInt16 = DEFAULT_PORT, remotePath: String, certSha256Hex: String) async -> Data? {
         var output = Data()
         var expectedSize: Int64?
         while !Task.isCancelled {
             let offset = Int64(output.count)
-            let result: DownloadResult? = try? await rpc(host: host, port: port, authToken: authToken, method: "fs.download", params: ["path": remotePath, "offset": offset, "maxBytes": Self.chunkSize])
+            let result: DownloadResult? = try? await rpc(host: host, port: port, certSha256Hex: certSha256Hex, method: "fs.download", params: ["path": remotePath, "offset": offset, "maxBytes": Self.chunkSize])
             guard let result, result.offset == offset, result.totalSize >= offset,
                   result.totalSize <= Int64(Int.max), expectedSize == nil || expectedSize == result.totalSize,
                   let chunk = Data(base64Encoded: result.dataBase64), chunk.count == result.size,
@@ -262,17 +299,28 @@ public actor AuroraAgentClient {
         return delegate.apps
     }
 
-    private func rpc<Value: Decodable>(host: String, port: UInt16, authToken: String?, method: String, params: [String: Any] = [:]) async throws -> Value {
+    static func frame(id: Int64, method: String, params: [String: Any]) throws -> Data {
+        let envelope: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method, "params": params]
+        var data = try JSONSerialization.data(withJSONObject: envelope)
+        guard data.count <= AuroraAgentExchange.maxFrameBytes else { throw AuroraAgentTransportError.frameTooLarge }
+        data.append(10)
+        return data
+    }
+
+    private func rpc<Value: Decodable>(host: String, port: UInt16, certSha256Hex: String, method: String, params: [String: Any] = [:]) async throws -> Value {
         try Task.checkCancellation()
         guard !host.isEmpty, port > 0 else { throw AuroraAgentTransportError.invalidResponse }
         nextId = nextId == Int64.max ? 1 : nextId + 1
         let requestId = nextId
-        var envelope: [String: Any] = ["jsonrpc": "2.0", "id": requestId, "method": method, "params": params]
-        if let authToken { envelope["auth"] = authToken }
-        var request = try JSONSerialization.data(withJSONObject: envelope)
-        guard request.count <= AuroraAgentExchange.maxFrameBytes else { throw AuroraAgentTransportError.frameTooLarge }
-        request.append(10)
-        let exchange = AuroraAgentExchange(host: host, port: port, request: request)
+        let request = try Self.frame(id: requestId, method: method, params: params)
+        guard let pin = AuroraHostPin(certSha256Hex),
+              let identity = try? AuroraClientIdentity.loadOrCreate().identity,
+              let route = AuroraTLSRoute.open(host: host, port: port) else {
+            throw AuroraAgentTransportError.unauthenticated
+        }
+        defer { route.close() }
+        try Task.checkCancellation()
+        let exchange = try AuroraAgentExchange(route: route, pin: pin, identity: identity, request: request)
         let response = try await exchange.run()
         try Task.checkCancellation()
         let decoded = try JSONDecoder().decode(RPCResponse<Value>.self, from: response)
@@ -289,7 +337,7 @@ public actor AuroraAgentClient {
         let error: RPCError?
     }
     private struct RPCError: Decodable { let code: Int; let message: String }
-    private struct PowerResult: Decodable { let accepted: Bool }
+    private struct PowerResult: Decodable { let accepted: Bool; let action: String }
     private struct ClipboardResult: Decodable { let text: String }
     private struct OKResult: Decodable { let ok: Bool }
     private struct WrittenResult: Decodable { let written: Int }
@@ -307,11 +355,13 @@ public actor AuroraAgentClient {
 }
 
 private enum AuroraAgentTransportError: Error {
-    case invalidResponse, frameTooLarge, disconnected, timedOut
+    case unauthenticated, invalidResponse, frameTooLarge, disconnected, timedOut
 }
 
 private final class AuroraAgentExchange: @unchecked Sendable {
-    static let maxFrameBytes = 2 * 1024 * 1024
+    static let maxFrameBytes = 4 * 1024 * 1024
+    private let handshake = CompanionHandshake()
+    private var sent = false
     private let queue = DispatchQueue(label: "io.github.blowingwind05.aurora.agent.rpc")
     private let connection: NWConnection
     private let request: Data
@@ -320,9 +370,10 @@ private final class AuroraAgentExchange: @unchecked Sendable {
     private var finished = false
     private var timeout: DispatchWorkItem?
 
-    init(host: String, port: UInt16, request: Data) {
-        let hostname = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
-        connection = NWConnection(host: NWEndpoint.Host(hostname), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+    init(route: AuroraTLSRoute, pin: AuroraHostPin, identity: SecIdentity, request: Data) throws {
+        guard let parameters = handshake.parameters(pin: pin, identity: identity, queue: queue),
+              let port = NWEndpoint.Port(rawValue: route.port) else { throw AuroraAgentTransportError.unauthenticated }
+        connection = NWConnection(host: NWEndpoint.Host(route.host), port: port, using: parameters)
         self.request = request
     }
 
@@ -349,6 +400,11 @@ private final class AuroraAgentExchange: @unchecked Sendable {
             guard let self, !self.finished else { return }
             switch state {
             case .ready:
+                guard self.handshake.authenticated, !self.sent else {
+                    self.finish(.failure(AuroraAgentTransportError.unauthenticated))
+                    return
+                }
+                self.sent = true
                 self.connection.send(content: self.request, completion: .contentProcessed { [weak self] error in
                     guard let self, !self.finished else { return }
                     if let error { self.finish(.failure(error)) } else { self.receive() }

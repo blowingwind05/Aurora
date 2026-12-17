@@ -140,9 +140,14 @@ fun AuroraAppRoot(
                 session = activeSession,
                 streamEngine = vm.streamEngine,
                 onSelectDisplay = vm::selectStreamDisplay,
+                onAddDisplay = vm::addStreamDisplay,
+                onRemoveDisplay = vm::removeStreamDisplay,
                 onUpdateHostVideo = vm::updateHostVideoConfig,
                 onUpdateHostBitrate = vm::updateHostBitrateKbps,
                 onUpdateHostVolume = vm::updateHostVolume,
+                onSessionSafety = { option, value ->
+                    vm.updateSessionSafety(activeSession.safetySessionId, option, value)
+                },
                 onSelectWallpaper = vm::selectDraftWallpaper,
                 onImportWallpaper = vm::importCustomWallpaper,
                 onRestoreWallpaper = vm::restoreDefaultWallpaper,

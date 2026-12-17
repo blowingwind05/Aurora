@@ -2,6 +2,7 @@
 import AuroraCoreC
 import Darwin
 import Foundation
+import CoreGraphics
 
 public struct DecodedPresencePacket: Equatable, Sendable {
     public let uuid: String

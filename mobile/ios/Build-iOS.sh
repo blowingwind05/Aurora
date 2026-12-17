@@ -19,12 +19,13 @@ if command -v pwsh >/dev/null 2>&1 && command -v go >/dev/null 2>&1; then
   pwsh -NoProfile -File "${REPO_ROOT}/mobile/tailnet/Build-MobileTailnet.ps1" \
     -Runtime ios-sim-arm64 -OutputDirectory "${REPO_ROOT}/mobile/obj/tailnet-ios"
 
+  framework_dir="$(mktemp -d "${REPO_ROOT}/mobile/obj/xcframework.XXXXXX")"
   xcodebuild -create-xcframework \
     -library "${REPO_ROOT}/mobile/obj/tailnet-ios/ios-arm64/libauroratailnet.a" \
-    -headers "${REPO_ROOT}/mobile/obj/tailnet-ios/ios-arm64" \
     -library "${REPO_ROOT}/mobile/obj/tailnet-ios/ios-sim-arm64/libauroratailnet.a" \
-    -headers "${REPO_ROOT}/mobile/obj/tailnet-ios/ios-sim-arm64" \
-    -output "${REPO_ROOT}/mobile/obj/AuroraTailnet.xcframework"
+    -output "$framework_dir/AuroraTailnet.xcframework"
+  /usr/bin/ditto "$framework_dir/AuroraTailnet.xcframework" "${REPO_ROOT}/mobile/obj/AuroraTailnet.xcframework"
+  rm -rf -- "$framework_dir"
 fi
 
 if command -v xcodegen >/dev/null 2>&1; then

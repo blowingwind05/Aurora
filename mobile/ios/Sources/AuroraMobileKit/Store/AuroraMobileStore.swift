@@ -62,6 +62,9 @@ public final class AuroraMobileStore: ObservableObject {
     private var bitrateTask: Task<Void, Never>?
     private var privacyTask: Task<Void, Never>?
     private var streamEpoch = UUID()
+    private var safetyBinding: SessionSafetyBinding?
+    private var safetyAppID: Int?
+    private var sessionSafety: SessionSafetyController?
     private var accountRead: Task<Void, Never>?
     private var lineSeq: Int64 = 1
     private var terminalReadOffset: Int64 = 0
@@ -85,7 +88,6 @@ public final class AuroraMobileStore: ObservableObject {
             refreshAccount()
         }
 
-        Task { await discoverSavedHosts() }
     }
 
     public var selectedDevice: AuroraDevice? {
@@ -149,93 +151,147 @@ public final class AuroraMobileStore: ObservableObject {
         }
     }
 
-    // MARK: - Real Discovery (Saved Hosts & Tailscale — Zero Mock Data)
+    // MARK: - Authenticated device discovery
 
-    private var savedHostIps: [String] {
-        UserDefaults.standard.stringArray(forKey: "aurora.savedDirectIps") ?? []
+    @Published public private(set) var companionLockStates: [String: AuroraAgentLockState] = [:]
+    private var discoveryTask: Task<Void, Never>?
+    private var discoveryID = UUID()
+    private var companionEpoch = UUID()
+    private var terminalTarget: String?
+    private var filesTarget: String?
+
+    private func stopDiscovery() {
+        discoveryID = UUID()
+        discoveryTask?.cancel()
+        discoveryTask = nil
+        devicesRefreshing = false
     }
 
-    public func addDirectHost(_ rawIp: String) {
-        let ip = rawIp.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: ":").first ?? ""
-        guard !ip.isEmpty else {
-            showToast("请输入电脑 IP 地址")
+    private func resetCompanions() {
+        stopDiscovery()
+        companionEpoch = UUID()
+        devices = []
+        selectedDeviceId = ""
+        companionLockStates = [:]
+        terminalTarget = nil
+        terminalConnected = false
+        terminalSessionId = nil
+        terminalLines = []
+        filesTarget = nil
+        remoteFiles = []
+        remoteClipboardPreview = ""
+    }
+
+    public func addDirectHost(_ rawIP: String) {
+        guard let address = AuroraTLSRoute.literal(rawIP.trimmingCharacters(in: .whitespacesAndNewlines)),
+              !AuroraTLSRoute.isTailnet(address) else {
+            showToast("请输入电脑局域网 IP 地址")
             return
         }
+        guard signedIn, let profile = activeAccount else {
+            showToast("请先通过 Tailscale 授权电脑，再添加直连地址")
+            return
+        }
+        let inventory = CompanionInventory.load(profile)
+        let candidates = inventory.known.values.filter { binding in
+            inventory.direct[address].map { $0 == binding.peerID } ?? true
+        }
+        guard !candidates.isEmpty else {
+            showToast("请先刷新设备并完成 Tailscale 授权")
+            return
+        }
+        let epoch = companionEpoch
         Task {
-            guard let info = await AuroraProtocolService.probeServerInfo(host: ip) else {
-                showToast("无法连接 \(ip)，请确认电脑已开启 Aurora 被控服务")
+            for candidate in candidates {
+                guard epoch == companionEpoch, activeSheet == .addHost else { return }
+                guard let host = await CompanionDiscovery.direct(address, binding: candidate, client: agentClient) else {
+                    continue
+                }
+                guard epoch == companionEpoch, activeSheet == .addHost, signedIn, activeAccount == profile else { return }
+                var latest = CompanionInventory.load(profile)
+                guard latest.known[candidate.peerID]?.matches(candidate) == true else { return }
+                stopDiscovery()
+                latest.attach(address, to: host.binding)
+                latest.save(profile)
+                var device = host.device
+                if let previous = devices.first(where: { $0.id == device.id }) {
+                    device.tailscaleAddress = previous.tailscaleAddress
+                    device.wallpaperId = previous.wallpaperId
+                }
+                devices.removeAll { $0.id == device.id || $0.lanAddress == address }
+                devices.insert(device, at: 0)
+                companionLockStates[device.id] = host.lockState
+                selectedDeviceId = device.id
+                closeSheet()
+                showToast("已添加「\(device.name)」")
                 return
             }
-            var ips = savedHostIps
-            if !ips.contains(ip) {
-                ips.insert(ip, at: 0)
-                UserDefaults.standard.set(ips, forKey: "aurora.savedDirectIps")
-            }
-            let dev = AuroraDevice(
-                id: "host-\(info.uniqueId)",
-                name: info.hostname,
-                online: true,
-                canStream: true,
-                lanAddress: ip,
-                macAddress: info.mac?.isEmpty == false && info.mac != "00:00:00:00:00:00" ? info.mac : nil,
-                hostUuid: info.uniqueId,
-                serverCodecModeSupport: info.codecSupport
-            )
-            hostProfiles[dev.hostUuid] = profile(for: dev)
-            devices.removeAll { $0.hostUuid == dev.hostUuid || $0.lanAddress == ip }
-            devices.insert(dev, at: 0)
-            selectedDeviceId = dev.id
-            activeSheet = nil
-            showToast("已添加「\(dev.name)」")
+            if epoch == companionEpoch { showToast("无法验证此地址的宿主证书、配对状态或设备身份") }
         }
     }
 
     public func removeDevice(_ device: AuroraDevice) {
-        if let ip = device.lanAddress {
-            let updated = savedHostIps.filter { $0 != ip }
-            UserDefaults.standard.set(updated, forKey: "aurora.savedDirectIps")
+        stopDiscovery()
+        if let profile = activeAccount {
+            var inventory = CompanionInventory.load(profile)
+            inventory.direct = inventory.direct.filter { inventory.known[$0.value]?.hostUUID != device.hostUuid }
+            inventory.save(profile)
         }
         devices.removeAll { $0.id == device.id }
-        activeSheet = nil
+        companionLockStates[device.id] = nil
+        closeSheet()
         showToast("已移除「\(device.name)」")
-    }
-
-    private func discoverSavedHosts() async {
-        var found: [AuroraDevice] = []
-        for (idx, ip) in savedHostIps.enumerated() {
-            let wp = WallpaperChoice.builtInPresets[idx % WallpaperChoice.builtInPresets.count].id
-            if let info = await AuroraProtocolService.probeServerInfo(host: ip) {
-                let dev = AuroraDevice(
-                    id: "host-\(info.uniqueId)",
-                    name: info.hostname,
-                    online: true,
-                    canStream: true,
-                    lanAddress: ip,
-                    macAddress: info.mac?.isEmpty == false && info.mac != "00:00:00:00:00:00" ? info.mac : nil,
-                    hostUuid: info.uniqueId,
-                    serverCodecModeSupport: info.codecSupport,
-                    wallpaperId: wp
-                )
-                hostProfiles[dev.hostUuid] = profile(for: dev)
-                found.append(dev)
-            } else {
-                found.append(AuroraDevice(id: "saved-\(ip)", name: ip, online: false, canStream: false, lanAddress: ip, wallpaperId: wp))
-            }
-        }
-        devices = found
-        if selectedDeviceId.isEmpty, let first = found.first {
-            selectedDeviceId = first.id
-        }
     }
 
     public func refreshDevices() {
         guard !devicesRefreshing else { return }
+        guard signedIn, let profile = activeAccount else {
+            refreshAccount()
+            return
+        }
+        discover(profile, peers: nil)
+    }
+
+    private func discover(_ profile: AccountProfile, peers: [CompanionPeer]?) {
+        stopDiscovery()
+        let generation = discoveryID
         devicesRefreshing = true
-        Task {
-            await discoverSavedHosts()
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            devicesRefreshing = false
-            showToast(devices.isEmpty ? "暂未发现在线电脑" : "设备列表已刷新")
+        discoveryTask = Task {
+            defer { if generation == discoveryID { devicesRefreshing = false } }
+            let candidates: [CompanionPeer]
+            if let peers {
+                candidates = peers
+            } else {
+                let status = await Task.detached {
+                    AuroraNativeBridge.shared.tailnetResult("account-status", id: 73, as: AccountStatus.self)
+                }.value
+                guard generation == discoveryID else { return }
+                guard let status, status.backendState == "Running", status.activeId == profile.id,
+                      status.profiles.contains(profile) else {
+                    resetCompanions()
+                    showToast("无法确认当前 Tailscale 账户")
+                    return
+                }
+                candidates = status.peers ?? []
+            }
+            var inventory = CompanionInventory.load(profile)
+            let mesh = await CompanionDiscovery.discover(candidates, known: inventory.known, client: agentClient)
+            guard !Task.isCancelled, generation == discoveryID else { return }
+            for host in mesh where host.device.online { inventory.known[host.binding.peerID] = host.binding }
+            let resolved = await inventory.merge(mesh, client: agentClient)
+            guard !Task.isCancelled, generation == discoveryID, signedIn, activeAccount == profile else { return }
+            inventory.save(profile)
+            var states: [String: AuroraAgentLockState] = [:]
+            devices = resolved.enumerated().map { index, host in
+                var device = host.device
+                let presets = WallpaperChoice.builtInPresets
+                device.wallpaperId = presets[index % presets.count].id
+                states[device.id] = host.lockState
+                return device
+            }
+            companionLockStates = states
+            if selectedDeviceId.isEmpty { selectedDeviceId = devices.first?.id ?? "" }
+            if peers == nil { showToast(devices.isEmpty ? "暂未发现已授权的电脑" : "设备列表已刷新") }
         }
     }
 
@@ -244,6 +300,7 @@ public final class AuroraMobileStore: ObservableObject {
         let authUrl: String
         let activeId: String
         let profiles: [AccountProfile]
+        let peers: [CompanionPeer]?
     }
 
     public func refreshAccount() {
@@ -266,9 +323,16 @@ public final class AuroraMobileStore: ObservableObject {
                     showToast("无法读取组网状态")
                     return
                 }
-                signedIn = status.backendState == "Running"
+                let profile = status.profiles.first { $0.id == status.activeId }
+                let running = status.backendState == "Running"
+                let changed = signedIn != running || activeAccount != profile
+                if changed { resetCompanions() }
+                signedIn = running
                 accounts = status.profiles
-                activeAccount = accounts.first { $0.id == status.activeId }
+                activeAccount = profile
+                if running, let profile, changed || currentView == .devices {
+                    discover(profile, peers: status.peers ?? [])
+                }
                 guard waitForLoginURL, !signedIn else { return }
                 if status.backendState == "NeedsMachineAuth" {
                     showToast("此设备正在等待 Tailscale 管理员批准")
@@ -306,6 +370,7 @@ public final class AuroraMobileStore: ObservableObject {
             showToast("无法退出 Tailscale 登录")
             return
         }
+        resetCompanions()
         signedIn = false
         accountRead?.cancel()
         accountRefreshing = false
@@ -327,6 +392,7 @@ public final class AuroraMobileStore: ObservableObject {
                 showToast("无法切换组网账户")
                 return
             }
+            resetCompanions()
             portForwards = []
             currentView = .account
             refreshAccount()
@@ -344,6 +410,7 @@ public final class AuroraMobileStore: ObservableObject {
             showToast("无法添加组网账户")
             return
         }
+        resetCompanions()
         portForwards = []
         closeSheet()
         readAccount(waitForLoginURL: pending)
@@ -454,37 +521,48 @@ public final class AuroraMobileStore: ObservableObject {
         activeSheet = .devicePower
     }
 
+    private var companionDevice: AuroraDevice? {
+        guard signedIn, let profile = activeAccount else { return nil }
+        let id = activeSession?.device.id ?? selectedDeviceId
+        guard let device = devices.first(where: { $0.id == id }), device.online,
+              let pin = device.certSha256Hex, AuroraHostPin(pin) != nil,
+              activeSession == nil || activeSession?.device.certSha256Hex == pin,
+              CompanionInventory.load(profile).known.values.contains(where: {
+                  $0.hostUUID == device.hostUuid && $0.pin == pin
+              }) else { return nil }
+        return device
+    }
+
+    private func stillSelected(_ device: AuroraDevice, epoch: UUID) -> Bool {
+        guard epoch == companionEpoch, let current = companionDevice else { return false }
+        return current.id == device.id && current.certSha256Hex == device.certSha256Hex
+    }
+
     public func confirmPower() {
-        guard let device = activeSession?.device ?? selectedDevice, let action = pendingPowerAction else { return }
+        guard let action = pendingPowerAction else { return }
         closeSheet()
+        pendingPowerAction = nil
+        guard let device = companionDevice, device.supportsPower, activeSession?.watchOnly != true,
+              let host = device.lanAddress ?? device.tailscaleAddress, let pin = device.certSha256Hex else {
+            showToast("此设备未授权电源控制")
+            return
+        }
+        let epoch = companionEpoch
         Task {
-            var accepted = false
-            if let host = device.lanAddress ?? device.tailscaleAddress {
-                accepted = await agentClient.sendPowerAction(host: host, action: action.wireAction)
-                if !accepted, action == .lock, activeSession != nil {
-                    sendKeyTap(vk: 76, mod: 8, pressed: true)
-                    sendKeyTap(vk: 76, mod: 8, pressed: false)
-                    accepted = true
-                }
-                if !accepted, (action == .restart || action == .shutdown), let cert = device.certSha256Hex {
-                    accepted = await AuroraProtocolService.sendPinnedControl(
-                        host: host,
-                        certSha256Hex: cert,
-                        path: "aurora-power",
-                        query: "action=\(action.wireAction)",
-                        includeUniqueId: false
-                    ) != nil
-                }
-            }
-            showToast(accepted ? "已向「\(device.name)」执行\(action.rawValue)" : "电脑未响应\(action.rawValue)指令")
+            guard stillSelected(device, epoch: epoch) else { return }
+            let accepted = await agentClient.sendPowerAction(host: host, action: action.wireAction, certSha256Hex: pin)
+            guard epoch == companionEpoch else { return }
+            showToast(accepted ? "「\(device.name)」已接受\(action.rawValue)请求" : "电脑未确认\(action.rawValue)请求")
         }
     }
 
     // MARK: - Stream Session Lifecycle
 
     public func enterStream(device: AuroraDevice, watchOnly: Bool = false, app: SunshineAppEntry? = nil) {
-        guard device.online else {
-            showToast("电脑当前不在线")
+        guard device.online, device.canStream,
+              let host = device.lanAddress ?? device.tailscaleAddress,
+              let cert = device.certSha256Hex, AuroraHostPin(cert) != nil else {
+            showToast(device.online ? "当前没有可用的已配对串流路径" : "电脑当前不在线")
             return
         }
         bridge.resetTouchpad()
@@ -500,6 +578,24 @@ public final class AuroraMobileStore: ObservableObject {
         draftWallpaper = savedWallpaper
         savingWallpaper = false
         let targetApp = app ?? device.apps.first ?? AuroraDevice.defaultApps[0]
+        let account = activeAccount?.id
+        let previous = activeSession == nil ? nil : safetyBinding
+        let binding = watchOnly ? nil : SessionSafetyBinding(
+            account: account, device: device.hostUuid, app: targetApp.id,
+            host: host, fingerprint: cert,
+            continuing: previous
+        )
+        // Rebuilding a transport for the same app must not request the host's end-of-session actions.
+        let resuming = binding != nil && binding?.id == previous?.id
+        let launchAppID = resuming ? safetyAppID ?? targetApp.id : targetApp.id
+        sessionSafety?.revoke()
+        if sessionSafety != nil { streamEngine.stopSession() }
+        sessionSafety = nil
+        // Only an accepted launch may supply a route for finish. Keep the old one during handoff.
+        if !resuming {
+            safetyBinding = nil
+            safetyAppID = nil
+        }
         let primaryDisp = device.displays.first ?? RemoteDisplay(id: "primary", name: "主显示器")
         let dims = hp.resolutionMode.resolveDimensions(hostWidth: primaryDisp.width, hostHeight: primaryDisp.height)
         let hw = AuroraAppleStreamEngine.detectHardwareCodecs()
@@ -522,35 +618,40 @@ public final class AuroraMobileStore: ObservableObject {
             rttMs: 3
         )
         activeSession?.audioMuted = !hp.playAudioOnPhone || hp.streamVolumePercent == 0
+        if binding != nil { activeSession?.safety.phase = .checking }
         activeSheet = nil
         currentView = .stream
 
         Task {
-            guard let host = device.lanAddress ?? device.tailscaleAddress else { return }
-            let info = await AuroraProtocolService.probeServerInfo(host: host)
-            guard epoch == streamEpoch else { return }
-            if let info, var s = activeSession {
-                s.rttMs = info.rttMs
-                activeSession = s
+            let info = await AuroraProtocolService.probeServerInfo(host: host, certSha256Hex: cert,
+                                                                   expectedUUID: device.hostUuid)
+            guard epoch == streamEpoch, activeAccount?.id == account else { return }
+            guard let info else {
+                activeSession?.safety.phase = .inactive
+                showToast("无法确认被控端身份或配对状态")
+                return
             }
-            if let cert = device.certSha256Hex {
+            activeSession?.rttMs = info.rttMs
                 if let launch = await AuroraProtocolService.launchOrResumeApp(
                     host: host,
                     certSha256Hex: cert,
-                    appId: targetApp.id,
+                    appId: launchAppID,
                     width: dims.width,
                     height: dims.height,
                     fps: hp.fps,
                     hdrEnabled: effectiveHdr,
                     yuv444Enabled: effective444,
-                    muteHostSpeakers: hp.muteHostSpeakers
+                    muteHostSpeakers: !watchOnly && hp.muteHostSpeakers,
+                    resume: resuming,
+                    safetySessionID: binding?.id
                 ) {
-                    guard epoch == streamEpoch else { return }
+                    guard epoch == streamEpoch, activeAccount?.id == account,
+                          launch.safetySessionID == binding?.id else { return }
                     streamEngine.startMoonlightStream(
                         address: host,
                         rtspUrl: launch.sessionUrl0,
-                        appVersion: info?.appVersion ?? "7.1.431.-1",
-                        serverCodecSupport: info?.codecSupport ?? 0x30301,
+                        appVersion: info.appVersion,
+                        serverCodecSupport: info.codecSupport,
                         width: Int32(dims.width),
                         height: Int32(dims.height),
                         fps: Int32(hp.fps),
@@ -563,13 +664,27 @@ public final class AuroraMobileStore: ObservableObject {
                         riAesKey16: launch.riKey16,
                         riAesIv16: launch.riIv16
                     )
+                    if let binding {
+                        safetyBinding = binding
+                        safetyAppID = launch.resolvedAppID
+                        beginSessionSafety(binding, epoch: epoch)
+                    }
+                } else if epoch == streamEpoch {
+                    activeSession?.safety.phase = .inactive
+                    showToast("被控端未确认串流请求")
                 }
-            }
         }
     }
 
     public func disconnectStream() {
+        let ending = safetyBinding
+        let acknowledged = sessionSafety?.state.snapshot != nil
+        sessionSafety?.revoke()
+        sessionSafety = nil
+        safetyBinding = nil
+        safetyAppID = nil
         streamEpoch = UUID()
+        let epoch = streamEpoch
         bitrateTask?.cancel()
         privacyTask?.cancel()
         savingWallpaper = false
@@ -578,7 +693,43 @@ public final class AuroraMobileStore: ObservableObject {
         activeSession = nil
         closeSheet()
         currentView = .devices
+        // Sunshine also accepts finish after detach during the 45 s handoff grace period.
+        if let ending, ending.scope.account == activeAccount?.id {
+            Task {
+                let reply = await ending.request(.finish)
+                guard epoch == streamEpoch, activeAccount?.id == ending.scope.account, acknowledged else { return }
+                if case .ok = reply { return }
+                showToast("被控端未确认结束请求，声音和锁屏策略可能延后执行")
+            }
+        }
     }
+
+    private func beginSessionSafety(_ binding: SessionSafetyBinding, epoch: UUID) {
+        let controller = SessionSafetyController(
+            binding: binding, preferences: .load(for: binding),
+            current: { [weak self] in
+                guard let self, let session = self.activeSession, !session.watchOnly else { return false }
+                return self.streamEpoch == epoch && self.safetyBinding == binding
+                    && self.activeAccount?.id == binding.scope.account
+                    && session.device.hostUuid == binding.scope.device
+                    && session.activeApp.id == binding.scope.app
+                    && session.device.certSha256Hex?.lowercased() == binding.scope.fingerprint
+                    && (session.device.lanAddress ?? session.device.tailscaleAddress) == binding.host
+            },
+            publish: { [weak self] in self?.activeSession?.safety = $0 },
+            persist: { $0.save(for: binding) },
+            report: { [weak self] in self?.showToast($0) },
+            send: { await binding.request($0) }
+        )
+        sessionSafety = controller
+        controller.refresh()
+    }
+
+    func refreshSessionSafety() { sessionSafety?.refresh() }
+    func setSessionSafety(_ setting: SessionSafetySetting, enabled: Bool) {
+        sessionSafety?.set(setting, enabled: enabled)
+    }
+    func setCaptureGain(_ percent: Int) { sessionSafety?.setGain(percent) }
 
     public func selectDisplay(_ display: RemoteDisplay) {
         guard var s = activeSession else { return }
@@ -755,67 +906,73 @@ public final class AuroraMobileStore: ObservableObject {
     // MARK: - Sidecar Productivity (`AuroraAgent` Terminal, Port-Forward, Files/Clipboard)
 
     public func connectOrResumeTerminal() {
-        guard let device = selectedDevice else { return }
+        terminalTarget = nil
+        terminalSessionId = nil
+        terminalConnected = false
+        terminalReadOffset = 0
+        terminalLines = []
+        guard let device = companionDevice, device.supportsTerminal, activeSession?.watchOnly != true,
+              let host = device.lanAddress ?? device.tailscaleAddress, let pin = device.certSha256Hex else {
+            showToast("此设备未提供终端")
+            return
+        }
+        let epoch = companionEpoch
         Task {
-            if let host = device.lanAddress ?? device.tailscaleAddress {
-                let sessions = await agentClient.listTerminals(host: host)
-                let target: AuroraAgentTerminalSession?
-                if let existing = sessions.first(where: \.alive) {
-                    target = existing
-                } else {
-                    target = await agentClient.createTerminal(host: host, name: "aurora-ios")
-                }
-                if let sess = target {
-                    let chunk = await agentClient.readTerminal(host: host, sessionId: sess.sessionId, offset: 0)
-                    terminalReadOffset = chunk?.nextOffset ?? 0
-                    terminalSessionId = sess.sessionId
-                    terminalConnected = true
-                    lineSeq += 1
-                    var lines: [TerminalLineItem] = [
-                        TerminalLineItem(id: lineSeq, text: "已连接 \(device.name) 远程终端 (\(sess.shell))", isCommand: false, isSystem: true),
-                    ]
-                    if let raw = chunk?.data, !raw.isEmpty {
-                        for l in raw.split(separator: "\n") {
-                            lineSeq += 1
-                            lines.append(TerminalLineItem(id: lineSeq, text: String(l), isCommand: false, isSystem: false))
-                        }
-                    }
-                    terminalLines = lines
-                    return
-                }
+            let sessions = await agentClient.listTerminals(host: host, certSha256Hex: pin)
+            guard stillSelected(device, epoch: epoch), currentView == .terminal else { return }
+            var target = sessions.first(where: \.alive)
+            if target == nil {
+                target = await agentClient.createTerminal(host: host, name: "aurora-ios", certSha256Hex: pin)
             }
-            terminalConnected = false
-            terminalSessionId = nil
+            guard stillSelected(device, epoch: epoch), currentView == .terminal else { return }
+            guard let session = target, session.alive else {
+                showToast("未能建立终端会话")
+                return
+            }
+            let chunk = await agentClient.readTerminal(host: host, sessionId: session.sessionId, offset: 0, certSha256Hex: pin)
+            guard stillSelected(device, epoch: epoch), currentView == .terminal else { return }
+            terminalTarget = device.id
+            terminalSessionId = session.sessionId
+            terminalConnected = true
             lineSeq += 1
-            terminalLines = [
-                TerminalLineItem(id: lineSeq, text: "未能连接到电脑端 AuroraAgent (43827)，请确认电脑已启动伴生代理。", isCommand: false, isSystem: true),
-            ]
+            terminalLines = [TerminalLineItem(id: lineSeq, text: "已连接 \(device.name) 远程终端 (\(session.shell))",
+                                              isCommand: false, isSystem: true)]
+            if let chunk { appendTerminal(chunk) }
+        }
+    }
+
+    private func appendTerminal(_ chunk: AuroraAgentTerminalChunk) {
+        terminalReadOffset = chunk.nextOffset
+        for line in chunk.data.split(separator: "\n") {
+            lineSeq += 1
+            terminalLines.append(TerminalLineItem(id: lineSeq, text: String(line), isCommand: false, isSystem: false))
         }
     }
 
     public func runTerminalCommand(_ raw: String) {
         let cmd = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cmd.isEmpty, let device = selectedDevice else { return }
+        guard !cmd.isEmpty, let device = companionDevice, device.supportsTerminal,
+              terminalTarget == device.id, let sid = terminalSessionId, activeSession?.watchOnly != true,
+              let host = device.lanAddress ?? device.tailscaleAddress, let pin = device.certSha256Hex else {
+            showToast("未建立终端会话，请先重连")
+            return
+        }
+        let epoch = companionEpoch
         let prefix = device.platform.caseInsensitiveCompare("macOS") == .orderedSame ? "zsh$ " : "PS> "
         lineSeq += 1
         terminalLines.append(TerminalLineItem(id: lineSeq, text: prefix + cmd, isCommand: true, isSystem: false))
-
         Task {
-            guard let host = device.lanAddress ?? device.tailscaleAddress, let sid = terminalSessionId else {
-                lineSeq += 1
-                terminalLines.append(TerminalLineItem(id: lineSeq, text: "未建立终端会话，请先重连", isCommand: false, isSystem: true))
+            guard stillSelected(device, epoch: epoch), terminalSessionId == sid else { return }
+            guard await agentClient.writeTerminal(host: host, sessionId: sid, data: cmd + "\n", certSha256Hex: pin) else {
+                if stillSelected(device, epoch: epoch) { showToast("电脑未确认终端写入") }
                 return
             }
-            if await agentClient.writeTerminal(host: host, sessionId: sid, data: cmd + "\n") {
-                try? await Task.sleep(nanoseconds: 180_000_000)
-                if let out = await agentClient.readTerminal(host: host, sessionId: sid, offset: terminalReadOffset), !out.data.isEmpty {
-                    terminalReadOffset = out.nextOffset
-                    for l in out.data.split(separator: "\n") {
-                        lineSeq += 1
-                        terminalLines.append(TerminalLineItem(id: lineSeq, text: String(l), isCommand: false, isSystem: false))
-                    }
-                }
-            }
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard stillSelected(device, epoch: epoch), terminalSessionId == sid,
+                  let chunk = await agentClient.readTerminal(host: host, sessionId: sid, offset: terminalReadOffset,
+                                                              certSha256Hex: pin),
+                  stillSelected(device, epoch: epoch), terminalSessionId == sid else { return }
+            appendTerminal(chunk)
         }
     }
 
@@ -846,40 +1003,62 @@ public final class AuroraMobileStore: ObservableObject {
     }
 
     public func refreshRemoteFiles() {
-        guard let device = selectedDevice, let host = device.lanAddress ?? device.tailscaleAddress else { return }
+        guard let device = companionDevice, device.supportsFiles,
+              let host = device.lanAddress ?? device.tailscaleAddress, let pin = device.certSha256Hex else {
+            filesTarget = nil
+            remoteFiles = []
+            return
+        }
+        if filesTarget != device.id { remoteFiles = [] }
+        filesTarget = device.id
+        let epoch = companionEpoch
         Task {
-            if let list = await agentClient.listFiles(host: host, remotePath: ".") {
-                let mapped = list.filter { !$0.isDir }.map {
-                    TransferQueueItem(id: "remote-\($0.path)", fileName: $0.name, sizeBytes: $0.size, directionUpload: false, statusLabel: "共享目录文件", sha256Short: nil)
-                }
-                remoteFiles = remoteFiles.filter(\.directionUpload) + mapped
+            let list = await agentClient.listFiles(host: host, remotePath: ".", certSha256Hex: pin)
+            guard stillSelected(device, epoch: epoch), filesTarget == device.id else { return }
+            remoteFiles = remoteFiles.filter(\.directionUpload)
+            guard let list else {
+                showToast("无法读取共享目录，请刷新设备授权")
+                return
+            }
+            remoteFiles += list.filter { !$0.isDir }.map {
+                TransferQueueItem(id: "remote-\($0.path)", fileName: $0.name, sizeBytes: $0.size,
+                                  directionUpload: false, statusLabel: "共享目录文件", sha256Short: nil)
             }
         }
     }
 
     public func pullRemoteClipboard() async -> String {
-        guard let device = activeSession?.device ?? selectedDevice,
-              let host = device.lanAddress ?? device.tailscaleAddress,
-              let text = await agentClient.getClipboard(host: host) else {
-            showToast("未能读取电脑剪贴板")
+        let epoch = companionEpoch
+        guard let device = companionDevice, device.supportsClipboard, activeSession?.watchOnly != true,
+              let host = device.lanAddress ?? device.tailscaleAddress, let pin = device.certSha256Hex,
+              let text = await agentClient.getClipboard(host: host, certSha256Hex: pin),
+              stillSelected(device, epoch: epoch) else {
+            if epoch == companionEpoch { showToast("未能读取电脑剪贴板") }
             return ""
         }
         remoteClipboardPreview = text
-        showToast("已复制电脑剪贴板内容")
+        showToast(text.isEmpty ? "电脑剪贴板为空" : "已读取电脑剪贴板内容")
         return text
     }
 
     public func pushLocalClipboard(_ text: String) {
-        guard !text.isEmpty, let device = activeSession?.device ?? selectedDevice else {
-            showToast("本机剪贴板为空")
+        guard !text.isEmpty, AuroraAgentClient.validClipboard(text) else {
+            showToast("剪贴板为空、含无效字符或超过 256 KiB")
             return
         }
+        guard let device = companionDevice, device.supportsClipboard, activeSession?.watchOnly != true,
+              let host = device.lanAddress ?? device.tailscaleAddress, let pin = device.certSha256Hex else {
+            showToast("此设备未授权剪贴板同步")
+            return
+        }
+        let epoch = companionEpoch
         Task {
-            if let host = device.lanAddress ?? device.tailscaleAddress {
-                let ok = await agentClient.setClipboard(host: host, text: text)
-                if !ok, activeSession != nil {
-                    streamEngine.sendUtf8Text(text)
-                }
+            guard stillSelected(device, epoch: epoch) else { return }
+            let accepted = await agentClient.setClipboard(host: host, text: text, certSha256Hex: pin)
+            guard stillSelected(device, epoch: epoch) else { return }
+            guard accepted else {
+                showToast("电脑未确认剪贴板写入")
+                return
             }
             remoteClipboardPreview = text
             showToast("已发送剪贴板至「\(device.name)」")
@@ -887,15 +1066,19 @@ public final class AuroraMobileStore: ObservableObject {
     }
 
     public func uploadFileData(fileName: String, data: Data) {
-        guard let device = selectedDevice else { return }
+        guard let device = companionDevice, device.supportsFiles, activeSession?.watchOnly != true,
+              let host = device.lanAddress ?? device.tailscaleAddress, let pin = device.certSha256Hex else {
+            showToast("此设备未授权文件传输")
+            return
+        }
+        let epoch = companionEpoch
         let shaShort = SHA256.hash(data: data).prefix(4).map { String(format: "%02x", $0) }.joined()
         Task {
-            var ok = false
-            if let host = device.lanAddress ?? device.tailscaleAddress {
-                ok = await agentClient.uploadFile(host: host, remotePath: fileName, bytes: data)
-            }
+            guard stillSelected(device, epoch: epoch) else { return }
+            let ok = await agentClient.uploadFile(host: host, remotePath: fileName, bytes: data, certSha256Hex: pin)
+            guard stillSelected(device, epoch: epoch) else { return }
             guard ok else {
-                showToast("上传失败，请确认电脑已启动 AuroraAgent")
+                showToast("上传失败，请检查电脑共享目录和设备授权")
                 return
             }
             let item = TransferQueueItem(

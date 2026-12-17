@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import io.github.blowingwind05.aurora.media.AuroraStreamEngine
 import io.github.blowingwind05.aurora.model.*
+import io.github.blowingwind05.aurora.protocol.SafetyOption
 import kotlin.math.roundToInt
 
 // Stream-specific line art in the 24-unit coordinate system of the mobile prototype.
@@ -97,10 +98,12 @@ internal fun ColumnScope.StreamMenu(
     disconnect: () -> Unit,
 ) {
     val profile = session.hostProfile
+    val confirmed = session.safety.snapshot
     val audio = when {
+        confirmed == null -> if (profile.playAudioOnPhone) "手机播放 · ${profile.streamVolumePercent}%" else "手机静音"
         !profile.playAudioOnPhone || profile.streamVolumePercent == 0 ->
-            if (profile.muteHostSpeakers) "全部静音" else "仅远端播放"
-        profile.muteHostSpeakers -> "远端静音 · ${profile.streamVolumePercent}%"
+            if (confirmed.muted) "全部静音" else "仅远端播放"
+        confirmed.muted -> "远端静音 · ${profile.streamVolumePercent}%"
         else -> "同步播放 · ${profile.streamVolumePercent}%"
     }
     val privacy = when {
@@ -118,7 +121,7 @@ internal fun ColumnScope.StreamMenu(
             Triple(StreamPage.Input, Symbol.Pad, if (session.watchOnly) "仅观看" else profile.inputMode.label),
             Triple(StreamPage.Audio, Symbol.Audio, audio),
             Triple(StreamPage.Privacy, Symbol.Privacy, privacy),
-            Triple(StreamPage.Safety, Symbol.Safety, "电脑操作"),
+            Triple(StreamPage.Safety, Symbol.Safety, if (confirmed?.lockOnEnd == true) "结束时锁屏" else "电脑操作"),
         )
         for ((page, symbol, summary) in items) {
             Row(
@@ -155,14 +158,16 @@ internal fun ColumnScope.StreamMenu(
 }
 
 @Composable
-private fun Group(label: String, action: String? = null, content: @Composable ColumnScope.() -> Unit) {
+private fun Group(label: String, action: String? = null, perform: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.weight(1f), color = AuroraColors.Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             if (action != null) {
-                Row(Modifier.semantics { disabled() }, verticalAlignment = Alignment.CenterVertically) {
-                    AuroraIcon(AuroraIconKind.Plus, AuroraColors.DisabledText, size = 14.dp)
-                    Text(action, color = AuroraColors.DisabledText, fontSize = 12.sp)
+                val color = if (perform != null) AuroraColors.StrongBlue else AuroraColors.DisabledText
+                Row(Modifier.heightIn(min = 44.dp).clickable(enabled = perform != null, role = Role.Button) { perform?.invoke() },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    AuroraIcon(AuroraIconKind.Plus, color, size = 14.dp)
+                    Text(action, color = color, fontSize = 12.sp)
                 }
             }
         }
@@ -268,20 +273,26 @@ private fun StreamSlider(
 internal fun VideoSettings(
     session: ActiveStreamSession,
     selectDisplay: (RemoteDisplay) -> Unit,
+    addDisplay: () -> Unit,
+    removeDisplay: (RemoteDisplay) -> Unit,
     video: (HostResolutionMode?, Int?, VideoCodecOption?, Boolean?, Boolean?, Boolean?) -> Unit,
     bitrate: (Int) -> Unit,
 ) {
     val p = session.hostProfile
     val device = session.device
-    Group("远端显示器", "新增虚拟屏") {
+    val ready = !session.watchOnly && !session.switchingDisplay
+    Group("远端显示器", "新增虚拟屏", addDisplay.takeIf { ready && session.canCreateDisplay }) {
         session.sessionDisplays.ifEmpty { listOf(session.activeDisplay) }.chunked(3).forEach { displays ->
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 displays.forEach { d ->
-                    Choice(d.name, d.id == session.activeDisplay.id, d.selectable) { selectDisplay(d) }
+                    val active = d.id == session.activeDisplay.id
+                    Choice(d.name, active, ready && d.selectable) { selectDisplay(d) }
                     if (d.isVirtual) {
-                        Box(Modifier.size(44.dp).semantics { contentDescription = "关闭虚拟屏暂不可用"; disabled() },
+                        val closeable = ready && (d.removable || (active && session.sessionDisplays.any { !it.isVirtual && it.selectable }))
+                        Box(Modifier.size(44.dp).semantics { contentDescription = "关闭${d.name}" }
+                            .clickable(enabled = closeable, role = Role.Button) { removeDisplay(d) },
                             contentAlignment = Alignment.Center) {
-                            AuroraIcon(AuroraIconKind.Close, AuroraColors.DisabledText, size = 16.dp)
+                            AuroraIcon(AuroraIconKind.Close, if (closeable) AuroraColors.Muted else AuroraColors.DisabledText, size = 16.dp)
                         }
                     }
                 }
@@ -337,19 +348,58 @@ internal fun VideoSettings(
             video(null, null, null, null, !p.yuv444Enabled, null)
         }
     }
-    StreamHint("当前版本仅支持切换已有显示器，暂不支持新增或关闭虚拟屏。")
+    if (session.switchingDisplay) StreamHint("正在更新显示器…")
+}
+
+@Composable
+private fun SafetyToggle(
+    session: ActiveStreamSession, option: SafetyOption, label: String, icon: Symbol,
+    send: (SafetyOption, Int) -> Unit,
+) {
+    val safety = session.safety
+    val value = safety.value(option)
+    val reason = when {
+        session.watchOnly -> "仅观看"
+        session.connectionError != null -> "未连接"
+        safety.unsupported -> "不支持"
+        safety.changing == option -> "等待确认…"
+        value == null -> "正在确认…"
+        !safety.available(option) -> "当前不可用"
+        else -> null
+    }
+    Setting(label, icon, enabled = reason == null && safety.changing == null,
+        value = reason.orEmpty(), checked = if (value == null) null else value == 1) {
+        send(option, if (value == 1) 0 else 1)
+    }
+    if (reason != null && value != null) StreamHint(reason)
 }
 
 @Composable
 internal fun AudioSettings(
-    profile: HostStreamProfile, mute: (Boolean) -> Unit, sync: (Boolean) -> Unit, volume: (Int) -> Unit,
+    session: ActiveStreamSession, onSessionSafety: (SafetyOption, Int) -> Unit,
+    sync: (Boolean) -> Unit, volume: (Int) -> Unit,
 ) {
+    val profile = session.hostProfile
+    val safety = session.safety
     Column {
-        Setting("被控端静音", Symbol.Mute, checked = profile.muteHostSpeakers) { mute(!profile.muteHostSpeakers) }
+        SafetyToggle(session, SafetyOption.Mute, "被控端静音", Symbol.Mute, onSessionSafety)
+        SafetyToggle(session, SafetyOption.Restore, "结束后恢复电脑声音", Symbol.Audio, onSessionSafety)
+        safety.message?.let { StreamHint(it) }
         Setting("同步声音到手机", Symbol.Audio, checked = profile.playAudioOnPhone) { sync(!profile.playAudioOnPhone) }
     }
     StreamSlider("串流音量", profile.streamVolumePercent, 0..100, enabled = profile.playAudioOnPhone,
         live = true, format = { "$it%" }, commit = volume)
+    val gain = safety.gain
+    when {
+        session.watchOnly -> Unit
+        safety.gainUnsupported -> StreamHint("被控端不支持调节采集音量")
+        gain == null -> StreamHint("正在确认被控端采集音量…")
+        else -> StreamSlider("被控端采集音量", gain, 0..100,
+            enabled = !safety.changingGain && session.connectionError == null, live = false,
+            format = { "$it%" }, commit = { onSessionSafety(SafetyOption.Gain, it) })
+    }
+    if (safety.changingGain) StreamHint("正在确认采集音量…")
+    safety.gainMessage?.let { StreamHint(it) }
 }
 
 @Composable
@@ -424,15 +474,17 @@ internal fun PrivacySettings(
 
 @Composable
 internal fun SafetySettings(
-    session: ActiveStreamSession, onCtrlAltDel: () -> Unit, onDesktop: () -> Unit,
+    session: ActiveStreamSession, onSessionSafety: (SafetyOption, Int) -> Unit,
+    onCtrlAltDel: () -> Unit, onDesktop: () -> Unit,
     onTaskView: () -> Unit, onLock: () -> Unit,
 ) {
     val enabled = !session.watchOnly
     Column {
         Setting("锁屏时自动解锁", Symbol.Safety, false, checked = false)
         Setting("设置解锁密码", Symbol.Key, false)
-        Setting("结束后锁定电脑", Symbol.Lock, false, checked = false)
-        StreamHint("当前版本暂不支持解锁、密码管理和结束后自动锁屏。")
+        StreamHint("当前版本暂不支持解锁和密码管理。")
+        SafetyToggle(session, SafetyOption.Lock, "结束后锁定电脑", Symbol.Lock, onSessionSafety)
+        session.safety.message?.let { StreamHint(it) }
     }
     Column {
         Setting("发送 Ctrl + Alt + Del", Symbol.Keyboard, enabled, click = onCtrlAltDel)

@@ -71,6 +71,7 @@ import io.github.blowingwind05.aurora.model.TouchInputMode
 import io.github.blowingwind05.aurora.model.VideoCodecOption
 import io.github.blowingwind05.aurora.model.VkPlanPreset
 import io.github.blowingwind05.aurora.model.WallpaperChoice
+import io.github.blowingwind05.aurora.protocol.SafetyOption
 import io.github.blowingwind05.aurora.ui.theme.AuroraColors
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -83,9 +84,12 @@ fun AuroraStreamScreen(
     session: ActiveStreamSession,
     streamEngine: AuroraStreamEngine,
     onSelectDisplay: (RemoteDisplay) -> Unit,
+    onAddDisplay: () -> Unit,
+    onRemoveDisplay: (RemoteDisplay) -> Unit,
     onUpdateHostVideo: (HostResolutionMode?, Int?, VideoCodecOption?, Boolean?, Boolean?, Boolean?) -> Unit,
     onUpdateHostBitrate: (kbps: Int) -> Unit,
     onUpdateHostVolume: (Int) -> Unit,
+    onSessionSafety: (SafetyOption, Int) -> Unit,
     onUpdateHostInputMode: (TouchInputMode) -> Unit,
     onUpdateHostPhoneAudio: (Boolean) -> Unit,
     onUpdateHostCornerStats: (Boolean) -> Unit,
@@ -474,7 +478,7 @@ fun AuroraStreamScreen(
             when (current) {
                 StreamPage.Home -> StreamMenu(session, { page = it }, ::toggleKeyboard, onDisconnect)
                 StreamPage.Video -> VideoSettings(
-                    session, { onSelectDisplay(it); page = null }, onUpdateHostVideo, onUpdateHostBitrate,
+                    session, onSelectDisplay, onAddDisplay, onRemoveDisplay, onUpdateHostVideo, onUpdateHostBitrate,
                 )
                 StreamPage.Input -> InputSettings(
                     session, state.vkPresets, usePlan, dualStick,
@@ -502,7 +506,7 @@ fun AuroraStreamScreen(
                     onClipboard = { page = StreamPage.Clipboard },
                 )
                 StreamPage.Audio -> AudioSettings(
-                    hostProfile, { onUpdateHostVideo(null, null, null, null, null, it) },
+                    session, onSessionSafety,
                     onUpdateHostPhoneAudio, onUpdateHostVolume,
                 )
                 StreamPage.Privacy -> PrivacySettings(session, state, onSetPrivacyMode) {
@@ -513,6 +517,7 @@ fun AuroraStreamScreen(
                 )
                 StreamPage.Safety -> SafetySettings(
                     session,
+                    onSessionSafety = onSessionSafety,
                     onCtrlAltDel = { page = null; onSendCtrlAltDel() },
                     onDesktop = { page = null; streamEngine.sendKeyCombo(68, 8) },
                     onTaskView = { page = null; streamEngine.sendKeyCombo(9, 8) },

@@ -76,8 +76,11 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
     @Volatile private var gyroManuallyEnabled: Boolean = false
 
     private val presentedFrames = AtomicLong(0L)
-    @Volatile private var pendingBarrierGeneration: Int = 0
-    @Volatile private var pendingBarrierFirstFrame: Long = -1L
+    private val frameNumbers = object : LinkedHashMap<Long, Int>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Int>?): Boolean = size > 64
+    }
+    private var lastPresentedNumber: Int? = null
+    private var pendingDisplay: Pair<Int, Int>? = null
 
     private val _stats = MutableStateFlow(DecoderStats())
     val stats: StateFlow<DecoderStats> = _stats.asStateFlow()
@@ -213,6 +216,11 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         watchOnlySession = watchOnly
         sessionRunning = true
         presentedFrames.set(0L)
+        synchronized(frameNumbers) {
+            frameNumbers.clear()
+            lastPresentedNumber = null
+            pendingDisplay = null
+        }
         val (hwAv1, hwHevc) = detectHardwareCodecs()
         val formatMask = AuroraNative.buildVideoFormatMask(
             codecPref = codecPref,
@@ -279,7 +287,9 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
                 clear()
                 put(annexBData)
             }
-            codec.queueInputBuffer(inIdx, 0, annexBData.size, ptsMs * 1000L, 0)
+            val ptsUs = ptsMs * 1000L
+            codec.queueInputBuffer(inIdx, 0, annexBData.size, ptsUs, 0)
+            synchronized(frameNumbers) { frameNumbers[ptsUs] = frameNumber }
 
             val info = MediaCodec.BufferInfo()
             var outIdx = codec.dequeueOutputBuffer(info, 0L)
@@ -295,7 +305,14 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
                     rttMs = rtt,
                     hdrActive = hdrActive,
                 )
-                checkDisplayBarrier(presented)
+                // The host compares stream frame numbers. A decoder's local
+                // count diverges as soon as even one network frame is dropped.
+                synchronized(frameNumbers) {
+                    frameNumbers.remove(info.presentationTimeUs)?.let {
+                        lastPresentedNumber = it
+                        checkDisplayBarrier()
+                    }
+                }
                 outIdx = codec.dequeueOutputBuffer(info, 0L)
             }
             0
@@ -459,22 +476,17 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         watchOnlySession = watchOnly
     }
 
-    fun armDisplaySwitchBarrier(generation: Int, firstFrame: Long) {
-        pendingBarrierGeneration = generation
-        pendingBarrierFirstFrame = firstFrame
-        val current = presentedFrames.get()
-        if (current >= firstFrame) {
-            checkDisplayBarrier(current)
-        }
+    fun armDisplaySwitchBarrier(generation: Int, firstFrame: Long) = synchronized(frameNumbers) {
+        pendingDisplay = generation to firstFrame.toInt()
+        checkDisplayBarrier()
     }
 
-    private fun checkDisplayBarrier(currentFrame: Long) {
-        val targetFrame = pendingBarrierFirstFrame
-        val gen = pendingBarrierGeneration
-        if (targetFrame < 0L || gen <= 0 || currentFrame < targetFrame) return
-        pendingBarrierFirstFrame = -1L
-        pendingBarrierGeneration = 0
-        AuroraNative.sendDisplayBarrier(gen, currentFrame.toInt())
+    private fun checkDisplayBarrier() {
+        val (generation, firstFrame) = pendingDisplay ?: return
+        val current = lastPresentedNumber ?: return
+        if (current - firstFrame >= 0 && AuroraNative.sendDisplayBarrier(generation, current) == 0) {
+            pendingDisplay = null
+        }
     }
 
     /* --- Real Input Dispatchers to moonlight-common-c --- */

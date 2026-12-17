@@ -513,6 +513,9 @@ public struct AuroraDevice: Identifiable, Equatable, Sendable {
     public var hostUuid: String
     public var certSha256Hex: String?
     public var supportsPower: Bool
+    public var supportsFiles: Bool
+    public var supportsClipboard: Bool
+    public var supportsTerminal: Bool
     public var supportsPrivacy: Bool
     public var wallpaperId: String
     public var displays: [RemoteDisplay]
@@ -541,6 +544,9 @@ public struct AuroraDevice: Identifiable, Equatable, Sendable {
         certSha256Hex: String? = nil,
         serverCodecModeSupport: Int32 = 1,
         supportsPower: Bool = false,
+        supportsFiles: Bool = false,
+        supportsClipboard: Bool = false,
+        supportsTerminal: Bool = false,
         supportsPrivacy: Bool = false,
         wallpaperId: String = "mountain-valley",
         displays: [RemoteDisplay] = [
@@ -560,6 +566,9 @@ public struct AuroraDevice: Identifiable, Equatable, Sendable {
         self.certSha256Hex = certSha256Hex
         self.serverCodecModeSupport = serverCodecModeSupport
         self.supportsPower = supportsPower
+        self.supportsFiles = supportsFiles
+        self.supportsClipboard = supportsClipboard
+        self.supportsTerminal = supportsTerminal
         self.supportsPrivacy = supportsPrivacy
         self.wallpaperId = wallpaperId
         self.displays = displays
@@ -620,6 +629,7 @@ public struct WallpaperChoice: Identifiable, Equatable, Sendable {
 }
 
 public struct ActiveStreamSession: Equatable, Sendable {
+    var safety = SessionSafetyState()
     public var device: AuroraDevice
     public var activeApp: SunshineAppEntry
     public var watchOnly: Bool
