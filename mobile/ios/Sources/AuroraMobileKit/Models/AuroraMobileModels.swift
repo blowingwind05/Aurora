@@ -465,6 +465,8 @@ public struct RemoteDisplay: Identifiable, Equatable, Sendable {
     public let refreshRate: Int
     public let wallpaperId: String
     public let isVirtual: Bool
+    public var selectable: Bool = false
+    public var removable: Bool = false
 
     public init(
         id: String,
@@ -635,6 +637,8 @@ public struct ActiveStreamSession: Equatable, Sendable {
     public var watchOnly: Bool
     public var activeDisplay: RemoteDisplay
     public var sessionDisplays: [RemoteDisplay]
+    public var canCreateDisplay = false
+    public var switchingDisplay = false
     public var privacyMode: PrivacyProtectionMode
     public var resolutionLabel: String
     public var codecLabel: String

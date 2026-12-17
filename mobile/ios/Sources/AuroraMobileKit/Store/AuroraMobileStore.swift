@@ -61,9 +61,12 @@ public final class AuroraMobileStore: ObservableObject {
     private var toastTask: Task<Void, Never>?
     private var bitrateTask: Task<Void, Never>?
     private var privacyTask: Task<Void, Never>?
+    private var displayTask: Task<Void, Never>?
+    private var mediaRoute: MobileMediaRoute?
     private var streamEpoch = UUID()
     private var safetyBinding: SessionSafetyBinding?
     private var safetyAppID: Int?
+    private var safetyAccountEpoch: UUID?
     private var sessionSafety: SessionSafetyController?
     private var accountRead: Task<Void, Never>?
     private var lineSeq: Int64 = 1
@@ -169,6 +172,7 @@ public final class AuroraMobileStore: ObservableObject {
 
     private func resetCompanions() {
         stopDiscovery()
+        if activeSession != nil { disconnectStream() }
         companionEpoch = UUID()
         devices = []
         selectedDeviceId = ""
@@ -579,7 +583,8 @@ public final class AuroraMobileStore: ObservableObject {
         savingWallpaper = false
         let targetApp = app ?? device.apps.first ?? AuroraDevice.defaultApps[0]
         let account = activeAccount?.id
-        let previous = activeSession == nil ? nil : safetyBinding
+        let accountEpoch = companionEpoch
+        let previous = activeSession != nil && safetyAccountEpoch == accountEpoch ? safetyBinding : nil
         let binding = watchOnly ? nil : SessionSafetyBinding(
             account: account, device: device.hostUuid, app: targetApp.id,
             host: host, fingerprint: cert,
@@ -589,12 +594,15 @@ public final class AuroraMobileStore: ObservableObject {
         let resuming = binding != nil && binding?.id == previous?.id
         let launchAppID = resuming ? safetyAppID ?? targetApp.id : targetApp.id
         sessionSafety?.revoke()
-        if sessionSafety != nil { streamEngine.stopSession() }
+        if activeSession != nil { streamEngine.stopSession() }
+        mediaRoute?.close()
+        mediaRoute = nil
         sessionSafety = nil
         // Only an accepted launch may supply a route for finish. Keep the old one during handoff.
         if !resuming {
             safetyBinding = nil
             safetyAppID = nil
+            safetyAccountEpoch = nil
         }
         let primaryDisp = device.displays.first ?? RemoteDisplay(id: "primary", name: "主显示器")
         let dims = hp.resolutionMode.resolveDimensions(hostWidth: primaryDisp.width, hostHeight: primaryDisp.height)
@@ -625,64 +633,80 @@ public final class AuroraMobileStore: ObservableObject {
         Task {
             let info = await AuroraProtocolService.probeServerInfo(host: host, certSha256Hex: cert,
                                                                    expectedUUID: device.hostUuid)
-            guard epoch == streamEpoch, activeAccount?.id == account else { return }
+            guard epoch == streamEpoch, companionEpoch == accountEpoch, activeAccount?.id == account else { return }
             guard let info else {
                 activeSession?.safety.phase = .inactive
                 showToast("无法确认被控端身份或配对状态")
                 return
             }
             activeSession?.rttMs = info.rttMs
-                if let launch = await AuroraProtocolService.launchOrResumeApp(
-                    host: host,
-                    certSha256Hex: cert,
-                    appId: launchAppID,
-                    width: dims.width,
-                    height: dims.height,
-                    fps: hp.fps,
+            guard let route = await MobileMediaRoute.open(host) else {
+                if streamEpoch == epoch { showToast("串流通道暂不可用") }
+                return
+            }
+            guard epoch == streamEpoch, companionEpoch == accountEpoch else {
+                route.close()
+                return
+            }
+            defer { if streamEpoch != epoch || mediaRoute == nil { route.close() } }
+            if let launch = await AuroraProtocolService.launchOrResumeApp(
+                host: host,
+                certSha256Hex: cert,
+                appId: launchAppID,
+                width: dims.width,
+                height: dims.height,
+                fps: hp.fps,
+                hdrEnabled: effectiveHdr,
+                yuv444Enabled: effective444,
+                muteHostSpeakers: !watchOnly && hp.muteHostSpeakers,
+                resume: resuming,
+                safetySessionID: binding?.id
+            ) {
+                guard epoch == streamEpoch, companionEpoch == accountEpoch, activeAccount?.id == account,
+                      launch.safetySessionID == binding?.id else { return }
+                mediaRoute = route
+                streamEngine.startMoonlightStream(
+                    address: route.address,
+                    rtspUrl: launch.sessionUrl0,
+                    appVersion: info.appVersion,
+                    serverCodecSupport: info.codecSupport,
+                    relayBasePort: route.basePort,
+                    width: Int32(dims.width),
+                    height: Int32(dims.height),
+                    fps: Int32(hp.fps),
+                    bitrateKbps: Int32(hp.bitrateKbps),
+                    codecPref: hp.codec.coreCode,
                     hdrEnabled: effectiveHdr,
                     yuv444Enabled: effective444,
-                    muteHostSpeakers: !watchOnly && hp.muteHostSpeakers,
-                    resume: resuming,
-                    safetySessionID: binding?.id
-                ) {
-                    guard epoch == streamEpoch, activeAccount?.id == account,
-                          launch.safetySessionID == binding?.id else { return }
-                    streamEngine.startMoonlightStream(
-                        address: host,
-                        rtspUrl: launch.sessionUrl0,
-                        appVersion: info.appVersion,
-                        serverCodecSupport: info.codecSupport,
-                        width: Int32(dims.width),
-                        height: Int32(dims.height),
-                        fps: Int32(hp.fps),
-                        bitrateKbps: Int32(hp.bitrateKbps),
-                        codecPref: hp.codec.coreCode,
-                        hdrEnabled: effectiveHdr,
-                        yuv444Enabled: effective444,
-                        surround51: false,
-                        watchOnly: watchOnly,
-                        riAesKey16: launch.riKey16,
-                        riAesIv16: launch.riIv16
-                    )
-                    if let binding {
-                        safetyBinding = binding
-                        safetyAppID = launch.resolvedAppID
-                        beginSessionSafety(binding, epoch: epoch)
-                    }
-                } else if epoch == streamEpoch {
-                    activeSession?.safety.phase = .inactive
-                    showToast("被控端未确认串流请求")
+                    surround51: false,
+                    watchOnly: watchOnly,
+                    riAesKey16: launch.riKey16,
+                    riAesIv16: launch.riIv16
+                )
+                monitorDisplays()
+                if let binding {
+                    safetyAccountEpoch = accountEpoch
+                    safetyBinding = binding
+                    safetyAppID = launch.resolvedAppID
+                    beginSessionSafety(binding, epoch: epoch)
                 }
+            } else if epoch == streamEpoch, companionEpoch == accountEpoch {
+                activeSession?.safety.phase = .inactive
+                showToast("被控端未确认串流请求")
+            }
         }
     }
 
     public func disconnectStream() {
-        let ending = safetyBinding
+        displayTask?.cancel()
+        let accountEpoch = companionEpoch
+        let ending = safetyAccountEpoch == accountEpoch ? safetyBinding : nil
         let acknowledged = sessionSafety?.state.snapshot != nil
         sessionSafety?.revoke()
         sessionSafety = nil
         safetyBinding = nil
         safetyAppID = nil
+        safetyAccountEpoch = nil
         streamEpoch = UUID()
         let epoch = streamEpoch
         bitrateTask?.cancel()
@@ -690,14 +714,17 @@ public final class AuroraMobileStore: ObservableObject {
         savingWallpaper = false
         onVkWheelVector(dx: 0, dy: 0)
         streamEngine.stopSession()
+        mediaRoute?.close()
+        mediaRoute = nil
         activeSession = nil
         closeSheet()
         currentView = .devices
         // Sunshine also accepts finish after detach during the 45 s handoff grace period.
         if let ending, ending.scope.account == activeAccount?.id {
             Task {
+                guard companionEpoch == accountEpoch, activeAccount?.id == ending.scope.account else { return }
                 let reply = await ending.request(.finish)
-                guard epoch == streamEpoch, activeAccount?.id == ending.scope.account, acknowledged else { return }
+                guard epoch == streamEpoch, companionEpoch == accountEpoch, acknowledged else { return }
                 if case .ok = reply { return }
                 showToast("被控端未确认结束请求，声音和锁屏策略可能延后执行")
             }
@@ -710,6 +737,7 @@ public final class AuroraMobileStore: ObservableObject {
             current: { [weak self] in
                 guard let self, let session = self.activeSession, !session.watchOnly else { return false }
                 return self.streamEpoch == epoch && self.safetyBinding == binding
+                    && self.safetyAccountEpoch == self.companionEpoch
                     && self.activeAccount?.id == binding.scope.account
                     && session.device.hostUuid == binding.scope.device
                     && session.activeApp.id == binding.scope.app
@@ -732,11 +760,87 @@ public final class AuroraMobileStore: ObservableObject {
     func setCaptureGain(_ percent: Int) { sessionSafety?.setGain(percent) }
 
     public func selectDisplay(_ display: RemoteDisplay) {
-        guard var s = activeSession else { return }
-        s.activeDisplay = display
-        activeSession = s
-        streamEngine.armDisplayBarrier(generation: 1, firstFrame: 1)
-        showToast("已切换至「\(display.name)」")
+        guard let id = UInt32(display.id), display.selectable, activeSession?.activeDisplay.id != display.id else { return }
+        monitorDisplays(.select(id))
+    }
+
+    func addDisplay() {
+        guard activeSession?.canCreateDisplay == true else { return }
+        monitorDisplays(.create)
+    }
+
+    func removeDisplay(_ display: RemoteDisplay) {
+        guard let session = activeSession, display.isVirtual, let id = UInt32(display.id) else { return }
+        if session.activeDisplay.id == display.id {
+            guard let physical = session.sessionDisplays.first(where: { !$0.isVirtual && $0.selectable }),
+                  let fallback = UInt32(physical.id) else { return }
+            monitorDisplays(.select(fallback), removeAfterSwitch: id)
+        } else if display.removable {
+            monitorDisplays(.remove(id))
+        }
+    }
+
+    private func monitorDisplays(_ initial: DisplayInventory.Command = .list, removeAfterSwitch: UInt32? = nil) {
+        guard let session = activeSession, let host = session.device.lanAddress ?? session.device.tailscaleAddress,
+              let cert = session.device.certSha256Hex,
+              initial == .list || (!session.watchOnly && !session.switchingDisplay) else { return }
+        displayTask?.cancel()
+        let epoch = streamEpoch
+        activeSession?.switchingDisplay = initial != .list
+        displayTask = Task { [weak self] in
+            var command = initial
+            var retiring = removeAfterSwitch
+            var requested: UInt32?
+            var generation: UInt32?
+            var attempts = 0
+            var delay: UInt64 = initial == .list ? 800 : 0
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: delay * 1_000_000) } catch { return }
+                guard self?.streamEpoch == epoch else { return }
+                let result = await DisplayInventory.request(attempts == 0 ? command : .list, host: host, certificate: cert)
+                guard let self, !Task.isCancelled, self.streamEpoch == epoch, var current = self.activeSession else { return }
+                var pending = false
+                if let result {
+                    pending = result.pendingDisplayId != nil
+                    if pending, let gen = result.switchGeneration, let frame = result.firstFrame, gen != generation {
+                        generation = gen
+                        self.streamEngine.armDisplayBarrier(generation: gen, firstFrame: frame)
+                    }
+                    current.sessionDisplays = result.displays.map { $0.display(canSelect: result.canSelect) }
+                    current.canCreateDisplay = !pending && result.canCreate
+                    if command == .create && attempts == 0 { requested = result.displayId }
+                    if let active = result.active, !pending {
+                        current.activeDisplay = active.display(canSelect: result.canSelect)
+                        switch command {
+                        case .select(let id) where active.id == id:
+                            if let old = retiring, result.displays.contains(where: { $0.id == old && $0.removable }) {
+                                retiring = nil
+                                command = .remove(old)
+                                attempts = 0
+                                delay = 0
+                                self.activeSession = current
+                                continue
+                            }
+                            if retiring != nil { self.showToast("远端未允许移除这块显示器") }
+                            command = .list
+                        case .remove(let id) where !result.displays.contains(where: { $0.id == id }):
+                            command = .list
+                        case .create where result.displays.contains(where: { $0.id == requested && $0.ready }):
+                            command = .list
+                        default: break
+                        }
+                    }
+                }
+                attempts += 1
+                if command != .list && (attempts >= 25 || (attempts == 1 && result == nil)) {
+                    self.showToast("远端未确认显示器更改")
+                    command = .list
+                }
+                current.switchingDisplay = pending || command != .list
+                if current != self.activeSession { self.activeSession = current }
+                delay = current.switchingDisplay ? 300 : 4000
+            }
+        }
     }
 
     public func selectPrivacy(_ mode: PrivacyProtectionMode) {

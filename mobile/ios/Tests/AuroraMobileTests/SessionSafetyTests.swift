@@ -25,7 +25,8 @@ final class SessionSafetyTests: XCTestCase {
             XCTAssertNotEqual(initial.scope.preferenceKey, next.scope.preferenceKey)
         }
         XCTAssertNotEqual(initial.id, try bind(initial, app: 2).id)
-        XCTAssertThrowsError(try bind(initial, certificate: "invalid"))
+        XCTAssertNil(SessionSafetyBinding(account: "alice", device: "pc", app: 1, host: "192.168.0.3",
+                                          fingerprint: "invalid", continuing: initial))
         for invalid in ["", pin, String(repeating: "A", count: 32), String(repeating: "0", count: 31) + "\n"] {
             XCTAssertFalse(SessionSafetyBinding.validID(invalid))
         }
@@ -64,20 +65,20 @@ final class SessionSafetyTests: XCTestCase {
     @MainActor
     func testRestoreWaitsForReadyThenReadsBackPendingMute() async {
         let test = SafetyScript(["unavailable", "starting 0 1 0 1 1 1", "ok 0 1 0 1 1 1",
-                                 "pending", "ok 1 1 0 1 1 1", "ok 1 0 0 1 1 1", "ok 1 0 1 1 1 1",
+                                 "ok 0 1 1 1 1 1", "pending", "ok 1 1 1 1 1 1", "ok 1 0 1 1 1 1",
                                  "gain 100", "gain 57"])
         var saved = SessionSafetyPreferences()
         saved.switches = ["mute": true, "restore": false, "lock": true]
         saved.gain = 57
         let client = test.start(saved)
         await test.wait { client.state.canChangeGain }
-        XCTAssertEqual(test.sent, [.status, .status, .status, .set(.mute, true), .status,
-                                   .set(.restore, false), .set(.lock, true), .gainStatus, .gain(57)])
+        XCTAssertEqual(test.sent, [.status, .status, .status, .set(.lock, true), .set(.mute, true), .status,
+                                   .set(.restore, false), .gainStatus, .gain(57)])
         XCTAssertEqual(client.state.snapshot?.lockOnEnd, true)
         XCTAssertEqual(client.state.gain, 57)
         XCTAssertTrue(test.persisted.isEmpty)
         XCTAssertTrue(test.errors.isEmpty)
-        XCTAssertEqual(Array(test.delays.prefix(2)), [200_000_000, 400_000_000])
+        XCTAssertEqual(Array(test.delays.prefix(2)), [350_000_000, 700_000_000])
     }
 
     @MainActor
@@ -122,6 +123,42 @@ final class SessionSafetyTests: XCTestCase {
         await test.wait { client.state.gain == 0 }
         XCTAssertEqual(test.sent, [.status, .gainStatus, .gain(0)])
         XCTAssertEqual(test.persisted.last?.gain, 0)
+    }
+
+    @MainActor
+    func testLostWriteReplyOnlyPersistsAfterMatchingReadBack() async {
+        let test = SafetyScript(["ok 0 1 0 1 1 1", "gain 100", "no response", "ok 0 1 1 1 1 1",
+                                 "no response", "gain 100"])
+        let client = test.start()
+        await test.wait { client.state.canChangeGain }
+        client.set(.lock, enabled: true)
+        await test.wait { client.state.phase == .ready }
+        client.setGain(42)
+        await test.wait { client.state.canChangeGain }
+        XCTAssertEqual(test.sent, [.status, .gainStatus, .set(.lock, true), .status, .gain(42), .gainStatus])
+        XCTAssertEqual(test.persisted.count, 1)
+        XCTAssertEqual(test.persisted.last?.switches, ["lock": true])
+        XCTAssertNil(test.persisted.last?.gain)
+        XCTAssertEqual(client.state.gain, 100)
+        XCTAssertEqual(test.errors.count, 1)
+    }
+
+    func testPreferencesDoNotCrossAccountOrCertificate() throws {
+        let suite = "safety-tests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func endpoint(_ account: String, _ certificate: String) throws -> SessionSafetyBinding {
+            try XCTUnwrap(SessionSafetyBinding(account: account, device: "pc", app: 1,
+                                               host: "192.168.0.3", fingerprint: certificate))
+        }
+        var preferences = SessionSafetyPreferences()
+        preferences.switches["lock"] = true
+        preferences.gain = 0
+        preferences.save(for: try endpoint("a", pin), defaults: defaults)
+        XCTAssertEqual(SessionSafetyPreferences.load(for: try endpoint("a", pin), defaults: defaults), preferences)
+        for binding in [try endpoint("b", pin), try endpoint("a", String(repeating: "3", count: 64))] {
+            XCTAssertEqual(SessionSafetyPreferences.load(for: binding, defaults: defaults), SessionSafetyPreferences())
+        }
     }
 
     @MainActor

@@ -2,10 +2,30 @@
 package io.github.blowingwind05.aurora
 
 import io.github.blowingwind05.aurora.model.*
+import io.github.blowingwind05.aurora.protocol.DisplayInventory
 import org.junit.Assert.*
 import org.junit.Test
 
 class MobilePreferencesTest {
+    @Test fun onlyHostOwnedDisplaysCanBeRemoved() {
+        val wire = """{"status":"pending","activeDisplayId":42,"pendingDisplayId":17,
+            "switchGeneration":99,"firstFrame":1874,"canCreate":false,"canSelect":false,
+            "displays":[{"id":42,"name":"Internal","kind":"physical","ready":true,
+            "removable":true,"selectable":true},{"id":17,"kind":"virtual","name":"V",
+            "ready":true,"selectable":true,"removable":true}]}"""
+        val inventory = requireNotNull(DisplayInventory.parse(wire))
+        assertFalse(inventory.canCreate)
+        assertFalse(inventory.displays.first().removable)
+        assertTrue(inventory.displays.last().removable)
+        assertTrue(inventory.displays.none { it.selectable })
+        assertEquals("42", inventory.activeId)
+        assertEquals("17", inventory.pendingId)
+        assertEquals(99, inventory.generation)
+        assertEquals(1874L, inventory.firstFrame)
+        assertNull(DisplayInventory.parse(wire.replace("\"id\":17", "\"id\":42")))
+        assertNull(DisplayInventory.parse(wire.replace("pending\"", "denied\"")))
+    }
+
     @Test fun perDeviceAudioAndBitrate() {
         val first = HostStreamProfile(hostKey = "one")
         assertEquals(80, first.streamVolumePercent)
