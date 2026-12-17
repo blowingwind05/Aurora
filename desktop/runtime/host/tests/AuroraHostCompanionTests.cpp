@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "AuroraHostCompanionRpc.h"
 #include <atomic>
+#include <fstream>
 #include <iostream>
 
 using namespace Aurora::Companion;
@@ -61,6 +62,31 @@ void configTests(const std::filesystem::path& profile)
     check(!Aurora::HostService::protectedPath(path, false, &nobody), "user-owned config passed privileged ACL check");
 }
 
+void sessionFlagTests()
+{
+    using Aurora::HostService::sessionLockFlag;
+    WTSINFOEXW info{};
+    info.Level = 1;
+    auto& detail = info.Data.WTSInfoExLevel1;
+    detail.SessionId = 7;
+    detail.SessionState = WTSActive;
+    detail.SessionFlags = WTS_SESSIONSTATE_LOCK;
+    check(sessionLockFlag(&info, sizeof(info), 7) == true, "locked console");
+    detail.SessionFlags = WTS_SESSIONSTATE_UNLOCK;
+    check(sessionLockFlag(&info, sizeof(info), 7) == false, "unlocked console");
+    check(!sessionLockFlag(nullptr, 0, 7), "missing session info");
+    check(!sessionLockFlag(&info, sizeof(info) - 1, 7), "truncated session info");
+    check(!sessionLockFlag(&info, sizeof(info), 8), "different session");
+    detail.SessionState = WTSDisconnected;
+    check(!sessionLockFlag(&info, sizeof(info), 7), "disconnected session");
+    detail.SessionState = WTSActive;
+    detail.SessionFlags = -1;
+    check(!sessionLockFlag(&info, sizeof(info), 7), "unknown flag");
+    detail.SessionFlags = WTS_SESSIONSTATE_UNLOCK;
+    info.Level = 2;
+    check(!sessionLockFlag(&info, sizeof(info), 7), "unexpected structure version");
+}
+
 void pairingSnapshotTests(const std::filesystem::path& profile)
 {
     const auto path = profile / L"pairing-snapshot-fixture.json";
@@ -89,7 +115,13 @@ try {
     check(!serviceFocus.supported && !serviceFocus.passwordFocused, "focus unavailable outside service mode");
     Options options;
     options.profile = std::filesystem::absolute(argv[1]);
+    options.publishDiagnostics = [path = options.profile / (std::to_string(GetCurrentProcessId()) + ".log")](std::string_view snapshot) {
+        std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+        stream << snapshot;
+        return stream.flush().good();
+    };
     configTests(options.profile);
+    sessionFlagTests();
     pairingSnapshotTests(options.profile);
     HANDLE raw = nullptr;
     check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw), "process token");
@@ -111,6 +143,12 @@ try {
     const auto state = options.profile / L"sunshine_state.json";
     std::atomic<bool> grant{true};
     std::atomic<AuroraHostServiceDesktop> desktop{AuroraHostServiceDesktop::Ordinary};
+    std::atomic<int> sessionLocked{0};
+    options.consoleLockFlag = [&](unsigned long) -> std::optional<bool> {
+        const int value = sessionLocked.load();
+        if (value < 0) return std::nullopt;
+        return value == 1;
+    };
     std::atomic<AuroraHostLockFocus> lockFocus{AuroraHostLockFocus{}};
     options.desktopState = [&] { return desktop.load(); };
     options.lockFocus = [&] { return lockFocus.load(); };
@@ -124,8 +162,11 @@ try {
         if (line == "expire") { grant = false; server.notifyGrantsExpired(); }
         else if (line == "grant") grant = true;
         else if (line == "age") grant = false;
-        else if (line == "ordinary") desktop = AuroraHostServiceDesktop::Ordinary;
-        else if (line == "locked") desktop = AuroraHostServiceDesktop::Locked;
+        else if (line == "ordinary") { desktop = AuroraHostServiceDesktop::Ordinary; sessionLocked = 0; }
+        else if (line == "locked") { desktop = AuroraHostServiceDesktop::Locked; sessionLocked = 1; }
+        else if (line == "session-locked") sessionLocked = 1;
+        else if (line == "session-unlocked") sessionLocked = 0;
+        else if (line == "session-unknown") sessionLocked = -1;
         else if (line == "denied") desktop = AuroraHostServiceDesktop::Denied;
         else if (line == "focus-unsupported") lockFocus = AuroraHostLockFocus{};
         else if (line == "focus-curtain") lockFocus = AuroraHostLockFocus{true, false};

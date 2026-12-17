@@ -18,6 +18,7 @@ public:
         bool supported = false;
         bool focusSupported = false;
         bool passwordFocused = false;
+        bool sessionStateKnown = false;
     };
 
     CompanionClient(QString host, quint16 port, QByteArray hostCertificateSha256,

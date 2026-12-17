@@ -388,6 +388,93 @@ private slots:
         QCOMPARE(sends, 1);
         QCOMPARE(queries, duringPoll ? 3 : 2);
     }
+
+    void windows11CurtainWakeTransitionsToWinlogon() {
+        auto store = createMemorySecretStore();
+        QVERIFY(store->savePassword(key, "sample"));
+        int queries = 0, wakes = 0, sends = 0;
+        AutoUnlockController controller(*store, [&](auto reply) {
+            ++queries;
+            if (queries <= 2) reply(true, false, false, false, {}, true);        // Stage 1: locked on Default desktop
+            else if (queries == 3) reply(false, false, false, false, {}, false); // Brief desktop switch transition
+            else if (queries == 4) reply(true, true, true, false, {}, true);     // Stage 2: Winlogon, focus pending
+            else if (queries == 5) reply(true, true, true, true, {}, true);      // Stage 2: Winlogon, password focused
+            else reply(false, true, false, false, {}, true);                     // Unlocked
+        }, [&](const QByteArray &bytes, UnlockInputMode mode) {
+            ++sends;
+            return bytes == "sample" && mode == UnlockInputMode::Direct;
+        }, [&] { ++wakes; return true; }, 1, 1, 6);
+        controller.setRemoteIsWindows(true);
+        QSignalSpy messages(&controller, &AutoUnlockController::status);
+
+        controller.playbackReady(key, true);
+        QCOMPARE(wakes, 1);
+        QCOMPARE(sends, 0);
+        QCOMPARE(queries, 1);
+        controller.acknowledgeWake(true);
+        QTRY_COMPARE(messages.count(), 1);
+        QCOMPARE(messages.first().first().toString(), QStringLiteral("远端桌面已解锁"));
+        QCOMPARE(wakes, 1);
+        QCOMPARE(sends, 1);
+        QCOMPARE(queries, 6);
+    }
+
+    void windows11CurtainNeverReachesWinlogon() {
+        auto store = createMemorySecretStore();
+        QVERIFY(store->savePassword(key, "sample"));
+        int queries = 0, wakes = 0, sends = 0;
+        AutoUnlockController controller(*store, [&](auto reply) {
+            ++queries;
+            reply(true, false, false, false, {}, true); // Stuck in Stage 1 (Default desktop locked)
+        }, [&](const QByteArray &, UnlockInputMode) {
+            ++sends;
+            return true;
+        }, [&] { ++wakes; return true; }, 1, 1, 3);
+        controller.setRemoteIsWindows(true);
+        QSignalSpy messages(&controller, &AutoUnlockController::status);
+
+        controller.playbackReady(key, true);
+        QCOMPARE(wakes, 1);
+        QCOMPARE(sends, 0);
+        controller.acknowledgeWake(true);
+        QTRY_COMPARE(messages.count(), 1);
+        QCOMPARE(messages.first().first().toString(), QStringLiteral("未检测到锁屏密码框聚焦，请手动解锁"));
+        QCOMPARE(wakes, 1);
+        QCOMPARE(sends, 0);
+        QCOMPARE(queries, 4);
+    }
+
+    void unsupportedNonCurtainStatesNeverWake_data() {
+        QTest::addColumn<bool>("locked");
+        QTest::addColumn<bool>("sessionStateKnown");
+        QTest::newRow("unknown-session") << false << false;
+        QTest::newRow("winlogon-uac-unlocked") << false << true;
+        QTest::newRow("legacy-unsupported-locked") << true << false;
+    }
+
+    void unsupportedNonCurtainStatesNeverWake() {
+        QFETCH(bool, locked);
+        QFETCH(bool, sessionStateKnown);
+        auto store = createMemorySecretStore();
+        QVERIFY(store->savePassword(key, "sample"));
+        int queries = 0, wakes = 0, sends = 0;
+        AutoUnlockController controller(*store, [&](auto reply) {
+            ++queries;
+            reply(locked, false, false, false, {}, sessionStateKnown);
+        }, [&](const QByteArray &, UnlockInputMode) {
+            ++sends;
+            return true;
+        }, [&] { ++wakes; return true; }, 1, 1, 3);
+        controller.setRemoteIsWindows(true);
+        QSignalSpy messages(&controller, &AutoUnlockController::status);
+
+        controller.playbackReady(key, true);
+        QCOMPARE(messages.count(), 1);
+        QCOMPARE(messages.first().first().toString(), QStringLiteral("无法确认远端锁屏状态，请手动解锁"));
+        QCOMPARE(wakes, 0);
+        QCOMPARE(sends, 0);
+        QCOMPARE(queries, 1);
+    }
 };
 QTEST_GUILESS_MAIN(SecurityTests)
 #include "SecurityTests.moc"

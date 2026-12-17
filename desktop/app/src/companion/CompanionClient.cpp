@@ -177,7 +177,8 @@ void CompanionClient::lockState(Reply<LockState> reply)
         const auto locked = result.value("locked"), supported = result.value("supported");
         if (error.isEmpty() && !(locked.isBool() && supported.isBool())) error = "Invalid lock state response";
         reply({locked.toBool(), error.isEmpty() && supported.toBool(),
-               result.value("focusSupported").toBool(), result.value("passwordFocused").toBool()}, error);
+               result.value("focusSupported").toBool(), result.value("passwordFocused").toBool(),
+               error.isEmpty() && result.value("sessionStateKnown").toBool()}, error);
     });
 }
 

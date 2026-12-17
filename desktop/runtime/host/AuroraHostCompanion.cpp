@@ -8,7 +8,9 @@
 #include <openssl/ssl.h>
 #include <array>
 #include <atomic>
+#include <cstdio>
 #include <ctime>
+#include <deque>
 #include <limits>
 
 namespace Aurora::Companion {
@@ -164,6 +166,46 @@ struct Server::State {
     std::array<Slot, 32> slots;
     std::mutex connections;
 
+    // Only record fixed labels, a host-generated sequence and numeric RPC status.
+    // Polling and file chunks must not push useful events out of the history.
+    std::atomic<unsigned long> sequence{0};
+    std::mutex historyMutex;
+    std::deque<std::string> history;
+    bool dirty = false;
+
+    void record(unsigned long serial, const char* event, int code = 0) noexcept
+    {
+        if (!options.publishDiagnostics) return;
+        try {
+            SYSTEMTIME t;
+            GetLocalTime(&t);
+            char line[128];
+            std::snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d:%02d.%03d #%lu %s code=%d\n",
+                t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, serial, event, code);
+            std::lock_guard lock(historyMutex);
+            history.emplace_back(line);
+            if (history.size() > 128) history.pop_front();
+            dirty = true;
+        } catch (...) {} // Diagnostics must not stop a connection.
+    }
+
+    void publishHistory() noexcept
+    {
+        if (!options.publishDiagnostics) return;
+        try {
+            std::string snapshot;
+            {
+                std::lock_guard lock(historyMutex);
+                if (!dirty) return;
+                for (const auto& line : history) snapshot += line;
+                dirty = false;
+            }
+            if (options.publishDiagnostics(snapshot)) return;
+        } catch (...) {}
+        std::lock_guard lock(historyMutex);
+        dirty = true;
+    }
+
     void expire()
     {
         std::lock_guard lock(connections);
@@ -180,6 +222,7 @@ struct Server::State {
         if (acceptor.joinable()) acceptor.join();
         if (listener != INVALID_SOCKET) closesocket(listener);
         for (auto& slot : slots) if (slot.worker.joinable()) slot.worker.join();
+        publishHistory();
         if (winsock) WSACleanup();
     }
 
@@ -197,10 +240,13 @@ struct Server::State {
                 {"features", {"clipboard", "files", "lockState", "power"}}};
         }
         if (method == "system.lockState") {
-            const auto state = options.desktopState();
-            const bool locked = state == AuroraHostServiceDesktop::Locked;
-            Json reply{{"locked", locked}, {"supported", state != AuroraHostServiceDesktop::Denied}};
-            if (locked && options.lockFocus) {
+            const auto snapshot = options.consoleSnapshot();
+            // Older peers use "supported" for actions. A read-only observer can
+            // still report a known WTS state independently of desktop eligibility.
+            Json reply{{"locked", snapshot.locked.value_or(false)},
+                       {"sessionStateKnown", snapshot.locked.has_value()},
+                       {"supported", snapshot.ordinaryUnlocked() || snapshot.confirmedLockDesktop()}};
+            if (snapshot.confirmedLockDesktop() && options.lockFocus) {
                 const auto focus = options.lockFocus();
                 if (focus.supported) {
                     reply["focusSupported"] = true;
@@ -225,10 +271,12 @@ struct Server::State {
     }
 
     // A missing id denotes a notification. Envelope/parse errors always terminate the stream.
-    Json process(Slot& slot, SSL* ssl, const std::string& pem, std::string_view line, bool& fatal)
+    Json process(Slot& slot, SSL* ssl, const std::string& pem, std::string_view line, bool& fatal,
+                 unsigned long& serial)
     {
         Json reply{{"jsonrpc", "2.0"}, {"id", nullptr}};
         fatal = true;
+        int status = 0;
         try {
             if (line.size() > LineLimit) throw RpcError{-32600, "request too large"};
             Json request;
@@ -242,15 +290,40 @@ struct Server::State {
             if (!currentLeaf(SSL_get0_peer_certificate(ssl)) || !options.clients.stillPaired(pem) || slot.revoked)
                 throw RpcError{-32001, "unauthorized"};
             fatal = false;
+            const auto& method = request["method"].get_ref<const std::string&>();
+            for (const char* label : {"system.capabilities", "system.lockState", "system.power"}) {
+                if (method == label) {
+                    serial = ++sequence;
+                    record(serial, label);
+                    break;
+                }
+            }
             if (request.contains("id")) reply["id"] = request["id"];
             else reply.erase("id");
             const auto params = request.value("params", Json::object());
             if (!params.is_object()) throw RpcError{-32602, "params must be an object"};
-            reply["result"] = dispatch(request["method"].get_ref<const std::string&>(), params);
+            reply["result"] = dispatch(method, params);
+            if (method == "system.lockState") {
+                // Summarize the actual reply without another desktop query or logging its payload.
+                const auto& result = reply.at("result");
+                const bool locked = result.at("locked").get<bool>();
+                const bool supported = result.at("supported").get<bool>();
+                const bool known = result.at("sessionStateKnown").get<bool>();
+                record(serial, !known ? "state.unknown" :
+                    locked ? (supported ? "state.locked" : "state.locked_default") :
+                             (supported ? "state.unlocked" : "state.unlocked_desktop_pending"));
+            }
         } catch (const RpcError& error) {
+            status = error.code;
             reply["error"] = {{"code", error.code}, {"message", error.message}};
         } catch (const Json::exception&) {
+            status = -32602;
             reply["error"] = {{"code", -32602}, {"message", "invalid parameters"}};
+        }
+        if (serial) record(serial, "handled", status);
+        else if (fatal) {
+            serial = ++sequence;
+            record(serial, "rejected", status);
         }
         return reply;
     }
@@ -263,6 +336,7 @@ struct Server::State {
             !tlsIo(ssl.get(), socket, Clock::now() + RequestTimeout, [&] { return SSL_accept(ssl.get()); })) return;
         const auto pem = peerPem(ssl.get());
         if (pem.empty() || !options.clients.authorizeNewConnection(pem) || !options.clients.stillPaired(pem)) return;
+        record(++sequence, "paired");
         std::string input;
         size_t scan = 0;
         auto deadline = Clock::now() + IdleTimeout;
@@ -284,17 +358,28 @@ struct Server::State {
             }
             if (Clock::now() >= deadline) return;
             bool fatal;
-            auto reply = process(slot, ssl.get(), pem, std::string_view(input).substr(0, end), fatal);
+            unsigned long serial = 0;
+            auto reply = process(slot, ssl.get(), pem, std::string_view(input).substr(0, end), fatal, serial);
             if (reply.contains("id")) {
                 auto wire = reply.dump() + '\n';
-                if (wire.size() > LineLimit + 1 || slot.revoked) return;
+                if (wire.size() > LineLimit + 1 || slot.revoked) {
+                    if (serial) record(serial, "reply.skipped");
+                    return;
+                }
                 for (size_t at = 0; at < wire.size();) {
                     const auto n = tlsIo(ssl.get(), socket, deadline, [&] {
                         return SSL_write(ssl.get(), wire.data() + at, static_cast<int>(wire.size() - at));
                     });
-                    if (!n) return;
+                    if (!n) {
+                        if (serial) record(serial, "reply.write_failed");
+                        return;
+                    }
                     at += n;
                 }
+                // This is a local TLS write, never an acknowledgement by the caller.
+                if (serial) record(serial, "reply.written");
+            } else if (serial) {
+                record(serial, "notification.no_reply");
             }
             if (fatal) { SSL_shutdown(ssl.get()); return; }
             input.erase(0, end + 1);
@@ -305,7 +390,13 @@ struct Server::State {
 
     void acceptLoop()
     {
+        auto nextPublish = Clock::now();
+        record(++sequence, "listening");
         while (!stopping) {
+            if (Clock::now() >= nextPublish) {
+                publishHistory();
+                nextPublish = Clock::now() + 1s;
+            }
             if (!waitSocket(listener, false, Clock::now() + 100ms)) continue;
             SOCKET socket = accept(listener, nullptr, nullptr);
             if (socket == INVALID_SOCKET) continue;

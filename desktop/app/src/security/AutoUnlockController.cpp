@@ -17,7 +17,7 @@ AutoUnlockController::AutoUnlockController(LocalSecretStore &store, QueryLockSta
                                            int delayMs, int focusPollMs, int maxFocusPolls, QObject *parent)
     : QObject(parent), store_(store), query_(std::move(queryLockState)), send_(std::move(sendUnlockSecret)),
       wake_(std::move(sendUnlockWake)), delayMs_(qMax(0, delayMs)), focusPollMs_(qMax(0, focusPollMs)),
-      maxFocusPolls_(qBound(1, maxFocusPolls, 15))
+      maxFocusPolls_(qBound(1, maxFocusPolls, 25))
 {}
 
 void AutoUnlockController::resetSession()
@@ -128,26 +128,33 @@ void AutoUnlockController::scheduleVerification(const DeviceSecretKey &key)
 void AutoUnlockController::query(const DeviceSecretKey &key)
 {
     if (!query_) {
-        checked(key, stage_, false, false, false, false, QStringLiteral("unavailable"));
+        checked(key, stage_, false, false, false, false, QStringLiteral("unavailable"), false);
         return;
     }
     const auto queryHost = query_;
     queryHost([self = QPointer<AutoUnlockController>(this), gen = generation_, requestId = ++requestId_, key, stage = stage_]
-           (bool locked, bool supported, bool focusSupported, bool passwordFocused, QString error) {
+           (bool locked, bool supported, bool focusSupported, bool passwordFocused, QString error, bool sessionStateKnown) {
         if (!self || self->generation_ != gen || self->requestId_ != requestId || self->stage_ != stage) return;
         ++self->requestId_;
-        self->checked(key, stage, locked, supported, focusSupported, passwordFocused, error);
+        self->checked(key, stage, locked, supported, focusSupported, passwordFocused, error, sessionStateKnown);
     });
 }
 
 void AutoUnlockController::checked(const DeviceSecretKey &key, Stage stage, bool locked, bool supported,
-                                   bool focusSupported, bool passwordFocused, const QString &error)
+                                   bool focusSupported, bool passwordFocused, const QString &error,
+                                   bool sessionStateKnown)
 {
     const bool verify = stage == Stage::Verifying;
+    // Windows 11 Stage 1: WTS confirms the console session is locked while the
+    // input desktop is still Default (lock-screen curtain) before switching to Winlogon.
+    // Never send a password in this state; send a single Space wake and re-poll until
+    // Winlogon + focused credential input appears.
+    const bool lockedCurtain = !supported && sessionStateKnown && locked;
     // Only record fixed states. Never log host identifiers, secret data or backend error text.
     qCInfo(unlockDiagnostics) << "lock-state" << "verify" << verify << "queryFailed" << !error.isEmpty()
-                              << "supported" << supported << "locked" << locked
-                              << "focusSupported" << focusSupported << "focused" << passwordFocused;
+                              << "supported" << supported << "sessionStateKnown" << sessionStateKnown
+                              << "locked" << locked << "focusSupported" << focusSupported
+                              << "focused" << passwordFocused;
     // A failed status read has not sent any input. Retry the read with the
     // same session guard before deciding whether an unlock can be attempted.
     if (stage == Stage::Checking && query_ && !error.isEmpty() && verificationReads_ < 2) {
@@ -162,6 +169,20 @@ void AutoUnlockController::checked(const DeviceSecretKey &key, Stage stage, bool
         return;
     }
     if (stage == Stage::Checking) verificationReads_ = 0;
+    if (!verify && error.isEmpty() && lockedCurtain) {
+        if (stage == Stage::Checking) {
+            wake(key);
+        } else if (focusPolls_ < maxFocusPolls_) {
+            scheduleFocusPoll(key);
+        } else {
+            finish(QStringLiteral("未检测到锁屏密码框聚焦，请手动解锁"));
+        }
+        return;
+    }
+    if (stage == Stage::Focusing && (!error.isEmpty() || !supported) && focusPolls_ < maxFocusPolls_) {
+        scheduleFocusPoll(key);
+        return;
+    }
     if (!error.isEmpty() || !supported) {
         finish(QStringLiteral("无法确认远端锁屏状态，请手动解锁"));
         return;

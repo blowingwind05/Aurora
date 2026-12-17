@@ -34,7 +34,8 @@ CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin
           }}),
       unlock_(store, [this](AutoUnlockController::LockReply reply) {
           client_.lockState([reply](CompanionClient::LockState state, QString error) {
-              reply(state.locked, state.supported, state.focusSupported, state.passwordFocused, std::move(error));
+              reply(state.locked, state.supported, state.focusSupported, state.passwordFocused,
+                    std::move(error), state.sessionStateKnown);
           });
       }, std::move(send), std::move(wake)), key_(std::move(key))
 {

@@ -117,7 +117,7 @@ void ClipboardBridge::listen()
             HANDLE events[] = {stop_.get(), reconnect_.get()};
             while (WaitForMultipleObjects(2, events, FALSE, 100) == WAIT_TIMEOUT) {
                 std::lock_guard lock(mutex_);
-                if (!connected_ || options_.desktopState() != AuroraHostServiceDesktop::Ordinary ||
+                if (!connected_ || !options_.consoleSnapshot().ordinaryUnlocked() ||
                     !PeekNamedPipe(pipe_.get(), nullptr, 0, nullptr, nullptr, nullptr)) break;
             }
         }
@@ -137,7 +137,7 @@ Json ClipboardBridge::request(const std::string& method, const Json& params)
         connected_ = false;
         SetEvent(reconnect_.get());
     };
-    if (options_.desktopState() != AuroraHostServiceDesktop::Ordinary) {
+    if (!options_.consoleSnapshot().ordinaryUnlocked()) {
         if (connected_) disconnect();
         throw locked;
     }
@@ -163,7 +163,7 @@ Json ClipboardBridge::request(const std::string& method, const Json& params)
         if (reply.find('\n') != reply.size() - 1) throw unavailable;
         result = parseFrame(reply);
         if (result.at("id") != nextId_ || !result.at("ok").is_boolean()) throw unavailable;
-        if (options_.desktopState() != AuroraHostServiceDesktop::Ordinary) throw locked;
+        if (!options_.consoleSnapshot().ordinaryUnlocked()) throw locked;
         if (result.at("ok") == false) {
             if (!validText(result.at("error"))) throw unavailable;
         } else if (method == "clipboard.get" && !validText(result.at("text"))) throw unavailable;
