@@ -53,9 +53,13 @@
 供主控端「锁屏时自动解锁」在注入密码前向宿主机确认当前是否确实处于锁屏界面：
 - **Params**：`{}`
 - **Result**：`{ "locked": true, "supported": true }`
-- **平台实现**：Windows 使用 `WTSQuerySessionInformationW(WTSSessionInfoEx)`（及活动输入桌面兜底）；macOS 使用 `CGSessionCopyCurrentDictionary()` 的 `CGSSessionScreenIsLocked`。
+- Windows 服务模式从当前控制台会话读取 [WTS 会话标志](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ns-wtsapi32-wtsinfoex_level1_w)。[输入桌面](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-openinputdesktop)的名字不能单独说明会话是否已锁定。
+- 只读显示先检查可选的 `sessionStateKnown` 字段。为真时按 `locked` 显示，为假时显示未知。旧宿主缺少这个字段时沿用 `supported` 判断。操作仍受原有的 `supported` 和桌面权限约束。
+- Windows 11 会话已锁定、输入桌面仍为 `Default` 时（锁屏第一阶段封面），返回 `{"sessionStateKnown":true,"locked":true,"supported":false}`，本机记录 `state.locked_default`。旧客户端仍视为不支持而不注入密码；新版主控端仅发送一次空格唤醒并轮询 `system.lockState`，直到切换至 `Winlogon` 凭据桌面且密码框聚焦后才注入密码（若超时仍未聚焦则直接停止，不在 `Default` 桌面发送密码）。会话标志未知或当前桌面不可用时记录 `state.unknown`。
+- Windows 普通进程使用 WTS 会话信息，状态未知时再检查活动输入桌面。macOS 使用 `CGSessionCopyCurrentDictionary()` 的 `CGSSessionScreenIsLocked`。
 
 ### 3.4 `clipboard.get` / `clipboard.set`
+- Windows 服务仅在当前会话明确已解锁且普通桌面可用时连接剪贴板。读写前和返回结果前均复核，避免在会话刚锁定时交付前一次请求的内容。
 - `clipboard.get`：Params `{}` → Result `{ "text": "..." }`
 - `clipboard.set`：Params `{ "text": "..." }` → Result `{ "ok": true }`
 - **约束**：UTF-8 文本不超过 256 KiB、不含空字符（`\0`）；读取时自动跳过密码管理器等标记的隐私/敏感剪贴板格式（Windows `ExcludeClipboardContentFromMonitorProcessing` 等，macOS `org.nspasteboard.ConcealedType` 等）。

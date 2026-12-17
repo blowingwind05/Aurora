@@ -38,6 +38,30 @@ inline bool equal(std::wstring_view left, std::wstring_view right)
                              static_cast<int>(right.size()), TRUE) == CSTR_EQUAL;
 }
 
+// Desktop selection and the Windows session lock flag answer different questions.
+inline std::optional<bool> sessionLockFlag(const WTSINFOEXW* info, DWORD bytes, DWORD session)
+{
+    if (!info || bytes < sizeof(*info) || info->Level != 1) return std::nullopt;
+    const auto& detail = info->Data.WTSInfoExLevel1;
+    if (detail.SessionId != session || detail.SessionState != WTSActive) return std::nullopt;
+    if (detail.SessionFlags == WTS_SESSIONSTATE_LOCK) return true;
+    if (detail.SessionFlags == WTS_SESSIONSTATE_UNLOCK) return false;
+    return std::nullopt;
+}
+
+inline std::optional<bool> readConsoleLockFlag(DWORD session)
+{
+    if (!session || session == MAXDWORD || session != WTSGetActiveConsoleSessionId()) return std::nullopt;
+    LPWSTR buffer = nullptr;
+    DWORD bytes = 0;
+    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, session, WTSSessionInfoEx, &buffer, &bytes))
+        return std::nullopt;
+    auto flag = sessionLockFlag(reinterpret_cast<const WTSINFOEXW*>(buffer), bytes, session);
+    WTSFreeMemory(buffer);
+    if (session != WTSGetActiveConsoleSessionId()) return std::nullopt;
+    return flag;
+}
+
 inline std::filesystem::path knownDirectory(int id, const wchar_t* leaf = Directory)
 {
     wchar_t path[MAX_PATH]{};

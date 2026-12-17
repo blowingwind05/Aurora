@@ -503,6 +503,13 @@ void auroraHostServiceReady(AuroraHostAuthorize authorize)
     options.profile = Aurora::HostService::profileDirectory();
     options.ownerSid = Aurora::HostService::readOwnerSid();
     options.serviceSession = serviceSession;
+    options.consoleLockFlag = Aurora::HostService::readConsoleLockFlag;
+    options.publishDiagnostics = [owner = options.ownerSid](std::string_view snapshot) {
+        const auto folder = Aurora::HostService::controlDirectory();
+        const std::wstring_view reader(owner);
+        return !owner.empty() && !folder.empty() && Aurora::HostService::protectedPath(folder, true, &reader) &&
+            publishControlFile(folder / L"companion-requests.log", reader, snapshot);
+    };
     options.clients.authorizeNewConnection = authorize;
     options.clients.stillPaired = [file = options.profile / L"sunshine_state.json"](std::string_view pem) {
         return Aurora::Companion::pairedInState(file, pem);

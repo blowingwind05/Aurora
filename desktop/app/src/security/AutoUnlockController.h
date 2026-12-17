@@ -10,15 +10,25 @@ class AutoUnlockController final : public QObject {
     Q_OBJECT
 public:
     // Complete on the controller's thread. An empty error means the host replied.
-    using LockReply = std::function<void(bool locked, bool supported, bool focusSupported, bool passwordFocused,
-                                         QString error)>;
+    struct LockReply {
+        std::function<void(bool locked, bool supported, bool focusSupported, bool passwordFocused,
+                           QString error, bool sessionStateKnown)> fn;
+        LockReply() = default;
+        template<typename Fn, typename = std::enable_if_t<!std::is_same_v<std::decay_t<Fn>, LockReply>>>
+        LockReply(Fn &&callback) : fn(std::forward<Fn>(callback)) {}
+        explicit operator bool() const { return bool(fn); }
+        void operator()(bool locked, bool supported, bool focusSupported, bool passwordFocused,
+                        QString error, bool sessionStateKnown = false) const {
+            if (fn) fn(locked, supported, focusSupported, passwordFocused, std::move(error), sessionStateKnown);
+        }
+    };
     using QueryLockState = std::function<void(LockReply)>;
     // Synchronous handoff to the active playback process. Do not retain the buffer.
     using SendUnlockSecret = std::function<bool(const QByteArray &, UnlockInputMode)>;
     using SendUnlockWake = std::function<bool()>;
     AutoUnlockController(LocalSecretStore &store, QueryLockState queryLockState, SendUnlockSecret sendUnlockSecret,
                          SendUnlockWake sendUnlockWake = {}, int verificationDelayMs = 1600,
-                         int focusPollMs = 120, int maxFocusPolls = 15, QObject *parent = nullptr);
+                         int focusPollMs = 120, int maxFocusPolls = 20, QObject *parent = nullptr);
     void setRemoteIsWindows(bool windows) { remoteIsWindows_ = windows; }
     void playbackReady(const DeviceSecretKey &key, bool enabled, bool ready = true);
     void acknowledgeInput(bool delivered);
@@ -38,7 +48,7 @@ private:
     void scheduleVerification(const DeviceSecretKey &key);
     void query(const DeviceSecretKey &key);
     void checked(const DeviceSecretKey &key, Stage stage, bool locked, bool supported, bool focusSupported,
-                 bool passwordFocused, const QString &error);
+                 bool passwordFocused, const QString &error, bool sessionStateKnown);
     void finish(const QString &message);
     LocalSecretStore &store_;
     QueryLockState query_;

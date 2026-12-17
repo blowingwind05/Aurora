@@ -131,6 +131,39 @@ class CompanionTests(unittest.TestCase):
         except (ssl.SSLError, ConnectionResetError, ConnectionAbortedError):
             pass
 
+    def test_request_history(self):
+        conn = self.connect()
+        log = self.root / f"{self.server.pid}.log"
+        self.assertIn("error", conn.rpc("untrusted-method-do-not-log"))
+        for _ in range(66):
+            self.assertIn("result", conn.rpc("system.capabilities"))
+        for state in ("ordinary", "session-locked", "locked", "session-unlocked", "denied"):
+            self.control(state)
+            self.assertIn("result", conn.rpc("system.lockState"))
+        conn.sock.sendall(b'{"jsonrpc":"2.0","method":"system.capabilities"}\n')
+        self.assertEqual(conn.rpc("system.power", action="untrusted-param-do-not-log")["error"]["code"], -32602)
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            try:
+                history = log.read_text()
+                if ("handled code=-32602" in history and "notification.no_reply" in history
+                        and history.endswith("reply.written code=0\n") and len(history.splitlines()) == 128):
+                    break
+            except (FileNotFoundError, PermissionError):
+                pass
+            time.sleep(0.05)
+        else:
+            self.fail("missing local request history")
+        self.assertNotIn("do-not-log", history)
+        self.assertNotIn(socket.gethostname(), history)
+        self.assertIn("handled code=0", history)
+        self.assertRegex(history, r"#(\d+) system\.power code=0\n[^\n]*#\1 handled code=-32602")
+        for state in ("unlocked", "locked_default", "locked", "unlocked_desktop_pending", "unknown"):
+            self.assertRegex(history, r"#(\d+) system\.lockState code=0\n[^\n]*#\1 state\." + state
+                             + r" code=0\n[^\n]*#\1 handled code=0\n[^\n]*#\1 reply\.written code=0")
+        self.assertRegex(history, r"#(\d+) system\.capabilities code=0\n[^\n]*#\1 handled code=0\n"
+                         r"[^\n]*#\1 notification\.no_reply code=0")
+
     def test_mtls(self):
         self.assertEqual(self.connect().rpc("ping")["result"]["protocol"], "AURORA/AGENT/1")
         self.rejected(None)
@@ -198,11 +231,28 @@ class CompanionTests(unittest.TestCase):
         self.assertEqual(conn.rpc("terminal.open")["error"], {"code": -32601, "message": "terminal feature disabled"})
         for desktop, locked, supported in (("ordinary", False, True), ("locked", True, True), ("denied", False, False)):
             self.control(desktop)
-            self.assertEqual(conn.rpc("system.lockState")["result"], {"locked": locked, "supported": supported})
+            self.assertEqual(conn.rpc("system.lockState")["result"],
+                             {"locked": locked, "sessionStateKnown": desktop != "denied", "supported": supported})
         for action in ("lock", "sleep", "restart", "shutdown"):
             self.assertEqual(conn.rpc("system.power", action=action, dryRun=True)["result"],
                              {"action": action, "accepted": True})
         self.assertEqual(conn.rpc("system.power", action="shutdown", dryRun="true")["error"]["code"], -32602)
+
+    def test_session_desktop_disagreement(self):
+        conn = self.connect()
+        for step, locked, supported in (
+            ("ordinary", False, True),
+            ("session-locked", True, False),
+            ("session-unknown", False, False),
+            ("locked", True, True),
+            ("session-unlocked", False, False),
+            ("ordinary", False, True),
+        ):
+            with self.subTest(step=step):
+                self.control(step)
+                self.assertEqual(conn.rpc("system.lockState")["result"],
+                                 {"locked": locked, "sessionStateKnown": step != "session-unknown",
+                                  "supported": supported})
 
     def test_lock_focus(self):
         conn = self.connect()
@@ -214,11 +264,13 @@ class CompanionTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.control(mode)
                 self.assertEqual(conn.rpc("system.lockState")["result"],
-                                 {"locked": True, "supported": True, **extra})
+                                 {"locked": True, "sessionStateKnown": True, "supported": True, **extra})
         self.control("ordinary")
-        self.assertEqual(conn.rpc("system.lockState")["result"], {"locked": False, "supported": True})
+        self.assertEqual(conn.rpc("system.lockState")["result"],
+                         {"locked": False, "sessionStateKnown": True, "supported": True})
         self.control("denied")
-        self.assertEqual(conn.rpc("system.lockState")["result"], {"locked": False, "supported": False})
+        self.assertEqual(conn.rpc("system.lockState")["result"],
+                         {"locked": False, "sessionStateKnown": False, "supported": False})
 
     def test_fatal_frames(self):
         for frame, code in ((b"POST / HTTP/1.1\r\n", -32700), (b"[]\n", -32600),
@@ -290,10 +342,33 @@ class CompanionTests(unittest.TestCase):
             self.assertEqual(conn.rpc("clipboard.get")["error"], {"code": -32000, "message": "clipboard is busy"})
             self.assertEqual(conn.rpc("clipboard.get")["result"], {"text": text})
             worker.result(timeout=3)
-            for mode in ("locked", "denied"):
+            for mode in ("session-locked", "session-unknown", "locked", "denied"):
                 self.control(mode)
                 self.assertEqual(conn.rpc("clipboard.get")["error"],
                                  {"code": -32000, "message": "clipboard unavailable while screen is locked"})
+                self.assertEqual(conn.rpc("clipboard.set", text="test")["error"]["code"], -32000)
+
+    def test_clipboard_locked_during_read(self):
+        conn = self.connect()
+        with open_pipe(self.pipe) as bridge, concurrent.futures.ThreadPoolExecutor(1) as pool:
+            def respond():
+                request = json.loads(bridge.readline())
+                self.assertEqual(request["method"], "clipboard.get")
+                self.control("session-locked")
+                reply = {"id": request["id"], "ok": True, "text": "fixture-only"}
+                bridge.write(json.dumps(reply).encode() + b"\n")
+            worker = pool.submit(respond)
+            deadline = time.monotonic() + 4
+            while True:
+                reply = conn.rpc("clipboard.get")
+                if reply.get("error", {}).get("message") != "desktop clipboard bridge unavailable":
+                    break
+                if time.monotonic() >= deadline:
+                    self.fail("clipboard fixture did not connect")
+                time.sleep(.01)
+            worker.result(timeout=3)
+            self.assertEqual(reply, {"id": 1, "jsonrpc": "2.0",
+                                     "error": {"code": -32000, "message": "clipboard unavailable while screen is locked"}})
 
     def test_pipe_timeout(self):
         conn = self.connect()
