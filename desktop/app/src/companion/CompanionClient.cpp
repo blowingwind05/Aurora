@@ -176,6 +176,11 @@ void CompanionClient::lockState(Reply<LockState> reply)
     request("system.lockState", {}, [reply](QJsonObject result, QString error) {
         const auto locked = result.value("locked"), supported = result.value("supported");
         if (error.isEmpty() && !(locked.isBool() && supported.isBool())) error = "Invalid lock state response";
+        if (error.isEmpty() && supported.toBool() && !locked.toBool() && result.value("lockCurtain").toBool()) {
+            // The session is locked and still needs a wake key before we can check password focus.
+            reply({true, true, true, false}, {});
+            return;
+        }
         reply({locked.toBool(), error.isEmpty() && supported.toBool(),
                result.value("focusSupported").toBool(), result.value("passwordFocused").toBool(),
                error.isEmpty() && result.value("sessionStateKnown").toBool()}, error);

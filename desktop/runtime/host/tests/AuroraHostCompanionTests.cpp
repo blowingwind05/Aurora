@@ -164,8 +164,8 @@ try {
         else if (line == "age") grant = false;
         else if (line == "ordinary") { desktop = AuroraHostServiceDesktop::Ordinary; sessionLocked = 0; }
         else if (line == "locked") { desktop = AuroraHostServiceDesktop::Locked; sessionLocked = 1; }
-        else if (line == "session-locked") sessionLocked = 1;
-        else if (line == "session-unlocked") sessionLocked = 0;
+        else if (line == "session-locked" || line == "console-locked") sessionLocked = 1;
+        else if (line == "session-unlocked" || line == "console-unlocked") sessionLocked = 0;
         else if (line == "session-unknown") sessionLocked = -1;
         else if (line == "denied") desktop = AuroraHostServiceDesktop::Denied;
         else if (line == "focus-unsupported") lockFocus = AuroraHostLockFocus{};

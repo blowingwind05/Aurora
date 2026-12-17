@@ -163,6 +163,12 @@ std::wstring serviceOwnerSid;
 HANDLE serviceReady = nullptr;
 HANDLE serviceStop = nullptr;
 
+bool serviceConsoleActive()
+{
+    return serviceHost && serviceSession == WTSGetActiveConsoleSessionId() &&
+        WaitForSingleObject(serviceStop, 0) == WAIT_TIMEOUT;
+}
+
 bool fixedProfileFile(const std::filesystem::path& path, std::string_view content)
 {
     using namespace Aurora::HostService;
@@ -355,8 +361,7 @@ AuroraHostServiceDesktop auroraHostServiceDesktop()
     using Desktop = AuroraHostServiceDesktop;
 #ifdef _WIN32
     using namespace Aurora::HostService;
-    if (!serviceHost || serviceSession != WTSGetActiveConsoleSessionId() ||
-        WaitForSingleObject(serviceStop, 0) != WAIT_TIMEOUT)
+    if (!serviceConsoleActive())
         return Desktop::Denied;
     const auto input = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
     if (!input)
@@ -372,18 +377,20 @@ AuroraHostServiceDesktop auroraHostServiceDesktop()
         return Desktop::Denied;
 
     // Winlogon also protects certain system prompts. Permit only an actual locked console.
-    LPWSTR buffer = nullptr;
-    DWORD bytes = 0;
-    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, serviceSession,
-                                     WTSSessionInfoEx, &buffer, &bytes))
-        return Desktop::Denied;
-    const auto* information = reinterpret_cast<const WTSINFOEXW*>(buffer);
-    const bool locked = information && bytes >= sizeof(WTSINFOEXW) && information->Level == 1 &&
-        information->Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK;
-    WTSFreeMemory(buffer);
-    return locked ? Desktop::Locked : Desktop::Denied;
+    return auroraHostConsoleLocked() ? Desktop::Locked : Desktop::Denied;
 #else
     return Desktop::Denied;
+#endif
+}
+
+bool auroraHostConsoleLocked()
+{
+#ifdef _WIN32
+    if (!serviceConsoleActive())
+        return false;
+    return Aurora::HostService::readConsoleLockFlag(serviceSession).value_or(false);
+#else
+    return false;
 #endif
 }
 

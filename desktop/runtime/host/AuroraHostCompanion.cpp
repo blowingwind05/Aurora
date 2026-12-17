@@ -246,6 +246,9 @@ struct Server::State {
             Json reply{{"locked", snapshot.locked.value_or(false)},
                        {"sessionStateKnown", snapshot.locked.has_value()},
                        {"supported", snapshot.ordinaryUnlocked() || snapshot.confirmedLockDesktop()}};
+            // Preserve the legacy hint without advertising an actionable desktop.
+            if (snapshot.lockCurtain())
+                reply["lockCurtain"] = true;
             if (snapshot.confirmedLockDesktop() && options.lockFocus) {
                 const auto focus = options.lockFocus();
                 if (focus.supported) {

@@ -31,6 +31,7 @@ bool auroraHostServiceMode();
 enum class AuroraHostServiceDesktop { Denied, Ordinary, Locked };
 // Read the desktop admitted by the service policy for its current console.
 AuroraHostServiceDesktop auroraHostServiceDesktop();
+bool auroraHostConsoleLocked();
 struct AuroraHostLockFocus {
     bool supported = false;
     bool passwordFocused = false;
