@@ -2,6 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import PackageDescription
+import Foundation
+
+// SwiftPM's headerSearchPath is confined to this package. The C translation
+// units include pinned sources shared with Android from outside that root.
+let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+let moonlight = "desktop/upstream/moonlight-aurora/moonlight-common-c/moonlight-common-c"
+let sharedHeaders = ["mobile/core/include", "\(moonlight)/src", "\(moonlight)/reedsolomon", "\(moonlight)/enet/include"]
+    .map { "-I" + repository.appendingPathComponent($0).path }
 
 let package = Package(
     name: "AuroraMobile",
@@ -18,10 +27,7 @@ let package = Package(
             path: "Sources/AuroraCoreC",
             publicHeadersPath: "include",
             cSettings: [
-                .headerSearchPath("../../../core/include"),
-                .headerSearchPath("../../../../desktop/upstream/moonlight-aurora/moonlight-common-c/moonlight-common-c/src"),
-                .headerSearchPath("../../../../desktop/upstream/moonlight-aurora/moonlight-common-c/moonlight-common-c/reedsolomon"),
-                .headerSearchPath("../../../../desktop/upstream/moonlight-aurora/moonlight-common-c/moonlight-common-c/enet/include"),
+                .unsafeFlags(sharedHeaders),
                 .define("HAS_FCNTL", to: "1"),
                 .define("HAS_IOCTL", to: "1"),
                 .define("HAS_POLL", to: "1"),

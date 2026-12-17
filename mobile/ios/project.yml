@@ -22,6 +22,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.blowingwind05.aurora
         PRODUCT_NAME: Aurora
+        GENERATE_INFOPLIST_FILE: YES
         MARKETING_VERSION: "0.8.0"
         CURRENT_PROJECT_VERSION: "800"
         INFOPLIST_KEY_CFBundleDisplayName: Aurora
