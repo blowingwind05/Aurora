@@ -86,6 +86,7 @@ class SessionSafetyTest {
         c.start()
         runCurrent()
         assertNull(state.snapshot)
+        assertEquals(listOf("status"), sent)
         advanceUntilIdle()
         c.change(SafetyOption.Mute, 1)
         runCurrent()
@@ -179,5 +180,54 @@ class SessionSafetyTest {
         assertFalse(sent.contains("lock-on"))
         assertFalse(c.finish())
         assertTrue(writes.isEmpty())
+    }
+
+    @Test fun lostReplyRequiresReadbackAndDeniedFeatureStaysDisabled() = runTest {
+        var changed = false
+        val c = controller(this) {
+            when (it) {
+                "status" -> if (changed) "ok 0 0 0 1 1 1" else ok
+                "restore-off" -> { changed = true; null }
+                "gain-status" -> "gain 100"
+                "lock-on" -> "unsupported"
+                else -> error(it)
+            }
+        }
+        c.start()
+        advanceUntilIdle()
+        c.change(SafetyOption.Restore, 0)
+        runCurrent()
+        assertTrue(writes.isEmpty())
+        advanceUntilIdle()
+        assertEquals(mapOf(SafetyOption.Restore to 0), writes)
+        assertEquals(1, sent.count { it == "restore-off" })
+        repeat(2) {
+            c.change(SafetyOption.Lock, 1)
+            advanceUntilIdle()
+        }
+        assertFalse(state.available(SafetyOption.Lock))
+        assertTrue(state.available(SafetyOption.Mute))
+        assertEquals(1, sent.count { it == "lock-on" })
+    }
+
+    @Test fun protectedHostCanConfirmGainWithoutGrantingDesktopControls() = runTest {
+        val c = controller(this) {
+            when (it) {
+                "status" -> "ok 0 1 0 0 0 0"
+                "gain-status" -> "gain 100"
+                "gain-0" -> "gain 0"
+                else -> error(it)
+            }
+        }
+        c.start()
+        advanceUntilIdle()
+        c.change(SafetyOption.Mute, 1)
+        c.change(SafetyOption.Lock, 1)
+        c.change(SafetyOption.Restore, 0)
+        c.change(SafetyOption.Gain, 101)
+        c.change(SafetyOption.Gain, 0)
+        advanceUntilIdle()
+        assertEquals(mapOf(SafetyOption.Gain to 0), writes)
+        assertEquals(listOf("status", "gain-status", "gain-0"), sent)
     }
 }

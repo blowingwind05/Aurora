@@ -3,6 +3,27 @@ import XCTest
 @testable import AuroraMobileKit
 
 final class StreamPreferenceTests: XCTestCase {
+    func testDisplayInventoryDuringSwitch() throws {
+        let wire = """
+        {"status":"pending","activeDisplayId":42,"pendingDisplayId":17,"switchGeneration":99,
+         "firstFrame":1874,"canCreate":false,"canSelect":false,"displays":[
+          {"id":42,"kind":"physical","name":"Main","ready":true,"removable":true,
+           "selectable":true,"width":1920,"height":1080,"refreshRate":60},
+          {"id":17,"kind":"virtual","name":"Aux","ready":true,"removable":true,
+           "selectable":true,"width":1920,"height":1080,"refreshRate":60}]}
+        """
+        let value = try XCTUnwrap(DisplayInventory.parse(Data(wire.utf8)))
+        XCTAssertEqual(value.active?.id, 42)
+        XCTAssertEqual(value.pendingDisplayId, 17)
+        XCTAssertEqual(value.switchGeneration, 99)
+        XCTAssertEqual(value.firstFrame, 1874)
+        XCTAssertFalse(value.displays[0].display(canSelect: value.canSelect).removable)
+        XCTAssertFalse(value.displays[1].display(canSelect: value.canSelect).selectable)
+        XCTAssertTrue(value.displays[1].display(canSelect: value.canSelect).removable)
+        XCTAssertNil(DisplayInventory.parse(Data(wire.replacingOccurrences(of: "\"id\":17", with: "\"id\":42").utf8)))
+        XCTAssertNil(DisplayInventory.parse(Data(wire.replacingOccurrences(of: "\"pending\"", with: "\"denied\"").utf8)))
+    }
+
     func testUpgradeKeepsOldProfile() throws {
         let old = Data(#"{"hostKey":"desktop","bitrateMbps":17,"playAudioOnPhone":false,"muteHostSpeakers":true,"fps":120}"#.utf8)
         var profile = try JSONDecoder().decode(HostStreamProfile.self, from: old)

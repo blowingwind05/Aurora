@@ -181,7 +181,7 @@ final class SessionSafetyController {
     }
 
     private func read(_ action: SessionSafetyAction, afterWrite: Bool = false) async -> SessionSafetyReply {
-        var wait: UInt64 = 200_000_000
+        var wait: UInt64 = 350_000_000
         var missing = 0
         var unsupported = false
         var attempt = 0
@@ -189,7 +189,7 @@ final class SessionSafetyController {
             if attempt > 0 || afterWrite {
                 do { try await delay(wait) } catch { return .noResponse }
                 guard active else { return .noResponse }
-                wait = min(5_000_000_000, wait * 2)
+                wait = min(4_000_000_000, wait * 2)
             }
             let reply = await send(action)
             attempt += 1

@@ -171,10 +171,12 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
 
     private fun savedCertFor(hostUuid: String?, hostIp: String?): String? {
         if (!hostUuid.isNullOrBlank()) {
-            prefs.getString("paired_cert_uuid_$hostUuid", null)?.takeIf { it.isNotBlank() }?.let { return it }
+            prefs.getString("paired_cert_uuid_$hostUuid", null)?.let {
+                return it.takeIf { pin -> AuroraProtocolClient.isCertificatePin(pin) }
+            }
         }
         if (!hostIp.isNullOrBlank()) {
-            prefs.getString("paired_cert_ip_$hostIp", null)?.takeIf { it.isNotBlank() }?.let { return it }
+            return prefs.getString("paired_cert_ip_$hostIp", null)?.takeIf { AuroraProtocolClient.isCertificatePin(it) }
         }
         return null
     }
@@ -300,7 +302,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     ): AuroraDevice? {
         val info = protocolClient.probeServerInfo(ip)
         val resolvedUuid = info?.uniqueId ?: fallbackUuid ?: "host-$ip"
-        val pin = savedCertFor(resolvedUuid, ip)?.takeIf { AuroraProtocolClient.isCertificatePin(it) }
+        val pin = savedCertFor(resolvedUuid, ip)
         val agentCaps = pin?.let { agentClient.queryCapabilities(AuroraAgentClient.Endpoint(ip, it)) }
         if (info == null && agentCaps == null && tailscaleIp == null) return null
         val hostName = info?.hostname?.takeIf { it.isNotBlank() }
@@ -924,7 +926,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                     if (!verifiedInfo.macAddress.isNullOrBlank() && device.lanAddress != null) {
                         prefs.edit().putString("host_mac_${device.lanAddress}", verifiedInfo.macAddress).apply()
                     }
-                    val updatedDevice = device.copy(
+                    val updatedDevice = device.withCapabilities(null).copy(
                         name = verifiedInfo.hostname.ifBlank { device.name },
                         hostUuid = resolvedUuid,
                         httpPort = if (relayBasePort > 0) device.httpPort else verifiedInfo.httpPort,
@@ -963,7 +965,9 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             if (!effectiveProbed.macAddress.isNullOrBlank() && device.lanAddress != null) {
                 prefs.edit().putString("host_mac_${device.lanAddress}", effectiveProbed.macAddress).apply()
             }
-            val updatedDevice = device.copy(
+            val pairedDevice = if (device.certSha256Hex.equals(certHex, ignoreCase = true)) device
+                else device.withCapabilities(null)
+            val updatedDevice = pairedDevice.copy(
                 name = effectiveProbed.hostname.ifBlank { device.name },
                 hostUuid = resolvedUuid,
                 httpPort = if (relayBasePort > 0) device.httpPort else effectiveProbed.httpPort,
@@ -1035,7 +1039,10 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         } ?: mappedApps.firstOrNull { it.isDesktop } ?: mappedApps.first()
 
         // Use the paired serverinfo UUID, never an address or the public discovery response.
-        val identity = identityStore.loadOrCreate()
+        val identity = identityStore.loadExisting() ?: run {
+            showToast("配对身份不可用，请重新连接")
+            return
+        }
         val owner = SafetyOwner(
             _uiState.value.activeAccount?.id.orEmpty(), probed.uniqueId, certHex.lowercase(),
             identity.certificateSha256.joinToString("") { "%02x".format(it) },
@@ -1050,7 +1057,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         val enrichedDevice = device.copy(
             displays = liveDisplays,
             apps = mappedApps,
-            supportsPower = probed.supportsPower || (device.certSha256Hex == certHex && device.supportsPower),
+            supportsPower = if (device.agentAvailable) device.supportsPower else probed.supportsPower,
             supportsPrivacy = probed.supportsSessionPrivacy,
             supportsCustomScreensaver = probed.supportsSessionPrivacy,
         )
@@ -1174,7 +1181,12 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             val controller = SessionSafetyController(
                 session = safety,
                 scope = viewModelScope,
-                post = channel::post,
+                post = { query ->
+                    if (!current() && query != "session=${safety.id}&action=finish") {
+                        throw CancellationException("Safety transport replaced")
+                    }
+                    channel.post(query)
+                },
                 publish = { next ->
                     if (current()) _uiState.update { state ->
                         val active = state.activeSession ?: return@update state
@@ -1248,6 +1260,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         ++streamEpoch
         displayJob?.cancel()
         val ending = safetyController
+        val finishSupported = _uiState.value.activeSession?.safety?.unsupported != true
         safetyController = null
         ending?.retire()
         bitrateJob?.cancel()
@@ -1261,7 +1274,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         if (ending != null || leaseToClose != null) {
             viewModelScope.launch {
                 try {
-                    if (ending != null && !ending.finish() && _uiState.value.activeSession == null) {
+                    if (ending != null && finishSupported && !ending.finish() && _uiState.value.activeSession == null) {
                         showToast("被控端未确认立即结束，声音恢复和锁屏状态未知")
                     }
                 } finally {
@@ -1415,7 +1428,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 }
                 else -> false
             }
-            showToast(if (accepted) "已向「${device.name}」执行${action.label}" else "电脑未响应${action.label}指令")
+            showToast(if (accepted) "「${device.name}」已接受${action.label}请求" else "电脑未确认${action.label}请求")
         }
     }
 
@@ -1667,7 +1680,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         device.lanAddress?.let { return action(AuroraAgentClient.Endpoint(it, pin)) }
         val address = device.tailscaleAddress ?: return null
         val existing = _uiState.value.portForwards.firstOrNull {
-            it.targetHost == address && it.remotePort == AuroraAgentClient.DEFAULT_PORT && it.active && it.viaTailnet
+            !it.id.startsWith("agent-bridge-") && it.targetHost == address &&
+                it.remotePort == AuroraAgentClient.DEFAULT_PORT && it.active && it.viaTailnet
         }
         if (existing != null) return action(AuroraAgentClient.Endpoint("127.0.0.1", pin, existing.localPort))
 
@@ -1707,8 +1721,10 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         } ?: AuroraAgentClient.LockState.Unknown
 
     private fun refreshPairedCapabilities(device: AuroraDevice, pairedServerPower: Boolean) {
+        val epoch = streamEpoch
         viewModelScope.launch {
             val caps = companionCapabilities(device)
+            if (epoch != streamEpoch) return@launch
             _uiState.update { state ->
                 fun AuroraDevice.matches() = id == device.id && certSha256Hex == device.certSha256Hex &&
                     hostUuid == device.hostUuid && online

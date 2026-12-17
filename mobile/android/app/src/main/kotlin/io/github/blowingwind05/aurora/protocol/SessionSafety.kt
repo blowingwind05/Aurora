@@ -24,8 +24,10 @@ data class SafetySnapshot(
 enum class SafetyOption(val wire: String) {
     Lock("lock"), Mute("mute"), Restore("restore"), Gain("gain");
 
+    internal fun valid(value: Int) = value in 0..(if (this == Gain) 100 else 1)
+
     internal fun action(value: Int): String {
-        require(value in 0..if (this == Gain) 100 else 1)
+        require(valid(value))
         return if (this == Gain) "gain-$value" else wire + if (value == 1) "-on" else "-off"
     }
 }
@@ -35,12 +37,13 @@ data class SessionSafetyState(
     val gain: Int? = null,
     val unsupported: Boolean = false,
     val gainUnsupported: Boolean = false,
+    val blocked: Set<SafetyOption> = emptySet(),
     val changing: SafetyOption? = null,
     val changingGain: Boolean = false,
     val message: String? = null,
     val gainMessage: String? = null,
 ) {
-    fun available(option: SafetyOption): Boolean = when (option) {
+    fun available(option: SafetyOption): Boolean = option !in blocked && when (option) {
         SafetyOption.Mute -> snapshot?.muteAvailable == true
         SafetyOption.Restore -> snapshot?.keepMutedAvailable == true
         SafetyOption.Lock -> snapshot?.lockAvailable == true
@@ -170,25 +173,28 @@ internal class SessionSafetyController(
         check(!retired && settingsJob == null)
         settingsJob = scope.launch {
             readUntilReady(false)
+            // Sunshine can return gain even before the media thread is ready. Do not
+            // restore it until status has confirmed this playback and its capabilities.
+            if (retired || state.unsupported) return@launch
+            gainJob = scope.launch {
+                readUntilReady(true)
+                restore(SafetyOption.Gain)
+            }
             for (option in listOf(SafetyOption.Lock, SafetyOption.Mute, SafetyOption.Restore)) restore(option)
-        }
-        gainJob = scope.launch {
-            readUntilReady(true)
-            restore(SafetyOption.Gain)
         }
     }
 
     private suspend fun restore(option: SafetyOption) {
         if (!state.available(option)) return
         val target = saved(option) ?: return
-        if (target != state.value(option) && target in 0..if (option == SafetyOption.Gain) 100 else 1) {
+        if (target != state.value(option) && option.valid(target)) {
             applyChange(option, target, remember = false)
         }
     }
 
     fun change(option: SafetyOption, target: Int) {
         if (retired || !state.available(option) || state.value(option) == target) return
-        if (target !in 0..if (option == SafetyOption.Gain) 100 else 1) return
+        if (!option.valid(target)) return
         if (option == SafetyOption.Gain) {
             if (gainJob?.isActive == true) return
             gainJob = scope.launch { applyChange(option, target, remember = true) }
@@ -214,7 +220,7 @@ internal class SessionSafetyController(
             if (accept(reply)) return
             if (reply == SafetyReply.Result.Unsupported || reply == SafetyReply.Result.Rejected) {
                 update(if (gain) state.copy(gainUnsupported = true, gain = null)
-                    else state.copy(unsupported = true, snapshot = null))
+                    else state.copy(unsupported = true, gainUnsupported = true, snapshot = null, gain = null))
                 return
             }
             delay(wait)
@@ -237,7 +243,7 @@ internal class SessionSafetyController(
             reply = request(if (gain) "gain-status" else "status")
         }
         val confirmed = accept(reply)
-        val matched = confirmed && state.value(option) == target
+        val matched = confirmed && state.available(option) && state.value(option) == target
         if (matched && remember && !retired) persist(option, target)
         val message = when {
             matched -> null
@@ -246,10 +252,12 @@ internal class SessionSafetyController(
             reply == SafetyReply.Result.Failed -> "被控端未能应用设置"
             else -> "被控端未确认设置，未保存偏好"
         }
-        val recheck = !confirmed && reply != SafetyReply.Result.Unsupported && reply != SafetyReply.Result.Rejected
+        val refused = reply == SafetyReply.Result.Unsupported || reply == SafetyReply.Result.Rejected
+        val recheck = !confirmed && !refused
         update(if (gain) state.copy(changingGain = false, gainMessage = message,
-            gain = if (recheck) null else state.gain)
-        else state.copy(changing = null, message = message, snapshot = if (recheck) null else state.snapshot))
+            gainUnsupported = refused, gain = if (recheck || refused) null else state.gain)
+        else state.copy(changing = null, message = message, snapshot = if (recheck) null else state.snapshot,
+            blocked = if (refused) state.blocked + option else state.blocked))
         if (recheck) readUntilReady(gain)
     }
 

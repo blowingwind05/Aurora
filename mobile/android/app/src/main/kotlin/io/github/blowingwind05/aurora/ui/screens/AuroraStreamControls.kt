@@ -367,11 +367,19 @@ private fun SafetyToggle(
         !safety.available(option) -> "当前不可用"
         else -> null
     }
-    Setting(label, icon, enabled = reason == null && safety.changing == null,
-        value = reason.orEmpty(), checked = if (value == null) null else value == 1) {
+    if (value == null) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) { disabled() },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Glyph(icon)
+            Text(label, Modifier.weight(1f), color = AuroraColors.Muted, fontSize = 13.sp)
+            StreamHint(reason.orEmpty())
+        }
+        return
+    }
+    Setting(label, icon, enabled = reason == null && safety.changing == null, checked = value == 1) {
         send(option, if (value == 1) 0 else 1)
     }
-    if (reason != null && value != null) StreamHint(reason)
+    if (reason != null) StreamHint(reason)
 }
 
 @Composable

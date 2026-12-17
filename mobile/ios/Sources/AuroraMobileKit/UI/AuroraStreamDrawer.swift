@@ -187,29 +187,40 @@ struct StreamDrawer: View {
                 HStack {
                     label("远端显示器")
                     Spacer()
-                    HStack(spacing: 4) {
-                        StreamIcon(.plus, size: 14)
-                        Text("新增虚拟屏")
+                    Button(action: store.addDisplay) {
+                        HStack(spacing: 4) {
+                            StreamIcon(.plus, size: 14)
+                            Text("新增虚拟屏")
+                        }.frame(minHeight: 44)
                     }
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(AuroraPalette.disabledText)
-                    .accessibilityLabel("新增虚拟屏不可用")
+                    .disabled(!session.canCreateDisplay || session.switchingDisplay || session.watchOnly)
                 }
-                // The current selectDisplay only arms a local barrier. Do not report a remote switch.
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
                         ForEach(session.sessionDisplays.isEmpty ? [session.activeDisplay] : session.sessionDisplays) { screen in
-                            HStack(spacing: 6) {
-                                Text(screen.name)
-                                if screen.isVirtual { StreamIcon(.close, size: 16) }
+                            HStack(spacing: 0) {
+                                Button { store.selectDisplay(screen) } label: {
+                                    Text(screen.name).padding(.horizontal, 13).frame(minHeight: 44)
+                                }
+                                .disabled(!screen.selectable || screen.id == session.activeDisplay.id)
+                                .accessibilityAddTraits(screen.id == session.activeDisplay.id ? .isSelected : [])
+                                if screen.isVirtual {
+                                    Button { store.removeDisplay(screen) } label: {
+                                        StreamIcon(.close, size: 16).frame(width: 44, height: 44)
+                                    }
+                                    .accessibilityLabel("关闭" + screen.name)
+                                    .disabled(!canRemove(screen))
+                                }
                             }
-                            .padding(.horizontal, 13).frame(minHeight: 44)
+                            .buttonStyle(.plain)
+                            .disabled(session.watchOnly || session.switchingDisplay)
                             .background(screen.id == session.activeDisplay.id ? AuroraPalette.selected : AuroraPalette.paper,
                                         in: RoundedRectangle(cornerRadius: 8))
                         }
                     }
                 }
-                hint("仅显示当前信息，暂不支持切换或增删显示器。")
+                if session.switchingDisplay { hint("正在更新显示器…") }
             }
             VStack(alignment: .leading, spacing: 4) {
                 label("分辨率")
@@ -448,6 +459,11 @@ struct StreamDrawer: View {
             }
             .disabled(session.watchOnly)
         }
+    }
+
+    private func canRemove(_ display: RemoteDisplay) -> Bool {
+        display.removable || (session.activeDisplay.id == display.id &&
+            session.sessionDisplays.contains { !$0.isVirtual && $0.selectable })
     }
 
     private func label(_ title: String) -> some View {

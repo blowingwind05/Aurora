@@ -63,7 +63,7 @@ struct SessionSafetyBinding: Equatable, Sendable {
 }
 
 enum SessionSafetySetting: String, CaseIterable, Sendable {
-    case mute, restore, lock
+    case lock, mute, restore
 }
 
 enum SessionSafetyAction: Equatable, Sendable {

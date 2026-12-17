@@ -14,22 +14,17 @@ import CoreMotion
 
 /// iOS/iPadOS/macOS Moonlight + Sunshine-Aurora Stream Engine:
 /// - Driven by shared C17 `moonlight-common-c-aurora` (`AuroraNativeBridge.shared`)
-/// - Hardware `VideoToolbox` low-latency decoder (`AV1` on A17 Pro/M3+, `HEVC` 8/10-bit HDR10, `H.264`, `YUV 4:4:4`)
+/// - VideoToolbox H.264 / HEVC decoding and immediate AVSampleBufferDisplayLayer output
 /// - Low-latency `AVAudioEngine` Opus audio pipeline + `CoreHaptics` controller rumble + `CoreMotion` 100Hz gyro aiming
 /// - Native Apple Pencil pressure/altitude/azimuth -> `LiSendPenEvent` & 10-point `LiSendTouchEvent`
 public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unchecked Sendable {
 
-    public let displayLayer = AVSampleBufferDisplayLayer()
+    @MainActor public var displayLayer: AVSampleBufferDisplayLayer { video.layer }
+    private let video: AuroraStreamVideo
     private let streamAudio = AuroraStreamAudio()
 
-    private var vtSession: VTDecompressionSession?
-    private var formatDesc: CMVideoFormatDescription?
     private var watchOnly: Bool = false
     private var gyroEnabled: Bool = false
-
-    private var presentedFrames: UInt32 = 0
-    private var pendingBarrierGen: UInt32 = 0
-    private var pendingBarrierFirstFrame: UInt32 = 0
 
     #if canImport(CoreHaptics)
     private var hapticEngine: CHHapticEngine?
@@ -38,16 +33,13 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     private let motionManager = CMMotionManager()
     #endif
 
-    public init() {
-        displayLayer.videoGravity = .resizeAspect
+    @MainActor public init() {
+        video = AuroraStreamVideo()
         prepareHaptics()
     }
 
     public static func detectHardwareCodecs() -> (av1: Bool, hevc: Bool) {
-        let av1Code: CMVideoCodecType = 0x61763031 // 'av01'
-        let hasAv1 = VTIsHardwareDecodeSupported(av1Code)
-        let hasHevc = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
-        return (hasAv1, hasHevc)
+        (false, VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC))
     }
 
     private func prepareHaptics() {
@@ -78,15 +70,9 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     ) {
         self.watchOnly = watchOnly
         streamAudio.beginSession(watchOnly: watchOnly)
-        self.presentedFrames = 0
-        let hw = Self.detectHardwareCodecs()
-        let mask = AuroraNativeBridge.shared.buildVideoFormatMask(
-            codecPref: codecPref,
-            hdr10: hdrEnabled,
-            yuv444: yuv444Enabled,
-            hwAv1: hw.av1,
-            hwHevc: hw.hevc
-        )
+        video.begin()
+        let mask = AuroraVideoCodec.mask(preference: codecPref, hdr: hdrEnabled,
+                                         hevc: Self.detectHardwareCodecs().hevc)
 
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
             guard let self else { return }
@@ -101,8 +87,8 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
                 fps: fps,
                 bitrateKbps: bitrateKbps,
                 supportedFormats: mask,
-                hdrEnabled: hdrEnabled,
-                yuv444Enabled: yuv444Enabled,
+                hdrEnabled: mask & 0x0200 != 0,
+                yuv444Enabled: false,
                 surround51: surround51,
                 remoteStream: relayBasePort > 0,
                 riAesKey16: riAesKey16,
@@ -148,11 +134,7 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     // MARK: - `AuroraMoonlightSessionDelegate`
 
     public func onVideoSetup(videoFormat: Int32, width: Int32, height: Int32, fps: Int32) {
-        if let old = vtSession {
-            VTDecompressionSessionInvalidate(old)
-            vtSession = nil
-        }
-        presentedFrames = 0
+        video.setup(format: videoFormat, fps: fps)
     }
 
     public func onVideoFrame(
@@ -163,19 +145,7 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         hostLatencyTenthMs: UInt16,
         hdrActive: Bool
     ) -> Int32 {
-        presentedFrames &+= 1
-        checkDisplayBarrier()
-        return 0
-    }
-
-    public func enqueueSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
-        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: true) as? [NSMutableDictionary],
-           let first = attachments.first {
-            first[kCMSampleAttachmentKey_DisplayImmediately] = kCFBooleanTrue
-        }
-        displayLayer.enqueue(sampleBuffer)
-        presentedFrames &+= 1
-        checkDisplayBarrier()
+        video.submit(annexB, number: frameNumber, isIDR: isIdr, ptsMs: ptsMs)
     }
 
     public func onAudioSetup(sampleRate: Int32, channels: Int32, samplesPerFrame: Int32, opusHead19: Data) {
@@ -219,17 +189,7 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     // MARK: - Tear-Free Display Switch Barrier & Input Dispatch
 
     public func armDisplayBarrier(generation: UInt32, firstFrame: UInt32) {
-        pendingBarrierGen = generation
-        pendingBarrierFirstFrame = firstFrame
-        checkDisplayBarrier()
-    }
-
-    private func checkDisplayBarrier() {
-        guard pendingBarrierGen > 0, presentedFrames >= pendingBarrierFirstFrame else { return }
-        let gen = pendingBarrierGen
-        let frame = presentedFrames
-        pendingBarrierGen = 0
-        _ = AuroraNativeBridge.shared.sendDisplayBarrier(generation: gen, firstFrameIndex: frame)
+        video.arm(generation: generation, firstFrame: firstFrame)
     }
 
     public func sendRelativeMouse(dx: Int16, dy: Int16) {
@@ -313,12 +273,8 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     public func stopSession() {
         streamAudio.stop()
         updateMotionUpdates(shouldRun: false)
+        video.stop()
         AuroraNativeBridge.shared.stopMoonlightSession()
-        if let vt = vtSession {
-            VTDecompressionSessionInvalidate(vt)
-            vtSession = nil
-        }
-        displayLayer.flushAndRemoveImage()
     }
 }
 
@@ -386,7 +342,7 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
             lock.lock()
             presented = true
             lock.unlock()
-            completionHandler(.useCredential, URLCredential(identity: identity, certificates: nil, persistence: .none))
+            completionHandler(.useCredential, URLCredential(identity: identity, certificates: nil, persistence: .forSession))
         default:
             completionHandler(.cancelAuthenticationChallenge, nil)
         }
@@ -412,15 +368,57 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
 
     static func parsePairedServerInfo(_ data: Data, host: String, expectedUUID: String?, rtt: Int) -> ServerInfo? {
         guard data.count <= 1024 * 1024, let xml = String(data: data, encoding: .utf8),
-              !xml.contains("<!DOCTYPE"), xml.contains("<root status_code=\"200\""),
-              extractTag(xml: xml, tag: "PairStatus") == "1",
-              let uid = extractTag(xml: xml, tag: "uniqueid"), UUID(uuidString: uid) != nil,
+              !xml.contains("<!DOCTYPE") else { return nil }
+        let parser = XMLParser(data: data)
+        let response = PairedServerResponse()
+        parser.shouldResolveExternalEntities = false
+        parser.delegate = response
+        guard parser.parse(), response.valid, response.fields["PairStatus"] == "1",
+              let uid = response.fields["uniqueid"], UUID(uuidString: uid) != nil,
               expectedUUID == nil || uid.lowercased() == expectedUUID?.lowercased() else { return nil }
-        let name = extractTag(xml: xml, tag: "hostname") ?? host
-        let ver = extractTag(xml: xml, tag: "appversion") ?? "7.1.431.-1"
-        let support = Int32(extractTag(xml: xml, tag: "ServerCodecModeSupport") ?? "") ?? 1
-        return ServerInfo(uniqueId: uid.lowercased(), hostname: name, rttMs: rtt, appVersion: ver,
-                          codecSupport: support, mac: extractTag(xml: xml, tag: "mac"))
+        return ServerInfo(uniqueId: uid.lowercased(), hostname: response.fields["hostname"] ?? host,
+                          rttMs: rtt, appVersion: response.fields["appversion"] ?? "7.1.431.-1",
+                          codecSupport: Int32(response.fields["ServerCodecModeSupport"] ?? "") ?? 1,
+                          mac: response.fields["mac"])
+    }
+
+    // Only accept a single, direct child for each identity field. In particular a comment,
+    // nested tag or duplicate PairStatus cannot establish a paired connection.
+    private final class PairedServerResponse: NSObject, XMLParserDelegate {
+        var fields = [String: String]()
+        var valid = true
+        private var depth = 0
+        private var text = ""
+        private let names: Set<String> = ["PairStatus", "uniqueid", "hostname", "appversion",
+                                          "ServerCodecModeSupport", "mac"]
+        private var reading: String?
+
+        func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+                    qualifiedName: String?, attributes attributeDict: [String: String]) {
+            depth += 1
+            if depth == 1 {
+                valid = elementName == "root" && attributeDict["status_code"] == "200"
+            } else if depth == 2 && names.contains(elementName) {
+                if fields[elementName] != nil { valid = false }
+                reading = elementName
+                text = ""
+            } else if reading != nil {
+                valid = false
+            }
+        }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) {
+            if reading != nil { text += string }
+        }
+
+        func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?,
+                    qualifiedName: String?) {
+            if depth == 2 && reading == elementName {
+                fields[elementName] = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                reading = nil
+            }
+            depth -= 1
+        }
     }
 
     public static func queryAppList(

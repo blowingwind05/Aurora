@@ -68,12 +68,12 @@ enum CompanionDiscovery {
                 let cached = known[peer.id]
                 if peer.online, let announcement = presence(peer), announcement.hosting,
                    !Task.isCancelled,
-                   let hex = try? await AuroraTailnetGrant.authorize(peerID: peer.id, address: peer.ipv4,
-                       expectedHostCertHex: cached?.pin, expectedHostUUID: cached?.hostUUID),
-                   let pin = AuroraHostPin(hex), !Task.isCancelled,
-                   let found = await probe(address: peer.ipv4, pin: pin.hex, peerID: peer.id,
-                        platform: announcement.platform, expectedUUID: cached?.hostUUID,
-                        client: client) {
+                   let grant = try? await AuroraTailnetGrant.authorizeWithServerInfo(
+                       peerID: peer.id, address: peer.ipv4, expectedHostCertHex: cached?.pin,
+                       expectedHostUUID: cached?.hostUUID),
+                   let pin = AuroraHostPin(grant.pin), !Task.isCancelled {
+                    let found = await capabilities(address: peer.ipv4, pin: pin.hex, peerID: peer.id,
+                        platform: announcement.platform, info: grant.info, client: client)
                     return (index, found)
                 }
                 guard let cached else { return (index, nil) }
@@ -102,17 +102,13 @@ enum CompanionDiscovery {
         return CompanionHost(binding: binding, device: device)
     }
 
-    static func probe(address: String, pin: String, peerID: String, platform: String, expectedUUID: String?,
-                      client: AuroraAgentClient) async -> CompanionHost? {
-        guard !Task.isCancelled,
-              let info = await AuroraProtocolService.probeServerInfo(host: address, certSha256Hex: pin,
-                                                                      expectedUUID: expectedUUID),
-              !Task.isCancelled else { return nil }
+    private static func capabilities(address: String, pin: String, peerID: String, platform: String,
+                                     info: AuroraProtocolService.ServerInfo, client: AuroraAgentClient) async -> CompanionHost {
         let mesh = AuroraTLSRoute.isTailnet(address)
         let binding = CompanionBinding(peerID: peerID, hostUUID: info.uniqueId, pin: pin,
                                        name: info.hostname, platform: platform)
         let device = AuroraDevice(id: "host-" + info.uniqueId, name: info.hostname, platform: platform,
-            online: true, canStream: !mesh, lanAddress: mesh ? nil : address, tailscaleAddress: mesh ? address : nil,
+            online: true, canStream: true, lanAddress: mesh ? nil : address, tailscaleAddress: mesh ? address : nil,
             macAddress: info.mac.flatMap { $0.isEmpty || $0 == "00:00:00:00:00:00" ? nil : $0 },
             hostUuid: info.uniqueId, certSha256Hex: pin, serverCodecModeSupport: info.codecSupport)
         var host = CompanionHost(binding: binding, device: device)
@@ -125,9 +121,12 @@ enum CompanionDiscovery {
     }
 
     static func direct(_ address: String, binding: CompanionBinding, client: AuroraAgentClient) async -> CompanionHost? {
-        guard !AuroraTLSRoute.isTailnet(address) else { return nil }
-        return await probe(address: address, pin: binding.pin, peerID: binding.peerID,
-                           platform: binding.platform, expectedUUID: binding.hostUUID, client: client)
+        guard !Task.isCancelled, !AuroraTLSRoute.isTailnet(address),
+              let info = await AuroraProtocolService.probeServerInfo(host: address, certSha256Hex: binding.pin,
+                                                                      expectedUUID: binding.hostUUID),
+              !Task.isCancelled else { return nil }
+        return await capabilities(address: address, pin: binding.pin, peerID: binding.peerID,
+                                  platform: binding.platform, info: info, client: client)
     }
 }
 

@@ -7,6 +7,8 @@ import io.github.blowingwind05.aurora.protocol.AuroraAgentClient.LockState
 import io.github.blowingwind05.aurora.protocol.AuroraIdentityStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -236,6 +238,22 @@ class AuroraAgentTlsTest {
                 }
             }
             assertNull(result.await())
+        }
+    }
+
+    @Test
+    fun cancellationClosesTransportDuringHandshake() = runBlocking {
+        store.loadOrCreate()
+        ServerSocket(0, 1, loopback).use { server ->
+            server.soTimeout = 5000
+            val pending = async(Dispatchers.IO) { client.queryCapabilities(Endpoint("127.0.0.1", pin, server.localPort)) }
+            server.accept().use { socket ->
+                socket.soTimeout = 3000
+                assertEquals(0x16, socket.getInputStream().read())
+                withTimeout(2000) { pending.cancelAndJoin() }
+                assertTrue(pending.isCancelled)
+                assertTrue(socket.getInputStream().readBytes().size < 8192)
+            }
         }
     }
 
