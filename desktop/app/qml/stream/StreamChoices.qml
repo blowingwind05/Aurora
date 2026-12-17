@@ -34,7 +34,7 @@ Column {
             anchors.verticalCenter: parent.verticalCenter
             objectName: group.objectName + "Select"
             visible: group.dropdown
-            width: Math.min(group.objectName === "mouseMode" ? 154 : 132, parent.width * 0.61)
+            width: Math.min(132, parent.width * 0.61)
             model: group.options.map(option => option.label)
             selectedIndex: group.options.findIndex(option => option.value === group.setting.value)
             enabled: !!group.setting && group.setting.writable === true && !group.busy

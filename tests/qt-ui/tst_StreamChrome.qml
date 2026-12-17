@@ -47,7 +47,6 @@ Item {
     SignalSpy { id: bitrateSpy; target: chrome; signalName: "bitrateRequested" }
     SignalSpy { id: privacySpy; target: chrome; signalName: "privacyModeRequested" }
     SignalSpy { id: safetySpy; target: chrome; signalName: "sessionSafetyRequested" }
-    SignalSpy { id: mouseSpy; target: chrome; signalName: "mouseModeRequested" }
     SignalSpy { id: audioSpy; target: chrome; signalName: "audioConfigurationRequested" }
     SignalSpy { id: remoteAudioSpy; target: chrome; signalName: "remoteAudioMutedRequested" }
     SignalSpy { id: fullscreenSpy; target: chrome; signalName: "fullScreenRequested" }
@@ -133,15 +132,13 @@ Item {
                 swapMouseButtons: {value: false, writable: true},
                 reverseScroll: {value: false, writable: true}
             })
-            chrome.mouseMode = ({value: "desktop", writable: true, options: [
-                {value: "desktop", label: "桌面指针"}, {value: "relative", label: "锁定鼠标（相对）"} ]})
             chrome.privacyScreen = null
             chrome.sessionSafety = null
             chrome.creatingDisplay = false
             chrome.canCreateDisplay = true
             chrome.displayActionError = ""
             var spies = [selectSpy, createSpy, removeSpy, cancelSpy, disconnectSpy, fpsSpy, hdrSpy,
-              bitrateSpy, privacySpy, safetySpy, mouseSpy, audioSpy, remoteAudioSpy, fullscreenSpy]
+              bitrateSpy, privacySpy, safetySpy, audioSpy, remoteAudioSpy, fullscreenSpy]
             spies.forEach(function(spy) { spy.clear() })
             wait(20)
         }
@@ -599,11 +596,9 @@ Item {
 
         function test_immediateControls() {
             menu("input")
-            const combo = lookup("mouseModeSelect")
-            compare(combo.model, ["桌面指针", "锁定鼠标（相对）"])
-            choose("mouseMode", 1)
-            compare(mouseSpy.signalArguments[0][0], "relative")
-            compare(combo.selectedIndex, 0)
+            compare(findChild(chrome, "mouseModeSelect"), null)
+            verify(lookup("swapMouseButtons").visible)
+            verify(lookup("reverseScroll").visible)
             click("controlBack")
             click("fullScreen")
             compare(fullscreenSpy.signalArguments[0][0], true)

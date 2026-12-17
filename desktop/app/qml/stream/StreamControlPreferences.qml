@@ -53,9 +53,4 @@ QtObject {
         autoUnlock: desktopToggle("autoUnlock", "auto-unlock", false),
         reverseScroll: values["reverse-scroll-direction"] === undefined ? null : {value: values["reverse-scroll-direction"] === "on", writable: inputWritable}
     })
-    readonly property var mouseMode: ({
-        value: values["absolute-mouse"] === "off" ? "relative" : "desktop",
-        writable: inputWritable,
-        options: [{value: "desktop", label: qsTr("桌面指针")}, {value: "relative", label: qsTr("锁定鼠标（相对）")}]
-    })
 }

@@ -29,13 +29,24 @@ SessionPlaybackSettings playbackSettings(const Aurora::Preferences::StreamPrefer
             }, selection.sessionControlSnapshot()};
 }
 
-void retainSessionBitrate(Aurora::Preferences::StreamPreferenceSnapshot &selection, const QString &option,
-                          const QVariantMap &videoSettings)
+void selectSessionBitrate(Aurora::Preferences::StreamPreferenceSnapshot &selection, const QString &option,
+                          const QVariantMap &videoSettings, bool preparing)
 {
     if (option != QLatin1String("fps") && option != QLatin1String("resolution"))
         return;
     const Aurora::Preferences::SessionControlChange rate{QStringLiteral("bitrate"),
         videoSettings.value(QStringLiteral("bitrate")).toString()};
+    // A manual rate stays fixed. For automatic rates, use the same preset as
+    // the next launch, without turning it into a permanent user override.
+    if (!selection.overrides.contains(rate.option)) {
+        const auto automatic = selection.value(rate.option);
+        if (!preparing && rate.value == automatic)
+            return;
+        if (preparing && automatic.toInt() <= videoSettings.value(QStringLiteral("liveVideoBitrateLimit")).toInt()) {
+            selection.overrides.insert(rate.option, automatic);
+            return;
+        }
+    }
     if (rate.isValid())
         selection.overrides.insert(rate.option, rate.value);
 }
@@ -62,6 +73,11 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
             return;
         if (option == QLatin1String("display-mode"))
             return;
+        if (option == QLatin1String("fullscreen-top-bar-reveal")) {
+            if (value == "on" || value == "off")
+                setFullScreenTopBarReveal(value == "on");
+            return;
+        }
         if (option == QLatin1String("fullscreen-floating-ball")) {
             if (value == "on" || value == "off")
                 setFullScreenFloatingBall(value == "on");
@@ -423,9 +439,8 @@ bool NativeDesktop::changeVideoSetting(const QString &option, const QString &val
         return false;
 #endif
     auto updated = active.playbackPreferences;
-    // Updating the format should leave the active bitrate budget in place.
-    retainSessionBitrate(updated, option, sessionSupervisor->videoSettings());
     updated.overrides.insert(change.option, change.value);
+    selectSessionBitrate(updated, option, sessionSupervisor->videoSettings(), true);
     active.pendingVideoSetting = change;
     const auto attempt = active.attempt;
     if (sessionSupervisor->reconfigureVideo(playbackSettings(updated), change.option))
@@ -443,8 +458,8 @@ void NativeDesktop::finishVideoSetting(bool applied, const QUuid &attempt)
     if (!applied || !ownsConnection())
         return;
 
-    retainSessionBitrate(connection->playbackPreferences, change.option, sessionSupervisor->videoSettings());
     connection->playbackPreferences.overrides.insert(change.option, change.value);
+    selectSessionBitrate(connection->playbackPreferences, change.option, sessionSupervisor->videoSettings(), false);
     sessionSupervisor->synchronizePlaybackPreferences(playbackSettings(connection->playbackPreferences), change.option);
     const bool video = change.isVideoSetting();
     if (deviceStreamPreferences().applySessionControlChange(change) == Aurora::Preferences::SessionControlSaveResult::SaveFailed) {

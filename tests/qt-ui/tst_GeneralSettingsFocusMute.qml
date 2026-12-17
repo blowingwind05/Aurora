@@ -61,10 +61,6 @@ Item {
             const control = findChild(page, "fullScreenTopBarRevealSwitch")
             verify(control && !control.visible)
             page.preferences = Object.assign({}, page.preferences, {fullScreenTopBarReveal: true})
-            if (Aurora.AuroraTheme.mac) {
-                verify(!control.visible)
-                return
-            }
             verify(control.visible && control.enabled && control.checked)
             compare(control.Accessible.name, "全屏时顶边呼出顶栏")
             const viewer = createTemporaryObject(sessionWindow, null)

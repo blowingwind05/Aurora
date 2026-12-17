@@ -228,6 +228,7 @@ private:
     {
         SessionPlaybackSettings requested;
         VideoStep step = VideoStep::Draining;
+        int bitrateAfterFormat = 0;
     };
 
     void beginPreparation();
@@ -238,6 +239,7 @@ private:
     void playbackReady();
     void playbackFailed(SessionResult result);
     bool applyVideoSettings(SessionPlaybackSettings settings, bool allowHotFormat);
+    bool beginVideoReplacement();
     void finishVideoFormatChange(bool applied, bool fallback, const QString &message);
     bool restoreVideoFormat();
     void stopPlaybackWorker();

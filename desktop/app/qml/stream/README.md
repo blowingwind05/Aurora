@@ -38,10 +38,9 @@ Stream.StreamSessionChrome {
 | `preferences.resolution`、`frameRate`、`bitrate`、`codec`、`hdr` | `resolutionRequested(string resolution)`、`frameRateRequested(int fps)`、`bitrateRequested(int kbps)`、`codecRequested(string codec)`、`hdrRequested(bool enabled)` | 由会话控制器确认即时调整或同窗口重协商 |
 | `preferences.audioConfiguration`、`remoteAudioMuted` | `audioConfigurationRequested(string configuration)`、`remoteAudioMutedRequested(bool muted)` | 声道按会话能力调整；兼容静音在下次连接生效 |
 | `preferences.swapMouseButtons`、`reverseScroll` | `swapMouseButtonsRequested(bool enabled)`、`reverseScrollRequested(bool enabled)` | 下次连接 |
-| `mouseMode` | `mouseModeRequested(string mode)`，宿主可提供 `desktop` 和 `relative` | 当前会话 |
 | `privacyScreen` | `privacyModeRequested(string mode)` | 当前会话 |
 
-宿主将启动参数写入现有偏好存储。如果映射到 `audio-on-host`，远端扬声器静音与该偏好布尔值方向相反。隐私保护在状态未知时传入 `null`，状态确认后传入 `{mode, writable, displayOffSupported}`。`mode` 为 `off`、`display-off` 或 `screensaver`。`displayOffSupported` 为 `false` 时隐藏关闭显示器的选项。使用 `privacyScreenMessage` 说明等待或失败原因。仅在实际鼠标已捕获且宿主提供 `releaseMouseShortcut` 时才显示释放提示。
+宿主将启动参数写入现有偏好存储。如果映射到 `audio-on-host`，远端扬声器静音与该偏好布尔值方向相反。隐私保护在状态未知时传入 `null`，状态确认后传入 `{mode, writable, displayOffSupported}`。`mode` 为 `off`、`display-off` 或 `screensaver`。`displayOffSupported` 为 `false` 时隐藏关闭显示器的选项。使用 `privacyScreenMessage` 说明等待或失败原因。串流默认使用桌面指针。
 
 ## 离线验收
 

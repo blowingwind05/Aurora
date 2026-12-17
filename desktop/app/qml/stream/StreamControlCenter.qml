@@ -93,8 +93,7 @@ Column {
         if (category === "audio")
             return session.audioGain && session.audioGain.available === true && typeof session.audioGain.value === "number"
                 ? session.audioGain.value + "%" : labelFor(setting("audio-config", prefs.audioConfiguration))
-        if (category === "input") return labelFor(session.mouseMode)
-        if (category === "controls") return ""
+        if (category !== "safety") return ""
         const mode = session.privacyScreen && session.privacyScreen.mode
         return mode === "off" ? qsTr("隐私保护已关闭") : mode === "screensaver" ? qsTr("隐私屏保已开启")
             : mode === "display-off" ? qsTr("显示器已关闭") : ""
@@ -300,13 +299,13 @@ Column {
             StreamToggle {
                 width: parent.width
                 objectName: "topBarRevealSwitch"
-                visible: center.windowsOverlays
+                visible: typeof center.session.fullScreenTopBarReveal === "boolean"
                 text: qsTr("全屏时顶边呼出顶栏")
-                setting: center.windowsOverlays ? ({value: center.session.fullScreenTopBarReveal, writable: true}) : null
+                setting: visible ? ({value: center.session.fullScreenTopBarReveal, writable: true}) : null
                 onChangeRequested: checked => center.session.fullScreenTopBarRevealRequested(checked)
             }
             SafetyNote {
-                notice: center.windowsOverlays ? center.notices.topBar : null
+                notice: center.notices.topBar
                 color: Aurora.AuroraTheme.danger
             }
         }
@@ -450,31 +449,6 @@ Column {
         id: inputPage
         Column {
             spacing: 10
-            StreamChoices {
-                width: parent.width
-                objectName: "mouseMode"
-                dropdown: true
-                label: qsTr("鼠标模式")
-                setting: center.session.mouseMode
-                onRequested: function(value) { center.session.mouseModeRequested(value) }
-            }
-            StreamText {
-                width: parent.width
-                visible: center.session.mouseCaptured === true && !!center.session.releaseMouseShortcut
-                text: qsTr("释放鼠标 %1").arg(center.session.releaseMouseShortcut || "")
-                wrapMode: Text.Wrap
-                font.pixelSize: 11
-                color: Aurora.AuroraTheme.muted
-            }
-            StreamButton {
-                width: parent.width
-                height: 32
-                visible: center.session.canReleaseMouse === true
-                rowStyle: true
-                text: qsTr("释放当前鼠标")
-                icon.source: Qt.resolvedUrl("icons/mouse.svg")
-                onClicked: center.session.releaseMouseRequested()
-            }
             StreamToggle {
                 width: parent.width
                 objectName: "clipboardSync"

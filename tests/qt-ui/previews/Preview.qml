@@ -61,8 +61,6 @@ Item {
             swapMouseButtons: {value: false, writable: true},
             reverseScroll: {value: false, writable: true}
         })
-        mouseMode: ({value: "desktop", writable: true, options: [
-            {value: "desktop", label: qsTr("桌面指针")}, {value: "relative", label: qsTr("锁定鼠标（相对）")} ]})
         privacyScreen: ({mode: "off", writable: true})
 
         onDisplayRequested: function(displayId) {

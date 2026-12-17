@@ -56,17 +56,13 @@ Item {
     property bool videoSettingsApplyDuringSession: false
     property bool audioSettingsApplyDuringSession: false
     property bool inputSettingsApplyDuringSession: false
-    property bool canReleaseMouse: false
     property int liveVideoBitrateLimit: 0
     property string videoSettingsMessage
-    property var mouseMode: null
     property var sessionSafety: null
     property var audioGain: ({})
     property var privacyScreen: null
     property string privacyScreenMessage
     property bool privacyAppearanceAvailable: false
-    property bool mouseCaptured: false
-    property string releaseMouseShortcut
 
     readonly property bool connected: phase === StreamSessionChrome.Connected
     readonly property bool compact: layoutWidth < 760
@@ -109,7 +105,6 @@ Item {
     signal audioConfigurationRequested(string configuration)
     signal audioGainRequested(int gain)
     signal remoteAudioMutedRequested(bool muted)
-    signal mouseModeRequested(string mode)
     signal swapMouseButtonsRequested(bool enabled)
     signal reverseScrollRequested(bool enabled)
     signal sessionSafetyRequested(string option, bool enabled)
@@ -119,7 +114,6 @@ Item {
     signal clipboardSyncRequested(bool enabled)
     signal autoUnlockRequested(bool enabled)
     signal manageUnlockPasswordRequested(bool enableAfterSave)
-    signal releaseMouseRequested()
     signal privacyModeRequested(string mode)
     signal privacyAppearanceRequested()
 

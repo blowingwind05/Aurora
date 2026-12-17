@@ -74,7 +74,8 @@ Item {
             const floatingBall = findChild(menu, "floatingBallSwitch")
             compare(floatingBall.text, "显示悬浮球")
             verify(floatingBall.Accessible.checked)
-            verify(!findChild(menu, "topBarRevealSwitch").visible)
+            const topBar = findChild(menu, "topBarRevealSwitch")
+            verify(topBar.visible && topBar.Accessible.checked)
             mouseClick(floatingBall)
             compare(settings.count, 1)
             compare(Array.from(settings.signalArguments[0]), ["fullscreen-floating-ball", "off"])
@@ -85,6 +86,12 @@ Item {
             mouseClick(floatingBall)
             compare(settings.count, 2)
             compare(Array.from(settings.signalArguments[1]), ["fullscreen-floating-ball", "on"])
+            mouseClick(topBar)
+            compare(Array.from(settings.signalArguments[2]), ["fullscreen-top-bar-reveal", "off"])
+            menu.controlState = {companion: {fullScreenTopBarReveal: false}}
+            verify(!topBar.Accessible.checked)
+            mouseClick(topBar)
+            compare(Array.from(settings.signalArguments[3]), ["fullscreen-top-bar-reveal", "on"])
             finishSettings()
         }
 
@@ -306,6 +313,7 @@ Item {
             verify(findChild(menu, "privacyScreen:off").selected)
             verify(screensaver.enabled && appearance.enabled)
             click(menu, "controlBack")
+            compare(findChild(menu, "controlPage:input").summary, "")
             menu.controlState = ({})
             menu.visible = false
             connection.visible = true
@@ -319,7 +327,7 @@ Item {
             tryVerify(function() { return menu.height > 160 })
 
             var ids = ["quality", "audio", "input", "safety", "controls"]
-            var fields = ["resolution", "audioConfiguration", "mouseMode", "privacyScreen", "floatingBallSwitch"]
+            var fields = ["resolution", "audioConfiguration", "clipboardSync", "privacyScreen", "floatingBallSwitch"]
             for (var i = 0; i < ids.length; ++i) {
                 click(menu, "controlPage:" + ids[i])
                 compare(page.count, 2 * i + 1)

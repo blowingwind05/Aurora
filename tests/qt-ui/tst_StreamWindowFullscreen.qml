@@ -25,8 +25,8 @@ Item {
             canSetFullScreen: true
             canDisconnect: true
             connectionMetrics: ({resolution: "2560 × 1440", latency: "17 ms"})
-            mouseMode: ({value: "desktop", writable: true, options: [
-                {value: "desktop", label: "桌面指针"}, {value: "relative", label: "锁定鼠标"}]})
+            preferences: ({audioConfiguration: {value: "stereo", writable: true, options: [
+                {value: "stereo", label: "立体声"}, {value: "5.1", label: "5.1 环绕声"}]}})
             onFullScreenFloatingBallRequested: enabled => fullScreenFloatingBall = enabled
             onFullScreenTopBarRevealRequested: enabled => fullScreenTopBarReveal = enabled
             windowsOverlays: true
@@ -206,8 +206,8 @@ Item {
             compare(popup.x, window.x + overlays.floatingX)
             tryCompare(panel, "floatingAbove", true)
             compare(popup.y + popup.height, window.y + overlays.floatingY - 6)
-            mouseClick(findChild(popup.contentItem, "controlPage:input"))
-            const choice = findChild(popup.contentItem, "mouseModeSelect")
+            mouseClick(findChild(popup.contentItem, "controlPage:audio"))
+            const choice = findChild(popup.contentItem, "audioConfigurationSelect")
             mouseClick(choice)
             tryCompare(choice.popup, "opened", true)
             const list = choice.popup.contentItem
@@ -493,8 +493,8 @@ Item {
             tryCompare(viewer, "visibility", Window.Maximized)
             tryCompare(viewer, "resizeInset", 0)
             compare(viewer.videoViewport.x, 0)
-            compare(viewer.videoViewport.width, viewer.width)
-            compare(viewer.videoViewport.height, viewer.height - viewer.videoTop)
+            tryVerify(() => viewer.videoViewport.width === viewer.width
+                      && viewer.videoViewport.height === viewer.height - viewer.videoTop)
             tryCompare(viewer.session, "lastViewport", viewer.videoViewport)
             compare(findChild(viewer.contentItem, "streamResizeHandle-" + Qt.RightEdge), null)
 
@@ -502,6 +502,7 @@ Item {
             viewer.showFullScreen()
             tryCompare(viewer, "visibility", Window.FullScreen)
             tryCompare(viewer, "resizeInset", 0)
+            tryVerify(() => viewer.videoViewport.width === viewer.width && viewer.videoViewport.height === viewer.height)
             compare(viewer.videoViewport, Qt.rect(0, 0, viewer.width, viewer.height))
             tryCompare(viewer.session, "lastViewport", viewer.videoViewport)
 
