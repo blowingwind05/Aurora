@@ -68,7 +68,8 @@ struct AuroraStreamView: View {
                     .allowsHitTesting(false)
                 }
                 if profile.showCornerStats {
-                    Text("\(session.rttMs) ms · \(session.resolutionLabel) · \(session.fps) FPS · \(session.codecLabel) · \(streamMbps(session.bitrateKbps)) Mbps")
+                    let latency = session.rttMs > 0 ? "\(session.rttMs) ms" : "测量中"
+                    Text("\(latency) · \(session.resolutionLabel) · \(session.fps) FPS · \(session.codecLabel) · \(streamMbps(session.bitrateKbps)) Mbps")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundColor(.white)
                         .padding(6).background(AuroraPalette.streamHudBg, in: RoundedRectangle(cornerRadius: 5))

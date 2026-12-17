@@ -5,6 +5,18 @@ import CoreVideo
 import Foundation
 import VideoToolbox
 
+extension CMSampleBuffer {
+    /// Mutate Core Media's own attachment dictionary, without bridging it to a Swift copy.
+    func setVideoFlag(_ key: CFString) -> Bool {
+        guard let array = CMSampleBufferGetSampleAttachmentsArray(self, createIfNecessary: true),
+              CFArrayGetCount(array) == 1, let entry = CFArrayGetValueAtIndex(array, 0) else { return false }
+        let flags = unsafeBitCast(entry, to: CFMutableDictionary.self)
+        CFDictionarySetValue(flags, Unmanaged.passUnretained(key).toOpaque(),
+                             Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+        return true
+    }
+}
+
 enum AuroraVideoCodec: Equatable, Sendable {
     case h264, hevc
 
@@ -142,7 +154,8 @@ struct AuroraVideoAccessUnit {
         var time = timing
         guard status == noErr, CMSampleBufferCreateReady(allocator: nil, dataBuffer: block,
             formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &time,
-            sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample) == noErr else { return nil }
+            sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample) == noErr,
+            let sample, randomAccess || sample.setVideoFlag(kCMSampleAttachmentKey_NotSync) else { return nil }
         return sample
     }
 }

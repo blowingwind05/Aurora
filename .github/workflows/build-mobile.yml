@@ -9,12 +9,18 @@ on:
       - 'desktop/tailnet/**'
       - 'desktop/Assets/Wallpapers/**'
   workflow_dispatch:
+    inputs:
+      apple_runner:
+        description: Apple build machine (simulator target remains arm64)
+        type: choice
+        options: [macos-15-intel, macos-26]
+        default: macos-15-intel
 
 permissions:
   contents: read
 
 concurrency:
-  group: mobile-${{ github.ref }}
+  group: mobile-${{ github.ref }}-${{ inputs.apple_runner || 'macos-15-intel' }}
   cancel-in-progress: true
 
 jobs:
@@ -90,7 +96,7 @@ jobs:
 
   ios:
     name: iOS SwiftPM & Simulator Build
-    runs-on: macos-26
+    runs-on: ${{ inputs.apple_runner == 'macos-26' && 'macos-26' || 'macos-15-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -121,3 +127,15 @@ jobs:
 
       - name: Build & Test Aurora iOS
         run: bash ./mobile/ios/Build-iOS.sh
+
+      - name: Package the ARM64 simulator application
+        run: |
+          app="mobile/ios/DerivedData/Build/Products/Debug-iphonesimulator/Aurora.app"
+          test -x "$app/Aurora"
+          lipo -verify_arch arm64 "$app/Aurora"
+          ditto -c -k --keepParent "$app" Aurora-iOS-Simulator-arm64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-iOS-Simulator-arm64
+          path: Aurora-iOS-Simulator-arm64.zip

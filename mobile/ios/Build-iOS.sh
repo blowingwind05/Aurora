@@ -34,6 +34,9 @@ if command -v xcodegen >/dev/null 2>&1; then
   xcodebuild -project "${SCRIPT_DIR}/AuroraMobile.xcodeproj" \
     -scheme AuroraApp \
     -sdk iphonesimulator \
+    -destination 'generic/platform=iOS Simulator' \
+    -derivedDataPath "${SCRIPT_DIR}/DerivedData" \
+    ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
     -configuration Debug \
     CODE_SIGNING_ALLOWED=NO \
     build

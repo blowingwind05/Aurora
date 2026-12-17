@@ -607,9 +607,8 @@ public final class AuroraMobileStore: ObservableObject {
         let primaryDisp = device.displays.first ?? RemoteDisplay(id: "primary", name: "主显示器")
         let dims = hp.resolutionMode.resolveDimensions(hostWidth: primaryDisp.width, hostHeight: primaryDisp.height)
         let hw = AuroraAppleStreamEngine.detectHardwareCodecs()
-        let resolvedCodec = hp.codec == .auto ? (hw.av1 ? "AV1" : (hw.hevc ? "HEVC" : "H.264")) : hp.codec.rawValue
-        let effectiveHdr = hp.hdrEnabled && device.hostSupportsHdr10
-        let effective444 = hp.yuv444Enabled && device.hostSupportsYuv444
+        let codec: VideoCodecOption = hp.codec != .h264 && hw.hevc && device.hostSupportsHevc ? .hevc : .h264
+        let effectiveHdr = codec == .hevc && hp.hdrEnabled && device.hostSupportsHdr10
 
         streamEngine.setStreamVolume(hp.streamVolumePercent)
         streamEngine.setAudioMuted(!hp.playAudioOnPhone)
@@ -618,12 +617,12 @@ public final class AuroraMobileStore: ObservableObject {
             activeApp: targetApp,
             watchOnly: watchOnly,
             resolutionLabel: "\(dims.width)×\(dims.height)",
-            codecLabel: resolvedCodec,
-            chromaLabel: effective444 ? "4:4:4" : "4:2:0",
+            codecLabel: codec.rawValue,
+            chromaLabel: "4:2:0",
             hdrActive: effectiveHdr,
             fps: hp.fps,
             bitrateKbps: hp.bitrateKbps,
-            rttMs: 3
+            rttMs: 0
         )
         activeSession?.audioMuted = !hp.playAudioOnPhone || hp.streamVolumePercent == 0
         if binding != nil { activeSession?.safety.phase = .checking }
@@ -657,7 +656,7 @@ public final class AuroraMobileStore: ObservableObject {
                 height: dims.height,
                 fps: hp.fps,
                 hdrEnabled: effectiveHdr,
-                yuv444Enabled: effective444,
+                yuv444Enabled: false,
                 muteHostSpeakers: !watchOnly && hp.muteHostSpeakers,
                 resume: resuming,
                 safetySessionID: binding?.id
@@ -675,9 +674,9 @@ public final class AuroraMobileStore: ObservableObject {
                     height: Int32(dims.height),
                     fps: Int32(hp.fps),
                     bitrateKbps: Int32(hp.bitrateKbps),
-                    codecPref: hp.codec.coreCode,
+                    codecPref: codec.coreCode,
                     hdrEnabled: effectiveHdr,
-                    yuv444Enabled: effective444,
+                    yuv444Enabled: false,
                     surround51: false,
                     watchOnly: watchOnly,
                     riAesKey16: launch.riKey16,

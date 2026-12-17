@@ -146,7 +146,8 @@ struct HomeSheet: View {
     @ViewBuilder private func tools(_ target: AuroraDevice) -> some View {
         let addresses = [
             DeviceAddress("局域网", target.lanAddress),
-            DeviceAddress("Tailscale", target.tailscaleAddress)
+            DeviceAddress("Tailscale", target.tailscaleAddress),
+            DeviceAddress("公网 IPv6", target.publicIPv6)
         ].compactMap { $0 }
         if addressesOpen {
             ForEach(addresses) { address in

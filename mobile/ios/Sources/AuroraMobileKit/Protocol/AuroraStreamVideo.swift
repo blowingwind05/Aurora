@@ -3,16 +3,21 @@ import AVFoundation
 import CoreVideo
 import Foundation
 import IOSurface
+import QuartzCore
+#if os(macOS)
+import AppKit
+#endif
 
 /// The host checks membership in the target's sent-frame set. Numbers wrap at 32 bits.
 struct AuroraDisplayBarrier {
     private var target: (generation: UInt32, first: UInt32)?
     private var sent: (generation: UInt32, first: UInt32)?
+    private var deadline: DispatchTime = .now()
 
-    var pending: Bool { target != nil }
+    var pending: Bool { target != nil && DispatchTime.now() < deadline }
 
     func accepts(_ frame: UInt32) -> Bool {
-        guard let target else { return false }
+        guard pending, let target else { return false }
         return Int32(bitPattern: frame &- target.first) >= 0
     }
 
@@ -20,6 +25,9 @@ struct AuroraDisplayBarrier {
         guard generation != 0 else { target = nil; return }
         if let sent, sent.generation == generation && sent.first == first { return }
         target = (generation, first)
+        // The host expires the pending switch after 15 seconds. Do not poll forever
+        // if the app is backgrounded or Core Animation cannot expose its surface.
+        deadline = .now() + .seconds(15)
     }
 
     mutating func displayed(_ frame: UInt32, send: (UInt32, UInt32) -> Bool) {
@@ -62,6 +70,8 @@ final class AuroraStreamVideo: @unchecked Sendable {
     @MainActor private var recent: [Frame] = []
     @MainActor private var polling = false
     @MainActor private var legacyCandidate: Frame?
+    @MainActor private var refreshLink: CADisplayLink?
+    @MainActor private var firstRefresh: CFTimeInterval?
 
     @MainActor init() {
         layer.videoGravity = .resizeAspect
@@ -133,7 +143,10 @@ final class AuroraStreamVideo: @unchecked Sendable {
             // Coalesce decoded images only. Dropping compressed deltas would break references.
             let schedule = latest == nil
             latest = frame
-            if schedule { DispatchQueue.main.async { [weak self] in self?.drain() } }
+            if schedule {
+                let source = frame.stream
+                DispatchQueue.main.async { [weak self] in self?.drain(source) }
+            }
         }
     }
 
@@ -147,19 +160,30 @@ final class AuroraStreamVideo: @unchecked Sendable {
 
     @MainActor private func clearLayer() {
         recent.removeAll()
+        refreshLink?.invalidate()
+        refreshLink = nil
         legacyCandidate = nil
         layer.flushAndRemoveImage()
     }
 
-    @MainActor private func drain() {
-        guard legacyCandidate == nil else { return }
+    @MainActor private func drain(_ source: Stream, retries: Int = 8) {
+        guard legacyCandidate == nil, lock.withLock({ stream === source && latest != nil }) else { return }
+        if layer.status == .failed || layer.requiresFlushToResumeDecoding { clearLayer() }
+        // Keep the latest decoded image while the renderer is full. The target may
+        // send only one IDR followed by a static desktop.
+        if !layer.isReadyForMoreMediaData && retries > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(8)) { [weak self] in
+                self?.drain(source, retries: retries - 1)
+            }
+            return
+        }
         let frame = lock.withLock { () -> Frame? in
+            guard stream === source else { return nil }
             defer { latest = nil }
             return latest
         }
-        guard let frame, lock.withLock({ stream === frame.stream }) else { return }
-        if layer.status == .failed || layer.requiresFlushToResumeDecoding { clearLayer() }
-        guard layer.isReadyForMoreMediaData, let sample = Self.sample(for: frame) else { return }
+        guard let frame, layer.isReadyForMoreMediaData,
+              let sample = Self.displaySample(frame.image, timing: frame.timing) else { return }
         layer.enqueue(sample)
         guard layer.status != .failed else { clearLayer(); return }
         recent.append(frame)
@@ -167,19 +191,15 @@ final class AuroraStreamVideo: @unchecked Sendable {
         inspect()
     }
 
-    @MainActor private static func sample(for frame: Frame) -> CMSampleBuffer? {
+    static func displaySample(_ image: CVPixelBuffer, timing: CMSampleTimingInfo) -> CMSampleBuffer? {
         var format: CMVideoFormatDescription?
         var sample: CMSampleBuffer?
-        var timing = frame.timing
-        guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: frame.image,
+        var time = timing
+        guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: image,
             formatDescriptionOut: &format) == noErr, let format,
-            CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: frame.image,
-                formatDescription: format, sampleTiming: &timing, sampleBufferOut: &sample) == noErr,
-            let sample, let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
-            CFArrayGetCount(attachments) > 0 else { return nil }
-        let dict = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
-        CFDictionarySetValue(dict, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
-                             Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+            CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: image,
+                formatDescription: format, sampleTiming: &time, sampleBufferOut: &sample) == noErr,
+            let sample, sample.setVideoFlag(kCMSampleAttachmentKey_DisplayImmediately) else { return nil }
         return sample
     }
 
@@ -207,18 +227,42 @@ final class AuroraStreamVideo: @unchecked Sendable {
         } else {
             // Earlier systems cannot query the displayed surface. Isolate one decoded
             // image across a refresh interval and require a rendering, attached layer.
-            guard attached, let sample = Self.sample(for: last) else { return }
+            guard attached, let sample = Self.displaySample(last.image, timing: last.timing) else { return }
+            #if os(macOS)
+            guard let link = NSScreen.main?.displayLink(target: self, selector: #selector(refreshed(_:))) else { return }
+            #else
+            let link = CADisplayLink(target: self, selector: #selector(refreshed(_:)))
+            #endif
             layer.flushAndRemoveImage()
             layer.enqueue(sample)
             legacyCandidate = last
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(34)) { [weak self] in
-                guard let self, let candidate = self.legacyCandidate,
-                      candidate.stream === last.stream, candidate.number == last.number else { return }
-                self.legacyCandidate = nil
-                self.confirm(candidate)
-                self.drain()
+            firstRefresh = nil
+            refreshLink = link
+            link.add(to: .main, forMode: .common)
+            // A suspended display can stop ticking. Release the image without acknowledging it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) { [weak self, weak link] in
+                guard let self, let link, self.refreshLink === link else { return }
+                self.finishRefresh(rendered: false)
             }
         }
+    }
+
+    @MainActor @objc private func refreshed(_ link: CADisplayLink) {
+        guard refreshLink === link else { return }
+        if let firstRefresh {
+            if link.timestamp >= firstRefresh { finishRefresh(rendered: true) }
+        } else {
+            firstRefresh = link.targetTimestamp
+        }
+    }
+
+    @MainActor private func finishRefresh(rendered: Bool) {
+        refreshLink?.invalidate()
+        refreshLink = nil
+        guard let candidate = legacyCandidate else { return }
+        legacyCandidate = nil
+        if rendered { confirm(candidate) }
+        drain(candidate.stream)
     }
 
     private static func sameImage(_ lhs: CVPixelBuffer, _ rhs: CVPixelBuffer) -> Bool {

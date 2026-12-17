@@ -72,8 +72,9 @@ enum CompanionDiscovery {
                        peerID: peer.id, address: peer.ipv4, expectedHostCertHex: cached?.pin,
                        expectedHostUUID: cached?.hostUUID),
                    let pin = AuroraHostPin(grant.pin), !Task.isCancelled {
-                    let found = await capabilities(address: peer.ipv4, pin: pin.hex, peerID: peer.id,
+                    var found = await capabilities(address: peer.ipv4, pin: pin.hex, peerID: peer.id,
                         platform: announcement.platform, info: grant.info, client: client)
+                    found.device.publicIPv6 = grant.publicIPv6
                     return (index, found)
                 }
                 guard let cached else { return (index, nil) }
@@ -167,6 +168,7 @@ struct CompanionInventory: Codable, Sendable {
             if var found = await CompanionDiscovery.direct(address, binding: binding, client: client) {
                 if let index {
                     found.device.tailscaleAddress = hosts[index].device.tailscaleAddress
+                    found.device.publicIPv6 = hosts[index].device.publicIPv6
                     hosts[index] = found
                 } else {
                     hosts.append(found)
