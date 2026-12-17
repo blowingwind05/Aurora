@@ -27,18 +27,18 @@ public enum AuroraTailnetGrant {
     /// Discovery can reuse this authenticated response instead of opening another TLS relay.
     static func authorizeWithServerInfo(peerID: String, address: String, expectedHostCertHex: String?,
                                         expectedHostUUID: String?) async throws
-        -> (pin: String, info: AuroraProtocolService.ServerInfo) {
+        -> (pin: String, info: AuroraProtocolService.ServerInfo, publicIPv6: String?) {
         try Task.checkCancellation()
         let current = { try currentScope(peerID: peerID, address: address) }
         let scope = try current()
         let identity = try AuroraClientIdentity.loadOrCreate()
-        let pin = try await requestGrant(peerID: peerID, address: address, scope: scope,
+        let grant = try await requestGrant(peerID: peerID, address: address, scope: scope,
                                          expectedPin: expectedHostCertHex, identity: identity)
         let info = try await confirm(scope: scope, current: current) {
-            await AuroraProtocolService.probeServerInfo(host: address, certSha256Hex: pin,
+            await AuroraProtocolService.probeServerInfo(host: address, certSha256Hex: grant.pin,
                                                         expectedUUID: expectedHostUUID)
         }
-        return (pin, info)
+        return (grant.pin, info, grant.publicIPv6)
     }
 
     // A grant reply alone does not establish possession of the pinned TLS key.
@@ -67,7 +67,7 @@ public enum AuroraTailnetGrant {
     }
 
     private static func requestGrant(peerID: String, address: String, scope: Data, expectedPin: String?,
-                                     identity: AuroraClientIdentity) async throws -> String {
+                                     identity: AuroraClientIdentity) async throws -> (pin: String, publicIPv6: String?) {
         try Task.checkCancellation()
         let key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         let bridge = AuroraNativeBridge.shared
@@ -123,7 +123,7 @@ public enum AuroraTailnetGrant {
 
     static func exchange(key: Data, scope: Data, expectedPin: String?, certificateDER: Data,
                          sign: (Data) throws -> Data, read: (Int) async throws -> Data,
-                         write: (Data) async throws -> Void) async throws -> String {
+                         write: (Data) async throws -> Void) async throws -> (pin: String, publicIPv6: String?) {
         // Each frame is a separate turn. Reject extra bytes, including a premature acceptance.
         func receive(_ count: Int, offer: Bool = false) async throws -> Data {
             var frame = Data()
@@ -148,6 +148,6 @@ public enum AuroraTailnetGrant {
         try await write(response.bytes)
         let reply = try await receive(1)
         try checkReply(reply, proofSent: true)
-        return response.pin
+        return (response.pin, response.publicIPv6)
     }
 }

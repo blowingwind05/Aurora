@@ -511,6 +511,7 @@ public struct AuroraDevice: Identifiable, Equatable, Sendable {
     public var canStream: Bool
     public var lanAddress: String?
     public var tailscaleAddress: String?
+    public var publicIPv6: String?
     public var macAddress: String?
     public var hostUuid: String
     public var certSha256Hex: String?

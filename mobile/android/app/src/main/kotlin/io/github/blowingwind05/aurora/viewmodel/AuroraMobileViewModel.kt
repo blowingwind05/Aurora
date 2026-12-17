@@ -843,6 +843,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             val peerAddress = device.lanAddress ?: device.tailscaleAddress
             var certHex = device.certSha256Hex ?: savedCertFor(resolvedUuid, peerAddress)
             val savedPin = certHex
+            var publicIpv6 = device.publicIpv6
             var effectiveProbed = probed
 
             // Verify existing mTLS authorization & pull HTTPS-only display dimensions + MAC
@@ -878,6 +879,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                             return@launch
                         }
                         certHex = grant.hostCertSha256Hex
+                        publicIpv6 = grant.publicIpv6Candidates.firstOrNull()
                         effectiveProbed = verified
                         persistPairedCert(resolvedUuid, peerAddress, grant.hostCertSha256Hex)
                     }
@@ -968,6 +970,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             val pairedDevice = if (device.certSha256Hex.equals(certHex, ignoreCase = true)) device
                 else device.withCapabilities(null)
             val updatedDevice = pairedDevice.copy(
+                publicIpv6 = publicIpv6,
                 name = effectiveProbed.hostname.ifBlank { device.name },
                 hostUuid = resolvedUuid,
                 httpPort = if (relayBasePort > 0) device.httpPort else effectiveProbed.httpPort,

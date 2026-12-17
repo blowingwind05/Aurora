@@ -179,6 +179,7 @@ data class AuroraDevice(
     val canStream: Boolean = online,
     val lanAddress: String? = null,
     val tailscaleAddress: String? = null,
+    val publicIpv6: String? = null,
     val httpPort: Int = 48989,
     val httpsPort: Int = 48984,
     val macAddress: String? = null,

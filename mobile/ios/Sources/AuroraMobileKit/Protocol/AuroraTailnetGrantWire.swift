@@ -2,6 +2,7 @@
 import AuroraCoreC
 import CryptoKit
 import Foundation
+import Network
 
 extension AuroraTailnetGrant {
     // PairingWire::grantChallenge binds the nonce to the *stable* node IDs,
@@ -80,7 +81,7 @@ extension AuroraTailnetGrant {
     }
 
     static func proof(frame: Data, scope: Data, expectedPin: String?, certificateDER: Data,
-                      sign: (Data) throws -> Data) throws -> (pin: String, bytes: Data) {
+                      sign: (Data) throws -> Data) throws -> (pin: String, bytes: Data, publicIPv6: String?) {
         var offer = aurora_grant_challenge_t()
         guard aurora_pairing_parse_grant_challenge(Array(frame), frame.count, &offer) else {
             throw Failure.invalidFrame
@@ -105,7 +106,12 @@ extension AuroraTailnetGrant {
         var result = [UInt8](repeating: 0, count: size)
         guard aurora_pairing_encode_grant_proof(Array(certificateDER), certificateDER.count,
             Array(signature), signature.count, &result, size) == size else { throw Failure.invalidProof }
-        return (pin, Data(result))
+        let address: String? = withUnsafeBytes(of: offer.routes.public_ipv6) { bytes in
+            guard offer.routes.ipv6_count > 0, bytes.count >= 16,
+                  let ip = IPv6Address(Data(bytes.prefix(16))) else { return nil }
+            return String(describing: ip)
+        }
+        return (pin, Data(result), address)
     }
 
     static func checkReply(_ frame: Data, proofSent: Bool) throws {

@@ -202,6 +202,7 @@ fun AuroraSheetHost(
                     val addresses = buildList {
                         targetDevice.lanAddress?.trim()?.takeIf { it.isNotEmpty() }?.let { add("局域网" to it) }
                         targetDevice.tailscaleAddress?.trim()?.takeIf { it.isNotEmpty() }?.let { add("Tailscale" to it) }
+                        targetDevice.publicIpv6?.takeIf { it.isNotBlank() }?.let { add("公网 IPv6" to it) }
                     }
                     if (addressesOpen) {
                         if (addresses.isEmpty()) SheetNote("暂无可复制的地址")

@@ -77,7 +77,7 @@ final class AuroraTailnetGrantTests: XCTestCase {
                 if reads[0].isEmpty { reads.removeFirst() }
                 return chunk
             }, write: { writes.append($0) })
-        XCTAssertEqual(pin, hex(host))
+        XCTAssertEqual(pin.pin, hex(host))
         XCTAssertTrue(reads.isEmpty)
         guard writes.count == 2 else { return XCTFail("Expected dial and proof only") }
         XCTAssertEqual(hex(writes[0].prefix(32)), "54f3f30a36ebeab608db0946d7be0702abbe90b0b5a5bcc572f37ee966d4f1cb")
