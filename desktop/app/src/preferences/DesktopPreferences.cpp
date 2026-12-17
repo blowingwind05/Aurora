@@ -100,7 +100,8 @@ const QMap<QString, QStringList> &streamOptions()
         {QStringLiteral("audio-on-host"), defaultOff},
         {QStringLiteral("mute-on-focus-loss"), defaultOff},
         {QStringLiteral("keep-awake"), defaultOn},
-        {QStringLiteral("absolute-mouse"), defaultOn},
+        // Ignore legacy relative-mode overrides, including per-device preferences.
+        {QStringLiteral("absolute-mouse"), {QStringLiteral("on")}},
         {ClipboardSync, defaultOn},
         {AutoUnlock, defaultOff},
         {QStringLiteral("capture-system-keys"), {QStringLiteral("never"), QStringLiteral("fullscreen"),

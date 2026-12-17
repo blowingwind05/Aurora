@@ -367,12 +367,13 @@ void SessionSupervisor::publishCompanionState(const QVariantMap &state)
     for (const auto *key : {"clipboardEnabled", "autoUnlockEnabled", "hasUnlockPassword"})
         fields.insert(key, state.value(key).toBool());
     fields.insert("fullScreenFloatingBall", state.value("fullScreenFloatingBall", true).toBool());
-    for (const auto *key : {"floatingBallFeedback", "autoUnlockMessage", "clipboardSyncMessage"})
+    fields.insert("fullScreenTopBarReveal", state.value("fullScreenTopBarReveal", true).toBool());
+    for (const auto *key : {"floatingBallFeedback", "topBarRevealFeedback", "autoUnlockMessage", "clipboardSyncMessage"})
         fields.insert(key, QString());
     const auto encode = [&fields] {
         return StreamSession::CompanionUiState + QJsonDocument(fields).toJson(QJsonDocument::Compact);
     };
-    for (const auto *key : {"floatingBallFeedback", "autoUnlockMessage", "clipboardSyncMessage"}) {
+    for (const auto *key : {"floatingBallFeedback", "topBarRevealFeedback", "autoUnlockMessage", "clipboardSyncMessage"}) {
         auto message = state.value(key).toString().left(40);
         fields.insert(key, message);
         while (encode().size() > StreamSession::PairedControlRequestLimit) {
@@ -699,7 +700,7 @@ void SessionSupervisor::handleLine(QByteArray line)
             "resolution", "fps", "bitrate", "video-codec", "hdr", "performance-overlay", "audio-config",
             "audio-on-host", "mute-on-focus-loss", "absolute-mouse", "mouse-buttons-swap", "reverse-scroll-direction",
             "clipboard-sync", "auto-unlock", "lock-on-end", "mute", "restore-audio", "capture-audio-gain", "privacy-mode",
-            "fullscreen-floating-ball"
+            "fullscreen-floating-ball", "fullscreen-top-bar-reveal"
         };
         if (fields.size() == 2 && options.contains(fields.first()) && !fields.last().isEmpty())
             emit preferenceChangeRequested(QString::fromLatin1(fields.first()), QString::fromUtf8(fields.last()));

@@ -293,7 +293,7 @@ Item {
 
                 SettingRow {
                     id: topBarRow
-                    visible: !AuroraTheme.mac && !!page.preferences && typeof page.preferences.fullScreenTopBarReveal === "boolean"
+                    visible: !!page.preferences && typeof page.preferences.fullScreenTopBarReveal === "boolean"
                     label: qsTr("全屏时顶边呼出顶栏")
 
                     SettingsSwitch {

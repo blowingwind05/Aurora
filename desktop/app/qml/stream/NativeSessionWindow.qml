@@ -270,11 +270,6 @@ Window {
         onRemoveDisplayRequested: function(id) { if (session) session.requestDisplay("remove", id) }
         connectionMetrics: session ? session.connectionMetrics : ({})
         preferences: controlPreferences.values.resolution ? controlPreferences.settings : ({})
-        mouseMode: controlPreferences.values.resolution ? controlPreferences.mouseMode : null
-        mouseCaptured: window.controlState.mouseCaptured === true
-        releaseMouseShortcut: window.controlState.releaseMouseShortcut || ""
-        canReleaseMouse: window.controlState.canReleaseMouse === true && !!session && typeof session.releaseMouse === "function"
-        onReleaseMouseRequested: if (canReleaseMouse && !window.finished) session.releaseMouse()
         inputSettingsApplyDuringSession: window.controlState.inputSettingsApplyDuringSession === true
         videoSettingsApplyDuringSession: !!preferences.resolution
         audioSettingsApplyDuringSession: !!preferences.audioConfiguration
@@ -327,7 +322,6 @@ Window {
         onHdrRequested: function(enabled) { window.requestPictureSetting("hdr", enabled ? "on" : "off") }
         onAudioConfigurationRequested: function(value) { window.requestPictureSetting("audio-config", value) }
         onRemoteAudioMutedRequested: function(muted) { if (session && !window.finished) session.rememberHostAudio(muted) }
-        onMouseModeRequested: function(mode) { session.rememberInputPreference("absolute-mouse", mode === "desktop") }
         onSwapMouseButtonsRequested: function(enabled) { session.rememberInputPreference("mouse-buttons-swap", enabled) }
         onReverseScrollRequested: function(enabled) { session.rememberInputPreference("reverse-scroll-direction", enabled) }
         onPrivacyModeRequested: function(mode) {

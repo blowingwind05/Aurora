@@ -35,6 +35,10 @@
 
 bool installMacTitleBar(QWindow &window);
 
+@protocol AuroraFullscreenTitleFixture
+- (void)updateFullscreenTitleAt:(NSPoint)pointer time:(CFTimeInterval)now;
+@end
+
 namespace {
 std::atomic<unsigned> privacyStatusReads{0};
 std::atomic<unsigned> privacyEnableRequests{0};
@@ -604,7 +608,7 @@ bool testNativeToolbarWithQtControls()
     }), "the native toolbar opens the shared Qt control center even with Qt chrome disabled");
 }
 
-bool testFullscreenTransitions()
+bool testFullscreenTransitions(bool revealOnly)
 {
     SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "1");
     Viewer viewer;
@@ -657,7 +661,7 @@ bool testFullscreenTransitions()
             return button != nullptr;
         }) && clickQuickControl(button);
     };
-    for (int trial = 0; trial < 3; ++trial) {
+    for (int trial = 0; trial < (revealOnly ? 1 : 3); ++trial) {
         const auto entry = viewer.fullscreenEvents;
         if (trial == 1) {
             auto* titleView = reinterpret_cast<NSView*>(title->winId());
@@ -672,16 +676,53 @@ bool testFullscreenTransitions()
                    "both entry points dispatch exactly one playback fullscreen request") ||
             !check(changeMode(true), "enter fullscreen with the title bar hidden")) return false;
 
-        bool opened = false;
-        for (NSWindow* panel in viewer.window.childWindows) {
-            if ([NSStringFromClass(panel.contentView.class) isEqualToString:@"AuroraFloatingControlsButton"]) {
-                [((NSButton*)panel.contentView) performClick:nil];
-                opened = true;
-                break;
+        if (trial == 0) {
+            auto controller = (id<AuroraFullscreenTitleFixture>)viewer.window.toolbar.delegate;
+            const auto frame = viewer.window.frame;
+            const NSPoint edge = NSMakePoint(NSMidX(frame), NSMaxY(frame) - 1);
+            const NSPoint away = NSMakePoint(NSMidX(frame), NSMidY(frame));
+            const auto now = CACurrentMediaTime();
+            auto* view = reinterpret_cast<NSView*>(title->winId());
+            [controller updateFullscreenTitleAt:away time:now];
+            [controller updateFullscreenTitleAt:edge time:now + 0.1];
+            if (!check(!title->isVisible(), "brief edge contact leaves the bar hidden")) return false;
+            [controller updateFullscreenTitleAt:edge time:now + 0.4];
+            if (!check(title->isVisible() && view.window.parentWindow == viewer.window &&
+                       NSHeight(view.window.frame) == 44 && NSEqualRects(frame, viewer.window.frame) &&
+                       !viewer.window.toolbar.visible, "hover reveals a separate full-width title panel")) return false;
+            [controller updateFullscreenTitleAt:away time:now + 0.5];
+            [controller updateFullscreenTitleAt:away time:now + 1.0];
+            if (!check(!title->isVisible(), "leaving the top edge hides the overlay")) return false;
+            updateAuroraCompanionState(viewer.sdl, R"({"fullScreenTopBarReveal":false,"fullScreenFloatingBall":false})");
+            [controller updateFullscreenTitleAt:edge time:now + 1.1];
+            [controller updateFullscreenTitleAt:edge time:now + 1.5];
+            if (!check(!title->isVisible(), "disabled hover stays hidden")) return false;
+            SDL_KeyboardEvent key{};
+            key.type = SDL_KEYDOWN;
+            key.keysym.scancode = SDL_SCANCODE_Z;
+            key.keysym.sym = SDLK_z;
+            key.keysym.mod = KMOD_LCTRL | KMOD_LALT | KMOD_LSHIFT;
+            if (!check(auroraRouteLocalSessionKey(viewer.sdl, key, true) && title->isVisible(),
+                       "the local shortcut works with both hover and orb off")) return false;
+            key.type = SDL_KEYUP;
+            if (!check(auroraRouteLocalSessionKey(viewer.sdl, key, false), "shortcut release stays local")) return false;
+            if (!check(viewer.wait([&] { return title->isExposed() && !title->controlsRect().isEmpty(); }),
+                       "the revealed title is ready for interaction")) return false;
+            postClick(view, title->controlsRect());
+            if (!check(toggleFromControls(), "open controls from the fullscreen title")) return false;
+            updateAuroraCompanionState(viewer.sdl, "{}");
+        } else {
+            bool opened = false;
+            for (NSWindow* panel in viewer.window.childWindows) {
+                if ([NSStringFromClass(panel.contentView.class) isEqualToString:@"AuroraFloatingControlsButton"]) {
+                    [((NSButton*)panel.contentView) performClick:nil];
+                    opened = true;
+                    break;
+                }
             }
+            if (!check(opened && toggleFromControls(), "open the fullscreen control center and request exit")) return false;
         }
-        if (!check(opened && toggleFromControls(), "open the fullscreen control center and request exit") ||
-            !check(viewer.wait([&] { return viewer.fullscreenEvents == entry + 2; }),
+        if (!check(viewer.wait([&] { return viewer.fullscreenEvents == entry + 2; }),
                    "exiting fullscreen dispatches exactly one playback request") ||
             !check(changeMode(false), "exit fullscreen directly to the windowed title bar")) return false;
     }
@@ -971,7 +1012,8 @@ bool testConnectionTitleDrag()
 
 int main(int argc, char** argv)
 {
-    const bool fullscreenOnly = argc == 2 && QByteArray(argv[1]) == "--fullscreen";
+    const bool revealOnly = argc == 2 && QByteArray(argv[1]) == "--fullscreen-reveal";
+    const bool fullscreenOnly = revealOnly || (argc == 2 && QByteArray(argv[1]) == "--fullscreen");
     const bool unconfirmedSafetyOnly = argc == 2 && QByteArray(argv[1]) == "--unconfirmed-safety";
     const bool rememberedSettingsOnly = argc == 2 && QByteArray(argv[1]) == "--remembered-settings";
     const bool mainTitleBarOnly = argc == 2 && QByteArray(argv[1]) == "--main-titlebar";
@@ -989,7 +1031,7 @@ int main(int argc, char** argv)
     SDL_SetMainReady();
     if (!check(SDL_Init(SDL_INIT_VIDEO) == 0, SDL_GetError())) return 1;
     QTimer::singleShot(0, &app, [&] {
-        const bool passed = fullscreenOnly ? testFullscreenTransitions() :
+        const bool passed = fullscreenOnly ? testFullscreenTransitions(revealOnly) :
             unconfirmedSafetyOnly ? testUnconfirmedSafety() :
             rememberedSettingsOnly ? testRememberedDeviceSettings() :
             connectionDragOnly ? testConnectionTitleDrag() :

@@ -28,8 +28,7 @@ void BitrateSessionController::addSettings(QVariantMap &settings) const
     settings.insert(QStringLiteral("pendingKbps"), updating_.value_or(0));
     settings.insert(QStringLiteral("bitrateError"), error_);
     settings.insert(QStringLiteral("bitrateMaximum"), 150000);
-    settings.insert(QStringLiteral("liveVideoBitrateLimit"),
-                    capabilityReported_ && liveBitrate_ ? liveBitrate_->maxRequestedKbps : 0);
+    settings.insert(QStringLiteral("liveVideoBitrateLimit"), liveLimitKbps());
     settings.remove(QStringLiteral("liveBitrateMaximum"));
     if (liveBitrate_) {
         settings.insert(QStringLiteral("bitrate"), QString::number(liveBitrate_->requestedKbps));

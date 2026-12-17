@@ -19,6 +19,7 @@ public:
     void addSettings(QVariantMap &settings) const;
     void refresh();
     Change requestChange(int requestedKbps, int savedKbps);
+    int liveLimitKbps() const { return capabilityReported_ && liveBitrate_ ? liveBitrate_->maxRequestedKbps : 0; }
     bool statusChecked() const { return statusChecked_; }
     bool needsService() const { return busy() || poll_.isActive() || errorTimer_.isActive(); }
     const std::optional<Stream::Control::VideoBitrate> &liveBitrate() const { return liveBitrate_; }

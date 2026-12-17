@@ -18,8 +18,6 @@ Item {
         readonly property bool canSetFullScreen: false
         readonly property bool fullScreen: false
         readonly property bool canDisconnect: true
-        readonly property bool mouseCaptured: false
-        readonly property var mouseMode: null
         readonly property string videoSettingsMessage: ""
         readonly property var privacyScreen: null
         readonly property string privacyScreenMessage: ""

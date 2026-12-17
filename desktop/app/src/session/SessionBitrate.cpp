@@ -19,8 +19,12 @@ QVariantMap SessionSupervisor::controlState() const
     if (settings.contains("bitrate"))
         preferences.insert("bitrate", settings.value("bitrate"));
     QVariantMap pending;
-    if (videoChange_ && phase_ != Phase::Stopping && !videoOption_.isEmpty())
-        pending.insert(videoOption_, videoChange_->requested.sessionPreferences.value(videoOption_).toVariant());
+    if (videoChange_ && phase_ != Phase::Stopping) {
+        if (!videoOption_.isEmpty())
+            pending.insert(videoOption_, videoChange_->requested.sessionPreferences.value(videoOption_).toVariant());
+        if (videoChange_->bitrateAfterFormat)
+            pending.insert(QStringLiteral("bitrate"), videoChange_->bitrateAfterFormat);
+    }
     const QString error = videoSettingsPending() ? QString() : videoMessage_;
     return {{"preferences", preferences}, {"pendingPreferences", pending},
             {"videoSettingsPending", videoSettingsPending() && phase_ != Phase::Stopping},
@@ -40,6 +44,12 @@ void SessionSupervisor::finishVideoBitrateChange(bool applied, const QString &me
 {
     if (!videoChange_ || videoChange_->step != VideoStep::UpdatingBitrate)
         return;
+    if (!applied && videoChange_->bitrateAfterFormat) {
+        // The host has already committed the format. Retry the complete request
+        // once; a failed replacement restores the untouched previous settings.
+        beginVideoReplacement();
+        return;
+    }
     if (applied) {
         view_.preferenceArguments = std::move(videoChange_->requested.preferenceArguments);
         view_.sessionPreferences = std::move(videoChange_->requested.sessionPreferences);

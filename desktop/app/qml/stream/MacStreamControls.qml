@@ -43,6 +43,7 @@ StreamPanel {
     signal safetyRequested(string name, bool enabled)
     signal privacyRequested(string mode)
     signal privacyAppearanceRequested()
+    // The native toolbar connects to this signal when loading the panel.
     signal releaseMouseRequested()
 
     StreamControlPreferences {
@@ -76,7 +77,6 @@ StreamPanel {
         readonly property bool canSetFullScreen: true
         readonly property bool canDisconnect: true
         readonly property var preferences: controlPreferences.settings
-        readonly property var mouseMode: controlPreferences.mouseMode
         readonly property bool videoSettingsApplyDuringSession: menu.controlState.canReconfigure === true
         readonly property bool audioSettingsApplyDuringSession: videoSettingsApplyDuringSession
         readonly property bool inputSettingsApplyDuringSession: menu.controlState.inputSettingsApplyDuringSession !== false
@@ -92,9 +92,6 @@ StreamPanel {
         readonly property var privacyScreen: menu.controlState.privacyScreen || null
         readonly property string privacyScreenMessage: menu.controlState.privacyScreenMessage || ""
         readonly property bool privacyAppearanceAvailable: menu.controlState.privacyAppearanceAvailable === true
-        readonly property bool mouseCaptured: menu.controlState.mouseCaptured === true
-        readonly property bool canReleaseMouse: menu.controlState.canReleaseMouse !== false
-        readonly property string releaseMouseShortcut: menu.controlState.releaseMouseShortcut || ""
 
         function closePanel(restoreFocus) { menu.closeRequested() }
         function fullScreenRequested(enabled) { menu.toggleFullscreenRequested() }
@@ -107,17 +104,19 @@ StreamPanel {
         function audioConfigurationRequested(value) { menu.settingRequested("audio-config", value) }
         function audioGainRequested(gain) { menu.audioGainRequested(gain) }
         function remoteAudioMutedRequested(muted) { menu.settingRequested("audio-on-host", muted ? "off" : "on") }
-        function mouseModeRequested(mode) { menu.settingRequested("absolute-mouse", mode === "desktop" ? "on" : "off") }
         function swapMouseButtonsRequested(enabled) { menu.settingRequested("mouse-buttons-swap", enabled ? "on" : "off") }
         function reverseScrollRequested(enabled) { menu.settingRequested("reverse-scroll-direction", enabled ? "on" : "off") }
         readonly property var companion: menu.controlState.companion || ({})
         readonly property bool hasFloatingBallControl: true
         readonly property bool fullScreenFloatingBall: companion.fullScreenFloatingBall !== false
+        readonly property bool fullScreenTopBarReveal: companion.fullScreenTopBarReveal !== false
+        readonly property string topBarRevealFeedback: companion.topBarRevealFeedback || ""
         readonly property string floatingBallFeedback: companion.floatingBallFeedback || ""
         readonly property bool hasUnlockPassword: companion.hasUnlockPassword === true
         readonly property string clipboardSyncMessage: companion.clipboardSyncMessage || ""
         readonly property string autoUnlockMessage: companion.autoUnlockMessage || ""
         function fullScreenFloatingBallRequested(enabled) { menu.settingRequested("fullscreen-floating-ball", enabled ? "on" : "off") }
+        function fullScreenTopBarRevealRequested(enabled) { menu.settingRequested("fullscreen-top-bar-reveal", enabled ? "on" : "off") }
         function clipboardSyncRequested(enabled) { menu.settingRequested("clipboard-sync", enabled ? "on" : "off") }
         function autoUnlockRequested(enabled) { menu.settingRequested("auto-unlock", enabled ? "on" : "off") }
         function manageUnlockPasswordRequested(enableAfterSave) {
@@ -125,7 +124,6 @@ StreamPanel {
             menu.passwordOpenRevision = menu.passwordRevision
             menu.manageUnlockPasswordRequested(enableAfterSave)
         }
-        function releaseMouseRequested() { menu.releaseMouseRequested() }
         function sessionSafetyRequested(option, enabled) { menu.safetyRequested(option, enabled) }
         function privacyModeRequested(mode) { menu.privacyRequested(mode) }
         function privacyAppearanceRequested() { menu.privacyAppearanceRequested() }

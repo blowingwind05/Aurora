@@ -123,6 +123,8 @@ void NativeDesktop::publishCompanionState()
     const QVariantMap state{{"clipboardEnabled", clipboardEnabled_}, {"autoUnlockEnabled", autoUnlockEnabled_},
         {"hasUnlockPassword", hasUnlockPassword_}, {"clipboardSyncMessage", clipboard}, {"autoUnlockMessage", unlock},
         {"fullScreenFloatingBall", general.value("fullScreenFloatingBall", true)},
+        {"fullScreenTopBarReveal", general.value("fullScreenTopBarReveal", true)},
+        {"topBarRevealFeedback", general.value("fullScreenTopBarRevealFeedback").toString()},
         {"floatingBallFeedback", general.value("floatingBallFeedback").toString()},
         {"unlockPasswordError", passwordError}, {"unlockDialogRevision", unlockDialogRevision_}};
     sessionWindow.setCompanionState(state);

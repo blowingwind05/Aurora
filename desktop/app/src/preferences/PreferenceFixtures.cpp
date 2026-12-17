@@ -267,7 +267,7 @@ void arguments(const QString &directory)
     writeFile(path, saved);
     const auto base = stream.read();
     const auto baseArgs = base.arguments(true, true).join('|');
-    CHECK(baseArgs == "--no-absolute-mouse|--display-mode|borderless|--fps|30|--no-frame-pacing|--hdr|"
+    CHECK(baseArgs == "--absolute-mouse|--display-mode|borderless|--fps|30|--no-frame-pacing|--hdr|"
                        "--no-keep-awake|--resolution|3840x2160|--video-codec|HEVC|--video-decoder|auto|--no-vsync");
     CHECK(base.value("bitrate") == "40000");
     CHECK(base.value("video-decoder") == "software" && base.value("frame-pacing") == "on");
@@ -276,7 +276,7 @@ void arguments(const QString &directory)
     const auto host = base.withHostOverrides({{"resolution", "host"}, {"vsync", "on"}, {"hdr", "off"},
         {"fps", "060"}, {"bitrate", "+500"}, {"video-codec", "--untrusted"}, {"unknown", "off"}});
     const auto hostArgs = host.arguments(true, false).join('|');
-    CHECK(hostArgs == "--no-absolute-mouse|--display-mode|borderless|--fps|30|--frame-pacing|--no-hdr|"
+    CHECK(hostArgs == "--absolute-mouse|--display-mode|borderless|--fps|30|--frame-pacing|--no-hdr|"
                       "--no-keep-awake|--video-codec|HEVC|--video-decoder|software|--vsync");
     CHECK(host.value("bitrate") == "5000");
     CHECK(base.value("resolution") == "3840x2160" && base.value("vsync") == "off");
@@ -384,7 +384,9 @@ void deviceVideoSettings(const QString &directory)
     const auto anotherTailnet = StreamPreferences::forDevice(directory, "other-tailnet", 25, "host-a");
     CHECK(global.set("bitrate", "25000"));
     CHECK(first.applySessionControlChange({"bitrate", "16000"}) == SessionControlSaveResult::Saved);
-    for (const auto &setting : {SessionControlChange{"audio-config", "5.1-surround"}, {"absolute-mouse", "off"},
+    CHECK(first.applySessionControlChange({"absolute-mouse", "off"}) == SessionControlSaveResult::Ignored);
+    CHECK(global.read().withHostOverrides({{"absolute-mouse", "off"}}).sessionControlSnapshot().value("absolute-mouse") == "on");
+    for (const auto &setting : {SessionControlChange{"audio-config", "5.1-surround"},
                                {"display-mode", "fullscreen"}, {"lock-on-end", "on"}, {"mute", "off"},
                                {"restore-audio", "off"}, {"capture-audio-gain", "75"}, {"privacy-mode", "display-off"}}) {
         const auto line = QStringLiteral("aurora-stream-setting/1\t") + setting.option + '\t' + setting.value;

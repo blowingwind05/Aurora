@@ -43,8 +43,8 @@ void SessionSupervisor::requestVideoSetting(QString option, QString value)
 
 void SessionSupervisor::rememberInputPreference(const QString &option, bool enabled)
 {
-    if (hasWindowsVideo() && (option == QLatin1String("absolute-mouse") ||
-        option == QLatin1String("mouse-buttons-swap") || option == QLatin1String("reverse-scroll-direction"))) {
+    if (hasWindowsVideo() && (option == QLatin1String("mouse-buttons-swap") ||
+        option == QLatin1String("reverse-scroll-direction"))) {
         emit preferenceChangeRequested(option, enabled ? QStringLiteral("on") : QStringLiteral("off"));
     }
 }
@@ -119,15 +119,18 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
         }
     }
 
-    // The live format command only applies resolution and frame rate. Resume
-    // once with the full settings if the same request also changes bitrate.
-    if (allowHotFormat && requestedKbps == savedKbps && platform_ == Stream::RuntimePlatform::Windows) {
+    // Format changes preserve the current encoder budget. Only start a combined
+    // change when the second request fits the live limit and recovery is safe.
+    const bool changeBitrate = requestedKbps != savedKbps;
+    const bool canSequence = requestedKbps >= 500 && requestedKbps <= controls_.bitrate().liveLimitKbps() &&
+        !quitsRemoteApp(worker_->arguments()) && !quitsRemoteApp(arguments);
+    if (allowHotFormat && platform_ == Stream::RuntimePlatform::Windows && (!changeBitrate || canSequence)) {
         if (const auto plan = controls_.display().planVideoFormat(previous, replacement, reportedVideoSize_)) {
             if (!canUseSessionControls() || controls_.bitrate().busy() || !controls_.privacy().allowsDisplayChanges() ||
                 controls_.display().blocksPlaybackReplacement() ||
                 controls_.safety().hasPendingAudioGainWrite())
                 return reject(tr("当前无法热切换画面，请等待会话操作完成。"));
-            videoChange_ = VideoChange{std::move(settings), VideoStep::UpdatingFormat};
+            videoChange_ = VideoChange{std::move(settings), VideoStep::UpdatingFormat, changeBitrate ? requestedKbps : 0};
             if (plan->alreadyCurrent) {
                 finishVideoFormatChange(true, false, {});
                 return true;
@@ -163,8 +166,19 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
         return true;
     }
 
-    controls_.bitrate().reset();
     videoChange_ = VideoChange{std::move(settings)};
+    return beginVideoReplacement();
+}
+
+bool SessionSupervisor::beginVideoReplacement()
+{
+    if (phase_ != Phase::Streaming || !canRestartVideo() || !worker_ || worker_->state() != QProcess::Running) {
+        requestStop();
+        return false;
+    }
+    const auto token = attempt_;
+    videoChange_->step = VideoStep::Draining;
+    controls_.bitrate().reset();
     videoMessage_.clear();
     emit videoSettingsChanged();
     if (attempt_ != token || !videoChange_ || phase_ == Phase::Stopping)
@@ -180,6 +194,19 @@ void SessionSupervisor::finishVideoFormatChange(bool applied, bool fallback, con
 {
     if (!videoChange_ || videoChange_->step != VideoStep::UpdatingFormat)
         return;
+    if (applied && videoChange_->bitrateAfterFormat) {
+        // Keep both the previous settings and the original worker until the
+        // encoder acknowledges the new budget. The display barrier is released.
+        using Change = SessionControl::BitrateSessionController::Change;
+        videoChange_->step = VideoStep::UpdatingBitrate;
+        const int savedKbps = confirmedVideoSettings_.value(QStringLiteral("bitrate")).toVariant().toInt();
+        const auto change = controls_.bitrate().requestChange(videoChange_->bitrateAfterFormat, savedKbps);
+        if (change == Change::Started)
+            emit videoSettingsChanged();
+        else
+            finishVideoBitrateChange(change == Change::Unchanged, {});
+        return;
+    }
     auto settings = std::move(videoChange_->requested);
     videoChange_.reset();
     if (fallback && applyVideoSettings(std::move(settings), false))

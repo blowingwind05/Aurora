@@ -45,8 +45,10 @@ int fakeMacFloatingBall()
         const auto json = line.mid(sizeof CompanionUiState - 1);
         if (log.write(json) != json.size() || !log.flush())
             return 73;
-        if (i == 0)
+        if (i == 0) {
             report("aurora-stream-setting/1\tfullscreen-floating-ball\toff");
+            report("aurora-stream-setting/1\tfullscreen-top-bar-reveal\toff");
+        }
     }
     return 0;
 }
@@ -259,6 +261,13 @@ int fakeBitrate(int argc, char **argv)
         if (!reads.open(QIODevice::WriteOnly | QIODevice::Append) || reads.write("status\n") != 7)
             return 25;
         reads.close();
+        QFile resumed(qEnvironmentVariable("AURORA_TEST_VIDEO_LOG") + ".resumed-bitrate");
+        if (resumed.open(QIODevice::ReadOnly)) {
+            const int kbps = resumed.readAll().toInt();
+            report(("status " + QByteArray(32, 'b') + ' ' + QByteArray::number(kbps) + ' ' +
+                    QByteArray::number(kbps * 4 / 5) + ' ' + QByteArray::number(qMax(kbps, 25000)) + " 1").constData());
+            return 0;
+        }
         const auto mode = qgetenv("AURORA_TEST_BITRATE_STATUS");
         if (!mode.isEmpty()) {
             report(mode.constData());
@@ -269,6 +278,16 @@ int fakeBitrate(int argc, char **argv)
     }
     if (argc == 8 && QByteArray(argv[4]) == "set" && QByteArray(argv[5]) == session &&
         QByteArray(argv[6]) == "15000" && QByteArray(argv[7]) == "7") {
+        if (qgetenv("AURORA_TEST_STREAM_MODE") == "video-format") {
+            QFile log(qEnvironmentVariable("AURORA_TEST_VIDEO_LOG"));
+            const QByteArray event = "bitrate 15000\n";
+            if (!log.open(QIODevice::Append) || log.write(event) != event.size())
+                return 25;
+            if (qEnvironmentVariableIsSet("AURORA_TEST_BITRATE_REJECT")) {
+                report("rejected");
+                return 0;
+            }
+        }
         if (pending) {
             if (!settled.open(QIODevice::WriteOnly | QIODevice::NewOnly))
                 return 24;
@@ -325,7 +344,7 @@ FakePlaybackReply videoFormatReply(const QList<QByteArray> &args)
     QFile configured(gate + QStringLiteral(".configured"));
     const auto operation = args[3];
     const QByteArray inventory = R"("activeDisplayId":10,"canCreate":false,"canConfigure":true,"displays":[
-        {"id":10,"kind":"physical","name":"Fixture","ready":true,"removable":false}])";
+        {"id":10,"kind":"physical","name":"Fixture","ready":true,"removable":false,"width":1920,"height":1080}])";
     const QByteArray current = R"("status":"ok","videoWidth":2560,"videoHeight":1440,"videoFps":144)";
     QFile commit(gate);
     const auto replyMode = commit.open(QIODevice::ReadOnly) ? commit.readAll() : QByteArray();
@@ -491,6 +510,12 @@ int main(int argc, char **argv)
     if (recordPlayback) {
         const auto args = app.arguments();
         fps = args.value(args.indexOf("--fps") + 1).toLatin1();
+        if (formatPlayback && fps == "144" && args.contains("--bitrate")) {
+            QFile resumed(qEnvironmentVariable("AURORA_TEST_VIDEO_LOG") + ".resumed-bitrate");
+            const auto kbps = args.value(args.indexOf("--bitrate") + 1).toLatin1();
+            if (!resumed.open(QIODevice::WriteOnly) || resumed.write(kbps) != kbps.size())
+                return 76;
+        }
         // Keep the exclusive handle open until process exit. A successor that
         // starts before this process has exited cannot acquire it.
         const auto lock = CreateFileW(wide(qEnvironmentVariable("AURORA_TEST_VIDEO_LOCK")),
