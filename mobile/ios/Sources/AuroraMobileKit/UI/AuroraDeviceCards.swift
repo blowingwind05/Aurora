@@ -16,8 +16,8 @@ struct DevicesView: View {
                 } else {
                     VStack(spacing: 12) {
                         HomeIcon.monitor.image(35).foregroundStyle(AuroraPalette.muted)
-                        Text("还没有发现其他极光设备").font(.system(size: 17, weight: .bold))
-                        Text("请在另一台设备上打开极光，并登录同一个 Tailscale 账户。")
+                        Text("还没有发现其他 Aurora 设备").font(.system(size: 17, weight: .bold))
+                        Text("请在另一台设备上打开 Aurora，并登录同一个 Tailscale 账户。")
                             .font(.system(size: 13)).foregroundStyle(AuroraPalette.muted)
                     }
                     .multilineTextAlignment(.center).padding(12)
@@ -73,10 +73,10 @@ private struct DeviceCardView: View {
             }
 
             HStack(spacing: 2) {
-                tool("文件传输", .folderSync, enabled: device.online) {
+                tool("文件传输", .folderSync, enabled: device.online && (device.supportsFiles || device.supportsClipboard)) {
                     store.navigate(.fileHub, deviceId: device.id)
                 }
-                tool("终端", .terminal, enabled: device.online) {
+                tool("终端", .terminal, enabled: device.online && device.supportsTerminal) {
                     store.navigate(.terminal, deviceId: device.id)
                 }
                 tool("端口映射", .panels, enabled: device.online, action: onPorts)

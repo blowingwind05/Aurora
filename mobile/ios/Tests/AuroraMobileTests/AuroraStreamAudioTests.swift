@@ -10,7 +10,7 @@ final class AuroraStreamAudioTests: XCTestCase {
     private let tenMS = Data(base64Encoded:
         "9LUIkfkzGHIjGuWLISVHZc2y2q0eAE8pIz84q77W4SoJevpXCQUsbS1rIb1iyJvg78P5YvjUyHkCI9ei/igfftb2mZJh62yqHAv6IyUVdn44LxHprPVs0IKcpAOMSQ58AOmfCEaTwYuocsuocsTgpftathBmZ2iHPoiHPo4QV96pEuBrWt2MBmptjOdgTji9ug50F8pbUGQGgRWu1eQFx9HS1jGkYNmvFV6QmxPabfhLU0gzYYdsm+BuoloE2pbEktgbV9BrQB6rEA==")!
 
-    // Only replace the hardware sink. The actual system Opus converter runs.
+    // Only the hardware sink is replaced. Each packet runs through libopus.
     private final class Sink: AuroraStreamAudioOutput {
         var isRunning = false
         var volume: Float = 0

@@ -322,19 +322,42 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     }
 }
 
-/// Pinned TLS SHA-256 verifier & Sunshine HTTP/HTTPS session launcher for iOS.
-public final class AuroraProtocolService: NSObject, URLSessionDelegate, @unchecked Sendable {
+/// One ephemeral control session per request, with a paired client and a pinned PC.
+public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 
     public struct StreamLaunchSnapshot: Sendable {
         public let sessionUrl0: String
         public let riKey16: Data
         public let riIv16: Data
+        // Sent on this authenticated launch, not evidence of host support. Probe status separately.
+        public let safetySessionID: String?
+        public let resolvedAppID: Int
     }
 
-    private let pinnedFingerprintHex: String?
+    private let pin: AuroraHostPin
+    private let identity: SecIdentity
+    private let endpoint: AuroraTLSRoute
+    private let lock = NSLock()
+    private var verified = false
+    private var presented = false
 
-    public init(pinnedFingerprintHex: String? = nil) {
-        self.pinnedFingerprintHex = pinnedFingerprintHex
+    private init(pin: AuroraHostPin, identity: SecIdentity, endpoint: AuroraTLSRoute) {
+        self.pin = pin
+        self.identity = identity
+        self.endpoint = endpoint
+    }
+
+    private var authenticated: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return verified && presented
+    }
+
+    public func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
     }
 
     public func urlSession(
@@ -342,41 +365,62 @@ public final class AuroraProtocolService: NSObject, URLSessionDelegate, @uncheck
         didReceive challenge: URLAuthenticationChallenge,
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              let serverTrust = challenge.protectionSpace.serverTrust,
-              let expectedHex = pinnedFingerprintHex,
-              let chain = SecTrustCopyCertificateChain(serverTrust) as? [SecCertificate],
-              let leaf = chain.first else {
+        let space = challenge.protectionSpace
+        guard challenge.previousFailureCount == 0,
+              !space.isProxy(), space.port == Int(endpoint.port),
+              AuroraTLSRoute.literal(space.host) == endpoint.host else {
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
-        let der = SecCertificateCopyData(leaf) as Data
-        let digestHex = SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
-        if digestHex.caseInsensitiveCompare(expectedHex) == .orderedSame {
-            completionHandler(.useCredential, URLCredential(trust: serverTrust))
-        } else {
+        switch space.authenticationMethod {
+        case NSURLAuthenticationMethodServerTrust:
+            guard let trust = space.serverTrust, pin.verify(trust) else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
+            lock.lock()
+            verified = true
+            lock.unlock()
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        case NSURLAuthenticationMethodClientCertificate:
+            lock.lock()
+            presented = true
+            lock.unlock()
+            completionHandler(.useCredential, URLCredential(identity: identity, certificates: nil, persistence: .none))
+        default:
             completionHandler(.cancelAuthenticationChallenge, nil)
         }
     }
 
-    public static func probeServerInfo(host: String, port: Int = 48989) async -> (uniqueId: String, hostname: String, rttMs: Int, appVersion: String, codecSupport: Int32, mac: String?)? {
-        let formatted = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
-        guard let url = URL(string: "http://\(formatted):\(port)/serverinfo") else { return nil }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 1.1
+    public struct ServerInfo: Sendable {
+        public let uniqueId: String
+        public let hostname: String
+        public let rttMs: Int
+        public let appVersion: String
+        public let codecSupport: Int32
+        public let mac: String?
+    }
+
+    public static func probeServerInfo(host: String, port: Int = 48984, certSha256Hex: String,
+                                       expectedUUID: String? = nil) async -> ServerInfo? {
         let start = DispatchTime.now().uptimeNanoseconds
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let xml = String(data: data, encoding: .utf8),
-              let uid = extractTag(xml: xml, tag: "uniqueid") else {
-            return nil
-        }
+        guard let data = await sendPinnedControl(host: host, httpsPort: port, certSha256Hex: certSha256Hex,
+            path: "serverinfo", query: "", method: "GET", timeoutSeconds: 4, includeUniqueId: true) else { return nil }
         let rtt = max(1, Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000))
+        return parsePairedServerInfo(data, host: host, expectedUUID: expectedUUID, rtt: rtt)
+    }
+
+    static func parsePairedServerInfo(_ data: Data, host: String, expectedUUID: String?, rtt: Int) -> ServerInfo? {
+        guard data.count <= 1024 * 1024, let xml = String(data: data, encoding: .utf8),
+              !xml.contains("<!DOCTYPE"), xml.contains("<root status_code=\"200\""),
+              extractTag(xml: xml, tag: "PairStatus") == "1",
+              let uid = extractTag(xml: xml, tag: "uniqueid"), UUID(uuidString: uid) != nil,
+              expectedUUID == nil || uid.lowercased() == expectedUUID?.lowercased() else { return nil }
         let name = extractTag(xml: xml, tag: "hostname") ?? host
         let ver = extractTag(xml: xml, tag: "appversion") ?? "7.1.431.-1"
-        let support = Int32(extractTag(xml: xml, tag: "ServerCodecModeSupport") ?? "197377") ?? 0x30301
-        let mac = extractTag(xml: xml, tag: "mac")
-        return (uid, name, rtt, ver, support, mac)
+        let support = Int32(extractTag(xml: xml, tag: "ServerCodecModeSupport") ?? "") ?? 1
+        return ServerInfo(uniqueId: uid.lowercased(), hostname: name, rttMs: rtt, appVersion: ver,
+                          codecSupport: support, mac: extractTag(xml: xml, tag: "mac"))
     }
 
     public static func queryAppList(
@@ -424,8 +468,11 @@ public final class AuroraProtocolService: NSObject, URLSessionDelegate, @uncheck
         yuv444Enabled: Bool = false,
         surround51: Bool = false,
         muteHostSpeakers: Bool = true,
-        resume: Bool = false
+        resume: Bool = false,
+        safetySessionID: String? = nil
     ) async -> StreamLaunchSnapshot? {
+        if let safetySessionID, !SessionSafetyBinding.validID(safetySessionID) { return nil }
+        let safetyQuery = safetySessionID.map { "&auroraSafetySession=\($0)" } ?? ""
         var resolvedAppId = appId
         if resolvedAppId <= 0 {
             let apps = await queryAppList(host: host, httpsPort: httpsPort, certSha256Hex: certSha256Hex)
@@ -447,7 +494,7 @@ public final class AuroraProtocolService: NSObject, URLSessionDelegate, @uncheck
         let query = "appid=\(resolvedAppId)&mode=\(width)x\(height)x\(fps)&additionalStates=1&sops=0" +
             "&rikey=\(riKeyHex)&rikeyid=\(riKeyId)&localAudioPlayMode=\(muteHostSpeakers ? 0 : 1)&surroundAudioInfo=\(surroundInfo)" +
             hdrParams + "&chromaSamplingType=\(yuv444Enabled ? 1 : 0)&auroraClientCursor=1&auroraDisplaySwitch=1" +
-            AuroraNativeBridge.shared.launchQueryParameters()
+            safetyQuery + AuroraNativeBridge.shared.launchQueryParameters()
 
         guard let respData = await sendPinnedControl(
             host: host,
@@ -464,9 +511,9 @@ public final class AuroraProtocolService: NSObject, URLSessionDelegate, @uncheck
         guard extractTag(xml: xml, tag: "gamesession") == "1" || extractTag(xml: xml, tag: "resume") == "1" else {
             return nil
         }
-        let formatted = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
-        let url0 = extractTag(xml: xml, tag: "sessionUrl0") ?? "rtsp://\(formatted):\(httpsPort + 26)"
-        return StreamLaunchSnapshot(sessionUrl0: url0, riKey16: riKey, riIv16: riIv)
+        guard let url0 = extractTag(xml: xml, tag: "sessionUrl0"), url0.hasPrefix("rtspenc://") else { return nil }
+        return StreamLaunchSnapshot(sessionUrl0: url0, riKey16: riKey, riIv16: riIv,
+                                    safetySessionID: safetySessionID, resolvedAppID: resolvedAppId)
     }
 
     public static func sendPinnedControl(
@@ -481,11 +528,21 @@ public final class AuroraProtocolService: NSObject, URLSessionDelegate, @uncheck
         timeoutSeconds: TimeInterval = 6.0,
         includeUniqueId: Bool = false
     ) async -> Data? {
-        let delegate = AuroraProtocolService(pinnedFingerprintHex: certSha256Hex)
-        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-
-        let formatted = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        guard !Task.isCancelled, let pin = AuroraHostPin(certSha256Hex),
+              let port = UInt16(exactly: httpsPort), port > 0,
+              let identity = try? AuroraClientIdentity.loadOrCreate().identity,
+              let route = AuroraTLSRoute.open(host: host, port: port) else { return nil }
+        defer { route.close() }
+        let delegate = AuroraProtocolService(pin: pin, identity: identity, endpoint: route)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.connectionProxyDictionary = [:]
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let formatted = route.host.contains(":") ? "[\(route.host)]" : route.host
         let uid = UserDefaults.standard.string(forKey: "aurora.client.uniqueid") ?? {
             let fresh = (0..<8).map { _ in String(format: "%02X", UInt8.random(in: 0...255)) }.joined()
             UserDefaults.standard.set(fresh, forKey: "aurora.client.uniqueid")
@@ -499,8 +556,8 @@ public final class AuroraProtocolService: NSObject, URLSessionDelegate, @uncheck
         } else {
             fullQuery = "\(query)&uniqueid=\(uid)&uuid=\(UUID().uuidString)"
         }
-        let rawUrl = fullQuery.isEmpty ? "https://\(formatted):\(httpsPort)/\(path)" : "https://\(formatted):\(httpsPort)/\(path)?\(fullQuery)"
-        guard let url = URL(string: rawUrl) else { return nil }
+        let base = "https://\(formatted):\(route.port)/\(path)"
+        guard let url = URL(string: fullQuery.isEmpty ? base : "\(base)?\(fullQuery)") else { return nil }
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = timeoutSeconds
@@ -508,7 +565,8 @@ public final class AuroraProtocolService: NSObject, URLSessionDelegate, @uncheck
         if let contentType {
             req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
-        guard let (data, resp) = try? await session.data(for: req),
+        guard !Task.isCancelled, let (data, resp) = try? await session.data(for: req),
+              delegate.authenticated, resp.url == url,
               let code = (resp as? HTTPURLResponse)?.statusCode,
               (200...299).contains(code) else {
             return nil

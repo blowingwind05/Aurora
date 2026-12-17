@@ -159,6 +159,8 @@ data class RemoteDisplay(
     val wallpaperId: String = "mountain-valley",
     val selectable: Boolean = true,
     val isVirtual: Boolean = false,
+    val removable: Boolean = false,
+    val ready: Boolean = true,
 )
 
 data class SunshineAppEntry(
@@ -185,6 +187,9 @@ data class AuroraDevice(
     val serverCodecModeSupport: Int = 0x0001,
     val rttMs: Int? = null,
     val agentAvailable: Boolean = false,
+    val supportsFiles: Boolean = false,
+    val supportsClipboard: Boolean = false,
+    val supportsTerminal: Boolean = false,
     val supportsPower: Boolean = false,
     val supportsPrivacy: Boolean = false,
     val supportsVirtualDisplay: Boolean = false,
@@ -309,6 +314,8 @@ data class ActiveStreamSession(
     val watchOnly: Boolean = false,
     val activeDisplay: RemoteDisplay = device.displays.first(),
     val sessionDisplays: List<RemoteDisplay> = device.displays,
+    val canCreateDisplay: Boolean = false,
+    val switchingDisplay: Boolean = false,
     val privacyMode: PrivacyProtectionMode = PrivacyProtectionMode.Off,
     val privacyBusy: Boolean = false,
     val metrics: StreamMetrics = StreamMetrics(),
@@ -323,6 +330,9 @@ data class ActiveStreamSession(
     val vkOpacity: Float = 0.80f,
     val activeWheelMask: Int = 0,
     val connectionError: String? = null,
+    val safetySessionId: String? = null,
+    val safety: io.github.blowingwind05.aurora.protocol.SessionSafetyState =
+        io.github.blowingwind05.aurora.protocol.SessionSafetyState(),
 )
 
 data class AuroraUiState(

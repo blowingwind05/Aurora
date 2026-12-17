@@ -31,6 +31,7 @@ class AuroraMainPagesTest {
     @get:Rule val ui = createComposeRule()
     private val host = AuroraDevice(
         id = "host", name = "工作站", online = true, supportsPower = true,
+        supportsFiles = true, supportsClipboard = true, supportsTerminal = true,
         lanAddress = "192.168.1.10", tailscaleAddress = "100.64.0.10",
     )
 

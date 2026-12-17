@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AVFoundation
-import AudioToolbox
+import Copus
 import Foundation
 
 /// Moonlight submits directly from its receive thread. Only the audio queue owns
@@ -118,8 +118,8 @@ private final class AuroraOpusDecoder {
     static let maxPacketBytes = 1400 // moonlight-common-c AudioStream.c
     let pcmFormat: AVAudioFormat
     let bufferLimit: Int
-    private let converter: AVAudioConverter
-    private let packet: AVAudioCompressedBuffer
+    private let decoder: OpaquePointer
+    private var samples: [Float]
     private let frameCount: AVAudioFrameCount
 
     init?(sampleRate: Int32, channels: Int32, samplesPerFrame: Int32, opusHead: Data) {
@@ -131,53 +131,37 @@ private final class AuroraOpusDecoder {
               opusHead[opusHead.startIndex + 8] == 1,
               opusHead[opusHead.startIndex + 9] == UInt8(channels), opusHead.last == 0 else { return nil }
 
-        var description = AudioStreamBasicDescription()
-        description.mSampleRate = Double(sampleRate)
-        description.mFormatID = kAudioFormatOpus
-        description.mChannelsPerFrame = UInt32(channels)
-        description.mFramesPerPacket = UInt32(samplesPerFrame)
-        guard let opus = AVAudioFormat(streamDescription: &description),
-              let pcm = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate),
+        var error: Int32 = 0
+        guard let pcm = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate),
                                       channels: AVAudioChannelCount(channels)),
-              let converter = AVAudioConverter(from: opus, to: pcm) else { return nil }
-
-        self.converter = converter
+              let decoder = opus_decoder_create(sampleRate, channels, &error) else { return nil }
+        self.decoder = decoder
         pcmFormat = pcm
         frameCount = AVAudioFrameCount(samplesPerFrame)
-        bufferLimit = max(1, Int(sampleRate / 25 / samplesPerFrame)) // 40 ms at 5/10 ms per packet
-        packet = AVAudioCompressedBuffer(format: opus, packetCapacity: 1,
-                                         maximumPacketSize: Self.maxPacketBytes)
+        samples = [Float](repeating: 0, count: Int(samplesPerFrame * channels))
+        bufferLimit = max(1, Int(sampleRate / 25 / samplesPerFrame))
     }
 
+    deinit { opus_decoder_destroy(decoder) }
+
     func reset() {
-        converter.reset()
+        opus_decoder_init(decoder, Int32(pcmFormat.sampleRate), Int32(pcmFormat.channelCount))
     }
 
     func decode(_ payload: Data) -> AVAudioPCMBuffer? {
-        guard let pcm = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: frameCount),
-              let descriptions = packet.packetDescriptions else { return nil }
-        payload.copyBytes(to: packet.data.assumingMemoryBound(to: UInt8.self), count: payload.count)
-        packet.byteLength = UInt32(payload.count)
-        packet.packetCount = 1
-        descriptions.pointee = AudioStreamPacketDescription(
-            mStartOffset: 0, mVariableFramesInPacket: frameCount, mDataByteSize: packet.byteLength
-        )
-
-        var supplied = false
-        var error: NSError?
-        let status = converter.convert(to: pcm, error: &error) { [packet] _, inputStatus in
-            guard !supplied else {
-                inputStatus.pointee = .noDataNow
-                return nil
-            }
-            supplied = true
-            inputStatus.pointee = .haveData
-            return packet
+        let count = payload.withUnsafeBytes { bytes in
+            opus_decode_float(decoder, bytes.bindMemory(to: UInt8.self).baseAddress, Int32(payload.count),
+                              &samples, Int32(frameCount), 0)
         }
-        guard error == nil, status == .haveData || status == .inputRanDry,
-              supplied, pcm.frameLength == frameCount else {
-            converter.reset()
-            return nil
+        guard count == Int32(frameCount),
+              let pcm = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: frameCount),
+              let output = pcm.floatChannelData else { return nil }
+        pcm.frameLength = frameCount
+        let channels = Int(pcmFormat.channelCount)
+        for channel in 0..<channels {
+            for frame in 0..<Int(frameCount) {
+                output[channel][frame] = samples[frame * channels + channel]
+            }
         }
         return pcm
     }

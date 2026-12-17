@@ -37,10 +37,24 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            mobile/android/**/*.gradle.kts
+            mobile/android/gradle/libs.versions.toml
+            mobile/android/gradle/wrapper/gradle-wrapper.properties
 
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.4'
+          cache: false
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            desktop/obj/aurora-tsnet/modules
+            desktop/obj/aurora-tsnet/cache
+          key: mobile-go-android-1.27.4-${{ hashFiles('mobile/tailnet/Build-MobileTailnet.ps1', 'mobile/tailnet/*.go', 'desktop/tailnet/*.go') }}
+          restore-keys: mobile-go-android-1.27.4-
 
       - uses: android-actions/setup-android@v3
         with:
@@ -67,7 +81,7 @@ jobs:
         working-directory: mobile/android
         run: |
           chmod +x ./gradlew
-          ./gradlew testDebugUnitTest lintVitalRelease assembleDebug --no-daemon
+          ./gradlew testDebugUnitTest lintVitalRelease assembleDebug assembleDebugAndroidTest --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
@@ -92,6 +106,15 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.4'
+          cache: false
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            desktop/obj/aurora-tsnet/modules
+            desktop/obj/aurora-tsnet/cache
+          key: mobile-go-ios-1.27.4-${{ hashFiles('mobile/tailnet/Build-MobileTailnet.ps1', 'mobile/tailnet/*.go', 'desktop/tailnet/*.go') }}
+          restore-keys: mobile-go-ios-1.27.4-
 
       - name: Install XcodeGen
         run: brew install xcodegen

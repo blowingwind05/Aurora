@@ -115,8 +115,8 @@ fun DevicesPage(
             } else if (state.devices.isEmpty()) {
                 AuroraEmptyStateCard(
                     icon = { AuroraIcon(AuroraIconKind.Monitor, AuroraColors.Muted, size = 35.dp) },
-                    title = "还没有发现其他极光设备",
-                    subtitle = if (state.signedIn) "请在另一台设备上打开极光，并登录同一个 Tailscale 账户。"
+                    title = "还没有发现其他 Aurora 设备",
+                    subtitle = if (state.signedIn) "请在另一台设备上打开 Aurora，并登录同一个 Tailscale 账户。"
                         else "请连接同一局域网，或从底栏的 Tailscale 登录后查看跨网设备。",
                     actionText = "手动输入电脑 IP",
                     onAction = onAddHost,
@@ -195,8 +195,10 @@ private fun AuroraDeviceCard(
             )
         }
         Row(Modifier.fillMaxWidth().padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            DeviceBarAction("文件传输", AuroraIconKind.FolderSync, device) { onToolClick("文件传输") }
-            DeviceBarAction("终端", AuroraIconKind.SquareTerminal, device) { onToolClick("终端") }
+            DeviceBarAction("文件传输", AuroraIconKind.FolderSync, device,
+                enabled = device.online && (device.supportsFiles || device.supportsClipboard)) { onToolClick("文件传输") }
+            DeviceBarAction("终端", AuroraIconKind.SquareTerminal, device,
+                enabled = device.online && device.supportsTerminal) { onToolClick("终端") }
             DeviceBarAction("端口映射", AuroraIconKind.PanelsTopLeft, device) { onToolClick("端口映射") }
             DeviceBarAction("更多工具", AuroraIconKind.AppsDiamond, device, enabled = true, onClick = onMoreClick)
         }
@@ -239,7 +241,7 @@ private fun LoginCard(state: AuroraUiState, onLogin: () -> Unit, fromDevices: Bo
         icon = { TailscaleDotMark(size = 35.dp) },
         title = if (fromDevices) "登录后连接设备" else "登录 Tailscale",
         subtitle = when {
-            pending -> "请在浏览器完成 Tailscale 授权，然后返回极光。"
+            pending -> "请在浏览器完成 Tailscale 授权，然后返回 Aurora。"
             fromDevices -> "用 Tailscale 登录，查看自己的设备。也可点右上角的加号添加局域网电脑。"
             else -> "登录后可跨网连接自己的设备。局域网内可以直接连接。"
         },
@@ -572,7 +574,7 @@ fun AboutPage(onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
                 }
             }
             Text(
-                "极光是开源远程桌面应用。登录 Tailscale 后，即可通过局域网或异地网络访问自己的电脑。",
+                "Aurora 是开源远程桌面应用。登录 Tailscale 后，即可通过局域网或异地网络访问自己的电脑。",
                 Modifier.padding(top = 12.dp), color = AuroraColors.Muted, fontSize = 13.sp, lineHeight = 21.sp,
             )
         }

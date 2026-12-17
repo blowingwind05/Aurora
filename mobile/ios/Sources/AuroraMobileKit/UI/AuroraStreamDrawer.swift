@@ -19,7 +19,7 @@ struct StreamDrawer: View {
     }
 
     @State private var page = Page.home
-    @State private var sliderFrame = CGRect.zero
+    @State private var sliderFrames: [CGRect] = []
     @GestureState private var swipe: CGFloat = 0
     @AccessibilityFocusState private var focus: Page?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -66,7 +66,7 @@ struct StreamDrawer: View {
         .background(Color.white.ignoresSafeArea())
         .overlay(alignment: .leading) { AuroraPalette.line.frame(width: 1) }
         .shadow(color: AuroraPalette.ink.opacity(0.15), radius: 12, x: -5)
-        .onPreferenceChange(StreamSliderBounds.self) { sliderFrame = $0 }
+        .onPreferenceChange(StreamSliderBounds.self) { sliderFrames = $0 }
         .simultaneousGesture(dismissGesture)
         .offset(x: swipe)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: width)
@@ -85,13 +85,14 @@ struct StreamDrawer: View {
     private var dismissGesture: some Gesture {
         DragGesture(minimumDistance: 10, coordinateSpace: .named("streamStage"))
             .updating($swipe) { value, progress, _ in
-                guard !sliderFrame.contains(value.startLocation),
+                guard !sliderFrames.contains(where: { $0.contains(value.startLocation) }),
                       value.translation.width > abs(value.translation.height) else { return }
                 progress = value.translation.width
             }
             .onEnded { value in
                 let dx = value.translation.width
-                guard !sliderFrame.contains(value.startLocation), dx > abs(value.translation.height) else { return }
+                guard !sliderFrames.contains(where: { $0.contains(value.startLocation) }),
+                      dx > abs(value.translation.height) else { return }
                 if dx >= 76 || (dx >= 32 && value.predictedEndTranslation.width > 150) { close() }
             }
     }
@@ -129,7 +130,7 @@ struct StreamDrawer: View {
                     entry(.input, .pointer, session.watchOnly ? "仅观看" : modeName(profile.inputMode))
                     entry(.audio, .volume, audioSummary)
                     entry(.privacy, .privacy, session.privacyMode == .off ? "已关闭" : session.privacyMode.rawValue)
-                    entry(.safety, .shield, session.watchOnly ? "仅观看" : "锁定电脑")
+                    entry(.safety, .shield, safetySummary)
                 }
                 .padding(8).padding(.top, 2)
             }
@@ -325,20 +326,86 @@ struct StreamDrawer: View {
     }
 
     private var audioSummary: String {
-        if profile.playAudioOnPhone && profile.streamVolumePercent > 0 {
-            return "\(profile.muteHostSpeakers ? "远端静音" : "同步播放") · \(profile.streamVolumePercent)%"
+        let phone = profile.playAudioOnPhone && profile.streamVolumePercent > 0
+        guard session.safety.phase == .ready, let snapshot = session.safety.snapshot else {
+            return phone ? "手机音量 · \(profile.streamVolumePercent)%" : "手机静音"
         }
-        return profile.muteHostSpeakers ? "全部静音" : "仅远端播放"
+        if !phone { return snapshot.muted ? "全部静音" : "手机静音" }
+        return "\(snapshot.muted ? "远端静音" : "同步播放") · \(profile.streamVolumePercent)%"
+    }
+
+    private var safetySummary: String {
+        if session.watchOnly { return "仅观看" }
+        let state = session.safety
+        guard state.phase == .ready, let snapshot = state.snapshot else {
+            return state.phase == .unsupported ? "旧端不支持" : "状态未确认"
+        }
+        guard snapshot.lockAvailable else { return "结束锁屏不可用" }
+        return snapshot.lockOnEnd ? "结束时锁屏" : "结束锁屏已关"
+    }
+
+    @ViewBuilder
+    private func hostSwitch(_ setting: SessionSafetySetting, title: String, icon: StreamIcon.Symbol,
+                            unsupported: String) -> some View {
+        let state = session.safety
+        if let snapshot = state.snapshot {
+            toggle(title, icon, snapshot[setting]) {
+                store.setSessionSafety(setting, enabled: $0)
+            }
+            .disabled(!state.canChange(setting))
+            if !snapshot.supports(setting) { hint(unsupported) }
+        } else {
+            HStack {
+                rowLabel(title, icon)
+                Spacer()
+                hint(state.phase == .checking ? "确认中" : "不可用")
+            }
+            .foregroundColor(AuroraPalette.muted)
+        }
+    }
+
+    @ViewBuilder
+    private func safetyNotice(_ phase: SessionSafetyState.Phase, gain: Bool = false) -> some View {
+        switch phase {
+        case .inactive:
+            hint(session.watchOnly ? "观看模式下不能更改被控端设置。" : "需要已配对的远控会话。")
+        case .checking, .changing:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                hint(gain ? "正在确认采集音量…" : "正在等待被控端确认…")
+            }
+        case .unsupported:
+            hint(gain ? "被控端不支持采集音量。" : "被控端不支持即时安全设置。")
+        case .unconfirmed:
+            HStack {
+                hint(gain ? "采集音量未确认。" : "状态未确认，请检查连接和被控端版本。")
+                Spacer(minLength: 4)
+                Button("重试") { store.refreshSessionSafety() }
+                    .foregroundColor(AuroraPalette.strongBlue).frame(minWidth: 44, minHeight: 44)
+            }
+        case .ready: EmptyView()
+        }
     }
 
     private var audio: some View {
-        VStack(spacing: 0) {
-            toggle("被控端静音", .mute, profile.muteHostSpeakers) { store.updateHostVideo(muteHostSpeakers: $0) }
-                .disabled(session.watchOnly)
+        VStack(alignment: .leading, spacing: 0) {
+            hostSwitch(.mute, title: "被控端静音", icon: .mute, unsupported: "当前音频路径不支持即时静音。")
+            hostSwitch(.restore, title: "结束后恢复被控端声音", icon: .volume,
+                       unsupported: "被控端不支持结束后保持静音。")
+            safetyNotice(session.safety.phase)
             toggle("同步声音到手机", .volume, profile.playAudioOnPhone, store.updateHostPhoneAudio)
             StreamSlider(title: "串流音量", value: profile.streamVolumePercent, range: 0...100, step: 1,
                          format: { "\($0)%" }, live: true, commit: store.updateHostVolume)
                 .disabled(!profile.playAudioOnPhone).opacity(profile.playAudioOnPhone ? 1 : 0.55).padding(.top, 8)
+            if session.safety.phase == .ready || session.safety.phase == .changing {
+                if let gain = session.safety.gain {
+                    StreamSlider(title: "被控端采集音量", value: gain, range: 0...100, step: 1,
+                                 format: { "\($0)%" }, commit: store.setCaptureGain)
+                        .disabled(!session.safety.canChangeGain).padding(.top, 8)
+                    hint("调节编码前的声音，不改变被控端扬声器音量。")
+                }
+                safetyNotice(session.safety.gainPhase, gain: true)
+            }
         }
     }
 
@@ -370,10 +437,11 @@ struct StreamDrawer: View {
             Group {
                 Toggle(isOn: .constant(false)) { rowLabel("锁屏时自动解锁", .shield) }
                 rowLabel("设置解锁密码", .key)
-                Toggle(isOn: .constant(false)) { rowLabel("结束后锁定电脑", .lock) }
             }
             .toggleStyle(.switch).disabled(true).foregroundColor(AuroraPalette.disabledText)
-            hint("当前客户端不支持自动解锁、密码管理或结束时锁屏。")
+            hint("当前客户端不支持自动解锁或密码管理。")
+            hostSwitch(.lock, title: "结束后锁定电脑", icon: .lock, unsupported: "当前桌面不支持结束后锁屏。")
+            safetyNotice(session.safety.phase)
             row("锁定电脑", .lock) {
                 close()
                 store.requestPower(.lock)
@@ -435,8 +503,8 @@ struct StreamDrawer: View {
 }
 
 private struct StreamSliderBounds: PreferenceKey {
-    static let defaultValue = CGRect.zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+    static let defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value += nextValue() }
 }
 
 private struct StreamSlider: View {
@@ -478,7 +546,7 @@ private struct StreamSlider: View {
                         .shadow(color: AuroraPalette.ink.opacity(0.22), radius: 2, y: 1).offset(x: offset)
                 }
                 .frame(height: 44).contentShape(Rectangle())
-                .preference(key: StreamSliderBounds.self, value: proxy.frame(in: .named("streamStage")))
+                .preference(key: StreamSliderBounds.self, value: [proxy.frame(in: .named("streamStage"))])
                 .gesture(DragGesture(minimumDistance: 0)
                     .updating($draft) { gesture, state, _ in
                         state = sliderValue(x: gesture.location.x, width: proxy.size.width)

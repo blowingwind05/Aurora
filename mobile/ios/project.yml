@@ -18,11 +18,17 @@ targets:
     dependencies:
       - package: AuroraMobile
         product: AuroraMobileKit
+      - framework: ../obj/AuroraTailnet.xcframework
+        embed: false
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: libresolv.tbd
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.blowingwind05.aurora
         PRODUCT_NAME: Aurora
         GENERATE_INFOPLIST_FILE: YES
+        OTHER_LDFLAGS: "$(inherited) -Wl,-u,_AuroraTailnetInit -Wl,-u,_AuroraTailnetCall -Wl,-u,_AuroraTailnetShutdown -Wl,-u,_AuroraTailnetFreeString -Wl,-export_dynamic"
         MARKETING_VERSION: "0.8.0"
         CURRENT_PROJECT_VERSION: "800"
         INFOPLIST_KEY_CFBundleDisplayName: Aurora

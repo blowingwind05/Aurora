@@ -21,6 +21,9 @@ let package = Package(
     products: [
         .library(name: "AuroraMobileKit", targets: ["AuroraMobileKit"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/alta/swift-opus.git", revision: "6f3cb6bd3ffed1fe5f06d00a962d5c191a50daf8")
+    ],
     targets: [
         .target(
             name: "AuroraCoreC",
@@ -42,7 +45,7 @@ let package = Package(
         ),
         .target(
             name: "AuroraMobileKit",
-            dependencies: ["AuroraCoreC"],
+            dependencies: ["AuroraCoreC", .product(name: "Copus", package: "swift-opus")],
             path: "Sources/AuroraMobileKit",
             resources: [
                 .process("Resources"),

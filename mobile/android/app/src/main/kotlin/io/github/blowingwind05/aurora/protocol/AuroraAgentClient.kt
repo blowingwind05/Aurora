@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.protocol
 
+import android.net.ssl.SSLSockets
+import android.os.Build
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -23,16 +27,27 @@ import java.io.EOFException
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.security.MessageDigest
+import javax.net.ssl.SSLSocket
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-class AuroraAgentClient(
-    private val defaultAuthProvider: (() -> String?)? = null,
-) {
+class AuroraAgentClient(private val identityStore: AuroraIdentityStore) {
+    // The TCP address may be a local relay. Its identity is always the remote host's.
+    data class Endpoint(val host: String, val pin: String, val port: Int = DEFAULT_PORT)
+    enum class LockState { Unknown, Locked, Unlocked }
+
     data class AgentDisplayInfo(val id: String, val name: String, val width: Int, val height: Int, val refreshRate: Int, val virtual: Boolean)
-    data class AgentCapabilities(val hostname: String, val os: String, val arch: String, val agentVersion: String, val features: List<String>, val displays: List<AgentDisplayInfo>)
+    data class AgentCapabilities(val hostname: String, val os: String, val arch: String, val agentVersion: String, val features: Set<String>, val displays: List<AgentDisplayInfo>) {
+        val supportsFiles get() = "files" in features
+        val supportsClipboard get() = "clipboard" in features
+        val supportsTerminal get() = "terminal" in features
+        val supportsPower get() = "power" in features
+        val supportsLockState get() = "lockState" in features
+    }
     data class TerminalSessionInfo(val sessionId: String, val name: String, val shell: String, val cols: Int = 100, val rows: Int = 32, val alive: Boolean = true)
     data class TerminalReadChunk(val data: String, val nextOffset: Long, val eof: Boolean)
     data class RemoteFileEntry(val name: String, val path: String, val isDir: Boolean, val size: Long, val modTime: Long)
@@ -41,11 +56,15 @@ class AuroraAgentClient(
     private val nextId = AtomicLong(1)
     private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun queryCapabilities(host: String, port: Int = DEFAULT_PORT, authToken: String? = null): AgentCapabilities? = safely {
-        val result = rpc(host, port, authToken, "system.capabilities")
+    suspend fun queryCapabilities(endpoint: Endpoint): AgentCapabilities? = safely {
+        val result = rpc(endpoint, "system.capabilities")
+        require(result.text("protocol") == "AURORA/AGENT/1")
         AgentCapabilities(
             result.text("hostname"), result.text("os"), result.text("arch"), result.text("agentVersion"),
-            result["features"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
+            result.getValue("features").jsonArray.mapTo(mutableSetOf()) {
+                require(it.jsonPrimitive.isString)
+                it.jsonPrimitive.content
+            },
             result["displays"]?.takeUnless { it is JsonNull }?.jsonArray?.map {
                 val display = it.jsonObject
                 AgentDisplayInfo(display.text("id"), display.text("name"), display.number("width"), display.number("height"), display.number("refreshRate"), display.flag("virtual"))
@@ -53,144 +72,207 @@ class AuroraAgentClient(
         )
     }
 
-    suspend fun sendPowerAction(host: String, port: Int = DEFAULT_PORT, action: String, dryRun: Boolean = false, authToken: String? = null): Boolean = safely {
-        rpc(host, port, authToken, "system.power", buildJsonObject { put("action", action); put("dryRun", dryRun) }).flag("accepted")
+    suspend fun queryLockState(endpoint: Endpoint): LockState = safely {
+        val result = rpc(endpoint, "system.lockState")
+        val supported = result.flag("supported")
+        val locked = result.flag("locked")
+        val curtain = "lockCurtain" in result && result.flag("lockCurtain")
+        val known = if ("sessionStateKnown" in result) result.flag("sessionStateKnown") else supported || curtain
+        when {
+            !known -> LockState.Unknown
+            locked || (curtain && "sessionStateKnown" !in result) -> LockState.Locked
+            else -> LockState.Unlocked
+        }
+    } ?: LockState.Unknown
+
+    suspend fun sendPowerAction(endpoint: Endpoint, action: String, dryRun: Boolean = false): Boolean = safely {
+        require(action in setOf("lock", "sleep", "restart", "shutdown"))
+        val result = rpc(endpoint, "system.power", buildJsonObject { put("action", action); put("dryRun", dryRun) })
+        result.flag("accepted") && result.text("action") == action
     } ?: false
 
-    suspend fun getClipboard(host: String, port: Int = DEFAULT_PORT, authToken: String? = null): String? = safely {
-        rpc(host, port, authToken, "clipboard.get").text("text")
+    private fun validateClipboard(text: String) {
+        require('\u0000' !in text && text.length <= MAX_PAYLOAD_BYTES && text.encodeToByteArray().size <= MAX_PAYLOAD_BYTES)
     }
 
-    suspend fun setClipboard(host: String, port: Int = DEFAULT_PORT, text: String, authToken: String? = null): Boolean = safely {
-        rpc(host, port, authToken, "clipboard.set", buildJsonObject { put("text", text) }).flag("ok")
+    suspend fun getClipboard(endpoint: Endpoint): String? = safely {
+        rpc(endpoint, "clipboard.get").text("text").also(::validateClipboard)
+    }
+
+    suspend fun setClipboard(endpoint: Endpoint, text: String): Boolean = safely {
+        validateClipboard(text)
+        rpc(endpoint, "clipboard.set", buildJsonObject { put("text", text) }).flag("ok")
     } ?: false
 
-    suspend fun createTerminal(host: String, port: Int = DEFAULT_PORT, name: String = "main", cols: Int = 100, rows: Int = 32, authToken: String? = null): TerminalSessionInfo? = safely {
+    suspend fun createTerminal(endpoint: Endpoint, name: String = "main", cols: Int = 100, rows: Int = 32): TerminalSessionInfo? = safely {
         require(cols > 0 && rows > 0)
-        rpc(host, port, authToken, "terminal.create", buildJsonObject {
+        rpc(endpoint, "terminal.create", buildJsonObject {
             put("name", name); put("cols", cols); put("rows", rows); put("shell", "")
         }).terminal()
     }
 
-    suspend fun listTerminals(host: String, port: Int = DEFAULT_PORT, authToken: String? = null): List<TerminalSessionInfo> = safely {
-        rpc(host, port, authToken, "terminal.list")["sessions"]?.takeUnless { it is JsonNull }?.jsonArray?.map { it.jsonObject.terminal() }.orEmpty()
-    }.orEmpty()
+    suspend fun listTerminals(endpoint: Endpoint): List<TerminalSessionInfo>? = safely {
+        rpc(endpoint, "terminal.list").getValue("sessions").jsonArray.map { it.jsonObject.terminal() }
+    }
 
-    suspend fun writeTerminal(host: String, port: Int = DEFAULT_PORT, sessionId: String, data: String, authToken: String? = null): Boolean = safely {
-        val result = rpc(host, port, authToken, "terminal.write", buildJsonObject { put("sessionId", sessionId); put("data", data) })
+    suspend fun writeTerminal(endpoint: Endpoint, sessionId: String, data: String): Boolean = safely {
+        val result = rpc(endpoint, "terminal.write", buildJsonObject { put("sessionId", sessionId); put("data", data) })
         result.number("written") == data.toByteArray(Charsets.UTF_8).size
     } ?: false
 
-    suspend fun readTerminal(host: String, port: Int = DEFAULT_PORT, sessionId: String, offset: Long, maxBytes: Int = 16384, authToken: String? = null): TerminalReadChunk? = safely {
+    suspend fun readTerminal(endpoint: Endpoint, sessionId: String, offset: Long, maxBytes: Int = 16384): TerminalReadChunk? = safely {
         require(offset >= 0 && maxBytes > 0)
-        val result = rpc(host, port, authToken, "terminal.read", buildJsonObject {
+        val result = rpc(endpoint, "terminal.read", buildJsonObject {
             put("sessionId", sessionId); put("offset", offset); put("maxBytes", maxBytes)
         })
         TerminalReadChunk(result.text("data"), result.longNumber("nextOffset"), result.flag("eof"))
     }
 
-    suspend fun resizeTerminal(host: String, port: Int = DEFAULT_PORT, sessionId: String, cols: Int, rows: Int, authToken: String? = null): Boolean = safely {
+    suspend fun resizeTerminal(endpoint: Endpoint, sessionId: String, cols: Int, rows: Int): Boolean = safely {
         require(cols > 0 && rows > 0)
-        rpc(host, port, authToken, "terminal.resize", buildJsonObject {
+        rpc(endpoint, "terminal.resize", buildJsonObject {
             put("sessionId", sessionId); put("cols", cols); put("rows", rows)
         }).flag("ok")
     } ?: false
 
-    suspend fun closeTerminal(host: String, port: Int = DEFAULT_PORT, sessionId: String, authToken: String? = null): Boolean = safely {
-        rpc(host, port, authToken, "terminal.close", buildJsonObject { put("sessionId", sessionId) }).flag("closed")
+    suspend fun closeTerminal(endpoint: Endpoint, sessionId: String): Boolean = safely {
+        rpc(endpoint, "terminal.close", buildJsonObject { put("sessionId", sessionId) }).flag("closed")
     } ?: false
 
-    suspend fun listFiles(host: String, port: Int = DEFAULT_PORT, remotePath: String = ".", authToken: String? = null): List<RemoteFileEntry>? = safely {
-        val result = rpc(host, port, authToken, "fs.list", buildJsonObject { put("path", remotePath) })
+    suspend fun listFiles(endpoint: Endpoint, remotePath: String = "."): List<RemoteFileEntry>? = safely {
+        val result = rpc(endpoint, "fs.list", buildJsonObject { put("path", remotePath) })
         result["entries"]?.takeUnless { it is JsonNull }?.jsonArray?.map {
             val entry = it.jsonObject
             RemoteFileEntry(entry.text("name"), entry.text("path"), entry.flag("isDir"), entry.longNumber("size"), entry.longNumber("modTime"))
         }.orEmpty()
     }
 
-    suspend fun uploadFileBytes(host: String, port: Int = DEFAULT_PORT, remotePath: String, bytes: ByteArray, authToken: String? = null): Boolean = safely {
-        var offset = 0
-        do {
-            currentCoroutineContext().ensureActive()
-            val end = offset + minOf(CHUNK_SIZE, bytes.size - offset)
-            val result = rpc(host, port, authToken, "fs.upload", buildJsonObject {
-                put("path", remotePath)
-                put("offset", offset)
-                put("dataBase64", Base64.getEncoder().encodeToString(bytes.copyOfRange(offset, end)))
-                put("truncate", offset == 0)
-            })
-            if (result.number("written") != end - offset) throw IOException("Incomplete upload chunk")
-            offset = end
-        } while (offset < bytes.size)
-        true
+    suspend fun uploadFileBytes(endpoint: Endpoint, remotePath: String, bytes: ByteArray): Boolean = safely {
+        withChannel(endpoint) {
+            var offset = 0
+            do {
+                context.ensureActive()
+                val end = offset + minOf(CHUNK_SIZE, bytes.size - offset)
+                val result = request("fs.upload", buildJsonObject {
+                    put("path", remotePath)
+                    put("offset", offset)
+                    put("dataBase64", Base64.getEncoder().encodeToString(bytes.copyOfRange(offset, end)))
+                    put("truncate", offset == 0)
+                })
+                if (result.number("written") != end - offset || result.longNumber("totalSize") != end.toLong()) throw IOException("Incomplete upload chunk")
+                offset = end
+            } while (offset < bytes.size)
+            true
+        }
     } ?: false
 
-    suspend fun downloadFileBytes(host: String, port: Int = DEFAULT_PORT, remotePath: String, authToken: String? = null): ByteArray? = safely {
-        val output = ByteArrayOutputStream()
-        var offset = 0L
-        var totalSize: Long? = null
-        do {
-            currentCoroutineContext().ensureActive()
-            val result = rpc(host, port, authToken, "fs.download", buildJsonObject {
-                put("path", remotePath); put("offset", offset); put("maxBytes", CHUNK_SIZE)
-            })
-            val chunk = DownloadChunk(Base64.getDecoder().decode(result.text("dataBase64")), result.longNumber("offset"), result.longNumber("totalSize"), result.flag("eof"), result["sha256"]?.jsonPrimitive?.contentOrNull.orEmpty())
-            if (chunk.offset != offset || chunk.totalSize < offset || chunk.totalSize > Int.MAX_VALUE ||
-                (totalSize != null && totalSize != chunk.totalSize) || chunk.bytes.size > CHUNK_SIZE ||
-                result.number("size") != chunk.bytes.size || chunk.bytes.size.toLong() > chunk.totalSize - offset) {
-                throw IOException("Invalid download chunk")
-            }
-            totalSize = chunk.totalSize
-            output.write(chunk.bytes)
-            offset += chunk.bytes.size
-            if (chunk.eof) {
-                if (offset != totalSize) throw IOException("Truncated download")
-                break
-            }
-            if (chunk.bytes.isEmpty()) throw IOException("Download made no progress")
-        } while (true)
-        output.toByteArray()
+    suspend fun downloadFileBytes(endpoint: Endpoint, remotePath: String): ByteArray? = safely {
+        withChannel(endpoint) {
+            val output = ByteArrayOutputStream()
+            var offset = 0L
+            var totalSize: Long? = null
+            do {
+                context.ensureActive()
+                val result = request("fs.download", buildJsonObject {
+                    put("path", remotePath); put("offset", offset); put("maxBytes", CHUNK_SIZE)
+                })
+                val chunk = DownloadChunk(Base64.getDecoder().decode(result.text("dataBase64")), result.longNumber("offset"), result.longNumber("totalSize"), result.flag("eof"), result["sha256"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                if (chunk.offset != offset || chunk.totalSize < offset || chunk.totalSize > Int.MAX_VALUE ||
+                    (totalSize != null && totalSize != chunk.totalSize) || chunk.bytes.size > CHUNK_SIZE ||
+                    result.number("size") != chunk.bytes.size || chunk.bytes.size.toLong() > chunk.totalSize - offset) {
+                    throw IOException("Invalid download chunk")
+                }
+                totalSize = chunk.totalSize
+                output.write(chunk.bytes)
+                offset += chunk.bytes.size
+                if (chunk.eof) {
+                    if (offset != totalSize) throw IOException("Truncated download")
+                    break
+                }
+                if (chunk.bytes.isEmpty()) throw IOException("Download made no progress")
+            } while (true)
+            output.toByteArray()
+        }
     }
 
-    private suspend fun rpc(host: String, port: Int, authToken: String?, method: String, params: JsonObject = buildJsonObject {}): JsonObject {
-        currentCoroutineContext().ensureActive()
-        require(host.isNotBlank() && port in 1..65535)
-        val requestId = nextId.getAndIncrement()
-        val resolvedAuth = authToken ?: defaultAuthProvider?.invoke()
-        val request = buildJsonObject {
-            put("jsonrpc", "2.0"); put("id", requestId); put("method", method); put("params", params)
-            if (!resolvedAuth.isNullOrEmpty()) put("auth", resolvedAuth)
-        }.toString().toByteArray(Charsets.UTF_8)
-        require(request.size <= MAX_FRAME_BYTES)
+    private suspend fun rpc(endpoint: Endpoint, method: String, params: JsonObject = buildJsonObject {}): JsonObject =
+        withTimeoutOrNull(9_000L) {
+            withChannel(endpoint) { request(method, params) }
+        } ?: throw IOException("Companion request timed out")
+
+    // Use one fresh context per connection. Only chunks of a single transfer share a live socket.
+    private suspend fun <T> withChannel(endpoint: Endpoint, action: Channel.() -> T): T {
+        require(endpoint.host.isNotBlank() && endpoint.port in 1..65535)
+        require(AuroraProtocolClient.isCertificatePin(endpoint.pin))
         val context = currentCoroutineContext()
+        context.ensureActive()
+        val identity = identityStore.loadExisting() ?: throw IOException("Missing paired client identity")
+        val tls = AuroraProtocolClient.createPinnedMutualTlsContext(identity, endpoint.pin)
+        val host = endpoint.host.removeSurrounding("[", "]")
         return suspendCancellableCoroutine { continuation ->
-            val socket = Socket()
-            continuation.invokeOnCancellation { runCatching { socket.close() } }
+            val transport = Socket()
+            continuation.invokeOnCancellation { runCatching { transport.close() } }
             try {
-                val result = socket.use {
-            socket.soTimeout = 5000
-            socket.connect(InetSocketAddress(host.removeSurrounding("[", "]"), port), 3000)
-            socket.getOutputStream().apply { write(request); write(10); flush() }
-            val input = socket.getInputStream().buffered()
+                val result = transport.use {
+                    transport.connect(InetSocketAddress(host, endpoint.port), 3000)
+                    transport.soTimeout = 5000
+                    (tls.socketFactory.createSocket(transport, host, endpoint.port, true) as SSLSocket).use { socket ->
+                        socket.enabledProtocols = socket.supportedProtocols.filter {
+                            it == "TLSv1.2" || it == "TLSv1.3"
+                        }.toTypedArray()
+                        if (Build.VERSION.SDK_INT >= 29 && SSLSockets.isSupportedSocket(socket)) {
+                            SSLSockets.setUseSessionTickets(socket, false)
+                        }
+                        socket.startHandshake()
+                        val session = socket.session
+                        try {
+                            // Also reject a pinned TLS listener that never requested a client certificate.
+                            require(session.localCertificates?.firstOrNull() == identity.certificate)
+                            val leaf = session.peerCertificates.first().encoded
+                            val digest = MessageDigest.getInstance("SHA-256").digest(leaf)
+                            require(MessageDigest.isEqual(digest, AuroraProtocolClient.run { endpoint.pin.hexToBytes() }))
+                            Channel(socket, context).action()
+                        } finally {
+                            session.invalidate()
+                        }
+                    }
+                }
+                continuation.resume(result)
+            } catch (error: Exception) {
+                continuation.resumeWithException(error)
+            }
+        }
+    }
+
+    private inner class Channel(socket: SSLSocket, val context: CoroutineContext) {
+        private val input = socket.inputStream.buffered()
+        private val output = socket.outputStream.buffered()
+
+        fun request(method: String, params: JsonObject): JsonObject {
+            context.ensureActive()
+            val id = nextId.getAndIncrement()
+            val frame = buildJsonObject {
+                put("jsonrpc", "2.0")
+                put("id", id)
+                put("method", method)
+                put("params", params)
+            }.toString().encodeToByteArray()
+            require(frame.size < MAX_FRAME_BYTES)
+            output.write(frame)
+            output.write(10)
+            output.flush()
             val response = ByteArrayOutputStream()
             while (true) {
-                context.ensureActive()
                 val next = input.read()
                 if (next < 0) throw EOFException("Missing JSON-RPC newline")
                 if (next == 10) break
                 if (response.size() >= MAX_FRAME_BYTES) throw IOException("JSON-RPC response too large")
                 response.write(next)
             }
-            val envelope = json.parseToJsonElement(response.toString("UTF-8")).jsonObject
-            if (envelope["jsonrpc"]?.jsonPrimitive?.contentOrNull != "2.0" ||
-                envelope["id"]?.jsonPrimitive?.longOrNull != requestId ||
-                envelope["error"]?.let { it !is JsonNull } == true) throw IOException("Invalid or failed JSON-RPC response")
-            envelope["result"] as? JsonObject ?: throw IOException("Missing JSON-RPC result")
-                }
-                continuation.resume(result)
-            } catch (error: Exception) {
-                continuation.resumeWithException(error)
-            }
+            val envelope = json.parseToJsonElement(response.toByteArray().decodeToString(throwOnInvalidSequence = true)).jsonObject
+            if (envelope.text("jsonrpc") != "2.0" || envelope["id"] != kotlinx.serialization.json.JsonPrimitive(id) ||
+                "error" in envelope) throw IOException("Invalid or failed companion response")
+            return envelope["result"] as? JsonObject ?: throw IOException("Missing companion result")
         }
     }
 
@@ -204,15 +286,16 @@ class AuroraAgentClient(
         }
     }
 
-    private fun JsonObject.text(key: String): String = get(key)?.jsonPrimitive?.contentOrNull ?: throw IOException("Missing $key")
+    private fun JsonObject.text(key: String): String = get(key)?.jsonPrimitive?.takeIf { it.isString }?.contentOrNull ?: throw IOException("Missing $key")
     private fun JsonObject.number(key: String): Int = get(key)?.jsonPrimitive?.intOrNull ?: throw IOException("Invalid $key")
     private fun JsonObject.longNumber(key: String): Long = get(key)?.jsonPrimitive?.longOrNull ?: throw IOException("Invalid $key")
-    private fun JsonObject.flag(key: String): Boolean = get(key)?.jsonPrimitive?.booleanOrNull ?: throw IOException("Invalid $key")
+    private fun JsonObject.flag(key: String): Boolean = get(key)?.jsonPrimitive?.takeUnless { it.isString }?.booleanOrNull ?: throw IOException("Invalid $key")
     private fun JsonObject.terminal() = TerminalSessionInfo(text("sessionId"), text("name"), text("shell"), get("cols")?.jsonPrimitive?.intOrNull ?: 100, get("rows")?.jsonPrimitive?.intOrNull ?: 32, get("alive")?.jsonPrimitive?.booleanOrNull ?: true)
 
     companion object {
         const val DEFAULT_PORT = 43827
+        private const val MAX_PAYLOAD_BYTES = 256 * 1024
         private const val CHUNK_SIZE = 48 * 1024
-        private const val MAX_FRAME_BYTES = 2 * 1024 * 1024
+        private const val MAX_FRAME_BYTES = 4 * 1024 * 1024
     }
 }
