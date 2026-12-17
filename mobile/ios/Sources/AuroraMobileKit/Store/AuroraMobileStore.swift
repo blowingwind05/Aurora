@@ -21,7 +21,15 @@ public final class AuroraMobileStore: ObservableObject {
     @Published public var checkingUpdate: Bool = false
 
     // Minimal sensible global defaults for newly discovered hosts
-    @Published public var defaultInputMode: TouchInputMode = .touchpad
+    @Published public var defaultInputMode: TouchInputMode = .touchpad {
+        didSet { UserDefaults.standard.set(defaultInputMode.rawValue, forKey: "aurora.defaultInput") }
+    }
+    @Published public var defaultResolution: HostResolutionMode = .p1080 {
+        didSet { UserDefaults.standard.set(defaultResolution.rawValue, forKey: "aurora.defaultResolution") }
+    }
+    @Published public var defaultShowStats = false {
+        didSet { UserDefaults.standard.set(defaultShowStats, forKey: "aurora.defaultShowStats") }
+    }
     @Published public var lowLatencyDecode: Bool = true
 
     // `vkplan` & Extended Keyboards
@@ -40,8 +48,8 @@ public final class AuroraMobileStore: ObservableObject {
     @Published public var selectedDeviceId: String = ""
     @Published public var pendingPowerAction: PowerActionKind? = nil
 
-    @Published public var savedWallpaper: WallpaperChoice = WallpaperChoice.builtInPresets[0]
-    @Published public var draftWallpaper: WallpaperChoice = WallpaperChoice.builtInPresets[0]
+    @Published public var savedWallpaper: WallpaperChoice = .auroraDefault
+    @Published public var draftWallpaper: WallpaperChoice = .auroraDefault
     @Published public var savingWallpaper: Bool = false
 
     @Published public var activeSession: ActiveStreamSession? = nil
@@ -51,6 +59,9 @@ public final class AuroraMobileStore: ObservableObject {
     public let agentClient = AuroraAgentClient()
     private let bridge = AuroraNativeBridge.shared
     private var toastTask: Task<Void, Never>?
+    private var bitrateTask: Task<Void, Never>?
+    private var privacyTask: Task<Void, Never>?
+    private var streamEpoch = UUID()
     private var accountRead: Task<Void, Never>?
     private var lineSeq: Int64 = 1
     private var terminalReadOffset: Int64 = 0
@@ -64,11 +75,8 @@ public final class AuroraMobileStore: ObservableObject {
         if defaults.object(forKey: "aurora.lowLatencyDecode") != nil {
             lowLatencyDecode = defaults.bool(forKey: "aurora.lowLatencyDecode")
         }
-        if let wpId = defaults.string(forKey: "aurora.savedWallpaper"),
-           let found = WallpaperChoice.builtInPresets.first(where: { $0.id == wpId }) {
-            savedWallpaper = found
-            draftWallpaper = found
-        }
+        defaultResolution = HostResolutionMode(rawValue: defaults.string(forKey: "aurora.defaultResolution") ?? "") ?? .p1080
+        defaultShowStats = defaults.bool(forKey: "aurora.defaultShowStats")
 
         let supportDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
@@ -91,7 +99,10 @@ public final class AuroraMobileStore: ObservableObject {
         if let keyData, let decoded = try? JSONDecoder().decode(HostStreamProfile.self, from: keyData) {
             return decoded
         }
-        return HostStreamProfile(hostKey: key, inputMode: defaultInputMode)
+        var result = HostStreamProfile(hostKey: key, inputMode: defaultInputMode)
+        result.resolutionMode = defaultResolution
+        result.showCornerStats = defaultShowStats
+        return result
     }
 
     public func saveHostProfile(_ profile: HostStreamProfile) {
@@ -342,7 +353,6 @@ public final class AuroraMobileStore: ObservableObject {
 
     public func setDefaultInputMode(_ mode: TouchInputMode) {
         defaultInputMode = mode
-        UserDefaults.standard.set(mode.rawValue, forKey: "aurora.defaultInput")
     }
 
     public func setLowLatencyDecode(_ enabled: Bool) {
@@ -380,14 +390,25 @@ public final class AuroraMobileStore: ObservableObject {
         enterStream(device: sess.device, watchOnly: sess.watchOnly, app: sess.activeApp)
     }
 
-    public func updateHostBitrate(_ mbps: Int) {
-        guard var sess = activeSession else { return }
-        let clamped = max(2, min(150, mbps))
+    public func updateHostBitrateKbps(_ kbps: Int) {
+        guard let sess = activeSession else { return }
+        let target = ((max(500, min(150_000, kbps)) + 250) / 500) * 500
         var hp = profile(for: sess.device)
-        hp.bitrateMbps = clamped
+        guard hp.bitrateKbps != target else { return }
+        hp.bitrateKbps = target
         saveHostProfile(hp)
-        sess.bitrateMbps = clamped
-        activeSession = sess
+        let epoch = streamEpoch
+        bitrateTask?.cancel()
+        bitrateTask = Task {
+            do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
+            let applied = await AuroraProtocolService.updateBitrate(for: sess.device, target: target)
+            guard !Task.isCancelled, streamEpoch == epoch else { return }
+            guard let applied else {
+                showToast("远端未确认码率，已保留设置")
+                return
+            }
+            activeSession?.bitrateKbps = applied
+        }
     }
 
     public func updateHostInputMode(_ mode: TouchInputMode) {
@@ -405,9 +426,20 @@ public final class AuroraMobileStore: ObservableObject {
         var hp = profile(for: sess.device)
         hp.playAudioOnPhone = enabled
         saveHostProfile(hp)
-        sess.audioMuted = !enabled
+        sess.audioMuted = !enabled || hp.streamVolumePercent == 0
         streamEngine.setAudioMuted(!enabled)
         activeSession = sess
+    }
+
+    public func updateHostVolume(_ percent: Int) {
+        guard let device = activeSession?.device else { return }
+        var hp = profile(for: device)
+        let volume = min(100, max(0, percent))
+        guard hp.playAudioOnPhone, hp.streamVolumePercent != volume else { return }
+        hp.streamVolumePercent = volume
+        streamEngine.setStreamVolume(volume)
+        activeSession?.audioMuted = volume == 0
+        saveHostProfile(hp)
     }
 
     public func updateHostCornerStats(_ enabled: Bool) {
@@ -459,7 +491,14 @@ public final class AuroraMobileStore: ObservableObject {
         onVkWheelVector(dx: 0, dy: 0)
         selectedDeviceId = device.id
 
+        streamEpoch = UUID()
+        let epoch = streamEpoch
+        bitrateTask?.cancel()
+        privacyTask?.cancel()
         let hp = profile(for: device)
+        savedWallpaper = wallpaperForHost(hp.hostKey)
+        draftWallpaper = savedWallpaper
+        savingWallpaper = false
         let targetApp = app ?? device.apps.first ?? AuroraDevice.defaultApps[0]
         let primaryDisp = device.displays.first ?? RemoteDisplay(id: "primary", name: "主显示器")
         let dims = hp.resolutionMode.resolveDimensions(hostWidth: primaryDisp.width, hostHeight: primaryDisp.height)
@@ -468,6 +507,7 @@ public final class AuroraMobileStore: ObservableObject {
         let effectiveHdr = hp.hdrEnabled && device.hostSupportsHdr10
         let effective444 = hp.yuv444Enabled && device.hostSupportsYuv444
 
+        streamEngine.setStreamVolume(hp.streamVolumePercent)
         streamEngine.setAudioMuted(!hp.playAudioOnPhone)
         activeSession = ActiveStreamSession(
             device: device,
@@ -478,15 +518,17 @@ public final class AuroraMobileStore: ObservableObject {
             chromaLabel: effective444 ? "4:4:4" : "4:2:0",
             hdrActive: effectiveHdr,
             fps: hp.fps,
-            bitrateMbps: hp.bitrateMbps,
+            bitrateKbps: hp.bitrateKbps,
             rttMs: 3
         )
+        activeSession?.audioMuted = !hp.playAudioOnPhone || hp.streamVolumePercent == 0
         activeSheet = nil
         currentView = .stream
 
         Task {
             guard let host = device.lanAddress ?? device.tailscaleAddress else { return }
             let info = await AuroraProtocolService.probeServerInfo(host: host)
+            guard epoch == streamEpoch else { return }
             if let info, var s = activeSession {
                 s.rttMs = info.rttMs
                 activeSession = s
@@ -503,6 +545,7 @@ public final class AuroraMobileStore: ObservableObject {
                     yuv444Enabled: effective444,
                     muteHostSpeakers: hp.muteHostSpeakers
                 ) {
+                    guard epoch == streamEpoch else { return }
                     streamEngine.startMoonlightStream(
                         address: host,
                         rtspUrl: launch.sessionUrl0,
@@ -511,7 +554,7 @@ public final class AuroraMobileStore: ObservableObject {
                         width: Int32(dims.width),
                         height: Int32(dims.height),
                         fps: Int32(hp.fps),
-                        bitrateKbps: Int32(hp.bitrateMbps * 1000),
+                        bitrateKbps: Int32(hp.bitrateKbps),
                         codecPref: hp.codec.coreCode,
                         hdrEnabled: effectiveHdr,
                         yuv444Enabled: effective444,
@@ -526,6 +569,10 @@ public final class AuroraMobileStore: ObservableObject {
     }
 
     public func disconnectStream() {
+        streamEpoch = UUID()
+        bitrateTask?.cancel()
+        privacyTask?.cancel()
+        savingWallpaper = false
         onVkWheelVector(dx: 0, dy: 0)
         streamEngine.stopSession()
         activeSession = nil
@@ -542,31 +589,51 @@ public final class AuroraMobileStore: ObservableObject {
     }
 
     public func selectPrivacy(_ mode: PrivacyProtectionMode) {
-        guard var s = activeSession else { return }
-        s.privacyMode = mode
-        activeSession = s
-        if let host = s.device.lanAddress ?? s.device.tailscaleAddress, let cert = s.device.certSha256Hex {
-            Task {
-                _ = await AuroraProtocolService.sendPinnedControl(
-                    host: host,
-                    certSha256Hex: cert,
-                    path: "aurora-session-privacy",
-                    query: "action=\(mode.wireAction)",
-                    includeUniqueId: false
-                )
-            }
+        guard let device = activeSession?.device, let host = device.lanAddress ?? device.tailscaleAddress,
+              let cert = device.certSha256Hex else {
+            showToast("无法连接被控端")
+            return
         }
-        showToast("隐私保护：\(mode.rawValue)")
+        let epoch = streamEpoch
+        privacyTask?.cancel()
+        privacyTask = Task {
+            let data = await AuroraProtocolService.sendPinnedControl(host: host, certSha256Hex: cert,
+                path: "aurora-session-privacy", query: "action=\(mode.wireAction)")
+            guard !Task.isCancelled, epoch == streamEpoch else { return }
+            let response = data.flatMap { String(data: $0, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let confirmed = PrivacyProtectionMode.allCases.first(where: { $0.wireAction == response }) else {
+                showToast("远端未确认隐私保护状态")
+                return
+            }
+            activeSession?.privacyMode = confirmed
+            if confirmed != mode { showToast("远端未应用此模式") }
+        }
+    }
+
+    private func wallpaperForHost(_ key: String) -> WallpaperChoice {
+        guard let id = UserDefaults.standard.string(forKey: "aurora.wallpaper.\(key)") else { return .auroraDefault }
+        return WallpaperChoice.builtInPresets.first { $0.id == id } ?? .auroraDefault
     }
 
     public func savePrivacyScreensaver() {
-        guard !savingWallpaper else { return }
-        savedWallpaper = draftWallpaper
-        if !draftWallpaper.isCustom {
-            UserDefaults.standard.set(draftWallpaper.id, forKey: "aurora.savedWallpaper")
+        guard !savingWallpaper, let device = activeSession?.device else { return }
+        let choice = draftWallpaper
+        let epoch = streamEpoch
+        let hostKey = profile(for: device).hostKey
+        savingWallpaper = true
+        Task {
+            let saved = await AuroraProtocolService.saveAppearance(choice, for: device)
+            guard epoch == streamEpoch else { return }
+            savingWallpaper = false
+            guard saved else {
+                showToast("保存失败，已保留所选图片")
+                return
+            }
+            savedWallpaper = choice
+            UserDefaults.standard.set(choice.isCustom ? nil : choice.id, forKey: "aurora.wallpaper.\(hostKey)")
+            if activeSheet == .screensaver { closeSheet() }
+            showToast("隐私屏保已更新")
         }
-        closeSheet()
-        showToast("隐私屏保壁纸已更新")
     }
 
     // MARK: - Touchpad, Keyboard & `vkplan`

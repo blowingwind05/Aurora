@@ -4,24 +4,19 @@ package io.github.blowingwind05.aurora.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,8 +25,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,78 +37,47 @@ import io.github.blowingwind05.aurora.BuildConfig
 import io.github.blowingwind05.aurora.model.AccountProfile
 import io.github.blowingwind05.aurora.model.AuroraDevice
 import io.github.blowingwind05.aurora.model.AuroraUiState
+import io.github.blowingwind05.aurora.model.HostResolutionMode
 import io.github.blowingwind05.aurora.model.MobileView
 import io.github.blowingwind05.aurora.model.TouchInputMode
-import io.github.blowingwind05.aurora.ui.components.AuroraAvatar
-import io.github.blowingwind05.aurora.ui.components.AuroraCard
-import io.github.blowingwind05.aurora.ui.components.AuroraPrimaryButton
-import io.github.blowingwind05.aurora.ui.components.AuroraSettingRow
-import io.github.blowingwind05.aurora.ui.components.AuroraSwitch
-import io.github.blowingwind05.aurora.ui.components.AuroraWallpaperImage
-import io.github.blowingwind05.aurora.ui.components.InlineSpinner
-import io.github.blowingwind05.aurora.ui.components.SpinningRefreshButton
+import io.github.blowingwind05.aurora.ui.components.*
 import io.github.blowingwind05.aurora.ui.icons.AuroraIcon
 import io.github.blowingwind05.aurora.ui.icons.AuroraIconKind
 import io.github.blowingwind05.aurora.ui.icons.TailscaleDotMark
+import io.github.blowingwind05.aurora.ui.icons.iconLicenseNotices
 import io.github.blowingwind05.aurora.ui.theme.AuroraColors
 
 @Composable
 private fun PageHeader(
     title: String,
     onBack: (() -> Unit)? = null,
-    backLabel: String = "返回",
+    backLabel: String = "返回更多",
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
+        Modifier.fillMaxWidth().padding(bottom = 14.dp).heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .padding(bottom = 14.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            if (onBack != null) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .semantics { contentDescription = backLabel }
-                        .clickable(role = Role.Button, onClick = onBack),
-                ) {
-                    AuroraIcon(kind = AuroraIconKind.ChevronLeft, tint = AuroraColors.Ink, size = 18.dp)
-                }
-            }
-            Text(
-                text = title,
-                color = AuroraColors.Ink,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp,
-            )
+        if (onBack != null) {
+            AuroraIconButton(AuroraIconKind.ChevronLeft, backLabel, onBack, Modifier.offset(x = (-8).dp))
         }
-        trailing?.invoke()
+        Text(
+            title, Modifier.weight(1f).semantics { heading() },
+            color = AuroraColors.Ink, fontSize = 24.sp, lineHeight = 32.sp,
+            fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
+            textAlign = if (onBack == null) TextAlign.Start else TextAlign.Center,
+        )
+        if (onBack != null) Spacer(Modifier.width(44.dp)) else trailing?.invoke()
     }
 }
 
 @Composable
-private fun GroupHeading(text: String) {
+private fun GroupHeading(text: String, first: Boolean = false) {
     Text(
-        text = text,
-        color = AuroraColors.Muted,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(top = 14.dp, bottom = 6.dp, start = 2.dp),
+        text, Modifier.padding(top = if (first) 2.dp else 16.dp, bottom = 6.dp).semantics { heading() },
+        color = AuroraColors.Ink, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
     )
 }
-
-// ============================================================================
-// 1. 设备页 (DevicesPage — Clean, Zero Mock Data, Works on LAN Without Login)
-// ============================================================================
 
 @Composable
 fun DevicesPage(
@@ -124,63 +89,37 @@ fun DevicesPage(
     onWakeDevice: (AuroraDevice) -> Unit,
     onDeviceTool: (AuroraDevice, String) -> Unit,
     onOpenDeviceMore: (AuroraDevice) -> Unit,
+    onLoginTailscale: (() -> Unit)? = null,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        PageHeader(
-            title = "设备",
-            trailing = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .heightIn(min = 34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(AuroraColors.PresetSelectedFill)
-                            .clickable(role = Role.Button, onClick = onAddHost)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = "+ 添加电脑",
-                            color = AuroraColors.Blue,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    SpinningRefreshButton(
-                        refreshing = state.devicesRefreshing,
-                        contentDescription = "刷新设备列表",
-                        onClick = onRefresh,
-                    )
-                }
-            },
-        )
-
-        if (state.devices.isEmpty()) {
-            AuroraEmptyStateCard(
-                icon = { AuroraIcon(kind = AuroraIconKind.Monitor, tint = AuroraColors.Muted, size = 34.dp) },
-                title = "暂未发现在线电脑",
-                subtitle = "请确认电脑已启动 Aurora 并与手机处于同一 Wi-Fi，或点击下方手动输入电脑 IP；跨网远控可在「组网」页登录 Tailscale。",
-                actionText = "手动输入电脑 IP",
-                onAction = onAddHost,
-            )
-        } else {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                state.devices.forEach { device ->
+    Column(Modifier.fillMaxWidth()) {
+        PageHeader("我的设备") {
+            AuroraIconButton(AuroraIconKind.Plus, "添加电脑", onAddHost)
+            SpinningRefreshButton(state.devicesRefreshing, "刷新设备列表", onRefresh)
+        }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            state.devices.forEach { device ->
+                key(device.id) {
                     AuroraDeviceCard(
                         device = device,
                         onConnect = { onConnectDevice(device) },
                         onOpenApps = { onOpenDeviceApps(device) },
                         onWakeClick = { onWakeDevice(device) },
-                        onToolClick = { tool -> onDeviceTool(device, tool) },
+                        onToolClick = { onDeviceTool(device, it) },
                         onMoreClick = { onOpenDeviceMore(device) },
                     )
                 }
+            }
+            // Local and manually added hosts remain available without a Tailscale login.
+            if (!state.signedIn && onLoginTailscale != null) {
+                LoginCard(state, onLoginTailscale, fromDevices = true)
+            } else if (state.devices.isEmpty()) {
+                AuroraEmptyStateCard(
+                    icon = { AuroraIcon(AuroraIconKind.Monitor, AuroraColors.Muted, size = 35.dp) },
+                    title = "还没有发现其他极光设备",
+                    subtitle = "请在另一台设备上打开极光，连接同一局域网或登录同一个 Tailscale 账户。",
+                    actionText = "手动输入电脑 IP",
+                    onAction = onAddHost,
+                )
             }
         }
     }
@@ -195,202 +134,122 @@ private fun AuroraDeviceCard(
     onToolClick: (String) -> Unit,
     onMoreClick: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(AuroraColors.White)
-            .border(1.dp, AuroraColors.Line, RoundedCornerShape(14.dp)),
-    ) {
+    AuroraCard(cornerRadius = 14.dp, contentPadding = PaddingValues(1.dp)) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1.95f)
+            Modifier.fillMaxWidth().aspectRatio(1.85f)
                 .clickable(
                     enabled = device.online && device.canStream,
-                    role = Role.Button,
-                    onClick = onConnect,
+                    role = Role.Button, onClickLabel = "连接${device.name}", onClick = onConnect,
                 ),
         ) {
             AuroraWallpaperImage(
                 wallpaperIdOrAsset = device.wallpaperId,
-                contentDescription = device.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-            if (!device.online) {
-                Box(modifier = Modifier.fillMaxSize().background(Color(0x55FFFFFF)))
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.30f to Color.Transparent,
-                            0.72f to Color(0x660B1122),
-                            1.00f to Color(0xCC0B1122),
-                        )
-                    ),
-            )
-
-            // Status badge (matches desktop DeviceCard.qml)
-            val statusColor = if (device.online) AuroraColors.StatusOnline else AuroraColors.DisabledText
-            val statusLabel = when {
-                !device.online -> "离线"
-                device.certSha256Hex != null -> "在线 · 已配对"
-                else -> "在线"
-            }
+            if (!device.online) Box(Modifier.fillMaxSize().background(AuroraColors.OfflineMist))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                0.34f to Color.Transparent, 1f to AuroraColors.WallpaperGradientBottom,
+            )))
             Row(
-                verticalAlignment = Alignment.CenterVertically,
+                Modifier.padding(start = 10.dp, top = 10.dp)
+                    .background(AuroraColors.OnlineBadgeBg, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(top = 11.dp, start = 11.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(AuroraColors.OnlineBadgeBg)
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                StatusDot(device.online)
+                Text(
+                    when {
+                        !device.online -> "离线"
+                        !device.canStream -> "串流不可用"
+                        else -> "在线"
+                    },
+                    color = if (device.online) AuroraColors.StatusOnline else AuroraColors.Muted,
+                    fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold,
+                )
+            }
+            val wake = !device.online && !device.macAddress.isNullOrBlank()
+            if (wake || (device.online && device.canStream && device.apps.size > 1)) {
                 Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .then(
-                            if (device.online) Modifier.background(statusColor)
-                            else Modifier.border(1.dp, statusColor, CircleShape)
-                        ),
-                )
-                Text(
-                    text = statusLabel,
-                    color = statusColor,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-
-            if (!device.online && !device.macAddress.isNullOrBlank()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 11.dp, end = 11.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(AuroraColors.Blue)
-                        .clickable(role = Role.Button, onClick = onWakeClick)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    Modifier.align(Alignment.TopEnd).padding(end = 4.dp)
+                        .heightIn(min = 44.dp).clickable(role = Role.Button, onClick = if (wake) onWakeClick else onOpenApps),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    AuroraIcon(kind = AuroraIconKind.Power, tint = Color.White, size = 12.dp)
-                    Text(text = "远程开机", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                }
-            } else if (device.online && device.apps.size > 1) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 11.dp, end = 11.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(Color(0xB80F172A))
-                        .clickable(role = Role.Button, onClick = onOpenApps)
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
-                ) {
-                    AuroraIcon(kind = AuroraIconKind.AppsDiamond, tint = Color.White, size = 12.dp)
-                    Text(text = "应用", color = Color.White, fontSize = 11.sp)
+                    Row(
+                        Modifier.padding(horizontal = 6.dp).background(Color(0xB80F172A), RoundedCornerShape(7.dp))
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AuroraIcon(if (wake) AuroraIconKind.Power else AuroraIconKind.AppsDiamond, Color.White, size = 14.dp)
+                        Text(if (wake) "远程开机" else "应用", color = Color.White, fontSize = 12.sp, lineHeight = 16.sp)
+                    }
                 }
             }
-
-            // Bottom-left name + clean address line (matching desktop DeviceCard.qml)
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
-            ) {
-                Text(
-                    text = device.name,
-                    color = Color.White,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val addressParts = buildList {
-                    device.lanAddress?.let { add("局域网 $it") }
-                    device.tailscaleAddress?.let { add("Tailscale $it") }
-                    device.rttMs?.let { add("${it}ms") }
-                }
-                if (addressParts.isNotEmpty()) {
-                    Text(
-                        text = addressParts.joinToString(" · "),
-                        color = Color(0xD9F3F6FF),
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            Text(
+                device.name, Modifier.align(Alignment.BottomStart).padding(horizontal = 13.dp, vertical = 10.dp),
+                color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
         }
-
-        // Restrained 4-button action bar
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(AuroraColors.White)
-                .padding(horizontal = 4.dp, vertical = 3.dp),
-        ) {
-            val actions = listOf(
-                Triple("远控桌面", AuroraIconKind.Monitor, device.online && device.canStream),
-                Triple("终端", AuroraIconKind.SquareTerminal, device.online),
-                Triple("文件", AuroraIconKind.FolderSync, device.online),
-            )
-            actions.forEach { (label, icon, enabled) ->
-                DeviceBarActionButton(
-                    label = label,
-                    icon = icon,
-                    enabled = enabled,
-                    onClick = { onToolClick(label) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            DeviceBarActionButton(
-                label = "更多",
-                icon = AuroraIconKind.AppsDiamond,
-                enabled = true,
-                onClick = onMoreClick,
-                modifier = Modifier.weight(1f),
-            )
+        Row(Modifier.fillMaxWidth().padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            DeviceBarAction("文件传输", AuroraIconKind.FolderSync, device) { onToolClick("文件传输") }
+            DeviceBarAction("终端", AuroraIconKind.SquareTerminal, device) { onToolClick("终端") }
+            DeviceBarAction("端口映射", AuroraIconKind.PanelsTopLeft, device) { onToolClick("端口映射") }
+            DeviceBarAction("更多工具", AuroraIconKind.AppsDiamond, device, enabled = true, onClick = onMoreClick)
         }
     }
 }
 
 @Composable
-private fun DeviceBarActionButton(
+private fun RowScope.DeviceBarAction(
     label: String,
     icon: AuroraIconKind,
-    enabled: Boolean,
+    device: AuroraDevice,
+    enabled: Boolean = device.online,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    val fg = if (enabled) AuroraColors.Ink else AuroraColors.DisabledText
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-        modifier = modifier
-            .heightIn(min = 42.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+    val tint = if (enabled) AuroraColors.Ink else AuroraColors.DisabledText
+    Column(
+        Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(7.dp))
+            .semantics { contentDescription = "${device.name} $label" }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
     ) {
-        AuroraIcon(kind = icon, tint = fg, size = 15.dp)
-        Spacer(modifier = Modifier.width(5.dp))
-        Text(
-            text = label,
-            color = fg,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-        )
+        AuroraIcon(icon, tint, size = 17.dp)
+        Text(label, color = tint, fontSize = 11.sp, lineHeight = 15.sp, textAlign = TextAlign.Center)
     }
+}
+
+@Composable
+private fun StatusDot(connected: Boolean) {
+    Box(Modifier.size(6.dp).then(
+        if (connected) Modifier.background(AuroraColors.StatusOnline, CircleShape)
+        else Modifier.border(1.dp, AuroraColors.Muted, CircleShape)
+    ))
+}
+
+@Composable
+private fun LoginCard(state: AuroraUiState, onLogin: () -> Unit, fromDevices: Boolean = false) {
+    val pending = !state.authUrlPending.isNullOrBlank()
+    AuroraEmptyStateCard(
+        icon = { TailscaleDotMark(size = 35.dp) },
+        title = if (fromDevices) "登录后连接设备" else "登录 Tailscale",
+        subtitle = when {
+            pending -> "请在浏览器完成 Tailscale 授权，然后返回极光。"
+            fromDevices -> "用 Tailscale 登录，查看自己的设备。也可点右上角的加号添加局域网电脑。"
+            else -> "登录后可跨网连接自己的设备。局域网内可以直接连接。"
+        },
+        actionText = when {
+            state.signingInTailscale -> "正在获取登录链接…"
+            pending -> "重新打开 Tailscale 登录页"
+            else -> "登录 Tailscale"
+        },
+        actionEnabled = !state.signingInTailscale,
+        onAction = onLogin,
+    )
 }
 
 @Composable
@@ -403,7 +262,7 @@ private fun AuroraEmptyStateCard(
     onAction: (() -> Unit)? = null,
 ) {
     AuroraCard(
-        cornerRadius = 12.dp,
+        cornerRadius = 11.dp,
         contentPadding = PaddingValues(horizontal = 22.dp, vertical = 28.dp),
     ) {
         Column(
@@ -415,14 +274,14 @@ private fun AuroraEmptyStateCard(
             Text(
                 text = title,
                 color = AuroraColors.Ink,
-                fontSize = 16.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
             )
             Text(
                 text = subtitle,
                 color = AuroraColors.Muted,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 lineHeight = 18.sp,
                 textAlign = TextAlign.Center,
             )
@@ -434,10 +293,7 @@ private fun AuroraEmptyStateCard(
     }
 }
 
-// ============================================================================
-// 2. 组网页 (TailscaleAccountPage & SwitchAccountPage — Optional Cross-WAN Mesh)
-// ============================================================================
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TailscaleAccountPage(
     state: AuroraUiState,
@@ -447,132 +303,84 @@ fun TailscaleAccountPage(
     onOpenLogout: () -> Unit,
     onLoginTailscale: () -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        PageHeader(
-            title = "异地组网",
-            trailing = {
-                if (state.signedIn) {
-                    SpinningRefreshButton(
-                        refreshing = state.accountRefreshing,
-                        contentDescription = "刷新组网状态",
-                        onClick = onRefresh,
-                    )
-                }
-            },
-        )
-
-        val acct = state.activeAccount
-        if (!state.signedIn || acct == null) {
-            val actionLabel = when {
-                state.signingInTailscale -> "正在获取登录链接…"
-                !state.authUrlPending.isNullOrBlank() -> "重新打开 Tailscale 登录页"
-                else -> "登录 Tailscale"
-            }
-            val subText = if (!state.authUrlPending.isNullOrBlank() && !state.signingInTailscale) {
-                "请在浏览器中完成 Tailscale 账号授权，授权完成后返回本页将自动同步在线状态。"
-            } else {
-                "同一 Wi-Fi 下无需登录即可在「设备」页直连电脑；如需在外网远控家中或办公室电脑，可登录同一 Tailscale 账户自动组网（免系统 VPN 权限）。"
-            }
-            AuroraEmptyStateCard(
-                icon = { TailscaleDotMark(size = 34.dp) },
-                title = "登录 Tailscale 跨网远控",
-                subtitle = subText,
-                actionText = actionLabel,
-                actionEnabled = !state.signingInTailscale,
-                onAction = onLoginTailscale,
-            )
-            if (state.accounts.size > 1) {
-                AuroraPrimaryButton(text = "切换账户", onClick = onOpenAccounts, modifier = Modifier.fillMaxWidth())
-            }
-            return
+    Column(Modifier.fillMaxWidth()) {
+        PageHeader("Tailscale 账户") {
+            SpinningRefreshButton(state.accountRefreshing, "刷新 Tailscale 状态", onRefresh)
         }
-
+        val account = state.activeAccount
+        if (!state.signedIn || account == null) {
+            LoginCard(state, onLoginTailscale)
+            if (state.accounts.isNotEmpty()) {
+                AuroraSettingRow("切换账户", showChevron = true, onClick = onOpenAccounts)
+            }
+            return@Column
+        }
         Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(AuroraColors.White)
+                .border(1.dp, AuroraColors.Line, RoundedCornerShape(11.dp))
+                .clickable(role = Role.Button, onClickLabel = "切换或添加 Tailscale 账户", onClick = onOpenAccounts)
+                .padding(horizontal = 16.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(11.dp))
-                .background(AuroraColors.White)
-                .border(1.dp, AuroraColors.Line, RoundedCornerShape(11.dp))
-                .clickable(role = Role.Button, onClick = onOpenAccounts)
-                .padding(horizontal = 15.dp, vertical = 14.dp),
         ) {
-            AuroraAvatar(initial = acct.initial, size = 52.dp, fontSize = 20.sp)
-            Column(
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    Text(text = acct.name, color = AuroraColors.Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Text(text = "在线", color = AuroraColors.StatusOnline, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            AuroraAvatar(account.initial, 60.dp, 22.sp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(account.name, color = AuroraColors.Ink, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        StatusDot(account.connected)
+                        Text(
+                            if (account.connected) "已连接" else "未连接",
+                            color = if (account.connected) AuroraColors.StatusOnline else AuroraColors.Muted,
+                            fontSize = 11.sp, lineHeight = 23.sp,
+                        )
+                    }
                 }
-                if (acct.login.isNotBlank()) {
-                    Text(text = acct.login, color = AuroraColors.Muted, fontSize = 12.sp)
+                if (account.login.isNotBlank()) {
+                    Text(account.login, color = AuroraColors.Muted, fontSize = 12.sp, lineHeight = 17.sp)
                 }
             }
-            AuroraIcon(kind = AuroraIconKind.ChevronRight, tint = AuroraColors.Muted, size = 16.dp)
+            AuroraIcon(AuroraIconKind.ChevronRight, AuroraColors.Muted, size = 16.dp)
         }
-
-        AuroraCard(
-            cornerRadius = 11.dp,
-            contentPadding = PaddingValues(14.dp),
-            modifier = Modifier.padding(top = 12.dp),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "网络名称", color = AuroraColors.Muted, fontSize = 11.sp)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(text = acct.network, color = AuroraColors.Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        AuroraCard(Modifier.padding(top = 14.dp), contentPadding = PaddingValues(13.dp)) {
+            Text(
+                "网络", Modifier.padding(bottom = 10.dp).semantics { heading() },
+                color = AuroraColors.Ink, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("所属网络", color = AuroraColors.Muted, fontSize = 11.sp, lineHeight = 15.sp)
+                    Box(Modifier.heightIn(min = 44.dp), contentAlignment = Alignment.CenterStart) {
+                        Text(account.network.ifBlank { "—" }, color = AuroraColors.Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
-                if (acct.address.isNotBlank()) {
-                    Column(modifier = Modifier.weight(1.2f)) {
-                        Text(text = "本机组网 IP", color = AuroraColors.Muted, fontSize = 11.sp)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = acct.address,
-                                color = AuroraColors.Ink,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable(role = Role.Button) { onCopyAddress(acct.address) },
-                            ) {
-                                AuroraIcon(kind = AuroraIconKind.Copy, tint = AuroraColors.Muted, size = 14.dp)
-                            }
+                Column(Modifier.weight(1.15f)) {
+                    Text("本机 Tailscale 地址", color = AuroraColors.Muted, fontSize = 11.sp, lineHeight = 15.sp)
+                    Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            account.address.ifBlank { "—" }, Modifier.weight(1f, fill = false),
+                            color = AuroraColors.Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        )
+                        if (account.address.isNotBlank()) {
+                            AuroraIconButton(AuroraIconKind.Copy, "复制本机 Tailscale 地址", { onCopyAddress(account.address) })
                         }
                     }
                 }
             }
         }
-
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .padding(top = 16.dp)
-                .fillMaxWidth()
-                .heightIn(min = 46.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(AuroraColors.White)
+            Modifier.padding(top = 18.dp).fillMaxWidth().heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(11.dp)).background(AuroraColors.White)
                 .border(1.dp, AuroraColors.Line, RoundedCornerShape(11.dp))
                 .clickable(role = Role.Button, onClick = onOpenLogout),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
         ) {
-            AuroraIcon(kind = AuroraIconKind.Logout, tint = AuroraColors.DestructiveRowText, size = 16.dp)
-            Spacer(modifier = Modifier.width(7.dp))
-            Text(text = "退出登录", color = AuroraColors.DestructiveRowText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            AuroraIcon(AuroraIconKind.Logout, AuroraColors.DestructiveRowText, size = 17.dp)
+            Text("退出登录", color = AuroraColors.DestructiveRowText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -584,58 +392,50 @@ fun SwitchAccountPage(
     onSelectAccount: (AccountProfile) -> Unit,
     onOpenAddAccount: () -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        PageHeader(title = "切换账户", onBack = onBack)
-
+    val busy = state.switchingAccountId != null || state.signingInTailscale
+    Column(Modifier.fillMaxWidth()) {
+        PageHeader("切换账户", onBack, "返回 Tailscale 账户")
         if (state.accounts.isNotEmpty()) {
-            AuroraCard(
-                cornerRadius = 11.dp,
-                contentPadding = PaddingValues(6.dp),
-            ) {
+            GroupHeading("已添加的账户", first = true)
+            AuroraCard(Modifier.selectableGroup(), contentPadding = PaddingValues(6.dp)) {
                 state.accounts.forEach { profile ->
-                    val isCurrent = profile.id == state.activeAccount?.id
-                    val isSwitching = profile.id == state.switchingAccountId
+                    val current = profile.id == state.activeAccount?.id
+                    val switching = profile.id == state.switchingAccountId
                     Row(
+                        Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(7.dp))
+                            .background(if (current) AuroraColors.Selected else AuroraColors.White)
+                            .semantics { if (switching) stateDescription = "正在切换账户" }
+                            .selectable(current, enabled = !current && !busy, role = Role.RadioButton) { onSelectAccount(profile) }
+                            .padding(horizontal = 8.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (isCurrent) AuroraColors.Selected else AuroraColors.White)
-                            .clickable(enabled = !isCurrent && state.switchingAccountId == null) { onSelectAccount(profile) }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
                     ) {
-                        AuroraAvatar(initial = profile.initial, size = 36.dp, fontSize = 14.sp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(text = profile.name, color = AuroraColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            if (profile.login.isNotBlank()) {
-                                Text(text = profile.login, color = AuroraColors.Muted, fontSize = 11.sp)
-                            }
+                        AuroraAvatar(profile.initial, 38.dp, 15.sp)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(profile.name, color = AuroraColors.Ink, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold)
+                            val detail = listOf(profile.login, profile.network).filter { it.isNotBlank() }.joinToString(" · ")
+                            if (detail.isNotEmpty()) Text(detail, color = AuroraColors.Muted, fontSize = 12.sp, lineHeight = 17.sp)
                         }
-                        if (isSwitching) {
-                            InlineSpinner(size = 16.dp)
-                        } else if (isCurrent) {
-                            AuroraIcon(kind = AuroraIconKind.Check, tint = AuroraColors.Blue, size = 16.dp)
-                        }
+                        if (switching) InlineSpinner(18.dp)
+                        else if (current) AuroraIcon(AuroraIconKind.Check, AuroraColors.Blue, size = 17.dp)
                     }
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(14.dp))
-        AuroraPrimaryButton(
-            text = "添加其他组网账户",
-            onClick = onOpenAddAccount,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        AuroraCard(Modifier.padding(top = 14.dp), contentPadding = PaddingValues(1.dp)) {
+            AuroraSettingRow(
+                "添加账户", leadingIcon = AuroraIconKind.Plus, leadingTint = AuroraColors.StrongBlue,
+                labelColor = AuroraColors.StrongBlue, showChevron = true, enabled = !busy, minHeight = 46.dp,
+                onClick = onOpenAddAccount,
+            )
+        }
     }
 }
 
-// ============================================================================
-// 3. 更多页 (MorePage — Restrained, Practical, Zero Show-Off Clutter)
-// ============================================================================
+internal const val projectUrl = "https://github.com/blowingwind05/Aurora"
 
+// Kept for callers that also provide the previous inline preferences callbacks.
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun MorePage(
     state: AuroraUiState,
@@ -646,158 +446,160 @@ fun MorePage(
     onOpenUrl: (String) -> Unit,
     onOpenFeedback: () -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        PageHeader(title = "更多")
-
-        GroupHeading("默认偏好")
-        AuroraCard(
-            cornerRadius = 11.dp,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-        ) {
-            AuroraSettingRow(
-                label = "新电脑默认操作方式",
-                valueText = state.defaultInputMode.label,
-                showChevron = true,
-                onClick = onCycleDefaultInput,
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable { onToggleHwLowLatency(!state.lowLatencyHwDecode) }
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    text = "硬件解码低延迟优先",
-                    color = AuroraColors.Ink,
-                    fontSize = 14.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                AuroraSwitch(
-                    checked = state.lowLatencyHwDecode,
-                    onCheckedChange = onToggleHwLowLatency,
-                )
+    Column(Modifier.fillMaxWidth()) {
+        PageHeader("更多")
+        AuroraCard(contentPadding = PaddingValues(6.dp)) {
+            AuroraSettingRow("设置", leadingIcon = AuroraIconKind.Gear, showChevron = true, minHeight = 51.dp) {
+                onNavigate(MobileView.Settings)
             }
+            AuroraSettingRow(
+                if (state.checkingUpdate) "正在检查…" else "检查更新", leadingIcon = AuroraIconKind.Refresh,
+                enabled = !state.checkingUpdate, loading = state.checkingUpdate, minHeight = 51.dp, onClick = onCheckUpdate,
+            )
+            AuroraSettingRow("开源地址", leadingIcon = AuroraIconKind.GitHub, minHeight = 51.dp) { onOpenUrl(projectUrl) }
+            AuroraSettingRow("帮助", leadingIcon = AuroraIconKind.QuestionCircle, minHeight = 51.dp) {
+                onOpenUrl("$projectUrl#从极光窗口开始")
+            }
+            AuroraSettingRow("反馈", leadingIcon = AuroraIconKind.MessageSquare, showChevron = true, minHeight = 51.dp, onClick = onOpenFeedback)
+            AuroraSettingRow("关于", leadingIcon = AuroraIconKind.Info, showChevron = true, minHeight = 51.dp) {
+                onNavigate(MobileView.About)
+            }
+        }
+    }
+}
+
+private enum class Preference(val title: String) {
+    Resolution("默认分辨率"), Input("默认输入方式")
+}
+
+private val HostResolutionMode.shortName: String
+    get() = when (this) {
+        HostResolutionMode.FollowHost -> "跟随主机"
+        HostResolutionMode.FitScreen -> "铺满手机全屏"
+        HostResolutionMode.P720 -> "720p"
+        HostResolutionMode.P1080 -> "1080p"
+        HostResolutionMode.P1440 -> "2K"
+        HostResolutionMode.P2160 -> "4K"
+    }
+
+@Composable
+fun SettingsPage(
+    state: AuroraUiState,
+    onBack: () -> Unit,
+    onResolution: (HostResolutionMode) -> Unit,
+    onInput: (TouchInputMode) -> Unit,
+    onToggleHwLowLatency: (Boolean) -> Unit,
+    onToggleStats: (Boolean) -> Unit,
+) {
+    var preference by rememberSaveable { mutableStateOf<Preference?>(null) }
+    Column(Modifier.fillMaxWidth()) {
+        PageHeader("设置", onBack)
+        GroupHeading("串流", first = true)
+        AuroraCard {
+            AuroraSettingRow(Preference.Resolution.title, valueText = state.defaultResolution.shortName, showChevron = true) {
+                preference = Preference.Resolution
+            }
+            AuroraSettingRow(Preference.Input.title, valueText = state.defaultInputMode.label, showChevron = true) {
+                preference = Preference.Input
+            }
+            PreferenceSwitch("显示性能统计", state.defaultShowStats, onToggleStats)
+        }
+        GroupHeading("高级设置")
+        AuroraCard {
+            PreferenceSwitch("硬件解码低延迟优先", state.lowLatencyHwDecode, onToggleHwLowLatency)
         }
         Text(
-            text = "提示：显示分辨率、帧率、码率、声音与键位等参数按每台电脑独立保存，连接电脑后点击屏幕边缘的半透明悬浮球即可调整。",
-            color = AuroraColors.Muted,
-            fontSize = 11.sp,
-            lineHeight = 16.sp,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+            "新设备使用以上串流默认值。已单独设置的电脑保留自己的配置。",
+            Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+            color = AuroraColors.Muted, fontSize = 12.sp, lineHeight = 18.sp,
         )
-
-        GroupHeading("辅助工具")
-        AuroraCard(
-            cornerRadius = 11.dp,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-        ) {
-            AuroraSettingRow(
-                label = "本地端口转发",
-                leadingIcon = AuroraIconKind.PanelsTopLeft,
-                leadingTint = AuroraColors.Muted,
-                valueText = if (state.portForwards.isEmpty()) "" else "${state.portForwards.size} 条活跃",
-                showChevron = true,
-                onClick = { onNavigate(MobileView.PortForward) },
-            )
-        }
-
-        GroupHeading("关于与支持")
-        AuroraCard(
-            cornerRadius = 11.dp,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable(enabled = !state.checkingUpdate, role = Role.Button, onClick = onCheckUpdate)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-            ) {
-                if (state.checkingUpdate) {
-                    InlineSpinner(size = 16.dp)
-                } else {
-                    AuroraIcon(kind = AuroraIconKind.RotateCcw, tint = AuroraColors.Muted, size = 16.dp)
+    }
+    preference?.let { page ->
+        AuroraModalSheet(page.title, onDismiss = { preference = null }) {
+            Column(Modifier.selectableGroup()) {
+                when (page) {
+                    Preference.Resolution -> HostResolutionMode.entries.forEach { mode ->
+                        AuroraChoiceRow(mode.shortName, state.defaultResolution == mode) {
+                            onResolution(mode)
+                            preference = null
+                        }
+                    }
+                    Preference.Input -> TouchInputMode.entries.forEach { mode ->
+                        AuroraChoiceRow(mode.label, state.defaultInputMode == mode) {
+                            onInput(mode)
+                            preference = null
+                        }
+                    }
                 }
-                Text(
-                    text = if (state.checkingUpdate) "正在检查…" else "检查更新",
-                    color = if (state.checkingUpdate) AuroraColors.DisabledText else AuroraColors.Ink,
-                    fontSize = 14.sp,
-                )
             }
-            AuroraSettingRow(
-                label = "问题反馈",
-                leadingIcon = AuroraIconKind.MessageSquare,
-                leadingTint = AuroraColors.Muted,
-                showChevron = true,
-                onClick = onOpenFeedback,
-            )
-            AuroraSettingRow(
-                label = "开源仓库",
-                leadingIcon = AuroraIconKind.GitHub,
-                leadingTint = AuroraColors.Muted,
-                onClick = { onOpenUrl("https://github.com/blowingwind05/Aurora") },
-            )
-            AuroraSettingRow(
-                label = "关于 Aurora",
-                leadingIcon = AuroraIconKind.Info,
-                leadingTint = AuroraColors.Muted,
-                showChevron = true,
-                onClick = { onNavigate(MobileView.About) },
-            )
         }
     }
 }
 
 @Composable
-fun AboutPage(
-    onBack: () -> Unit,
-    onOpenUrl: (String) -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        PageHeader(title = "关于", onBack = onBack, backLabel = "返回更多")
+private fun PreferenceSwitch(label: String, checked: Boolean, onToggle: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(6.dp))
+            .toggleable(checked, role = Role.Switch, onValueChange = onToggle).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), color = AuroraColors.Ink, fontSize = 14.sp)
+        AuroraSwitch(checked, onCheckedChange = null)
+    }
+}
 
-        AuroraCard(
-            cornerRadius = 11.dp,
-            contentPadding = PaddingValues(16.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(text = "Aurora 远程桌面", color = AuroraColors.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text(text = "Android ${BuildConfig.VERSION_NAME} (Alpha) · GPL-3.0-only", color = AuroraColors.Muted, fontSize = 12.sp)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "开源跨平台低延迟远程桌面应用，基于 Moonlight / Sunshine 超低延迟串流协议与用户态 Tailscale 组网，支持局域网与异地电脑远程控制。",
-                    color = AuroraColors.Muted,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                )
+@Composable
+fun AboutPage(onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
+    var showNotices by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        PageHeader("关于", onBack)
+        AuroraCard(contentPadding = PaddingValues(15.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                AuroraWallpaperImage("brand/aurora_logo.png", contentScale = ContentScale.Fit, modifier = Modifier.size(46.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Aurora 远程桌面", color = AuroraColors.Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("版本 ${BuildConfig.VERSION_NAME}", color = AuroraColors.Muted, fontSize = 12.sp, lineHeight = 17.sp)
+                }
             }
+            Text(
+                "极光是开源远程桌面应用。登录 Tailscale 后，即可通过局域网或异地网络访问自己的电脑。",
+                Modifier.padding(top = 12.dp), color = AuroraColors.Muted, fontSize = 13.sp, lineHeight = 21.sp,
+            )
         }
+        GroupHeading("项目信息")
+        AuroraCard(contentPadding = PaddingValues(6.dp)) {
+            AboutLink("作者", "blowingwind05") { onOpenUrl("https://github.com/blowingwind05") }
+            AboutLink("开源仓库", "GitHub") { onOpenUrl(projectUrl) }
+            AboutLink("开源许可", "GPL-3.0-only") { onOpenUrl("$projectUrl/blob/main/LICENSE") }
+        }
+        GroupHeading("主要组件")
+        AuroraCard(contentPadding = PaddingValues(6.dp)) {
+            AboutLink("Moonlight", "播放远程桌面并传送输入。") { onOpenUrl("https://github.com/moonlight-stream/moonlight-common-c") }
+            AboutLink("Sunshine", "在被控端采集并发送桌面画面。") { onOpenUrl("https://github.com/LizardByte/Sunshine") }
+            AboutLink("Tailscale", "发现同账号设备并建立跨网连接。") { onOpenUrl("https://github.com/tailscale/tailscale") }
+        }
+        AuroraSettingRow("图标许可", showChevron = true) { showNotices = true }
+    }
+    if (showNotices) {
+        AuroraModalSheet("图标许可", onDismiss = { showNotices = false }) {
+            Text(iconLicenseNotices, Modifier.padding(8.dp), color = AuroraColors.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+        }
+    }
+}
 
-        GroupHeading("核心开源组件")
-        AuroraCard(
-            cornerRadius = 11.dp,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-        ) {
-            AuroraSettingRow(
-                label = "Moonlight Common-C",
-                valueText = "超低延迟媒体串流协议",
-                onClick = { onOpenUrl("https://github.com/moonlight-stream/moonlight-common-c") },
-            )
-            AuroraSettingRow(
-                label = "Sunshine",
-                valueText = "被控端硬件编码采集",
-                onClick = { onOpenUrl("https://github.com/LizardByte/Sunshine") },
-            )
-            AuroraSettingRow(
-                label = "Tailscale",
-                valueText = "端到端 WireGuard 组网",
-                onClick = { onOpenUrl("https://github.com/tailscale/tailscale") },
-            )
+@Composable
+private fun AboutLink(title: String, detail: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 51.dp).clip(RoundedCornerShape(6.dp))
+            .clickable(role = Role.Button, onClickLabel = "在浏览器中打开", onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = AuroraColors.Ink, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text(detail, color = AuroraColors.Muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
+        AuroraIcon(AuroraIconKind.ExternalLink, AuroraColors.Muted, size = 15.dp)
     }
 }

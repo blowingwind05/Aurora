@@ -67,6 +67,7 @@ import io.github.blowingwind05.aurora.ui.screens.AuroraStreamScreen
 import io.github.blowingwind05.aurora.ui.screens.AuroraTerminalScreen
 import io.github.blowingwind05.aurora.ui.screens.DevicesPage
 import io.github.blowingwind05.aurora.ui.screens.MorePage
+import io.github.blowingwind05.aurora.ui.screens.SettingsPage
 import io.github.blowingwind05.aurora.ui.screens.SwitchAccountPage
 import io.github.blowingwind05.aurora.ui.screens.TailscaleAccountPage
 import io.github.blowingwind05.aurora.ui.theme.AuroraColors
@@ -108,7 +109,7 @@ fun AuroraAppRoot(
             state.activeSheet != null -> vm.closeSheet()
             state.currentView == MobileView.Stream -> vm.openSheet(SheetKind.Disconnect)
             state.currentView == MobileView.Accounts -> vm.navigate(MobileView.Account)
-            state.currentView == MobileView.About || state.currentView == MobileView.PortForward -> vm.navigate(MobileView.More)
+            state.currentView == MobileView.About || state.currentView == MobileView.Settings -> vm.navigate(MobileView.More)
             else -> vm.navigate(MobileView.Devices)
         }
     }
@@ -140,7 +141,12 @@ fun AuroraAppRoot(
                 streamEngine = vm.streamEngine,
                 onSelectDisplay = vm::selectStreamDisplay,
                 onUpdateHostVideo = vm::updateHostVideoConfig,
-                onUpdateHostBitrate = vm::updateHostBitrateMbps,
+                onUpdateHostBitrate = vm::updateHostBitrateKbps,
+                onUpdateHostVolume = vm::updateHostVolume,
+                onSelectWallpaper = vm::selectDraftWallpaper,
+                onImportWallpaper = vm::importCustomWallpaper,
+                onRestoreWallpaper = vm::restoreDefaultWallpaper,
+                onSaveWallpaper = vm::savePrivacyWallpaper,
                 onUpdateHostInputMode = vm::updateHostInputMode,
                 onUpdateHostPhoneAudio = vm::updateHostPhoneAudio,
                 onUpdateHostCornerStats = vm::updateHostCornerStats,
@@ -225,7 +231,7 @@ fun AuroraAppRoot(
                         MobileView.PortForward -> AuroraPortForwardScreen(
                             state = state,
                             device = fallbackDevice,
-                            onBack = { vm.navigate(MobileView.More) },
+                            onBack = { vm.navigate(MobileView.Devices) },
                             onCreateTunnel = vm::createPortForward,
                             onStopTunnel = vm::stopPortForward,
                             onOpenLocalBrowser = { port -> openExternalUrl("http://127.0.0.1:$port") },
@@ -273,6 +279,15 @@ fun AuroraAppRoot(
                             onCheckUpdate = vm::checkUpdates,
                             onOpenUrl = openExternalUrl,
                             onOpenFeedback = { vm.openSheet(SheetKind.Feedback) },
+                        )
+
+                        MobileView.Settings -> SettingsPage(
+                            state = state,
+                            onBack = { vm.navigate(MobileView.More) },
+                            onResolution = vm::setDefaultResolution,
+                            onInput = vm::setDefaultInputMode,
+                            onToggleHwLowLatency = vm::setLowLatencyHwDecode,
+                            onToggleStats = vm::setDefaultShowStats,
                         )
 
                         MobileView.About -> AboutPage(

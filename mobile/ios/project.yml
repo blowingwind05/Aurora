@@ -15,8 +15,6 @@ targets:
     platform: iOS
     sources:
       - path: App
-      - path: ../../desktop/Assets/Wallpapers
-        buildPhase: resources
     dependencies:
       - package: AuroraMobile
         product: AuroraMobileKit
@@ -27,7 +25,7 @@ targets:
         MARKETING_VERSION: "0.8.0"
         CURRENT_PROJECT_VERSION: "800"
         INFOPLIST_KEY_CFBundleDisplayName: Aurora
-        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Aurora 需要局域网权限以发现并直连同一网络下的 Sunshine 与 AuroraAgent 主机。"
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Aurora 需要局域网权限以发现并连接同一网络下的电脑。"
         INFOPLIST_KEY_NSMotionUsageDescription: "Aurora 在游戏轮盘与虚拟手柄模式下使用陀螺仪进行高精度体感辅助瞄准。"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
