@@ -25,6 +25,9 @@ struct ConsoleSnapshot {
     bool confirmedLockDesktop() const {
         return desktop == AuroraHostServiceDesktop::Locked && locked == true;
     }
+    bool lockCurtain() const {
+        return desktop == AuroraHostServiceDesktop::Ordinary && locked == true;
+    }
 };
 struct Options {
     std::filesystem::path profile;

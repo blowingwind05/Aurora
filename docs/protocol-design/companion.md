@@ -55,7 +55,9 @@
 - **Result**：`{ "locked": true, "supported": true }`
 - Windows 服务模式从当前控制台会话读取 [WTS 会话标志](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ns-wtsapi32-wtsinfoex_level1_w)。[输入桌面](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-openinputdesktop)的名字不能单独说明会话是否已锁定。
 - 只读显示先检查可选的 `sessionStateKnown` 字段。为真时按 `locked` 显示，为假时显示未知。旧宿主缺少这个字段时沿用 `supported` 判断。操作仍受原有的 `supported` 和桌面权限约束。
-- Windows 11 会话已锁定、输入桌面仍为 `Default` 时（锁屏第一阶段封面），返回 `{"sessionStateKnown":true,"locked":true,"supported":false}`，本机记录 `state.locked_default`。旧客户端仍视为不支持而不注入密码；新版主控端仅发送一次空格唤醒并轮询 `system.lockState`，直到切换至 `Winlogon` 凭据桌面且密码框聚焦后才注入密码（若超时仍未聚焦则直接停止，不在 `Default` 桌面发送密码）。会话标志未知或当前桌面不可用时记录 `state.unknown`。
+- Windows 11 会话已锁定、输入桌面仍为 `Default` 时，宿主返回 `{"sessionStateKnown":true,"locked":true,"supported":false,"lockCurtain":true}`，本机记录 `state.locked_default`。兼容字段 `lockCurtain` 只标识锁屏封面，不能视作凭据输入框已聚焦。新主控也能解析早期宿主仅用 `lockCurtain` 标识封面的回复。
+- 从封面切换期间，主控仍须确认凭据输入框的焦点。超时或无法确认时停止并提示手动解锁。会话标志未知或当前桌面不可用时，宿主记录 `state.unknown`。
+- Windows 服务将最近 128 条请求摘要写入 `%ProgramData%\Aurora Host Control\companion-requests.log`。按本机生成的编号关联请求、处理结果及写入结果。`reply.written` 仅表示本机 TLS 写入完成，无法证明对方已处理回复。日志不含输入内容、原始请求或剪贴板数据。
 - Windows 普通进程使用 WTS 会话信息，状态未知时再检查活动输入桌面。macOS 使用 `CGSessionCopyCurrentDictionary()` 的 `CGSSessionScreenIsLocked`。
 
 ### 3.4 `clipboard.get` / `clipboard.set`

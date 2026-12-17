@@ -197,9 +197,9 @@ void AutoUnlockController::checked(const DeviceSecretKey &key, Stage stage, bool
     if (!locked) {
         stage_ = Stage::Done;
         if (stage == Stage::Focusing) emit status(QStringLiteral("远端桌面已解锁"));
-    } else if (!focusSupported) {
+    } else if (!focusSupported && stage == Stage::Checking) {
         sendSecret(key, remoteIsWindows_ ? UnlockInputMode::WindowsFallback : UnlockInputMode::Generic);
-    } else if (passwordFocused) {
+    } else if (focusSupported && passwordFocused) {
         sendSecret(key, UnlockInputMode::Direct);
     } else if (stage == Stage::Checking) {
         wake(key);

@@ -4,6 +4,8 @@
 #include "../../../runtime/stream/AuroraStreamSessionProtocol.h"
 #include <QObject>
 #include <functional>
+#include <type_traits>
+#include <utility>
 
 namespace Aurora {
 class AutoUnlockController final : public QObject {

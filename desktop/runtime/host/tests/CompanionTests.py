@@ -250,9 +250,11 @@ class CompanionTests(unittest.TestCase):
         ):
             with self.subTest(step=step):
                 self.control(step)
-                self.assertEqual(conn.rpc("system.lockState")["result"],
-                                 {"locked": locked, "sessionStateKnown": step != "session-unknown",
-                                  "supported": supported})
+                expected = {"locked": locked, "sessionStateKnown": step != "session-unknown",
+                            "supported": supported}
+                if step == "session-locked":
+                    expected["lockCurtain"] = True
+                self.assertEqual(conn.rpc("system.lockState")["result"], expected)
 
     def test_lock_focus(self):
         conn = self.connect()
@@ -268,9 +270,16 @@ class CompanionTests(unittest.TestCase):
         self.control("ordinary")
         self.assertEqual(conn.rpc("system.lockState")["result"],
                          {"locked": False, "sessionStateKnown": True, "supported": True})
+        self.control("console-locked")
+        self.assertEqual(conn.rpc("system.lockState")["result"],
+                         {"locked": True, "sessionStateKnown": True, "supported": False, "lockCurtain": True})
         self.control("denied")
         self.assertEqual(conn.rpc("system.lockState")["result"],
                          {"locked": False, "sessionStateKnown": False, "supported": False})
+        self.control("ordinary")
+        self.control("console-unlocked")
+        self.assertEqual(conn.rpc("system.lockState")["result"],
+                         {"locked": False, "sessionStateKnown": True, "supported": True})
 
     def test_fatal_frames(self):
         for frame, code in ((b"POST / HTTP/1.1\r\n", -32700), (b"[]\n", -32600),
