@@ -709,6 +709,7 @@ void SupervisorTests::authorizationAndView()
     owner.setWindowState(Qt::WindowMaximized);
     QSignalSpy reveals(&session, &SessionSupervisor::topBarRevealRequested);
     QSignalSpy sizes(&session, &SessionSupervisor::clientPixelSizeChanged);
+    QSignalSpy initialSize(&session, &SessionSupervisor::initialVideoSize);
     QSignalSpy settings(&session, &SessionSupervisor::preferenceChangeRequested);
     QVERIFY(session.start({attempt, generation}, view));
     QVERIFY(!session.start({attempt, generation}, view));
@@ -716,6 +717,8 @@ void SupervisorTests::authorizationAndView()
     QVERIFY(session.videoReady());
     QTRY_COMPARE_WITH_TIMEOUT(session.connectionMetrics().value("latency").toString(), QString("30 ms"), 2000);
     QCOMPARE(session.connectionMetrics().value("codec").toString(), QString("HEVC"));
+    QCOMPARE(initialSize.size(), 1);
+    QCOMPARE(initialSize.first().first().toSize(), QSize(1920, 1080));
     QVERIFY(session.networkPoor());
     QTRY_VERIFY_WITH_TIMEOUT(session.fullScreen(), 2000);
     QTRY_COMPARE(reveals.size(), 1);

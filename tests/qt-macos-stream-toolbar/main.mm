@@ -995,14 +995,15 @@ bool testConnectionTitleDrag()
         QCoreApplication::processEvents();
         const bool reused = attachedBefore && frameReady && installed && stage.window == window && window.visible &&
             SDL_GetWindowID(sdl) == windowId && videoView.window == window && !view.superview &&
-            NSEqualRects(window.frame, frame);
+            std::abs(NSWidth(window.contentView.bounds) * 450.0 / 800.0 - NSHeight(window.contentView.bounds)) <= 1 &&
+            NSContainsRect(window.screen.visibleFrame, window.frame);
         if (!reused) {
             NSLog(@"Playback handoff: attached=%d rendered=%d toolbar=%d sameWindow=%d sameId=%d videoAttached=%d stageDetached=%d before=%@ after=%@",
                 attachedBefore, frameReady, installed, stage.window == window, SDL_GetWindowID(sdl) == windowId,
                 videoView.window == window, !view.superview, NSStringFromRect(frame), NSStringFromRect(window.frame));
         }
         SDL_Metal_DestroyView(metal);
-        return check(reused, "playback reuses the native window, renderer view, and window position");
+        return check(reused, "playback reuses the native window and renderer with a 16:9 video area");
     }();
     method_setImplementation(method, original);
     imp_removeBlock(implementation);

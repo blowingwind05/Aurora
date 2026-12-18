@@ -596,6 +596,8 @@ int main(int argc, char **argv)
         if (!deferReady)
             QTimer::singleShot(40, &app, showVideo);
         // Command acknowledgments must share stdout with complete telemetry records.
+        if (mode == "fullscreen")
+            report("aurora-connection/1,1920,1080,0,0,0,-1,-1,0,0");
         const bool splitTelemetry = !usePairedPlaybackControl && mode != "companion";
         QTimer::singleShot(75, &app, [splitTelemetry] {
             const QByteArray noise(800, 'x');
