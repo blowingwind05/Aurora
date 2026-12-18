@@ -3,7 +3,7 @@
 #include "ClientGrantCache.h"
 #include "TailnetExchange.h"
 #include "../PairingWire.h"
-#include "../../adaptors/tailscale/EmbeddedStatusClient.h"
+#include "../../tailscale/EmbeddedStatusClient.h"
 
 #include <QCoreApplication>
 #include <QDir>

@@ -21,7 +21,7 @@ Item {
         accountSubtitle: "GitHub"
     }
 
-    Host.SunshineInput {
+    Host.HostSettingsInput {
         id: hostName
         x: 220
         y: 12

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NativeDesktop.h"
-#include "adaptors/stream/StreamIdentity.h"
+#include "StreamIdentity.h"
 
 #include <QFileInfo>
 #include <QUrl>
@@ -64,12 +64,7 @@ void NativeDesktop::initializeDeviceWallpapers(const QString &runtime)
         const auto relay = attempt.relay;
         const Route route{relay ? relay->address() : host.endpoint.address,
                           relay ? relay->port() : host.endpoint.port, host.id, host.viaEmbeddedTailnet};
-        Aurora::Stream::Request request;
-        request.operation = Aurora::Stream::Operation::Wallpaper;
-        request.route = route;
-        request.wallpaperRevision = QStringLiteral("-");
-        const auto command = Aurora::Stream::makeCommand(wallpaperStream, request);
-        if (!command.command || Aurora::Stream::readPin(*command.command, host.id).isEmpty()) {
+        if (Aurora::Stream::readPin(wallpaperStream, host.id).isEmpty()) {
             tryWallpaperRoute();
             return;
         }

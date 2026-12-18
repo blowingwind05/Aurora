@@ -54,11 +54,11 @@ Aurora 的运行时分工非常明确：**桌面壳程序负责设备身份、�
 - **macOS 进程内直发**：会话控制本身位于播放进程内，由后台线程直接复用当前会话的固定证书目标执行配对 HTTPS 请求。
 - **Windows 屏保素材读取**：优先传输原始 PNG 字节流（兼容旧式 Base64 响应），避免大图编解码开销。
 
-实现入口：[ControlAdapter.cpp](../../desktop/app/src/adaptors/stream/control/ControlAdapter.cpp) · [SessionControl.cpp](../../desktop/app/src/session/SessionControl.cpp)
+实现入口：[ControlAdapter.cpp](../../desktop/app/src/session/control/ControlAdapter.cpp) · [SessionControl.cpp](../../desktop/app/src/session/SessionControl.cpp)
 
 ### 2. 子进程 `stderr` 脱敏诊断尾缓冲（64 KiB）
 
-为了在生产环境控制失败、输入释放未确认或播放异常退出时保留有效现场，同时杜绝日志泄露敏感凭据，`StreamProcess`（[StreamProcess.cpp](../../desktop/app/src/adaptors/stream/StreamProcess.cpp)）引入了受限的诊断采集机制：
+为了在生产环境控制失败、输入释放未确认或播放异常退出时保留有效现场，同时杜绝日志泄露敏感凭据，`StreamProcess`（[StreamProcess.cpp](../../desktop/app/src/session/StreamProcess.cpp)）引入了受限的诊断采集机制：
 
 - **持续排空防阻塞**：按行实时读取子进程 `stderr`，防止管道写满反压导致播放器卡死。
 - **64 KiB 环形尾缓冲**：只保留最近 **64 KiB**（`DiagnosticTailLimit = 64 * 1024`）的诊断尾部；单行超出缓冲上限时直接整行丢弃并替换为 `[oversized stderr line omitted]`，避免截断半截凭据绕过脱敏。
@@ -80,7 +80,7 @@ Aurora 的运行时分工非常明确：**桌面壳程序负责设备身份、�
 - **失败清晰归因**：证书变化、未配对、网络不可达与启动失败按明确状态交还 Aurora 建连状态机处置；首次授权走 `ClientProof` 或回退到后台 PIN 配对。
 - **进一步演进方向**：当前桌面端仍先通过 `list` 复核配对再拉起播放进程；后续可将核验与起播合并为单一播放进程，并完整覆盖证书轮换、未配对、租约撤销与中途取消。
 
-实现入口：[StreamCommand.cpp](../../desktop/app/src/adaptors/stream/StreamCommand.cpp) · [NativeDesktopSessions.cpp](../../desktop/app/src/desktop/NativeDesktopSessions.cpp) · [PairingClient.cpp](../../desktop/app/src/pairing/client/PairingClient.cpp)
+实现入口：[StreamCommand.cpp](../../desktop/app/src/session/StreamCommand.cpp) · [NativeDesktopSessions.cpp](../../desktop/app/src/desktop/NativeDesktopSessions.cpp) · [PairingClient.cpp](../../desktop/app/src/pairing/client/PairingClient.cpp)
 
 ---
 

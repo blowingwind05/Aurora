@@ -39,7 +39,7 @@ ctest --test-dir desktop/obj/shared-tests -C Release --output-on-failure
 - 桌面端通过 [Qt 码率适配](../desktop/runtime/stream/qt-session/QtBitrate.h)、[C++ 签名原文适配](protocol/ClientProof.h)、[设备发现](../desktop/app/src/presence/PresencePacket.cpp) 和 [画面设置](../desktop/runtime/stream/qt-session/AuroraDisplayControls.h) 调用。构建脚本将引擎需要的源码复制到隔离源码树。
 - [移动端 C 接口](../mobile/core/include/aurora_core.h) 保留已有调用约定。Android 通过 [JNI](../mobile/android/app/src/main/cpp/video_protocol_jni.cpp) 调用，iOS 从 AuroraCoreC 导入。
 - 拖动码率时界面先显示选择值。手机端用 `aurora_bitrate_plan` 生成设置请求，随后用 `aurora_bitrate_reconcile` 判断确认、等待回读或失败。超时后只查询状态，不重复写。桌面复用同一份修订号判定和退避规则。只有确认后才保存实际接受的值。
-- [配对](../desktop/app/src/pairing)和[适配器](../desktop/app/src/adaptors)负责桌面端的授权和平台交互。[协议设计](../docs/protocol-design/README.md)记录报文与兼容性，[上游入口](../desktop/upstream/README.md)记录固定版本。
+- [配对](../desktop/app/src/pairing)和[会话控制](../desktop/app/src/session/control)负责桌面端的授权和平台交互。[协议设计](../docs/protocol-design/README.md)记录报文与兼容性，[上游入口](../desktop/upstream/README.md)记录固定版本。
 
 ## 新增功能
 

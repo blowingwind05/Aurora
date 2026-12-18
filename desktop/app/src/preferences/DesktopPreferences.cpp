@@ -287,43 +287,15 @@ StreamPreferenceSnapshot StreamPreferenceSnapshot::withHostOverrides(const QMap<
     return snapshot;
 }
 
-QStringList StreamPreferenceSnapshot::arguments(bool useViewerDefault, bool useBundledDefaults) const
+QJsonObject StreamPreferenceSnapshot::launchOptions() const
 {
-    QMap<QString, QString> effective;
+    QJsonObject effective;
     for (auto entry = overrides.cbegin(); entry != overrides.cend(); ++entry) {
         const auto *spec = streamSpec(entry.key());
         if (spec && spec->launch_option && validStreamValue(entry.key(), entry.value()))
             effective.insert(entry.key(), entry.value());
     }
-    if (effective.value(QStringLiteral("resolution")) == QLatin1String("host"))
-        effective.remove(QStringLiteral("resolution"));
-
-    const auto addDefault = [&effective](const QString &option) {
-        const auto *spec = streamSpec(option);
-        if (spec && spec->default_value && !effective.contains(option))
-            effective.insert(option, QString::fromLatin1(spec->default_value));
-    };
-    if (useViewerDefault)
-        addDefault(QStringLiteral("display-mode"));
-    addDefault(QStringLiteral("absolute-mouse"));
-    if (useBundledDefaults) {
-        addDefault(QStringLiteral("vsync"));
-        addDefault(QStringLiteral("frame-pacing"));
-        addDefault(QStringLiteral("keep-awake"));
-    }
-    if (effective.value(QStringLiteral("vsync")) == QLatin1String("off"))
-        effective.insert(QStringLiteral("frame-pacing"), QStringLiteral("off"));
-    if (effective.value(QStringLiteral("hdr")) == QLatin1String("on"))
-        effective.insert(QStringLiteral("video-decoder"), QStringLiteral("auto"));
-
-    QStringList arguments;
-    for (auto entry = effective.cbegin(); entry != effective.cend(); ++entry) {
-        const bool off = entry.value() == QLatin1String("off");
-        arguments.append((off ? QStringLiteral("--no-") : QStringLiteral("--")) + entry.key());
-        if (!off && entry.value() != QLatin1String("on"))
-            arguments.append(entry.value());
-    }
-    return arguments;
+    return effective;
 }
 
 QJsonObject StreamPreferenceSnapshot::sessionControlSnapshot() const

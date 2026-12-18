@@ -265,12 +265,6 @@ void SessionSupervisor::launchPlayback()
     reportedVideoSize_ = {};
     const bool embed = platform_ == Stream::RuntimePlatform::Windows;
     const auto token = attempt_;
-    if (!videoChange_ && (embed || (platform_ == Stream::RuntimePlatform::MacOS && resolved_.certificateSha256.size() == 32))) {
-        const auto initial = freezePlayback({view_.preferenceArguments, view_.sessionPreferences});
-        if (attempt_ != token || phase_ != Phase::Starting)
-            return;
-        view_.preferenceArguments = initial.preferenceArguments;
-    }
     Stream::Request request;
     request.route = resolved_;
     const bool macReplacement = platform_ == Stream::RuntimePlatform::MacOS && videoChange_ &&
@@ -280,10 +274,10 @@ void SessionSupervisor::launchPlayback()
     request.readConnectionDetails = true;
     request.deviceName = candidate_.deviceName;
     if (videoChange_ && videoChange_->step == VideoStep::Applying) {
-        request.preferenceArguments = videoChange_->requested.preferenceArguments;
+        request.launchOptions = videoChange_->requested.launchOptions;
         request.sessionPreferences = videoChange_->requested.sessionPreferences;
     } else {
-        request.preferenceArguments = view_.preferenceArguments;
+        request.launchOptions = view_.launchOptions;
         request.sessionPreferences = view_.sessionPreferences;
     }
     auto environment = QProcessEnvironment::systemEnvironment();
@@ -330,12 +324,7 @@ void SessionSupervisor::launchPlayback()
         return finish({SessionEnd::RelayLost});
     if (!command.command)
         return playbackFailed({SessionEnd::InvalidLaunch, {}, false, command.error});
-    // Keep the app on the host unless the Aurora session explicitly requests quit-on-stop.
-    auto &arguments = command.command->arguments;
-    if (!arguments.contains(QStringLiteral("--quit-after")) &&
-        !arguments.contains(QStringLiteral("--no-quit-after"))) {
-        arguments.append(QStringLiteral("--no-quit-after"));
-    }
+    quitAfterPlayback_ = request.launchOptions.value(QStringLiteral("quit-after")).toString() == QLatin1String("on");
     launchWorker(*command.command, false, embed);
 }
 

@@ -103,7 +103,7 @@ AuroraMainWindow {
             break
         case "hostRefresh":
         case "hostContinuePermissions":
-            demoHostFeedback = demoHostAllowed ? qsTr("演示 · 检测完成，Sunshine 正在运行。") : qsTr("演示 · 尚未启用 Sunshine。")
+            demoHostFeedback = demoHostAllowed ? qsTr("演示 · 检测完成，被控端正在运行。") : qsTr("演示 · 尚未启用被控端。")
             break
         case "hostOpenAccessibility":
         case "hostOpenScreenRecording":

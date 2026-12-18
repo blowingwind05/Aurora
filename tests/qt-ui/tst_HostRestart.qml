@@ -11,7 +11,7 @@ Item {
 
     Host.HostPage { id: page; width: root.hostPageWidth; height: root.height; reduceMotion: true }
     SignalSpy { id: hostAction; target: page; signalName: "actionRequested" }
-    SignalSpy { id: settingsAction; target: page; signalName: "sunshineRequested" }
+    SignalSpy { id: settingsAction; target: page; signalName: "hostSettingsRequested" }
 
     TestCase {
         name: "HostRestart"
@@ -24,7 +24,7 @@ Item {
                 retryAvailable: status === "notReady"
             }
             if (settingsStatus)
-                state.sunshine = {status: settingsStatus, session: "fixture", config: {values: {}}}
+                state.settings = {status: settingsStatus, session: "fixture", config: {values: {}}}
             return state
         }
 
@@ -55,13 +55,34 @@ Item {
         }
 
         function cleanup() {
-            const dialog = lookup("sunshineRestartDialog")
+            const dialog = lookup("hostSettingsRestartDialog")
             if (dialog.visible) dialog.close()
             const viewport = lookup("hostPageScroll")
             viewport.contentY = viewport.originY
             root.hostPageWidth = 950
             hostAction.clear()
             settingsAction.clear()
+        }
+
+        function test_settingsRoundTrip() {
+            page.hostState = hostState(false, "running", "idle")
+            tryCompare(settingsAction, "count", 1)
+            compare(settingsAction.signalArguments[0][0], "hostSettingsLoad")
+            const state = hostState(false, "running", "ready")
+            state.settings.config.values = {sunshine_name: "Office", stream_audio: "enabled"}
+            page.hostState = state
+            compare(lookup("hostSettingsField:sunshine_name").text, "Office")
+            click("hostSettingsField:stream_audio")
+            tryCompare(settingsAction, "count", 2)
+            const save = settingsAction.signalArguments[1]
+            compare(save[0], "hostSettingsSave")
+            compare(save[1].session, "fixture")
+            compare(Object.keys(save[1].changes), ["stream_audio"])
+            compare(save[1].changes.stream_audio, "disabled")
+            state.settings.config.values.stream_audio = "disabled"
+            state.settings.result = {id: save[1].id, saved: ["stream_audio"]}
+            page.hostState = Object.assign({}, state, {settings: Object.assign({}, state.settings)})
+            tryCompare(page, "hasUnfinishedSettings", false)
         }
 
         function test_lanDiagnostics_data() {
@@ -187,15 +208,15 @@ Item {
         function test_runningMac_onlyCommonRestartAndConfirmation() {
             page.hostState = Object.assign(hostState(true, "running", "ready"), {permissionsGranted: true})
             tryCompare(lookup("hostPermissions"), "visible", false)
-            tryCompare(lookup("sunshineRestart"), "visible", true)
+            tryCompare(lookup("hostSettingsRestart"), "visible", true)
             tryCompare(lookup("hostContinuePermissions"), "visible", false)
-            click("sunshineRestart")
-            tryCompare(lookup("sunshineRestartDialog"), "visible", true)
+            click("hostSettingsRestart")
+            tryCompare(lookup("hostSettingsRestartDialog"), "visible", true)
             compare(hostAction.count, 0)
-            click("sunshineRestartDialog:cancel")
+            click("hostSettingsRestartDialog:cancel")
             compare(hostAction.count, 0)
-            click("sunshineRestart")
-            click("sunshineRestartDialog:confirm")
+            click("hostSettingsRestart")
+            click("hostSettingsRestartDialog:confirm")
             compare(hostAction.count, 1)
             compare(hostAction.signalArguments[0][0], "hostContinuePermissions")
             compare(settingsAction.count, 0)
@@ -203,12 +224,12 @@ Item {
 
         function test_runningMac_fallbackUntilSettingsAreReady() {
             page.hostState = hostState(true, "running", "loading")
-            tryCompare(lookup("sunshineRestart"), "visible", false)
+            tryCompare(lookup("hostSettingsRestart"), "visible", false)
             tryCompare(lookup("hostContinuePermissions"), "visible", true)
             click("hostContinuePermissions")
-            tryCompare(lookup("sunshineRestartDialog"), "visible", true)
+            tryCompare(lookup("hostSettingsRestartDialog"), "visible", true)
             compare(hostAction.count, 0)
-            click("sunshineRestartDialog:confirm")
+            click("hostSettingsRestartDialog:confirm")
             compare(hostAction.count, 1)
             compare(hostAction.signalArguments[0][0], "hostContinuePermissions")
         }
@@ -226,7 +247,7 @@ Item {
             compare(hostAction.signalArguments[0][0], "hostOpenScreenRecording")
             compare(hostAction.signalArguments[1][0], "hostOpenAccessibility")
             compare(settingsAction.count, 0)
-            verify(!lookup("sunshineRestartDialog").visible)
+            verify(!lookup("hostSettingsRestartDialog").visible)
         }
 
         function test_macPermissionAppCanBeDraggedWithoutRestart() {
@@ -236,7 +257,7 @@ Item {
             mouseDrag(source, 26, source.height / 2, 75, 0)
             compare(hostAction.count, 1)
             compare(hostAction.signalArguments[0][0], "hostDragPermissionApp")
-            verify(!lookup("sunshineRestartDialog").visible)
+            verify(!lookup("hostSettingsRestartDialog").visible)
         }
 
         function test_macPermissionGuideClosesOnGrantAndReappearsOnRevocation() {
@@ -269,11 +290,11 @@ Item {
             page.hostState = hostState(true, "notReady")
             tryCompare(lookup("hostContinuePermissions"), "visible", true)
             tryCompare(lookup("hostRetry"), "visible", false)
-            verify(!lookup("sunshineRestart").visible)
+            verify(!lookup("hostSettingsRestart").visible)
             click("hostContinuePermissions")
             compare(hostAction.count, 1)
             compare(hostAction.signalArguments[0][0], "hostContinuePermissions")
-            compare(lookup("sunshineRestartDialog").visible, false)
+            compare(lookup("hostSettingsRestartDialog").visible, false)
         }
 
         function test_serviceInstallationRetryAfterFailure() {
@@ -330,13 +351,13 @@ Item {
 
         function test_runningWindows_usesSettingsRestart() {
             page.hostState = hostState(false, "running", "ready")
-            tryCompare(lookup("sunshineRestart"), "visible", true)
+            tryCompare(lookup("hostSettingsRestart"), "visible", true)
             verify(!lookup("hostContinuePermissions").visible)
-            click("sunshineRestart")
-            click("sunshineRestartDialog:confirm")
+            click("hostSettingsRestart")
+            click("hostSettingsRestartDialog:confirm")
             compare(hostAction.count, 0)
             compare(settingsAction.count, 1)
-            compare(settingsAction.signalArguments[0][0], "sunshineRestart")
+            compare(settingsAction.signalArguments[0][0], "hostSettingsRestart")
             compare(settingsAction.signalArguments[0][1].session, "fixture")
         }
 
@@ -347,17 +368,17 @@ Item {
             state.serviceRestartAvailable = true
             state.provisionAvailable = true
             page.hostState = state
-            tryCompare(lookup("sunshineCommon"), "visible", true)
+            tryCompare(lookup("hostSettingsCommon"), "visible", true)
             verify(!findChild(page, "hostRestartService"))
             verify(!lookup("hostProvisionService").visible)
-            click("sunshineRestart")
-            click("sunshineRestartDialog:confirm")
+            click("hostSettingsRestart")
+            click("hostSettingsRestartDialog:confirm")
             compare(hostAction.count, 1)
             compare(hostAction.signalArguments[0][0], "hostRestart")
 
-            verify(!findChild(page, "sunshineOpenAdvanced"))
-            verify(!findChild(page, "sunshineBack"))
-            tryCompare(lookup("sunshineCommon"), "visible", true)
+            verify(!findChild(page, "hostSettingsOpenAdvanced"))
+            verify(!findChild(page, "hostSettingsBack"))
+            tryCompare(lookup("hostSettingsCommon"), "visible", true)
         }
 
         function test_serviceProvisionAction_data() {

@@ -14,9 +14,9 @@
 | --- | --- | --- |
 | **`SessionControlTests`**（`aurora_session_control_tests`） | 跨平台 `SessionControlCore` 四大状态机：码率查询/设置/退避、Display Barrier 切换与热改分辨率/FPS、输入释放显式确认（`released` / `release-denied` / 超时兜底）、隐私模式与素材编辑器、安全开关与采集音量并发恢复。 | [SessionControlTests.cpp](../../desktop/runtime/stream/session-control/tests/SessionControlTests.cpp) |
 | **`SupervisorTests`**（`AuroraSessionSupervisorTests`） | 会话监督全生命周期：弱网 8 秒计时清零、局域网回迁发现与冷却、换路安全交接、缺少指纹/强制停流、断链恢复、热调画质回退重协商、macOS 隐私否决与未请求退出码。 | [SupervisorTests.cpp](../../desktop/app/src/session/tests/SupervisorTests.cpp) |
-| **`ControlTest`** | `ControlAdapter` 路由与租约复核、活动播放控制通道（`aurora-control/1`）分派与回退、响应大小上限与超时、码率/安全/隐私/显示/素材协议报文校验与错误码归类。 | [ControlTest.cpp](../../desktop/app/src/adaptors/stream/control/tests/ControlTest.cpp) |
-| **`StreamTests`**（`AuroraNativeStreamTests`） | `StreamProcess` 进程启停、Windows Job Object 绑定、`stderr` 64 KiB 环形尾缓冲截断、超长行省略以及私钥/令牌/URL 凭据脱敏规则。 | [StreamTests.cpp](../../desktop/app/src/adaptors/stream/tests/StreamTests.cpp) |
-| **`HostCompanionTests`** | 宿主机伴生服务 `HostCompanionServer`（TCP `43827`）：缺证/错指纹拒启、强制 mTLS 握手、未配对/过期/禁用客户端拒绝（含 `ping` 拦截）、剪贴板敏感格式防护、沙箱路径防逃逸与 JSON-RPC 2.0 严格词法校验。 | [HostCompanionTests.cpp](../../desktop/app/src/adaptors/host/companion/tests/HostCompanionTests.cpp) |
+| **`ControlTest`** | `ControlAdapter` 路由与租约复核、活动播放控制通道（`aurora-control/1`）分派与回退、响应大小上限与超时、码率/安全/隐私/显示/素材协议报文校验与错误码归类。 | [ControlTest.cpp](../../desktop/app/src/session/control/tests/ControlTest.cpp) |
+| **`StreamTests`**（`AuroraNativeStreamTests`） | `StreamProcess` 进程启停、Windows Job Object 绑定、`stderr` 64 KiB 环形尾缓冲截断、超长行省略以及私钥/令牌/URL 凭据脱敏规则。 | [StreamTests.cpp](../../desktop/app/src/session/tests/StreamTests.cpp) |
+| **`HostCompanionTests`** | 宿主机伴生服务 `HostCompanionServer`（TCP `43827`）：缺证/错指纹拒启、强制 mTLS 握手、未配对/过期/禁用客户端拒绝（含 `ping` 拦截）、剪贴板敏感格式防护、沙箱路径防逃逸与 JSON-RPC 2.0 严格词法校验。 | [HostCompanionTests.cpp](../../desktop/app/src/companion/host/tests/HostCompanionTests.cpp) |
 | **`CoverageGraceTests`**（`AuroraPrivacyCoverageTests`） | UIAccess 隐私遮罩 `CoverageGrace` 逻辑：2.8 秒宽限内自愈重置（`heal`）、宽限耗尽退出（`timeout`）、丢失 `WDA_EXCLUDEFROMCAPTURE` 零宽限立即退出（`affinity`）。 | [CoverageGraceTests.cpp](../../desktop/runtime/host/privacy-overlay/CoverageGraceTests.cpp) |
 | **`AuroraUpstreamBitrateTests`** & **`AuroraPrivacyImageTests`** | 共享码率状态机与四版 NVENC 模拟回调、开销扣除对齐；Windows WIC 隐私素材解码、不透明度逐像素校验、共享内存像素交接格式。 | [BitrateTests.cpp](../../tests/upstream-bitrate/BitrateTests.cpp) · [PrivacyImageTests.cpp](../../tests/windows-privacy-image/PrivacyImageTests.cpp) |
 | **QML 界面测试套件（11 项）** | `tests/qt-ui/tst_*.qml`：桌面视觉态、电源控制、失焦静音、宿主重启、Mac 顶栏与串流壳、菜单悬停、隐私屏保编辑器、Windows 串流全屏与 Sunshine 联动。 | [Replay.ps1](../../tests/qt-ui/Replay.ps1) |
@@ -39,7 +39,7 @@
 ### 3. 网络中继、配对与宿主管理离线测试
 
 - **AuroraTailnet（Go）** 的桌面和移动构建共用 [转发测试](../../shared/tailnet/relay_test.go)、[配对来源测试](../../shared/tailnet/pair_source_test.go)和[双节点集成测试](../../shared/tailnet/node_integration_test.go)。
-- **配对与宿主管理**：[PairingClientFixtures.cpp](../../desktop/app/src/pairing/client/PairingClientFixtures.cpp)、[HostAdminClientTest.cpp](../../desktop/app/src/adaptors/host/admin/tests/HostAdminClientTest.cpp)、系统 Tailscale 与配对宿主单测。
+- **配对与宿主管理**：[PairingClientFixtures.cpp](../../desktop/app/src/pairing/client/PairingClientFixtures.cpp)、[HostAdminClientTest.cpp](../../desktop/app/src/host/tests/HostAdminClientTest.cpp)、系统 Tailscale 与配对宿主单测。
 
 ---
 
@@ -63,7 +63,7 @@
 
 | 级别 | 协议不变量 | 当前落地状态与锚点 |
 | --- | --- | --- |
-| **P1** | **寻址与控制目标严格同源**：`list`、播放与控制必须绑定同一 UUID、精确端点与固定证书指纹，禁止直连回退到缓存旧地址。 | 已在直连、公网 IPv6 与中继路径统一强制固定指纹校验（[ControlAdapter.cpp](../../desktop/app/src/adaptors/stream/control/ControlAdapter.cpp) · [Test-PinnedStreamerAccess.py](../../tests/runtime-entry/Test-PinnedStreamerAccess.py)）。 |
+| **P1** | **寻址与控制目标严格同源**：`list`、播放与控制必须绑定同一 UUID、精确端点与固定证书指纹，禁止直连回退到缓存旧地址。 | 已在直连、公网 IPv6 与中继路径统一强制固定指纹校验（[ControlAdapter.cpp](../../desktop/app/src/session/control/ControlAdapter.cpp) · [Test-PinnedStreamerAccess.py](../../tests/runtime-entry/Test-PinnedStreamerAccess.py)）。 |
 | **P1** | **会话所有权与撤销复核**：控制请求校验客户端证书与唯一活动串流所有权；停流/解绑/禁用立即阻断在途变更。 | 已落地活动串流证书匹配与编码/音频线程执行前复核；将码率令牌改由 `/launch` 响应下发的 v3 提案暂缓，待后续整体升级时同步验证。 |
 | **P1** | **单槽并发与原子 `revision`**：防旧请求乱序覆盖新值、区分驱动超时后的 `pending` 与 `expired`、仅按对应 ACK 保存偏好。 | 已在 [VideoBitrateControl.h](../../desktop/runtime/host/VideoBitrateControl.h) 与 [BitrateSessionController.cpp](../../desktop/runtime/stream/session-control/BitrateSessionController.cpp) 实现并覆盖离线回归。 |
 | **P1** | **明确缺能力与暂态严格分离**：区分经固定证书验真的旧宿主 404 / `unsupported` 与编码器重建 `unavailable` / 网络超时，未知能力先查再决。 | 已在 `ControlAdapter` 与 `SessionControlCore` 分离处理并加入指数退避重查。 |

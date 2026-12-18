@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NativeDesktop.h"
-#include "adaptors/stream/StreamIdentity.h"
+#include "StreamIdentity.h"
 #include "ui/StreamSessionWindow.h"
 
 #include <QApplication>

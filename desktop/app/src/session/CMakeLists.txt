@@ -11,7 +11,7 @@ endif()
 add_subdirectory(../../../runtime/stream/session-control "${CMAKE_CURRENT_BINARY_DIR}/session-control")
 
 add_library(aurora_native_session STATIC
-    ../adaptors/stream/StreamSurface.cpp ../adaptors/stream/StreamSurface.h
+    StreamSurface.cpp StreamSurface.h
     SessionSupervisor.cpp SessionSupervisor.h SessionControl.cpp
     ClipboardSyncEngine.cpp ClipboardSyncEngine.h CompanionSession.cpp CompanionSession.h
     SessionPrivacy.cpp SessionSafety.cpp SessionDisplays.cpp SessionVideo.cpp SessionBitrate.cpp)

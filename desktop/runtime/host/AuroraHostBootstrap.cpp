@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "AuroraHostEntry.h"
+#include "AuroraHostContract.h"
 
 #include <openssl/crypto.h>
 
@@ -261,20 +262,8 @@ bool publishServiceCertificate()
 
 // The elevated engine only sees this fixed application list.
 constexpr std::string_view ServiceApps = R"({"env":{},"apps":[{"name":"Desktop","image-path":"desktop.png"}]})";
-constexpr std::string_view PinnedConfig =
-    "port = 48989\n"
-    "origin_web_ui_allowed = pc\n"
-    "lan_encryption_mode = 2\n"
-    "wan_encryption_mode = 2\n"
-    "upnp = disabled\n"
-    "system_tray = disabled\n"
-    "cert = credentials/cacert.pem\n"
-    "pkey = credentials/cakey.pem\n"
-    "file_state = sunshine_state.json\n"
-    "credentials_file = account.json\n"
-    "file_apps = apps.json\n"
-    "log_path = sunshine.log\n";
-const std::string ServiceConfig = std::string(PinnedConfig) + "capture = ddx\nmin_log_level = info\n";
+const std::string PinnedConfig = Aurora::Host::initialConfig();
+const std::string ServiceConfig = PinnedConfig + "capture = ddx\nmin_log_level = info\n";
 constexpr size_t ConfigLimit = 1024 * 1024;
 
 bool prepareServiceConfig(const std::filesystem::path& profile)

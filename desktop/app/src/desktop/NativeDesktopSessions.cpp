@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NativeDesktop.h"
-#include "adaptors/stream/StreamIdentity.h"
+#include "StreamIdentity.h"
 #include "ui/StreamSessionWindow.h"
 
 #include <algorithm>
@@ -24,9 +24,7 @@ std::optional<Endpoint> relayEndpoint(const Aurora::Stream::Route &route)
 
 SessionPlaybackSettings playbackSettings(const Aurora::Preferences::StreamPreferenceSnapshot &selection)
 {
-    return {[selection](Aurora::Stream::PreferenceDefaults defaults) {
-                return selection.arguments(defaults.useViewerDefault, defaults.useBundledDefaults);
-            }, selection.sessionControlSnapshot()};
+    return {selection.launchOptions(), selection.sessionControlSnapshot()};
 }
 
 void selectSessionBitrate(Aurora::Preferences::StreamPreferenceSnapshot &selection, const QString &option,
@@ -274,7 +272,7 @@ void NativeDesktop::receivePrepared(const PreparedSession &session)
 #ifdef Q_OS_WIN
         connection->controls = SessionControlRoute{*connection->selected, {}, {}};
 #endif
-        verifyMoonlightTrust();
+        verifyStreamTrust();
         return;
     }
     connection->probe = localPresence->routeClient().revalidate(*connection->selected, relayEndpoint(session.route));
@@ -307,7 +305,7 @@ void NativeDesktop::routeChecked(quint64 request, const ServerInfo::CheckResult 
                 if (beginHostIdentity())
                     return;
             }
-            verifyMoonlightTrust();
+            verifyStreamTrust();
         } else if (!beginHostIdentity()) {
             failRoute(tr("当前直连路径无法绑定到 Tailscale 已确认的被控端证书。"), true);
         }
@@ -322,7 +320,7 @@ void NativeDesktop::routeChecked(quint64 request, const ServerInfo::CheckResult 
         reportConnection(tr("正在等待被控端准备画面…"), false);
 }
 
-void NativeDesktop::verifyMoonlightTrust()
+void NativeDesktop::verifyStreamTrust()
 {
     const auto &prepared = *connection->prepared;
     if (connection->clientGrantRequired) {
@@ -332,66 +330,51 @@ void NativeDesktop::verifyMoonlightTrust()
             cancelConnection(tr("无法启动已认证的客户端授权。"));
         return;
     }
-    Aurora::Stream::Request request;
-    request.operation = Aurora::Stream::Operation::List;
-    request.route = prepared.route;
-    request.route.certificateSha256 = connection->certificateSha256;
-    auto command = Aurora::Stream::makeCommand(prepared.executable, request);
-    if (!command.command) {
-        failRoute(tr("无法启动串流组件验证配对。"), false);
-        return;
-    }
-    if (!connection->certificateSha256.isEmpty()) {
-        const auto pin = Aurora::Stream::readPin(*command.command, prepared.route.hostId);
-        if (pin == connection->certificateSha256) {
-            // The playback process checks the same Tailscale-authenticated pin before sending HTTPS requests.
-            launchPreparedSession();
+    using Aurora::Stream::HostTrust;
+    const auto finish = [this](HostTrust result) {
+        cancelTrustCheck();
+        if (!ownsConnection() || connection->prepared->generation != tailnetGeneration) {
+            cancelConnection(tr("连接信息已变化，请重试。"));
             return;
         }
-        if (pin.isEmpty() && connection->resumeCertificateSha256.isEmpty() && beginPairing())
+        switch (result) {
+        case HostTrust::Trusted:
+            launchPreparedSession();
             return;
-        failRoute(pin.isEmpty() ? tr("被控端还没有可用于串流的凭据。")
-                                : tr("已保存的串流证书与 Tailscale 确认的证书不一致。"), true);
+        case HostTrust::NeedsPairing:
+            if (connection->resumeCertificateSha256.isEmpty() && beginPairing())
+                return;
+            failRoute(tr("被控端还没有可用于串流的凭据。"), true);
+            return;
+        case HostTrust::Mismatch:
+            failRoute(tr("已保存的串流证书与 Tailscale 确认的证书不一致。"), true);
+            return;
+        case HostTrust::Unverified:
+            failRoute(tr("当前路径未通过配对验证。"), true);
+            return;
+        case HostTrust::StartFailed:
+            failRoute(tr("无法启动串流组件验证配对。"), false);
+            return;
+        }
+    };
+    if (!connection->certificateSha256.isEmpty()) {
+        finish(Aurora::Stream::hostTrust(prepared.executable, prepared.route.hostId, connection->certificateSha256));
         return;
     }
-    command.command->captureOutput = true;
     trustCheck = std::make_unique<Aurora::Stream::StreamProcess>();
-    auto *worker = trustCheck.get();
-    connect(worker, &QProcess::readyReadStandardOutput, this, [worker] { worker->readAllStandardOutput(); });
-    connect(worker, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-            [this, worker](int code, QProcess::ExitStatus status) {
-                if (trustCheck.get() == worker)
-                    trustCheckFinished(status == QProcess::NormalExit && code == 0);
-            });
-    connect(worker, &QProcess::errorOccurred, this, [this, worker](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart && trustCheck.get() == worker)
-            failRoute(tr("无法启动串流组件验证配对。"), false);
-    });
     trustDeadline.start(16000);
-    if (!worker->launch(*command.command) && trustCheck.get() == worker)
-        failRoute(tr("无法启动串流组件验证配对。"), false);
+    if (!Aurora::Stream::startLegacyTrustCheck(*trustCheck, prepared.executable, prepared.route, this, finish))
+        finish(HostTrust::StartFailed);
 }
 
-void NativeDesktop::trustCheckFinished(bool trusted)
+void NativeDesktop::cancelTrustCheck()
 {
     trustDeadline.stop();
-    auto *worker = trustCheck.release();
-    const auto workingDirectory = worker->workingDirectory();
-    worker->deleteLater();
-    if (!ownsConnection() || connection->prepared->generation != tailnetGeneration) {
-        cancelConnection(tr("连接信息已变化，请重试。"));
-        return;
+    if (auto *worker = trustCheck.release()) {
+        disconnect(worker, nullptr, this, nullptr);
+        worker->cancel();
+        worker->deleteLater();
     }
-    if (!trusted) {
-        Aurora::Stream::Command workerSettings;
-        workerSettings.workingDirectory = workingDirectory;
-        const auto pin = Aurora::Stream::readPin(workerSettings, connection->prepared->route.hostId);
-        if (pin.isEmpty() && connection->resumeCertificateSha256.isEmpty() && beginPairing())
-            return;
-        failRoute(tr("当前路径未通过配对验证。"), true);
-        return;
-    }
-    launchPreparedSession();
 }
 
 void NativeDesktop::launchPreparedSession()
@@ -404,7 +387,7 @@ void NativeDesktop::launchPreparedSession()
     unlockSaveError_.clear();
     refreshCompanionPreferences();
     auto initial = playbackSettings(connection->playbackPreferences);
-    view.preferenceArguments = std::move(initial.preferenceArguments);
+    view.launchOptions = std::move(initial.launchOptions);
     view.sessionPreferences = std::move(initial.sessionPreferences);
     view.startFullScreen = false;
 #ifdef Q_OS_WIN
@@ -589,12 +572,7 @@ void NativeDesktop::cancelConnection(const QString &reason)
     localPresence->setSessionActive(bool(devicePower));
     if (prior->probe)
         localPresence->routeClient().cancel(prior->probe);
-    trustDeadline.stop();
-    if (auto *worker = trustCheck.release()) {
-        disconnect(worker, nullptr, this, nullptr);
-        worker->cancel();
-        worker->deleteLater();
-    }
+    cancelTrustCheck();
     sessionSupervisor->cancel(prior->attempt);
     reportConnection(reason, !reason.isEmpty());
     schedulePublicIpv6Probe();
@@ -608,12 +586,7 @@ void NativeDesktop::failRoute(const QString &reason, bool tryNext)
         cancelConnection(reason);
         return;
     }
-    trustDeadline.stop();
-    if (auto *worker = trustCheck.release()) {
-        disconnect(worker, nullptr, this, nullptr);
-        worker->cancel();
-        worker->deleteLater();
-    }
+    cancelTrustCheck();
     connection->retryRoute = true;
     connection->failure = reason;
     if (!sessionSupervisor->cancel(connection->attempt))

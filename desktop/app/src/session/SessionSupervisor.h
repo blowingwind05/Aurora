@@ -77,7 +77,7 @@ struct SessionAuthorization
 
 struct SessionPlaybackSettings
 {
-    std::function<QStringList(Stream::PreferenceDefaults)> preferenceArguments;
+    QJsonObject launchOptions;
     QJsonObject sessionPreferences;
 };
 
@@ -87,7 +87,7 @@ struct SessionView
     QRect viewport;
     bool startFullScreen = false;
     bool suppressSurface = false;
-    std::function<QStringList(Stream::PreferenceDefaults)> preferenceArguments;
+    QJsonObject launchOptions;
     QJsonObject sessionPreferences;
 };
 
@@ -252,8 +252,6 @@ private:
     bool sendMacSwitchRequest();
     void rejectMacVideoChange(const QString &message);
     void restartVideo(VideoStep step);
-    static SessionPlaybackSettings freezePlayback(SessionPlaybackSettings settings);
-    static bool quitsRemoteApp(const QStringList &arguments);
     void launchWorker(const Stream::Command &command, bool probing, bool bindSurface);
     bool canSendUnlockCommand() const;
     Stream::Control::Adapter::PlaybackDispatch sendPairedPlaybackControl(const QUuid &token, const QStringList &arguments);
@@ -288,6 +286,7 @@ private:
     QTimer startupDeadline_{this};
     QTimer stopDeadline_{this};
     Stream::StreamProcess *worker_ = nullptr;
+    bool quitAfterPlayback_ = false;
     QQueue<Stream::Probe> probes_;
     Stream::Probe currentProbe_ = Stream::Probe::Runtime;
     QByteArray output_;

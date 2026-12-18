@@ -192,7 +192,7 @@ AuroraMainWindow {
     onMoreRequested: function(action) { auroraMore.request(action) }
 
     onHostActionRequested: function(action) { auroraBridge.send(action, "", 0) }
-    onSunshineRequested: function(action, data) { auroraBridge.sendSunshine(action, data) }
+    onHostSettingsRequested: function(action, data) { auroraBridge.sendHostSettings(action, data) }
     onRefreshRequested: auroraBridge.send("refresh", "", 0)
     onSaveAutoUnlockRequested: function(deviceId, enabled, password) {
         auroraBridge.saveAutoUnlock(deviceId, deviceEpoch, enabled, password)

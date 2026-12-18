@@ -51,21 +51,20 @@ Aurora/
 │   │   │   ├── shell/              # 主窗口框架、侧栏与导航
 │   │   │   ├── stream/             # 串流顶栏、连接页、Mac/Win 控制中心与屏保编辑器
 │   │   └── src/                    # Qt / C++ 应用逻辑
-│   │       ├── adaptors/           # 子进程与底层服务适配
-│   │       │   ├── host/           # AuroraHost 配置、启停与本地管理适配
-│   │       │   ├── stream/         # AuroraStream 进程诊断、控制通道与命令适配
-│   │       │   └── tailscale/      # 内置节点与系统 Tailscale 适配
+│   │       ├── companion/          # 伴生客户端与 host/ 服务端
+│   │       ├── host/               # 被控配置、管理客户端、进程与服务生命周期
+│   │       ├── tailscale/          # 内置节点与系统 Tailscale 接入
 │   │       ├── desktop/            # 桌面应用编排、设备与建连协调
 │   │       ├── discovery/          # 局域网与宿主发现
 │   │       ├── pairing/            # 配对、授权交换与设备信任
 │   │       ├── platform/           # 原生窗口、托盘、单实例、自启动等
 │   │       ├── preferences/        # 全局与逐设备偏好持久化
 │   │       ├── presence/           # 在线状态与设备目录
-│   │       ├── session/            # 会话生命周期、换路、画质、显示器与隐私桥接
+│   │       ├── session/            # 串流进程、会话控制、换路、画质、显示器与隐私桥接
 │   │       ├── ui/                 # C++ 到 QML 的状态桥接
 │   │       └── wallpaper/          # 壁纸发现、预览与本地缓存
 │   ├── runtime/                    # 第一方运行时入口与跨平台会话控制核心
-│   │   ├── host/                   # AuroraHost 入口与 privacy-overlay (Windows UIAccess 遮罩)
+│   │   ├── host/                   # AuroraHost 入口、Windows 服务与 privacy-overlay (Windows UIAccess 遮罩)
 │   │   ├── stream/                 # AuroraStream 入口、qt-session 外壳与 session-control 核心
 │   │   └── tailnet/                # AuroraTailnet 桌面进程入口、状态目录和测试
 │   ├── upstream/                   # 专用媒体引擎子模块与构建源码准备

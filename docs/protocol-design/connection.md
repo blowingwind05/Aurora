@@ -74,7 +74,7 @@ Aurora 的连接安全基于一个简单且不可妥协的前提：**身份认�
 - **服务端逐连接鉴权**：服务端读取 Sunshine 配对状态（`named_devices`）及当前短期授权表核验对端证书有效性、启用状态与过期时间；不走明文 TCP，也不允许通过 `127.0.0.1` / loopback 绕过校验（非内置中继模式下，控制适配器会直接拒绝 loopback 端点）。
 - **换路与重连重验**：重连或路径切换时重新校验宿主指纹与授权，JSON 报文中不再携带明文 `auth` 令牌（证书指纹属于公开信息，绝不充当令牌）。
 
-详细线协议与方法清单见 [companion.md](companion.md)，服务端与单测见 [HostCompanionServer.cpp](../../desktop/app/src/adaptors/host/companion/HostCompanionServer.cpp) 与 [HostCompanionTests.cpp](../../desktop/app/src/adaptors/host/companion/tests/HostCompanionTests.cpp)。
+详细线协议与方法清单见 [companion.md](companion.md)，服务端与单测见 [HostCompanionServer.cpp](../../desktop/app/src/companion/host/HostCompanionServer.cpp) 与 [HostCompanionTests.cpp](../../desktop/app/src/companion/host/tests/HostCompanionTests.cpp)。
 
 ---
 
@@ -89,7 +89,7 @@ Aurora 的连接安全基于一个简单且不可妥协的前提：**身份认�
 
 控制请求必须沿当前会话已选路径发出。一旦租约失效、账号变化或证书指纹不匹配，立即中止新请求并交由建连流程重新选路。
 
-实现入口：[relay.go](../../shared/tailnet/relay.go) · [EmbeddedStatusClient.cpp](../../desktop/app/src/adaptors/tailscale/EmbeddedStatusClient.cpp) · [SessionPrivacy.cpp](../../desktop/app/src/session/SessionPrivacy.cpp) · [ControlAdapter.cpp](../../desktop/app/src/adaptors/stream/control/ControlAdapter.cpp)
+实现入口：[relay.go](../../shared/tailnet/relay.go) · [EmbeddedStatusClient.cpp](../../desktop/app/src/tailscale/EmbeddedStatusClient.cpp) · [SessionPrivacy.cpp](../../desktop/app/src/session/SessionPrivacy.cpp) · [ControlAdapter.cpp](../../desktop/app/src/session/control/ControlAdapter.cpp)
 
 ---
 

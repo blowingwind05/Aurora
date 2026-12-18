@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NativeDesktop.h"
 #include "HostNetworkInfo.h"
-#include "adaptors/stream/control/ControlAdapter.h"
+#include "ControlAdapter.h"
 #include "preferences/ProviderSelection.h"
 #ifdef Q_OS_MACOS
 #include "platform/PlatformBackends.h"
@@ -428,7 +428,7 @@ void NativeDesktop::publishHostState()
             pairingRows.append(QVariantMap{{QStringLiteral("id"), pending.id},
                 {QStringLiteral("name"), name.isEmpty() ? pending.address : name}});
         }
-        hostState.insert(QStringLiteral("sunshine"), QVariantMap{
+        hostState.insert(QStringLiteral("settings"), QVariantMap{
             {QStringLiteral("session"), hostSettingsSession},
             {QStringLiteral("status"), settingsStatus},
             {QStringLiteral("busy"), settingsBusy},
@@ -536,7 +536,7 @@ bool NativeDesktop::handleHostAction(const QString &action)
             if (!preferences.managedHostAllowed()) {
                 finishHostRefresh(tr("请先启用本机被控。"), true);
             } else if (host->settingsBusy()) {
-                finishHostRefresh(tr("Sunshine 正在处理其他操作，请稍后重试。"), true);
+                finishHostRefresh(tr("被控端正在处理其他操作，请稍后重试。"), true);
             } else {
                 // Ready confirms the management endpoint. Relaunch Aurora Host so
                 // its startup permission checks run against the updated settings.
@@ -548,7 +548,7 @@ bool NativeDesktop::handleHostAction(const QString &action)
         } else if (phase == Phase::Ready) {
             hostRefresh = HostRefresh::Reading;
             if (!readHostSettings(true))
-                finishHostRefresh(tr("Sunshine 正在处理其他操作，请稍后重新检测。"), true);
+                finishHostRefresh(tr("被控端正在处理其他操作，请稍后重新检测。"), true);
         } else if (preferences.managedHostAllowed() && (phase == Phase::Stopped || phase == Phase::Failed)) {
             hostRefresh = HostRefresh::Starting;
             if (!host->start())
@@ -598,7 +598,7 @@ bool NativeDesktop::readHostSettings(bool reportRefresh)
                 hostSettingsFeedback = result.error;
             if (reportRefresh && hostRefresh == HostRefresh::Reading) {
                 finishHostRefresh(read ? tr("检测完成，本机被控正在运行。")
-                                       : tr("未能确认 Sunshine 状态，请重新检测。"), !read);
+                                       : tr("未能确认被控端状态，请重新检测。"), !read);
             }
             publishHostState();
             readManualPairings();
@@ -610,31 +610,31 @@ bool NativeDesktop::readHostSettings(bool reportRefresh)
     return false;
 }
 
-bool NativeDesktop::handleSunshineAction(const QString &action, const QJsonObject &request)
+bool NativeDesktop::handleHostSettingsAction(const QString &action, const QJsonObject &request)
 {
-    if (!action.startsWith(QLatin1String("sunshine")))
+    if (!action.startsWith(QLatin1String("hostSettings")))
         return false;
     if (!host || host->state().phase != LifecycleController::Phase::Ready || hostSettingsSession.isEmpty())
         return true;
-    const auto message = request.value(QStringLiteral("sunshine")).toObject();
+    const auto message = request.value(QStringLiteral("settings")).toObject();
     if (message.value(QStringLiteral("session")).toString() != hostSettingsSession)
         return true;
-    if (action == QLatin1String("sunshineLoad")) {
+    if (action == QLatin1String("hostSettingsLoad")) {
         readHostSettings();
-    } else if (action == QLatin1String("sunshinePairingRefresh")) {
+    } else if (action == QLatin1String("hostSettingsRefreshPairings")) {
         readManualPairings();
-    } else if (action == QLatin1String("sunshinePair")) {
+    } else if (action == QLatin1String("hostSettingsApprovePairing")) {
         approveManualPairing(message);
-    } else if (action == QLatin1String("sunshineReauthorize")) {
+    } else if (action == QLatin1String("hostSettingsReauthorize")) {
         const auto confirmation = pairingHostConfirmation();
         if (!confirmation.isEmpty() && message.value(QStringLiteral("pairingConfirmation")).toString() == confirmation &&
             !tailnetBusy && !tailnetConfirmation && !tailnetVerification) {
             refreshPairingHost(true);
             publishHostState();
         }
-    } else if (action == QLatin1String("sunshineRestart") && !host->settingsBusy()) {
+    } else if (action == QLatin1String("hostSettingsRestart") && !host->settingsBusy()) {
         host->restart();
-    } else if (action == QLatin1String("sunshineSave")) {
+    } else if (action == QLatin1String("hostSettingsSave")) {
         const auto id = message.value(QStringLiteral("id")).toInt();
         const auto changes = message.value(QStringLiteral("changes")).toObject();
         if (id <= 0 || changes.isEmpty() || changes.size() > 110)
@@ -655,7 +655,7 @@ bool NativeDesktop::handleSunshineAction(const QString &action, const QJsonObjec
             Aurora::Host::SettingsSaveResult busy;
             busy.id = id;
             for (auto it = changes.constBegin(); it != changes.constEnd(); ++it)
-                busy.errors.insert(it.key(), tr("Sunshine 正在处理另一项操作。请稍后重试保存。"));
+                busy.errors.insert(it.key(), tr("被控端正在处理另一项操作。请稍后重试保存。"));
             hostSettingsReceipt = busy.receiptForQml();
         } else {
             hostSettingsReceipt = {};
@@ -1554,9 +1554,9 @@ void NativeDesktop::handleRequest(const QJsonObject &request)
     }
     if (handleTailnetAction(action, request))
         return;
-    if (handleHostAction(action))
+    if (handleHostSettingsAction(action, request))
         return;
-    if (handleSunshineAction(action, request))
+    if (handleHostAction(action))
         return;
     if (handleDevicePower(action, request))
         return;

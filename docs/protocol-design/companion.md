@@ -1,6 +1,6 @@
 # 宿主机伴生服务线协议（`AURORA/AGENT/1`）
 
-本协议定义了 Aurora 桌面端宿主伴生服务 [`HostCompanionServer`](../../desktop/app/src/adaptors/host/companion/HostCompanionServer.cpp) 与主控端 [`CompanionClient`](../../desktop/app/src/companion/CompanionClient.cpp) 之间在 TCP `43827` 上使用的 JSON-RPC 2.0 线协议。早期根目录下的独立 Go 实现（`agent/`）已退役，桌面端统一由宿主生命周期内托管的 `HostCompanionServer` 承接。
+本协议定义了 Aurora 桌面端宿主伴生服务 [`HostCompanionServer`](../../desktop/app/src/companion/host/HostCompanionServer.cpp) 与主控端 [`CompanionClient`](../../desktop/app/src/companion/CompanionClient.cpp) 之间在 TCP `43827` 上使用的 JSON-RPC 2.0 线协议。早期根目录下的独立 Go 实现（`agent/`）已退役，桌面端统一由宿主生命周期内托管的 `HostCompanionServer` 承接。
 
 ## 1. 传输与零信任鉴权
 

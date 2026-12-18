@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NativeDesktop.h"
-#include "adaptors/stream/StreamIdentity.h"
+#include "StreamIdentity.h"
 #include "pairing/PairingWire.h"
 #include "aurora_identity.h"
 
@@ -346,7 +346,7 @@ void NativeDesktop::pairingFinished(quint64 request, const Aurora::Pairing::Clie
                     return;
                 }
                 if (canPairOverRoute(*connection->selected)) {
-                    verifyMoonlightTrust();
+                    verifyStreamTrust();
                     return;
                 }
                 if (beginHostIdentity(RequestKind::HostIdentity))
@@ -395,7 +395,7 @@ void NativeDesktop::pairingFinished(quint64 request, const Aurora::Pairing::Clie
             }
             prepareNextRoute();
         } else {
-            verifyMoonlightTrust();
+            verifyStreamTrust();
         }
         return;
     }

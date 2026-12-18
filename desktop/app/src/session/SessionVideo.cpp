@@ -3,6 +3,7 @@
 
 #include "ControlAdapter.h"
 #include "StreamProcess.h"
+#include "../../../runtime/stream/AuroraStreamOptions.h"
 #include "aurora_video.h"
 
 #include <QThread>
@@ -16,23 +17,6 @@ static QByteArray videoOptionKey(const QString &option)
 {
     // Keep QString's exact comparison semantics at the C string boundary.
     return option.contains(QChar::Null) ? QByteArray() : option.toUtf8();
-}
-
-SessionPlaybackSettings SessionSupervisor::freezePlayback(SessionPlaybackSettings settings)
-{
-    if (settings.preferenceArguments) {
-        auto arguments = settings.preferenceArguments({true, true});
-        settings.preferenceArguments = [arguments = std::move(arguments)](Stream::PreferenceDefaults) {
-            return arguments;
-        };
-    }
-    return settings;
-}
-
-bool SessionSupervisor::quitsRemoteApp(const QStringList &arguments)
-{
-    return arguments.lastIndexOf(QStringLiteral("--quit-after")) >
-        arguments.lastIndexOf(QStringLiteral("--no-quit-after"));
 }
 
 bool SessionSupervisor::hasWindowsVideo() const
@@ -67,9 +51,8 @@ void SessionSupervisor::synchronizePlaybackPreferences(SessionPlaybackSettings s
     if (phase_ != Phase::Streaming || videoChange_)
         return;
 
-    settings = freezePlayback(std::move(settings));
     const auto actualBitrate = confirmedVideoSettings_.value(QStringLiteral("bitrate"));
-    view_.preferenceArguments = std::move(settings.preferenceArguments);
+    view_.launchOptions = std::move(settings.launchOptions);
     view_.sessionPreferences = std::move(settings.sessionPreferences);
     confirmedVideoSettings_ = view_.sessionPreferences;
     if (changedOption != QLatin1String("bitrate") && !actualBitrate.isUndefined())
@@ -97,13 +80,7 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
     };
     if (!canApply() || videoChange_ || !canRestartVideo() || controls_.display().switchActive())
         return reject(tr("当前会话无法更改此设置，请稍后重试。"));
-    const auto token = attempt_;
-    settings = freezePlayback(std::move(settings));
-    if (attempt_ != token || !canApply() || !canRestartVideo())
-        return false;
-    const auto arguments = settings.preferenceArguments
-        ? settings.preferenceArguments({true, true}) : QStringList();
-    if (std::any_of(arguments.cbegin(), arguments.cend(), [](const QString &arg) { return arg.contains(QChar::Null); }))
+    if (!Stream::validLaunchOptions(settings.launchOptions))
         return reject(tr("无法应用这组画面设置。"));
 
     auto previous = confirmedVideoSettings_.toVariantMap();
@@ -153,8 +130,8 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
     }
 
     const auto action = aurora_video_replacement_action(videoOptionKey(videoOption_).constData(),
-        platform_ == Stream::RuntimePlatform::MacOS, worker_ && quitsRemoteApp(worker_->arguments()),
-        controls_.allowsPlaybackReplacement(), quitsRemoteApp(arguments), controls_.safety().hasPendingAudioGainWrite());
+        platform_ == Stream::RuntimePlatform::MacOS, worker_ && quitAfterPlayback_,
+        controls_.allowsPlaybackReplacement(), settings.launchOptions.value(QStringLiteral("quit-after")).toString() == QLatin1String("on"), controls_.safety().hasPendingAudioGainWrite());
     switch (action) {
     case AURORA_VIDEO_KEEP_CURRENT:
         return reject(tr("当前会话无法应用这项画质设置，已保留原画面。"));
@@ -229,7 +206,7 @@ void SessionSupervisor::finishVideoFormatChange(bool applied, bool fallback, con
     videoChange_.reset();
     if (result.commit == AURORA_VIDEO_COMMIT_FORMAT) {
         const auto actualBitrate = confirmedVideoSettings_.value(QStringLiteral("bitrate"));
-        view_.preferenceArguments = std::move(settings.preferenceArguments);
+        view_.launchOptions = std::move(settings.launchOptions);
         view_.sessionPreferences = std::move(settings.sessionPreferences);
         confirmedVideoSettings_ = view_.sessionPreferences;
         if (!actualBitrate.isUndefined())
@@ -244,7 +221,7 @@ void SessionSupervisor::finishVideoFormatChange(bool applied, bool fallback, con
 bool SessionSupervisor::restoreVideoFormat()
 {
     if (!videoChange_ || videoChange_->step != VideoStep::UpdatingFormat || !hasWindowsVideo() ||
-        resolved_.certificateSha256.size() != 32 || !canRestartVideo() || quitsRemoteApp(worker_->arguments()))
+        resolved_.certificateSha256.size() != 32 || !canRestartVideo() || quitAfterPlayback_)
         return false;
     videoChange_->step = VideoStep::Discarding;
     resumeOnly_ = true;
@@ -262,7 +239,7 @@ bool SessionSupervisor::restoreVideoFormat()
 bool SessionSupervisor::canKeepApplication() const
 {
     const bool mac = platform_ == Stream::RuntimePlatform::MacOS;
-    return phase_ == Phase::Streaming && worker_ && !quitsRemoteApp(worker_->arguments()) &&
+    return phase_ == Phase::Streaming && worker_ && !quitAfterPlayback_ &&
         (mac || (!videoChange_ && !controls_.bitrate().busy() && controls_.allowsPlaybackReplacement()));
 }
 
@@ -388,7 +365,7 @@ void SessionSupervisor::playbackReady()
 
     const bool applied = videoChange_->step == VideoStep::Applying;
     if (applied) {
-        view_.preferenceArguments = std::move(videoChange_->requested.preferenceArguments);
+        view_.launchOptions = std::move(videoChange_->requested.launchOptions);
         view_.sessionPreferences = std::move(videoChange_->requested.sessionPreferences);
         confirmedVideoSettings_ = view_.sessionPreferences;
     }

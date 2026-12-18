@@ -2,7 +2,7 @@
 #pragma once
 
 #include "PairingClient.h"
-#include "../../adaptors/tailscale/Status.h"
+#include "../../tailscale/Status.h"
 
 #include <QTimer>
 
