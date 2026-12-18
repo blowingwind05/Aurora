@@ -28,10 +28,9 @@ enum AuroraVideoCodec: Equatable, Sendable {
         }
     }
 
-    static func mask(preference: UInt8, hdr: Bool, hevc: Bool) -> Int32 {
-        // No AV1 OBU parser or verified 4:4:4 output. Offer only formats we can feed to VT.
-        AuroraNativeBridge.shared.buildVideoFormatMask(codecPref: preference, hdr10: hdr,
-            yuv444: false, hwAv1: false, hwHevc: hevc)
+    static func plan(preference: UInt8, server: Int32, hdr: Bool, hevc: Bool) -> aurora_video_plan_t {
+        // No AV1 parser or verified 4:4:4 output on this decoder.
+        aurora_video_plan_build(Int32(preference), UInt32(bitPattern: server), false, hevc, hdr, false)
     }
 }
 

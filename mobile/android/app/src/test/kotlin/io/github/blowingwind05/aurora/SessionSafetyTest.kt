@@ -210,6 +210,48 @@ class SessionSafetyTest {
         assertEquals(1, sent.count { it == "lock-on" })
     }
 
+    @Test fun exhaustedGainVerificationRefreshesWithoutSavingOrReplaying() = runTest {
+        var reads = 0
+        val c = controller(this) {
+            when (it) {
+                "status" -> ok
+                "gain-status" -> when (++reads) {
+                    1 -> "gain 80"
+                    in 2..5 -> "pending"
+                    else -> "gain 0"
+                }
+                "gain-0" -> null
+                else -> error(it)
+            }
+        }
+        c.start()
+        advanceUntilIdle()
+        c.change(SafetyOption.Gain, 0)
+        advanceUntilIdle()
+        assertEquals(6, reads)
+        assertEquals(0, state.gain)
+        assertTrue(writes.isEmpty())
+        assertEquals(1, sent.count { it == "gain-0" })
+    }
+
+    @Test fun matchingValueWithoutCapabilityDoesNotSave() = runTest {
+        val c = controller(this) {
+            when (it) {
+                "status" -> ok
+                "gain-status" -> "gain 80"
+                "lock-on" -> "ok 0 1 1 1 1 0"
+                else -> error(it)
+            }
+        }
+        c.start()
+        advanceUntilIdle()
+        c.change(SafetyOption.Lock, 1)
+        advanceUntilIdle()
+        assertEquals(1, state.value(SafetyOption.Lock))
+        assertFalse(state.available(SafetyOption.Lock))
+        assertTrue(writes.isEmpty())
+    }
+
     @Test fun protectedHostCanConfirmGainWithoutGrantingDesktopControls() = runTest {
         val c = controller(this) {
             when (it) {

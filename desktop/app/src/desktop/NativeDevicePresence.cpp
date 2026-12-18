@@ -192,13 +192,19 @@ void NativeDevicePresence::sendEmbeddedProbes()
 
 void NativeDevicePresence::finishEmbeddedScan()
 {
-    if (embeddedStatus.account == account && currentNetwork.isAuthenticated()) {
-        tailnetDevices.devices = embeddedDevices;
-        tailnetDevices.known = rememberKnownDevices(directory, currentNetwork, tailnetDevices.devices);
-        emit changed();
-    }
+    if (embeddedStatus.account == account && currentNetwork.isAuthenticated())
+        publishTailnetScan(std::move(embeddedDevices));
     clearEmbeddedScan();
     startRouteSurvey();
+}
+
+void NativeDevicePresence::publishTailnetScan(QList<PresentDevice> devices)
+{
+    // Both transports resolve live primary/alternate replies against the same
+    // account inventory. Peer status only determines which addresses to probe.
+    tailnetDevices.devices = std::move(devices);
+    tailnetDevices.known = rememberKnownDevices(directory, currentNetwork, tailnetDevices.devices);
+    emit changed();
 }
 
 void NativeDevicePresence::clearEmbeddedScan()
@@ -270,12 +276,19 @@ void NativeDevicePresence::receiveScan(quint64 request, const Aurora::Presence::
         return;
     }
 
-    auto &devices = lan ? lanDevices.devices : tailnetDevices.devices;
-    devices.clear();
+    QList<PresentDevice> replies;
+    replies.reserve(result.replies.size());
     for (const auto &reply : result.replies) {
         const auto &device = reply.announcement;
-        devices.append({device.id, reply.address, device.name, platformName(device.platform), device.hosting});
+        replies.append({device.id, reply.address, device.name, platformName(device.platform), device.hosting});
     }
+    if (!lan) {
+        publishTailnetScan(std::move(replies));
+        startRouteSurvey();
+        return;
+    }
+    lanDevices.devices = std::move(replies);
+    const auto &devices = lanDevices.devices;
     if (!activePeer.isEmpty()) {
         // Keep the normal catalog survey suspended while streaming. The reply is only a
         // route hint. The playback coordinator must still prove the exact endpoint over TLS.
@@ -283,8 +296,6 @@ void NativeDevicePresence::receiveScan(quint64 request, const Aurora::Presence::
         emit sessionLanProbed(request, nearbyHostAddresses(currentNetwork, tailnetDevices.known, activePeer, devices));
         return;
     }
-    if (!lan)
-        tailnetDevices.known = rememberKnownDevices(directory, currentNetwork, tailnetDevices.devices);
     emit changed();
     startRouteSurvey();
 }

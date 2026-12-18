@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "CompanionSession.h"
+#include "aurora_session.h"
 #include <QDebug>
 #include <QJsonArray>
 
@@ -48,10 +49,19 @@ CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin
                 reportConnectionFailure(tr("无法读取被控端辅助功能"));
                 return;
             }
-            const auto features = caps.value("features").toArray();
+            const auto protocol = caps.value("protocol").toString().toUtf8();
+            auto features = aurora_agent_capabilities(protocol.constData(), protocol.size());
+            if (!features.verified) {
+                reportConnectionFailure(tr("无法读取被控端辅助功能"));
+                return;
+            }
+            for (const auto &value : caps.value("features").toArray()) {
+                const auto name = value.toString().toUtf8();
+                aurora_agent_feature(&features, name.constData(), name.size());
+            }
             capabilitiesKnown_ = true;
-            clipboardSupported_ = features.contains("clipboard");
-            lockSupported_ = features.contains("lockState");
+            clipboardSupported_ = features.clipboard;
+            lockSupported_ = features.lock_state;
             unlock_.setRemoteIsWindows(caps.value("os").toString().compare("windows", Qt::CaseInsensitive) == 0);
             connectionMessageTimer_.stop();
             connectionMessage_.clear();

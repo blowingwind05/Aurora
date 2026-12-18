@@ -47,12 +47,12 @@ import kotlin.math.roundToInt
 
 internal enum class StreamPage(val title: String) {
     Home("远控菜单"), Video("画面"), Input("输入"), Audio("声音"), Privacy("隐私"), Safety("安全"),
-    Wallpaper("设置隐私屏保"), Clipboard("剪贴板与文字");
+    Wallpaper("设置隐私屏保"), SendText("发送文字");
 
     val parent: StreamPage? get() = when (this) {
         Home -> null
         Wallpaper -> Privacy
-        Clipboard -> Input
+        SendText -> Input
         else -> Home
     }
 }

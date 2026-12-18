@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,7 +27,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -59,12 +57,9 @@ fun AuroraSheetHost(
     onOpenSheet: (SheetKind, String?) -> Unit,
     onNavigateTool: (AuroraDevice, MobileView) -> Unit,
     onCopyAddress: (String) -> Unit,
-    onWakeDevice: (AuroraDevice) -> Unit,
-    onRemoveDevice: (AuroraDevice) -> Unit,
     onLaunchApp: (AuroraDevice, SunshineAppEntry) -> Unit,
     onRequestPower: (PowerActionKind) -> Unit,
     onConfirmPower: () -> Unit,
-    onAddDirectHost: (String) -> Unit,
     onSelectDraftWallpaper: (WallpaperChoice) -> Unit,
     onImportWallpaperClick: () -> Unit,
     onRestoreWallpaper: () -> Unit,
@@ -98,47 +93,6 @@ fun AuroraSheetHost(
         message = state.toastMessage,
     ) {
         when (activeSheet) {
-            SheetKind.AddHost -> {
-                var hostDraft by rememberSaveable { mutableStateOf("") }
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = "输入被控电脑在同一 Wi-Fi 下的局域网 IP 或 Tailscale 地址：",
-                        color = AuroraColors.Muted,
-                        fontSize = 12.sp,
-                    )
-                    BasicTextField(
-                        value = hostDraft,
-                        modifier = Modifier.semantics { contentDescription = "电脑 IP 地址" },
-                        singleLine = true,
-                        onValueChange = { hostDraft = it },
-                        textStyle = TextStyle(color = AuroraColors.Ink, fontSize = 14.sp, fontFamily = FontFamily.Monospace),
-                        decorationBox = { inner ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .border(1.dp, AuroraColors.InputBorder, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                            ) {
-                                if (hostDraft.isEmpty()) {
-                                    Text(text = "例如 192.168.31.204", color = AuroraColors.Muted, fontSize = 13.sp)
-                                }
-                                inner()
-                            }
-                        },
-                    )
-                    AuroraPrimaryButton(
-                        text = "连接并添加",
-                        enabled = hostDraft.isNotBlank(),
-                        onClick = { onAddDirectHost(hostDraft) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-
             SheetKind.PinPairing -> {
                 val pin = state.activePairingPin
                 if (pin.isNullOrBlank()) {
@@ -245,24 +199,19 @@ fun AuroraSheetHost(
                                 AuroraSettingRow(action.label) { onRequestPower(action) }
                             }
                         }
-                        if (!targetDevice.online && !targetDevice.macAddress.isNullOrBlank()) {
-                            AuroraSettingRow("远程开机", leadingIcon = AuroraIconKind.Power) {
-                                onDismiss()
-                                onWakeDevice(targetDevice)
-                            }
-                        }
                         if (targetDevice.online && targetDevice.supportsPrivacy) {
                             AuroraSettingRow("隐私屏保壁纸", showChevron = true) {
                                 onOpenSheet(SheetKind.Screensaver, targetDevice.id)
                             }
                         }
-                        HorizontalDivider(color = AuroraColors.Line, modifier = Modifier.padding(vertical = 4.dp))
                         val details = buildList {
                             if (!targetDevice.certSha256Hex.isNullOrBlank()) add("已配对")
                             targetDevice.rttMs?.takeIf { targetDevice.online }?.let { add("延迟 ${it} ms") }
                         }
-                        if (details.isNotEmpty()) SheetNote(details.joinToString(" · "))
-                        AuroraSettingRow("从列表移除", destructive = true) { onRemoveDevice(targetDevice) }
+                        if (details.isNotEmpty()) {
+                            HorizontalDivider(color = AuroraColors.Line, modifier = Modifier.padding(vertical = 4.dp))
+                            SheetNote(details.joinToString(" · "))
+                        }
                     }
                 }
             }

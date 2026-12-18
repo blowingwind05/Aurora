@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.core
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.UUID
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
@@ -12,10 +9,52 @@ import kotlin.math.roundToInt
 import kotlin.math.truncate
 
 /**
- * Bridge to `libauroracore_jni.so` (which links C17 `libauroracore` + `moonlight-common-c-aurora` + `enet`
+ * Bridge to `libauroracore_jni.so` (which links `AuroraMobileBridge`, `AuroraCore` + `moonlight-common-c-aurora` + `enet`
  * and dynamically binds Go `libauroratailnet.so`), with byte-identical pure-Kotlin fallbacks for JVM JUnit tests.
  */
 object AuroraNative {
+    private external fun clipCreate(): Long
+    private external fun clipDestroy(handle: Long)
+    private external fun clipStep(handle: Long, event: Int, bytes: Int, digest: ByteArray?,
+                                  concealed: Boolean, failed: Boolean): IntArray
+
+    class Clipboard : AutoCloseable {
+        enum class Event { ENABLE, DISABLE, POLL, RETRY, LOCAL_CHANGED, LOCAL_READ, REMOTE_READ,
+            LOCAL_WRITTEN, REMOTE_WRITTEN, ENABLE_FRESH }
+        enum class Action { IDLE, READ_LOCAL, READ_REMOTE, WRITE_LOCAL, WRITE_REMOTE }
+        data class Result(val action: Action, val retryMs: Int)
+
+        private val owner = Thread.currentThread()
+        private var handle = clipCreate()
+
+        fun step(event: Event, text: String? = null, concealed: Boolean = false, failed: Boolean = false): Result {
+            check(Thread.currentThread() === owner && handle != 0L)
+            val value = if (concealed || failed) "" else text.orEmpty()
+            val encoded = if (value.length in 1..MAX_BYTES) value.encodeToByteArray() else null
+            val hash = encoded?.takeIf { it.size <= MAX_BYTES }?.let {
+                java.security.MessageDigest.getInstance("SHA-256").digest(it)
+            }
+            val result = clipStep(handle, event.ordinal, encoded?.size ?: value.length, hash, concealed, failed)
+            return Result(Action.entries[result[0]], result[1])
+        }
+
+        override fun close() {
+            check(Thread.currentThread() === owner)
+            if (handle != 0L) clipDestroy(handle)
+            handle = 0
+        }
+
+        companion object {
+            const val MAX_BYTES = 256 * 1024
+            const val POLL_MS = 1200L
+
+            @JvmStatic private external fun validTextBytes(bytes: ByteArray): Boolean
+
+            fun validText(text: String): Boolean =
+                text.length <= MAX_BYTES && sharedLoaded && validTextBytes(text.encodeToByteArray())
+        }
+    }
+
 
     const val PRESENCE_PORT = 48988
     const val GAMESTREAM_HTTP_PORT = 48989
@@ -92,17 +131,94 @@ object AuroraNative {
 
     val isJniLoaded: Boolean get() = jniLoaded
 
+    // JVM tests use only the portable protocol library, without Android media dependencies.
+    private val sharedLoaded = jniLoaded || runCatching { System.loadLibrary("aurora_shared_jni") }.isSuccess
+
+    external fun certificatePin(text: String): ByteArray?
+    external fun reportedLockState(known: Boolean, locked: Boolean): Int
+    external fun agentRpcVersion(): String
+    external fun agentCapabilities(protocol: String, features: Array<String>): BooleanArray?
+    external fun agentResult(version: String, matches: Boolean, hasResult: Boolean,
+                             resultObject: Boolean, hasError: Boolean, errorObject: Boolean): Boolean
+    external fun streamPreferences(): Array<String>
+    external fun ratePreview(saved: Int, pending: Int, requested: Int): Int
+    external fun rateFinish(pending: Int, requested: Int, confirmed: Int): Int
+    external fun rateDebounceMs(): Int
+    // Without current, parse the installed version. For a release, slot 4 is AURORA_UPDATE_*.
+    external fun parseVersion(data: ByteArray?, current: IntArray? = null,
+                              draft: Int = -1, prerelease: Int = -1): IntArray?
+    external fun compareVersions(major: Int, minor: Int, patch: Int, revision: Int,
+                                 otherMajor: Int, otherMinor: Int, otherPatch: Int, otherRevision: Int): Int
+    external fun safetyPlan(snapshot: BooleanArray?, gain: Int, blocked: Int, option: Int,
+                            target: Int, values: IntArray): String?
+    external fun safetyResponse(option: Int, target: Int, mutation: Boolean, attempt: Int,
+                                code: Int, data: ByteArray?): IntArray
+    private external fun nativeWallpaperLimits(): IntArray
+    val wallpaperLimits: IntArray by lazy { nativeWallpaperLimits() }
+    external fun wallpaperQuery(revision: String): String?
+    external fun wallpaperValid(bytes: ByteArray, width: Int, height: Int): Boolean
+    external fun initialRoute(lan: Boolean, tailnet: Boolean, index: Int): Int
+    external fun serverInfoLimit(): Int
+    external fun serverInfoFields(): Array<String>
+    external fun normalizeServerInfo(fields: Array<String?>, http: Int, https: Int,
+                                     numbers: IntArray): Array<String?>?
+
+    external fun grantRequest(): ByteArray?
+    external fun grantAccepted(reply: Int): Boolean
+    external fun grantTerminal(reply: Int): Boolean
+    external fun grantDelayMs(granted: Boolean, elapsedMs: Long): Int
+    external fun grantScope(owner: Long, network: ByteArray, host: ByteArray, client: ByteArray): ByteArray?
+    external fun grantProof(certificate: ByteArray, signature: ByteArray): ByteArray?
+    external fun grantAddresses(frame: ByteArray): ByteArray?
+    external fun displayCapabilities(rows: IntArray, selected: Int, pending: Int, generation: Int,
+        hasPending: Boolean, invalidFrame: Boolean, select: Boolean, configure: Boolean, fps: Boolean,
+        width: Int, height: Int, rate: Int): IntArray?
+    external fun beginTopology(state: ByteArray?, previous: Int, off: Boolean, timing: IntArray): ByteArray
+    external fun observeTopology(state: ByteArray, rows: IntArray, active: Int, settled: Boolean, select: Boolean): Int
+    external fun launchUrl(status: String, resume: Boolean, children: Array<String>): String?
+    external fun displayQuery(operation: String, id: Int, width: Int, height: Int, fps: Int): Array<String>?
+    external fun cadenceFollowup(requested: Int, actual: Int, supported: Boolean): Int
+    external fun advanceDisplay(state: IntArray, active: Int, pending: Int, generation: Int, affected: Int,
+        frame: Boolean, settled: Boolean, present: Boolean, virtual: Boolean, ready: Boolean, removable: Boolean,
+        requestedFps: Int, videoFps: Int, width: Int, height: Int,
+        reportedWidth: Int, reportedHeight: Int, failedId: Int)
+
+    private external fun nativeBitratePlan(status: ByteArray, target: Int): String?
+    private external fun nativeBitrateReconcile(status: ByteArray, target: Int, reply: ByteArray?, attempt: Int): Int
+    private external fun nativeVideoSize(width: Int, height: Int, target: Int): IntArray?
+
+    fun bitratePlan(status: ByteArray, target: Int): String? =
+        if (sharedLoaded) nativeBitratePlan(status, target) else null
+
+    fun bitrateReconcile(status: ByteArray, target: Int, reply: ByteArray?, attempt: Int): Int =
+        if (sharedLoaded) nativeBitrateReconcile(status, target, reply, attempt) else 0
+
+    fun videoSize(width: Int, height: Int, target: Int): Pair<Int, Int>? =
+        if (sharedLoaded) nativeVideoSize(width, height, target)?.let { it[0] to it[1] } else null
+
     private external fun nativeIsTailnetAvailable(): Boolean
     private external fun nativeTailnetInit(rootDir: String, deviceModel: String): String
     private external fun nativeTailnetCall(requestJson: String): String
     private external fun nativeTailnetShutdown()
+    const val LAN_V4 = 1
+    const val NODE_STARTING = 1
+    const val NODE_LOGIN = 3
+    const val NODE_APPROVAL = 4
+    const val NODE_CONNECTED = 5
+
+    external fun addressKind(ip: ByteArray): Int
+    external fun isPublicIpv6(literal: String): Boolean
+    external fun tailnetState(state: String): Int
+    external fun lanBroadcast(local: Int, mask: Int): Int
+    external fun lanContains(local: Int, mask: Int, peer: Int): Boolean
+
     private external fun nativeEncodePresenceRequest(nonce16: ByteArray): ByteArray?
     private external fun nativeDecodePresenceReply(
         replyPacket: ByteArray,
         requestPacket: ByteArray,
         localUuidStr: String,
         fallbackAddress: String,
-    ): String?
+    ): ByteArray?
     private external fun nativeBuildClientProofTranscript(
         challenge96: ByteArray,
         clientCertSha256: ByteArray,
@@ -211,6 +327,11 @@ object AuroraNative {
     private external fun nativeSendGamepadMotion(controllerNum: Int, motionType: Int, x: Float, y: Float, z: Float): Int
     private external fun nativeSendDisplayBarrier(generation: Int, presentedFrame: Int): Int
     private external fun nativeGetRttInfo(): IntArray?
+    private external fun nativeAdaptiveTarget(status: ByteArray?, ceilingKbps: Int): Int
+    private external fun nativeAdaptiveReset()
+    private external fun nativeVideoDecoded(decodeUs: Int)
+    private external fun nativePathLabel(value: String?, requestedMs: Long, nowMs: Long): String
+    private external fun nativeGetReceiveStats(): IntArray?
     private external fun nativeBuildWolPacket(macStr: String): ByteArray?
     private external fun nativeResolveVkWheel(dxNorm: Float, dyNorm: Float, deadzone: Float, sprintThreshold: Float): Int
 
@@ -245,15 +366,7 @@ object AuroraNative {
 
     fun encodePresenceRequest(nonce16: ByteArray): ByteArray {
         require(nonce16.size == 16) { "Presence nonce must be 16 bytes" }
-        if (jniLoaded) {
-            nativeEncodePresenceRequest(nonce16)?.let { return it }
-        }
-        val pkt = ByteArray(PRESENCE_PACKET_SIZE)
-        val magic = "AURORA/PRESENCE/1".encodeToByteArray()
-        System.arraycopy(magic, 0, pkt, 0, magic.size)
-        pkt[17] = 1
-        System.arraycopy(nonce16, 0, pkt, 18, 16)
-        return pkt
+        return checkNotNull(nativeEncodePresenceRequest(nonce16))
     }
 
     fun decodePresenceReply(
@@ -262,59 +375,17 @@ object AuroraNative {
         localUuid: String,
         fallbackAddress: String,
     ): DecodedPresence? {
-        if (replyPacket.size != PRESENCE_PACKET_SIZE || requestPacket.size != PRESENCE_PACKET_SIZE) {
-            return null
-        }
-        if (jniLoaded) {
-            val raw = nativeDecodePresenceReply(replyPacket, requestPacket, localUuid, fallbackAddress) ?: return null
-            val parts = raw.split("|", limit = 4)
-            if (parts.size != 4) return null
-            return DecodedPresence(parts[0], parts[1], parts[2] == "1", parts[3])
-        }
-        val magic = "AURORA/PRESENCE/1".encodeToByteArray()
-        for (i in magic.indices) {
-            if (replyPacket[i] != magic[i] || requestPacket[i] != magic[i]) return null
-        }
-        if (replyPacket[17].toInt() != 2 || requestPacket[17].toInt() != 1) return null
-        for (i in 18 until 34) {
-            if (replyPacket[i] != requestPacket[i]) return null
-        }
-        val guid = replyPacket.copyOfRange(34, 50)
-        guid.reverse(0, 4)
-        val t4 = guid[4]; guid[4] = guid[5]; guid[5] = t4
-        val t6 = guid[6]; guid[6] = guid[7]; guid[7] = t6
-        if (guid.all { it.toInt() == 0 }) return null
-
-        val bb = ByteBuffer.wrap(guid).order(ByteOrder.BIG_ENDIAN)
-        val parsedUuid = UUID(bb.long, bb.long).toString().lowercase()
-        if (parsedUuid == localUuid.lowercase()) return null
-
-        val plat = when (replyPacket[50].toInt()) {
-            1 -> "windows"
-            2 -> "macOS"
-            3 -> "android"
-            4 -> "iOS"
-            else -> ""
-        }
-        val hosting = replyPacket[51].toInt() == 1
-        var nameLen = 140
-        while (nameLen > 0 && replyPacket[52 + nameLen - 1].toInt() == 0) nameLen--
-        val nameStr = if (nameLen == 0) fallbackAddress
-        else String(replyPacket, 52, nameLen, Charsets.UTF_8).trim().ifEmpty { fallbackAddress }
-        return DecodedPresence(parsedUuid, plat, hosting, nameStr)
+        val raw = nativeDecodePresenceReply(replyPacket, requestPacket, localUuid, fallbackAddress) ?: return null
+        val parts = raw.decodeToString().split('|', limit = 4)
+        if (parts.size != 4) return null
+        return DecodedPresence(parts[0], parts[1], parts[2] == "1", parts[3])
     }
+
+    external fun dialProofMessage(nonce: ByteArray): ByteArray?
 
     fun buildClientProofTranscript(challenge96: ByteArray, clientCertSha256: ByteArray): ByteArray {
         require(challenge96.size == 96 && clientCertSha256.size == 32)
-        if (jniLoaded) {
-            nativeBuildClientProofTranscript(challenge96, clientCertSha256)?.let { return it }
-        }
-        val domain = "aurora-client-proof/1\u0000".encodeToByteArray()
-        val out = ByteArray(22 + 96 + 32)
-        System.arraycopy(domain, 0, out, 0, 22)
-        System.arraycopy(challenge96, 0, out, 22, 96)
-        System.arraycopy(clientCertSha256, 0, out, 118, 32)
-        return out
+        return checkNotNull(nativeBuildClientProofTranscript(challenge96, clientCertSha256))
     }
 
     data class ViewportRect(val x: Float, val y: Float, val width: Float, val height: Float)
@@ -330,40 +401,20 @@ object AuroraNative {
         panX: Float = 0f,
         panY: Float = 0f,
     ): ViewportRect {
-        if (jniLoaded) {
-            val r = nativeComputeViewport(stageW, stageH, remoteW, remoteH, zoomScale, panX, panY)
-            return ViewportRect(r[0], r[1], r[2], r[3])
-        }
-        if (stageW <= 0f || stageH <= 0f || remoteW <= 0 || remoteH <= 0) {
-            return ViewportRect(0f, 0f, 0f, 0f)
-        }
-        val z = zoomScale.coerceIn(1f, 4f)
-        val remoteAspect = remoteW.toFloat() / remoteH.toFloat()
-        val stageAspect = stageW / stageH
-        val (baseW, baseH) = if (stageAspect > remoteAspect) {
-            (stageH * remoteAspect) to stageH
-        } else {
-            stageW to (stageW / remoteAspect)
-        }
-        val w = baseW * z
-        val h = baseH * z
-        val maxPanX = max(0f, (w - stageW) * 0.5f)
-        val maxPanY = max(0f, (h - stageH) * 0.5f)
-        val cx = (stageW * 0.5f + panX).coerceIn(stageW * 0.5f - maxPanX, stageW * 0.5f + maxPanX)
-        val cy = (stageH * 0.5f + panY).coerceIn(stageH * 0.5f - maxPanY, stageH * 0.5f + maxPanY)
-        return ViewportRect(cx - w * 0.5f, cy - h * 0.5f, w, h)
+        val r = nativeComputeViewport(stageW, stageH, remoteW, remoteH, zoomScale, panX, panY)
+        return ViewportRect(r[0], r[1], r[2], r[3])
     }
 
+    private external fun nativeMapPointer(
+        x: Float, y: Float, width: Float, height: Float, px: Float, py: Float,
+    ): FloatArray
+
+    fun mapPointer(vp: ViewportRect, x: Float, y: Float): FloatArray =
+        nativeMapPointer(vp.x, vp.y, vp.width, vp.height, x, y)
+
     fun mapDirectTouch(vp: ViewportRect, touchX: Float, touchY: Float): MappedTouch {
-        if (jniLoaded) {
-            val r = nativeMapDirectTouch(vp.x, vp.y, vp.width, vp.height, touchX, touchY)
-            return MappedTouch(r[0] != 0, r[1], r[2])
-        }
-        if (vp.width <= 0f || vp.height <= 0f) return MappedTouch(false, 0, 0)
-        val inside = touchX in vp.x..(vp.x + vp.width) && touchY in vp.y..(vp.y + vp.height)
-        val u = ((touchX - vp.x) / vp.width).coerceIn(0f, 1f)
-        val v = ((touchY - vp.y) / vp.height).coerceIn(0f, 1f)
-        return MappedTouch(inside, (u * 65535f).roundToInt(), (v * 65535f).roundToInt())
+        val r = nativeMapDirectTouch(vp.x, vp.y, vp.width, vp.height, touchX, touchY)
+        return MappedTouch(r[0] != 0, r[1], r[2])
     }
 
     fun touchpadReset(sensitivity: Float = 1.35f) {
@@ -576,6 +627,29 @@ object AuroraNative {
     fun sendDisplayBarrier(generation: Int, presentedFrame: Int): Int =
         if (jniLoaded) nativeSendDisplayBarrier(generation, presentedFrame) else 0
 
+    // Portable protocol tests can load shared JNI without the Moonlight engine.
+    fun adaptiveTarget(status: ByteArray?, ceilingKbps: Int): Int =
+        if (jniLoaded) nativeAdaptiveTarget(status, ceilingKbps) else 0
+
+    fun adaptiveReset() {
+        if (jniLoaded) nativeAdaptiveReset()
+    }
+
+    fun videoDecoded(decodeUs: Int) {
+        if (jniLoaded && decodeUs >= 0) nativeVideoDecoded(decodeUs)
+    }
+
+    fun pathLabel(value: String?, requestedMs: Long, nowMs: Long): String =
+        if (jniLoaded) nativePathLabel(value, requestedMs, nowMs) else "Tailscale"
+
+    data class ReceiveStats(val fpsHundredths: Int, val receivedKbps: Int)
+
+    fun getReceiveStats(): ReceiveStats? {
+        if (!jniLoaded) return null
+        val sample = nativeGetReceiveStats() ?: return null
+        return ReceiveStats(sample[0], sample[1])
+    }
+
     fun getRttInfo(): Pair<Int, Int>? {
         if (!jniLoaded) return null
         val r = nativeGetRttInfo() ?: return null
@@ -610,5 +684,56 @@ object AuroraNative {
             mask = mask or VK_WHEEL_SPRINT
         }
         return mask
+    }
+
+    external fun privacyAction(mode: Int): String
+    external fun privacyBegin(state: LongArray, action: Int, writable: Boolean, displayOff: Boolean): Long
+    external fun privacyFinish(state: LongArray, ticket: Long, reply: Int, nowMs: Long): Boolean
+    external fun privacyRevoke(state: LongArray)
+    external fun privacyHttpMode(status: Int, data: ByteArray?, query: Boolean): Int
+    external fun privacyHttpSave(status: Int, length: Int, apply: ByteArray?): Int
+    external fun privacyMode(reply: ByteArray): Int
+    external fun privacyAppearanceAction(reset: Boolean): String
+    external fun privacySaved(status: Int, length: Int): Boolean
+
+    // Tokens are local to this snapshot. Never join a presence UUID to a server UUID.
+    data class PresenceCandidate(
+        val identity: String, val host: String?, val mesh: Boolean,
+        val live: Boolean, val stream: Boolean,
+    )
+    data class PresenceRow(val primary: Int, val lan: Int, val mesh: Int, val online: Boolean, val canStream: Boolean)
+
+    private external fun nativeMergePresence(batch: IntArray): IntArray
+
+    fun mergePresence(batch: List<PresenceCandidate>): List<PresenceRow> {
+        if (batch.isEmpty()) return emptyList()
+        val keys = HashMap<String, Int>()
+        fun token(value: String?): Int = if (value.isNullOrBlank()) 0 else keys.getOrPut(value) { keys.size + 1 }
+        val input = IntArray(batch.size * 5)
+        batch.forEachIndexed { i, item ->
+            input[5 * i] = token(item.identity)
+            input[5 * i + 1] = token(item.host?.lowercase())
+            input[5 * i + 2] = item.mesh.compareTo(false)
+            input[5 * i + 3] = item.live.compareTo(false)
+            input[5 * i + 4] = item.stream.compareTo(false)
+        }
+        val rows = nativeMergePresence(input)
+        return List(rows.size / 5) { i ->
+            val p = i * 5
+            PresenceRow(rows[p], rows[p + 1], rows[p + 2], rows[p + 3] != 0, rows[p + 4] != 0)
+        }
+    }
+    data class VideoPlan(val formats: Int, val codec: Int, val hdr: Boolean, val yuv444: Boolean)
+
+    private external fun nativeVideoPlan(pref: Int, server: Int, av1: Boolean, hevc: Boolean,
+                                         hdr: Boolean, chroma: Boolean): IntArray
+    external fun videoFeatures(server: Int): Int
+    external fun videoCapture(width: Int, height: Int, target: Int): IntArray?
+    external fun launchFields(width: Int, height: Int, fps: Int, hdr: Boolean, chroma: Boolean,
+                              muted: Boolean, surround51: Boolean): String?
+
+    fun videoPlan(pref: Int, server: Int, av1: Boolean, hevc: Boolean, hdr: Boolean, chroma: Boolean): VideoPlan {
+        val p = nativeVideoPlan(pref, server, av1, hevc, hdr, chroma)
+        return VideoPlan(p[0], p[1], p[2] != 0, p[3] != 0)
     }
 }

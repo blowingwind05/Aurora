@@ -45,23 +45,19 @@ extension AuroraTailnetGrant {
                 throw Failure.unverifiedPeer
             }
 
-            var bytes = Data("aurora-tailnet-scope/1\0".utf8)
-            for part in [String(local.UserID), CurrentTailnet.StableID, pc.ID, local.ID] {
-                let length = part.utf8.count
-                guard (1...512).contains(length), !part.utf8.contains(0) else { throw Failure.unverifiedPeer }
-                bytes.append(UInt8(length >> 8))
-                bytes.append(UInt8(truncatingIfNeeded: length))
-                bytes.append(contentsOf: part.utf8)
-            }
-            return Data(SHA256.hash(data: bytes))
+            let capacity = Int(AURORA_GRANT_SCOPE_MAX)
+            var bytes = [UInt8](repeating: 0, count: capacity)
+            let count = aurora_grant_scope(local.UserID, CurrentTailnet.StableID, CurrentTailnet.StableID.utf8.count,
+                                           pc.ID, pc.ID.utf8.count, local.ID, local.ID.utf8.count, &bytes, capacity)
+            guard count > 0 else { throw Failure.unverifiedPeer }
+            return Data(SHA256.hash(data: Data(bytes.prefix(count))))
         }
 
         private static func nodeAddress(_ address: String) -> Bool {
             // pair-open only accepts canonical Tailscale IPv4 addresses.
             let parts = address.split(separator: ".", omittingEmptySubsequences: false)
             let octets = parts.compactMap { UInt8($0) }
-            return parts.count == 4 && octets.count == 4 && octets[0] == 100 &&
-                (64...127).contains(octets[1]) && address != "100.100.100.100" &&
+            return parts.count == 4 && octets.count == 4 && MobileAddressKind(address) == .tailnetNode &&
                 octets.map { String($0) }.joined(separator: ".") == address
         }
     }
@@ -119,10 +115,8 @@ extension AuroraTailnetGrant {
         case AURORA_GRANT_REPLY_ACCEPTED where proofSent: return
         case AURORA_GRANT_REPLY_REJECTED: throw Failure.rejected
         case AURORA_GRANT_REPLY_UNSUPPORTED: throw Failure.unsupported
-        default:
-            // Desktop also defines 0x07 (temporarily unavailable) after a proof.
-            if proofSent && frame == Data([7]) { throw Failure.unavailable }
-            throw Failure.invalidFrame
+        case AURORA_GRANT_REPLY_UNAVAILABLE where proofSent: throw Failure.unavailable
+        default: throw Failure.invalidFrame
         }
     }
 }

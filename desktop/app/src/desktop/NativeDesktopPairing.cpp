@@ -2,6 +2,7 @@
 #include "NativeDesktop.h"
 #include "adaptors/stream/StreamIdentity.h"
 #include "pairing/PairingWire.h"
+#include "aurora_identity.h"
 
 #include <algorithm>
 #include <utility>
@@ -11,9 +12,6 @@ using Aurora::Discovery::StreamHost;
 using Aurora::Pairing::RequestKind;
 using Aurora::Pairing::Client::TailnetExchange;
 using GrantStatus = Aurora::Pairing::Client::Status;
-
-constexpr int grantRenewalMs = 3 * 60 * 1000 + 30000;
-constexpr int grantRetryMs = 5000;
 
 }
 
@@ -30,8 +28,10 @@ void NativeDesktop::initializePairingClient()
             return;
         const auto probe = std::exchange(publicIpv6Probe, std::nullopt);
         if (canProbePublicIpv6()) {
-            checkedPublicIpv6Peers.insert(probe->peerId, probe->tailnetAddress);
-            rememberPublicIpv6(probe->peerId, result.publicIpv6);
+            checkedPublicIpv6Peers.insert(probe->peerId,
+                {probe->tailnetAddress, QDeadlineTimer(AURORA_ROUTE_RECHECK_MS)});
+            if (result.status == GrantStatus::HostIdentityVerified)
+                rememberPublicIpv6(probe->peerId, result.publicIpv6);
         }
         schedulePublicIpv6Probe();
     });
@@ -62,10 +62,12 @@ void NativeDesktop::probePublicIpv6()
     const auto &network = localPresence->network();
     const auto devices = Aurora::Discovery::visibleDevices(&network, &localPresence->lan(), &localPresence->tailnet());
     for (const auto &device : devices) {
-        if (!device.online || !device.tailnet || publicIpv6Addresses.contains(device.id))
+        if (!device.online || !device.tailnet)
             continue;
         const auto &address = device.tailnet->endpoint.address;
-        if (checkedPublicIpv6Peers.value(device.id) == address)
+        const auto checked = checkedPublicIpv6Peers.constFind(device.id);
+        if (checked != checkedPublicIpv6Peers.cend() && checked->tailnetAddress == address &&
+            !checked->nextCheck.hasExpired())
             continue;
         const auto *peer = Aurora::Discovery::findTailnetPeer(&network, address);
         if (!peer || peer->id != device.id)
@@ -104,11 +106,39 @@ void NativeDesktop::resetPublicIpv6()
 void NativeDesktop::rememberPublicIpv6(const QString &peerId, const QList<QHostAddress> &addresses)
 {
     const auto address = std::find_if(addresses.cbegin(), addresses.cend(), Aurora::Pairing::globalIpv6);
-    if (address == addresses.cend() || publicIpv6Addresses.value(peerId) == *address)
-        return;
-    publicIpv6Addresses.insert(peerId, *address);
+    if (address == addresses.cend()) {
+        if (!publicIpv6Addresses.remove(peerId)) return;
+    } else {
+        if (publicIpv6Addresses.value(peerId) == *address) return;
+        publicIpv6Addresses.insert(peerId, *address);
+    }
     updateDeviceCatalog(tailnetStatus);
     emit stateChanged(snapshot);
+}
+
+void NativeDesktop::updatePublicRoutes(const Aurora::Pairing::Client::Result &result)
+{
+    if (!connection || !connection->selected || result.pinnedSha256 != connection->certificateSha256)
+        return;
+    const auto &selected = *connection->selected;
+    QList<StreamHost> routes;
+    for (const auto &address : result.publicIpv6) {
+        if (address != selected.endpoint.address && Aurora::Pairing::globalIpv6(address))
+            routes.append({{address, Aurora::Discovery::BundledSunshinePort},
+                selected.id, selected.name, false, false, false, false, true});
+    }
+    const bool changed = !std::equal(routes.cbegin(), routes.cend(),
+        connection->publicRoutes.cbegin(), connection->publicRoutes.cend(),
+        [](const StreamHost &a, const StreamHost &b) { return a.endpoint.address == b.endpoint.address; });
+    if (changed) {
+        // A comparison still in progress owns a copy of the old candidates.
+        if (routeQuality && routeQuality->mode == RouteCheckMode::Playing)
+            endRouteQuality();
+        connection->comparedPublicRoutes = false;
+    }
+    connection->publicCertificateSha256 = result.pinnedSha256;
+    connection->publicRoutes = std::move(routes);
+    rememberPublicIpv6(connection->peerId, result.publicIpv6);
 }
 
 bool NativeDesktop::canPairOverRoute(const StreamHost &route) const
@@ -179,7 +209,7 @@ void NativeDesktop::renewClientGrant()
         sessionSupervisor->phase() != Aurora::Session::SessionSupervisor::Phase::Streaming)
         return;
     if (connection->pendingRouteSwitch || !beginHostIdentity(RequestKind::ClientGrant))
-        scheduleClientGrantRenewal(grantRetryMs);
+        scheduleClientGrantRenewal(aurora_grant_delay_ms(false, 0));
 }
 
 void NativeDesktop::scheduleClientGrantRenewal(int delayMs)
@@ -258,17 +288,17 @@ void NativeDesktop::pairingFinished(quint64 request, const Aurora::Pairing::Clie
         cancelConnection(tr("Tailscale 身份核验已中止，请重试。"));
         return;
     }
-    rememberPublicIpv6(connection->peerId, result.publicIpv6);
     if (interrupted) {
         sessionFinished(connection->attempt, tailnetGeneration, *interrupted);
         return;
     }
     if (renewal) {
         const bool granted = result.status == GrantStatus::ClientGranted && result.pinnedSha256 == connection->certificateSha256;
-        scheduleClientGrantRenewal(granted ? grantRenewalMs : grantRetryMs);
+        scheduleClientGrantRenewal(aurora_grant_delay_ms(granted, 0));
         if (granted) {
             clientGrantCache.remember(connection->peerId, result.pinnedSha256, result.grantInstance,
                 result.clientCertificateSha256, connection->clientGrantDue);
+            updatePublicRoutes(result);
         } else if (result.status == GrantStatus::Rejected) {
             clientGrantCache.forgetGrant(connection->peerId);
         }
@@ -337,7 +367,7 @@ void NativeDesktop::pairingFinished(quint64 request, const Aurora::Pairing::Clie
         }
         if (grant) {
             connection->clientGranted = true;
-            scheduleClientGrantRenewal(grantRenewalMs);
+            scheduleClientGrantRenewal(aurora_grant_delay_ms(true, 0));
             clientGrantCache.remember(connection->peerId, result.pinnedSha256, result.grantInstance,
                 result.clientCertificateSha256, connection->clientGrantDue);
         } else if (result.supportsClientGrant && connection->prepared && !connection->clientGranted) {
@@ -350,14 +380,8 @@ void NativeDesktop::pairingFinished(quint64 request, const Aurora::Pairing::Clie
         }
         if (kind == RequestKind::HostRoutes || grant) {
             connection->requestedHostRoutes = true;
-            connection->publicCertificateSha256 = result.pinnedSha256;
-            connection->publicRoutes.clear();
-            for (const auto &address : result.publicIpv6) {
-                if (address != connection->selected->endpoint.address) {
-                    connection->publicRoutes.append({{address, Aurora::Discovery::BundledSunshinePort},
-                        connection->selected->id, connection->selected->name, false, false, false, false, true});
-                }
-            }
+            updatePublicRoutes(result);
+            if (!ownsConnection()) return;
         }
         if (connection->recoveringRoute) {
             beginRecoveryRouteQuality();

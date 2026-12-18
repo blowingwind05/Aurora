@@ -51,9 +51,12 @@ $connectionViews = Join-Path $desktop 'runtime/stream/qt-session'
 Copy-Item -LiteralPath $connectionViews -Destination (Join-Path $source 'app') -Recurse
 $connectionStage = Join-Path $desktop 'app/qml/stream/ConnectionStage.qml'
 Copy-Item -LiteralPath $connectionStage -Destination (Join-Path $source 'app/qt-session')
-$bitrateSource = Join-Path $desktop 'protocol/bitrate/ClientProtocol.h'
+$bitrateSource = Join-Path $desktop 'runtime/stream/qt-session/QtBitrate.h'
+$shared = @((Join-Path $desktop '../shared/protocol'), (Join-Path $desktop '../shared/session'))
+$sharedTarget = New-Item -ItemType Directory -Path (Join-Path $source 'app/shared') -Force
+Copy-Item -LiteralPath $shared -Destination $sharedTarget.FullName -Recurse
 Copy-Item -LiteralPath $bitrateSource -Destination (Join-Path $source 'app/backend/aurora-bitrate.h')
-$clientProofSource = Join-Path $desktop 'protocol/identity/ClientProof.h'
+$clientProofSource = Join-Path $desktop '../shared/protocol/ClientProof.h'
 Copy-Item -LiteralPath $clientProofSource -Destination (Join-Path $source 'app/backend/aurora-client-proof.h')
 Copy-Item -LiteralPath (Join-Path $desktop 'Assets/Aurora.ico') -Destination (Join-Path $source 'app/moonlight.ico') -Force
 
@@ -118,6 +121,8 @@ Copy-Item -LiteralPath $connectionViews -Destination $notices -Recurse
 Copy-Item -LiteralPath $connectionStage -Destination (Join-Path $notices 'qt-session')
 Copy-Item -LiteralPath (Join-Path $source 'LICENSE') -Destination (Join-Path $notices 'Moonlight-Qt.txt')
 Copy-Item -LiteralPath (@($entrySources.FullName) + $bitrateSource + $clientProofSource) -Destination $notices
+$sharedNotices = New-Item -ItemType Directory -Path (Join-Path $notices 'shared') -Force
+Copy-Item -LiteralPath $shared -Destination $sharedNotices.FullName -Recurse
 Copy-Item -LiteralPath (Join-Path $source 'AURORA-SOURCE.txt') -Destination (Join-Path $notices 'SOURCE.txt')
 Get-ChildItem -LiteralPath $source -Recurse -File -Include 'LICENSE*', 'COPYING*', 'NOTICE*' | ForEach-Object {
     $relative = [IO.Path]::GetRelativePath($source, $_.FullName)

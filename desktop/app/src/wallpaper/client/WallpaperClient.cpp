@@ -147,7 +147,7 @@ bool savePreview(const QString &dataDirectory, const QString &path, const QByteA
 
 bool validJpeg(const QByteArray &bytes)
 {
-    if (bytes.size() > MaxPreviewBytes || !bytes.startsWith("\xff\xd8") || !bytes.endsWith("\xff\xd9"))
+    if (bytes.isEmpty() || bytes.size() > MaxPreviewBytes)
         return false;
 
     QBuffer buffer;
@@ -156,8 +156,8 @@ bool validJpeg(const QByteArray &bytes)
     QImageReader reader(&buffer, "jpeg");
     reader.setAutoDetectImageFormat(false);
     const auto size = reader.size();
-    return !size.isEmpty() && size.width() <= MaxPreviewEdge && size.height() <= MaxPreviewEdge
-        && !reader.read().isNull();
+    return aurora_wallpaper_valid(reinterpret_cast<const uint8_t *>(bytes.constData()), bytes.size(),
+                                  size.width(), size.height()) && !reader.read().isNull();
 }
 
 bool matchesDevice(const Discovery::Device &device, const Stream::Route &route)

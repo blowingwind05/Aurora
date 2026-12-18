@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "EmbeddedStatusClient.h"
+#include "../../../../../shared/protocol/aurora_presence.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -26,13 +27,13 @@ constexpr int maxPairingLeases = 16;
 constexpr int pairingKeyBytes = 32;
 constexpr int maxRequestBytes = 256 * 1024;
 constexpr int sunshinePort = 48989;
-constexpr int presenceSize = 192;
-constexpr int nonceOffset = 18;
-constexpr int nonceSize = 16;
+constexpr int presenceSize = AURORA_PRESENCE_PACKET_SIZE;
+constexpr int nonceOffset = PRESENCE_NONCE_OFFSET;
+constexpr int nonceSize = AURORA_PRESENCE_NONCE_SIZE;
 
 bool validPresence(const QByteArray &packet, char kind)
 {
-    return packet.size() == presenceSize && packet.startsWith("AURORA/PRESENCE/1") && packet.at(17) == kind;
+    return aurora_presence_matches(reinterpret_cast<const uint8_t *>(packet.constData()), packet.size(), kind);
 }
 
 QByteArray json(QJsonObject object)
@@ -51,8 +52,8 @@ QByteArray accountParams(QJsonObject fields, const AccountIdentity &account)
 
 bool tailnetIpv4(const QHostAddress &address)
 {
-    static const QHostAddress subnet(QStringLiteral("100.64.0.0"));
-    return address.protocol() == QAbstractSocket::IPv4Protocol && address.scopeId().isEmpty() && address.isInSubnet(subnet, 10);
+    return address.protocol() == QAbstractSocket::IPv4Protocol && address.scopeId().isEmpty() &&
+           aurora_ipv4_kind(address.toIPv4Address()) == AURORA_ADDRESS_TAILNET_NODE;
 }
 
 bool validPort(int port)
@@ -77,6 +78,7 @@ struct EmbeddedStatusClient::Reply
 
     StatusError error;
     std::optional<Status> status;
+    QString path;
     std::optional<bool> loginPending;
     QByteArray packet;
     QString remoteId;
@@ -125,8 +127,8 @@ bool PairingLease::close()
     return client && client->requestClose(*this);
 }
 
-EmbeddedStatusClient::EmbeddedStatusClient(QString executable, QString stateDirectory, QObject *parent)
-    : QObject(parent), executable(std::move(executable)), stateDirectory(QDir::cleanPath(stateDirectory))
+EmbeddedStatusClient::EmbeddedStatusClient(QString executable, QString stateDirectory, QObject *parent, Mode mode)
+    : QObject(parent), executable(std::move(executable)), stateDirectory(QDir::cleanPath(stateDirectory)), mode_(mode)
 {
     qRegisterMetaType<StatusError>();
     qRegisterMetaType<StatusResult>();
@@ -189,6 +191,17 @@ bool EmbeddedStatusClient::isAvailable() const
 {
     const QFileInfo file(executable);
     return file.isAbsolute() && file.isFile() && file.isExecutable();
+}
+
+quint64 EmbeddedStatusClient::requestPath(const QString &self, const QString &peerId, const QHostAddress &address)
+{
+    if (self.isEmpty() || peerId.isEmpty() || address.isNull() ||
+        (mode_ == Mode::Embedded && process.state() != QProcess::Running) ||
+        std::any_of(requests.cbegin(), requests.cend(), [](const Request &r) { return r.operation == Operation::Path; }))
+        return 0;
+    Request request{Operation::Path, 0};
+    request.params = json({{"self", self}, {"peerId", peerId}, {"address", address.toString()}});
+    return startRequest(std::move(request));
 }
 
 bool EmbeddedStatusClient::requestStatus(quint64 generation)
@@ -440,20 +453,23 @@ quint64 EmbeddedStatusClient::startRequest(Request request)
     // Reserve space for the string ID, method, envelope and newline in Go's scanner limit.
     if (stopping || request.params.size() >= maxRequestBytes - 128)
         return 0;
-    const bool presence = request.operation == Operation::Presence;
-    if (presence) {
+    const bool diagnostic = request.operation == Operation::Path;
+    if (!diagnostic && mode_ == Mode::SystemPathOnly)
+        return 0;
+    const bool background = diagnostic || request.operation == Operation::Presence;
+    if (request.operation == Operation::Presence) {
         const auto count = std::count_if(requests.cbegin(), requests.cend(), [](const Request &pending) {
             return pending.operation == Operation::Presence;
         });
         if (count >= maxPresenceRequests)
             return 0;
-    } else if (foreground || !closes.isEmpty()) {
+    } else if (!diagnostic && (foreground || !closes.isEmpty())) {
         return 0;
     }
     const quint64 id = ++serial;
     request.expires = clock.elapsed() + requestTimeoutMs;
     requests.insert(id, std::move(request));
-    if (!presence)
+    if (!background)
         foreground = id;
     scheduleDeadline();
     dispatch.start(0);
@@ -483,6 +499,10 @@ void EmbeddedStatusClient::pump()
         }
         if (!isAvailable())
             return fail(StatusError::Unavailable);
+        if (mode_ == Mode::SystemPathOnly) {
+            process.start(executable, {QStringLiteral("--system-path")});
+            return;
+        }
         if (!QDir::isAbsolutePath(stateDirectory) || QDir(stateDirectory).isRoot())
             return fail(StatusError::InvalidStateDirectory);
         process.start(executable, {QStringLiteral("--state-dir"), stateDirectory});
@@ -498,6 +518,7 @@ void EmbeddedStatusClient::pump()
         const char *method = nullptr;
         switch (request->operation) {
         case Operation::Status: method = "status"; break;
+        case Operation::Path: method = "path"; break;
         case Operation::Login: method = "login"; break;
         case Operation::Logout: method = "logout"; break;
         case Operation::Host: method = "host"; break;
@@ -523,6 +544,10 @@ void EmbeddedStatusClient::scheduleDeadline()
 {
     qint64 earliest = closes.isEmpty() ? -1 : closes.head().expires;
     for (const auto &request : requests) {
+        // A slow observer cannot invalidate a playing stream's helper. Leave
+        // at most one outstanding ID for a late reply; the UI expires its sample.
+        if (request.operation == Operation::Path && mode_ == Mode::Embedded)
+            continue;
         auto expires = request.expires;
         if (request.operation == Operation::Presence && !request.reportedTimeout)
             expires -= requestTimeoutMs - presenceTimeoutMs;
@@ -542,6 +567,8 @@ void EmbeddedStatusClient::expireRequests()
     for (const auto id : requests.keys()) {
         auto request = requests.find(id);
         if (request == requests.end())
+            continue;
+        if (request->operation == Operation::Path && mode_ == Mode::Embedded)
             continue;
         if (request->expires <= now)
             return fail(StatusError::Timeout);
@@ -593,7 +620,7 @@ void EmbeddedStatusClient::receive()
             return fail(StatusError::ResponseTooLarge);
 
         auto reply = decode(*request, echoed, line, frame);
-        if (clock.elapsed() >= request->expires)
+        if (request->operation != Operation::Path && clock.elapsed() >= request->expires)
             return fail(StatusError::Timeout);
         if (reply.error == StatusError::InvalidResponse || reply.error == StatusError::ResponseTooLarge
             || ((request->operation == Operation::Close || request->operation == Operation::PairClose)
@@ -633,7 +660,11 @@ EmbeddedStatusClient::Reply EmbeddedStatusClient::decode(const Request &request,
         return StatusError::InvalidResponse;
 
     Reply reply;
-    if (request.operation == Operation::Presence) {
+    if (request.operation == Operation::Path) {
+        const auto value = result.toString();
+        if (value == "direct" || value == "derp" || value == "peer-relay")
+            reply.path = value;
+    } else if (request.operation == Operation::Presence) {
         const auto encoded = result.toString().toLatin1();
         if (encoded.size() != presenceSize / 3 * 4)
             return StatusError::InvalidResponse;
@@ -727,6 +758,9 @@ void EmbeddedStatusClient::notify(quint64 id, const Request &completed, Reply re
         break;
     case Operation::Publish:
         emit publishFinished(completed.generation, reply.error);
+        break;
+    case Operation::Path:
+        emit pathFinished(id, reply.path);
         break;
     case Operation::Presence:
         if (!completed.reportedTimeout)

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "LifecycleController.h"
-#include "../../../../../../protocol/identity/ClientProof.h"
+#include "ClientProof.h"
 #include "LoopbackFixture.h"
 #ifdef Q_OS_WIN
 #include "HostServiceProvisioner.h"

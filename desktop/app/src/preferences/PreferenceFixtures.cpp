@@ -43,6 +43,7 @@ void fresh(const QString &directory)
     const StreamPreferences stream(directory);
     CHECK(general.closeToTray());
     CHECK(general.fullScreenTopBarReveal());
+    CHECK(general.adaptiveBitrateEnabled());
     CHECK(general.fullScreenFloatingBall());
     CHECK(general.sleepMode() == SleepMode::System);
     CHECK(!general.managedHostAllowed());
@@ -79,6 +80,9 @@ void fresh(const QString &directory)
     CHECK(!general.managedHostAllowed());
     CHECK(general.setCloseToTray(false));
     CHECK(general.setFullScreenTopBarReveal(false));
+    CHECK(general.setAdaptiveBitrateEnabled(false));
+    CHECK(!GeneralPreferences(directory).adaptiveBitrateEnabled());
+    CHECK(general.setAdaptiveBitrateEnabled(true));
     CHECK(general.setFullScreenFloatingBall(false));
     CHECK(general.setSleepMode(SleepMode::OnAc));
     CHECK(general.setManagedHostAllowed(true));
@@ -215,6 +219,9 @@ void failures(const QString &directory)
     const StreamPreferences stream(directory);
     CHECK(!stream.set("fps", " 30") && !stream.set("unknown", "on"));
     CHECK(!stream.set("bitrate", "+500") && !stream.set("bitrate", "150001"));
+    CHECK(!stream.set(QStringLiteral("fps\0suffix"), "60"));
+    CHECK(!stream.set("bitrate", QStringLiteral("500\0suffix")));
+    CHECK(!stream.set("fps", QStringLiteral("６０")));
     CHECK(!general.setSleepMode(static_cast<SleepMode>(99)));
     CHECK(!QFileInfo::exists(directory));
     CHECK(QDir().mkpath(directory));

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ServerInfo.h"
 
-#include <QSet>
+#include <vector>
 #include <QXmlStreamReader>
 
 namespace Aurora::Discovery::ServerInfo {
@@ -24,38 +24,33 @@ std::optional<StreamHost> parse(const QByteArray &xml, const Endpoint &remote, b
         reader.attributes().value(QLatin1String("status_code")) != QLatin1String("200"))
         return std::nullopt;
 
-    const static QSet<QString> fields{
-        QStringLiteral("PairStatus"), QStringLiteral("appversion"), QStringLiteral("uniqueid"),
-        QStringLiteral("hostname"), QStringLiteral("AuroraEncoderStatus"),
-        QStringLiteral("AuroraPower"), QStringLiteral("AuroraSessionPrivacy"),
-        QStringLiteral("AuroraSessionPrivacyDisplayOff")
-    };
-    QHash<QString, QString> values;
+    const auto count = aurora_serverinfo_count();
+    std::vector<QByteArray> storage(count);
+    std::vector<char *> values(count);
     while (reader.readNextStartElement()) {
-        const auto name = reader.name().toString();
-        if (reader.namespaceUri().isEmpty() && fields.contains(name) && !values.contains(name))
-            values.insert(name, reader.readElementText(QXmlStreamReader::IncludeChildElements));
-        else
+        size_t i = 0;
+        while (i < count && reader.name() != QLatin1String(aurora_serverinfo_name(i)))
+            ++i;
+        if (reader.namespaceUri().isEmpty() && i < count && !values[i]) {
+            storage[i] = reader.readElementText(QXmlStreamReader::IncludeChildElements).toUtf8();
+            values[i] = storage[i].data();
+        } else {
             reader.skipCurrentElement();
+        }
     }
     while (!reader.atEnd())
         reader.readNext();
+    aurora_serverinfo info{};
     if (reader.hasError() || reader.characterOffset() > MaxDocumentSize ||
-        !values.contains(QStringLiteral("PairStatus")) || !values.contains(QStringLiteral("appversion")))
+        !aurora_serverinfo_normalize(values.data(), count, remote.port, 0, &info))
         return std::nullopt;
 
-    const auto id = values.value(QStringLiteral("uniqueid")).trimmed();
-    const auto name = values.value(QStringLiteral("hostname")).trimmed();
-    if (id.isEmpty() || id.size() > 128 || name.isEmpty())
-        return std::nullopt;
-
-    StreamHost host{{remote.address, remote.port}, id, name};
+    StreamHost host{{remote.address, remote.port}, QString::fromUtf8(info.id), QString::fromUtf8(info.hostname)};
     host.viaEmbeddedTailnet = viaEmbeddedTailnet;
-    host.encoderProbePending = values.value(QStringLiteral("AuroraEncoderStatus")) == QLatin1String("probing");
-    host.supportsPower = values.value(QStringLiteral("AuroraPower")) == QLatin1String("1");
-    host.supportsSessionPrivacy = values.value(QStringLiteral("AuroraSessionPrivacy")) == QLatin1String("1");
-    host.supportsSessionPrivacyDisplayOff =
-        values.value(QStringLiteral("AuroraSessionPrivacyDisplayOff"), QStringLiteral("1")) == QLatin1String("1");
+    host.encoderProbePending = info.probing;
+    host.supportsPower = info.power;
+    host.supportsSessionPrivacy = info.privacy;
+    host.supportsSessionPrivacyDisplayOff = info.display_off;
     return host;
 }
 

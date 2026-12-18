@@ -38,11 +38,6 @@ QtObject {
         ]},
         bitrate: {value: Number(values.bitrate), writable: bitrateWritable,
             minimum: 500, maximum: bitrateMaximum, step: 500},
-        codec: {value: values["video-codec"], writable: writable, options: [
-            {value: "auto", label: qsTr("自动")}, {value: "H.264", label: "H.264"},
-            {value: "HEVC", label: "HEVC"}, {value: "AV1", label: "AV1"}
-        ]},
-        hdr: {value: values.hdr === "on", writable: writable},
         audioConfiguration: {value: values["audio-config"], writable: writable, options: [
             {value: "stereo", label: qsTr("立体声")}, {value: "5.1-surround", label: qsTr("5.1 环绕声")},
             {value: "7.1-surround", label: qsTr("7.1 环绕声")}

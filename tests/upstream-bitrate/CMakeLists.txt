@@ -8,5 +8,6 @@ enable_testing()
 
 add_executable(AuroraUpstreamBitrateTests BitrateTests.cpp)
 target_compile_features(AuroraUpstreamBitrateTests PRIVATE cxx_std_20)
-target_link_libraries(AuroraUpstreamBitrateTests PRIVATE Qt${QT_VERSION_MAJOR}::Core)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../shared/AuroraShared.cmake")
+target_link_libraries(AuroraUpstreamBitrateTests PRIVATE Aurora::Shared Qt${QT_VERSION_MAJOR}::Core)
 add_test(NAME AuroraUpstreamBitrateTests COMMAND AuroraUpstreamBitrateTests)

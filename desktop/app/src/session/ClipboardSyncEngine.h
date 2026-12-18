@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QByteArray>
+#include "aurora_clipboard.h"
+#include <memory>
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -36,7 +37,7 @@ class ClipboardSyncEngine : public QObject
 
 public:
     ClipboardSyncEngine(LocalClipboardAdapter local, RemoteClipboardTransport remote, QObject *parent = nullptr);
-    bool enabled() const { return enabled_; }
+    bool enabled() const { return aurora_clipboard_enabled(state_.get()); }
     bool available() const { return available_; }
     QString statusMessage() const { return message_; }
 
@@ -51,24 +52,17 @@ signals:
     void statusMessageChanged();
 
 private:
-    void pushLocal();
-    void transportFailed(const QString &error);
+    void dispatch(aurora_clipboard_event_t event, const QString &error = {},
+                  const QString &text = {}, bool concealed = false);
     void setStatus(bool available, const QString &message);
 
     LocalClipboardAdapter local_;
     RemoteClipboardTransport remote_;
     QTimer poll_;
     QTimer retry_;
-    bool enabled_ = false;
+    std::unique_ptr<aurora_clipboard_t, decltype(&aurora_clipboard_destroy)> state_{
+        aurora_clipboard_create(), aurora_clipboard_destroy};
     bool available_ = false;
-    bool reading_ = false;
-    bool writing_ = false;
-    bool localPending_ = false;
-    bool oversizedLocal_ = false;
-    quint64 generation_ = 0;
-    quint64 localRevision_ = 0;
-    int retryMs_ = 2000;
-    QByteArray lastSyncedHash_;
     QString message_;
 };
 

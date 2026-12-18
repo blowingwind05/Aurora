@@ -10,13 +10,10 @@ using Aurora::Discovery::StreamHost;
 using Supervisor = Aurora::Session::SessionSupervisor;
 namespace Stream = Aurora::Stream;
 
-constexpr int observePoorRouteMs = 8000;
-constexpr int retryPreferredLanMs = 30000;
-constexpr int switchCooldownMs = 30000;
-constexpr int healthyLanMedianMs = 50;
+constexpr int switchCooldownMs = AURORA_ROUTE_COOLDOWN_MS;
 constexpr int waitForRelayMs = 4000;
 constexpr int probeDeadlineMs = 7500;
-constexpr int comparisonBudgetMs = 12000;
+constexpr int comparisonBudgetMs = AURORA_ROUTE_ROUND_MS;
 constexpr int maxProbeResponseBytes = 128;
 constexpr int maxNearbyRoutes = 4;
 
@@ -80,27 +77,44 @@ void NativeDesktop::initializeRouteQuality()
     }
 }
 
-bool NativeDesktop::canMeasureRouteQuality() const
+aurora_route_plan_t NativeDesktop::routePlan(bool recovering) const
 {
-    if (!ownsConnection() || (pairingAttempt && pairingAttempt->renewingGrant) ||
+    if (!ownsConnection() || !connection->selected ||
+        connection->certificateSha256.size() != Aurora::Pairing::HostCertificateSha256Size)
+        return {};
+    if (!recovering && ((pairingAttempt && pairingAttempt->renewingGrant) ||
         !connection->launched || connection->retryRoute || connection->pendingRouteSwitch ||
-        !connection->resumeCertificateSha256.isEmpty() || !connection->prepared || !connection->selected ||
-        connection->certificateSha256.size() != Aurora::Pairing::HostCertificateSha256Size ||
-        !sessionSupervisor->canChangeRoute()) {
-        return false;
-    }
-    const auto &selected = *connection->selected;
-    const bool onTailnet = canPairOverRoute(selected);
-    if (selected.publicIpv6 || onTailnet)
-        return true;
+        !connection->resumeCertificateSha256.isEmpty() || !connection->prepared ||
+        !sessionSupervisor->canChangeRoute()))
+        return {};
 
-    const bool tailnetCandidate = !onTailnet && connection->tailnetFallback &&
-        canPairOverRoute(*connection->tailnetFallback);
-    const bool publicCandidate = connection->certificateSha256 == connection->publicCertificateSha256 &&
+    const auto &selected = *connection->selected;
+    const auto active = selected.publicIpv6 ? AURORA_ROUTE_PUBLIC_V6 :
+        canPairOverRoute(selected) ? AURORA_ROUTE_TAILNET : AURORA_ROUTE_LAN;
+    const bool mesh = connection->tailnetFallback &&
+        (recovering || canPairOverRoute(*connection->tailnetFallback));
+    const bool publicRoute = connection->certificateSha256 == connection->publicCertificateSha256 &&
         std::any_of(connection->publicRoutes.cbegin(), connection->publicRoutes.cend(), [&selected](const auto &route) {
             return route.endpoint.address != selected.endpoint.address;
         });
-    return sessionSupervisor->networkPoor() && (tailnetCandidate || publicCandidate);
+    return aurora_route_plan_build(active, mesh, publicRoute, connection->comparedPublicRoutes,
+        sessionSupervisor->networkPoor(), sessionSupervisor->networkPoorDurationMs(),
+        int(connection->routeSwitchCooldown.remainingTime()), recovering);
+}
+
+void NativeDesktop::queueRouteCandidates(const aurora_route_plan_t &plan)
+{
+    const auto &selected = *connection->selected;
+    const auto add = [&](const StreamHost &route) {
+        if ((route.endpoint.address != selected.endpoint.address || route.endpoint.port != selected.endpoint.port ||
+             route.viaEmbeddedTailnet != selected.viaEmbeddedTailnet) &&
+            Aurora::Discovery::sameHostIdentity(route.id, selected.id))
+            routeQuality->remaining.enqueue(route);
+    };
+    if (plan.discover_lan && connection->preferredLan) add(*connection->preferredLan);
+    if (plan.try_tailnet && connection->tailnetFallback) add(*connection->tailnetFallback);
+    if (plan.try_public)
+        for (const auto &route : connection->publicRoutes) add(route);
 }
 
 bool NativeDesktop::ownsRouteQuality() const
@@ -110,7 +124,7 @@ bool NativeDesktop::ownsRouteQuality() const
         return false;
     switch (routeQuality->mode) {
     case RouteCheckMode::Playing:
-        return canMeasureRouteQuality() && (!routeQuality->comparingWeakRoute || sessionSupervisor->networkPoor());
+        return routePlan().enabled && (!routeQuality->comparingWeakRoute || sessionSupervisor->networkPoor());
     case RouteCheckMode::Recovery:
         return connection->recoveringRoute && sessionSupervisor->phase() == Supervisor::Phase::Idle;
     }
@@ -131,16 +145,13 @@ void NativeDesktop::updateRouteQuality()
         }
     }
 
-    if (!canMeasureRouteQuality()) {
+    const auto plan = routePlan();
+    if (!plan.enabled) {
         routeQualityDelay.stop();
         return;
     }
-    const bool weak = sessionSupervisor->networkPoor();
-    const int delay = weak ? int(qMax<qint64>(0, observePoorRouteMs - sessionSupervisor->networkPoorDurationMs()))
-                           : retryPreferredLanMs;
-    const int next = qMax(delay, int(connection->routeSwitchCooldown.remainingTime()));
-    if (!routeQualityDelay.isActive() || (weak && next < routeQualityDelay.remainingTime()))
-        routeQualityDelay.start(next);
+    if (!routeQualityDelay.isActive() || (plan.weak && plan.delay_ms < routeQualityDelay.remainingTime()))
+        routeQualityDelay.start(plan.delay_ms);
 }
 
 bool NativeDesktop::beginRouteRecovery()
@@ -174,24 +185,8 @@ void NativeDesktop::beginRecoveryRouteQuality()
     check.mode = RouteCheckMode::Recovery;
     check.attempt = connection->attempt;
     check.generation = tailnetGeneration;
-    check.current = Stream::RouteQuality{0, 0};
-
-    const auto &lost = *connection->selected;
-    const auto consider = [&](const StreamHost &route) {
-        if ((route.endpoint.address != lost.endpoint.address || route.endpoint.port != lost.endpoint.port ||
-             route.viaEmbeddedTailnet != lost.viaEmbeddedTailnet) &&
-            Aurora::Discovery::sameHostIdentity(route.id, lost.id)) {
-            check.remaining.enqueue(route);
-        }
-    };
-    if (connection->preferredLan)
-        consider(*connection->preferredLan);
-    if (connection->tailnetFallback)
-        consider(*connection->tailnetFallback);
-    if (connection->certificateSha256 == connection->publicCertificateSha256) {
-        for (const auto &route : connection->publicRoutes)
-            consider(route);
-    }
+    check.survey.recovering = true;
+    queueRouteCandidates(routePlan(true));
 
     routeQualityBudget.start(comparisonBudgetMs);
     if (!probeSessionLanForRouteQuality())
@@ -200,39 +195,20 @@ void NativeDesktop::beginRecoveryRouteQuality()
 
 void NativeDesktop::beginRouteQuality()
 {
-    if (!canMeasureRouteQuality() || routeQuality)
-        return;
-    const bool weak = sessionSupervisor->networkPoor();
-    if (weak && sessionSupervisor->networkPoorDurationMs() < observePoorRouteMs) {
+    if (routeQuality) return;
+    const auto plan = routePlan();
+    if (!plan.enabled) return;
+    if (plan.weak && plan.delay_ms > 0) {
         updateRouteQuality();
         return;
     }
     auto &check = routeQuality.emplace();
     check.attempt = connection->attempt;
     check.generation = tailnetGeneration;
-    check.comparingWeakRoute = weak;
-    const auto &selected = *connection->selected;
-    const bool onTailnet = canPairOverRoute(selected);
-    const auto &lan = connection->preferredLan;
-    if ((selected.publicIpv6 || onTailnet) && lan &&
-        Aurora::Discovery::sameHostIdentity(lan->id, selected.id))
-        check.remaining.enqueue(*lan);
-
-    if (weak) {
-        const auto &fallback = connection->tailnetFallback;
-        if (!onTailnet && fallback && canPairOverRoute(*fallback) &&
-            Aurora::Discovery::sameHostIdentity(fallback->id, selected.id))
-            check.remaining.enqueue(*fallback);
-    }
-    if (connection->certificateSha256 == connection->publicCertificateSha256 &&
-        (weak || (onTailnet && !connection->comparedPublicRoutes))) {
-        for (const auto &route : connection->publicRoutes) {
-            if (route.endpoint.address != selected.endpoint.address)
-                check.remaining.enqueue(route);
-        }
-    }
+    check.comparingWeakRoute = plan.weak;
+    queueRouteCandidates(plan);
     routeQualityBudget.start(comparisonBudgetMs);
-    if (!(selected.publicIpv6 || onTailnet) || !probeSessionLanForRouteQuality())
+    if (!plan.discover_lan || !probeSessionLanForRouteQuality())
         startRouteComparison();
 }
 
@@ -354,18 +330,15 @@ void NativeDesktop::routeProbeFinished(std::optional<Stream::RouteQuality> sampl
                 updateRouteQuality();
             return;
         }
-        check.current = *sample;
+        check.survey.current = *sample;
+        if (connection->selected && !connection->selected->publicIpv6 &&
+            !canPairOverRoute(*connection->selected) && aurora_route_healthy_lan(*sample))
+            check.remaining.clear();
     } else if (sample) {
-        const bool healthyLan = check.testingLan && sample->successfulChecks == 3 &&
-            sample->medianMilliseconds <= healthyLanMedianMs;
-        const bool better = Stream::betterRouteQuality(*check.current, *sample) &&
-            (!check.bestQuality || Stream::betterRouteQuality(*check.bestQuality, *sample));
-        if ((healthyLan && !Stream::betterRouteQuality(*sample, *check.current)) ||
-            ((!check.testingLan || check.mode == RouteCheckMode::Recovery) && better)) {
+        const auto decision = aurora_route_consider(&check.survey, *sample, check.testingLan);
+        if (decision.prefer)
             check.best = check.candidate;
-            check.bestQuality = sample;
-        }
-        if (healthyLan)
+        if (decision.stop_comparison)
             check.remaining.clear();
     }
     probeNextRoute();

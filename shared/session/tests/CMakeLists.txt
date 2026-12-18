@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-only
+add_executable(AuroraCoreTests core_test.c)
+target_compile_features(AuroraCoreTests PRIVATE c_std_11)
+target_link_libraries(AuroraCoreTests PRIVATE Aurora::Shared)
+add_test(NAME core-shared COMMAND AuroraCoreTests)
+add_executable(AuroraDisplayWireTests display_wire_test.c)
+target_compile_features(AuroraDisplayWireTests PRIVATE c_std_11)
+target_link_libraries(AuroraDisplayWireTests PRIVATE Aurora::Shared)
+add_test(NAME display-wire-shared COMMAND AuroraDisplayWireTests)
+add_subdirectory(clipboard)
+add_subdirectory(preferences)
+add_subdirectory(video-change)

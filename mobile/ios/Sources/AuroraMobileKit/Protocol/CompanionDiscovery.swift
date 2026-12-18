@@ -1,6 +1,120 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
+import AuroraCoreC
 import Security
+import CryptoKit
+import ImageIO
+import UniformTypeIdentifiers
+
+struct DeviceCoverTarget: Sendable, Equatable {
+    let id: String
+    let key: String
+    let binding: CompanionBinding
+    let routes: [String]
+
+    init?(_ host: CompanionHost, account: AccountProfile, inventory: CompanionInventory) {
+        let device = host.device
+        let saved = host.binding
+        guard !account.id.isEmpty, !saved.peerID.isEmpty,
+              inventory.known[saved.peerID]?.matches(saved) == true,
+              let uuid = UUID(uuidString: saved.hostUUID), UUID(uuidString: device.hostUuid) == uuid,
+              let pin = AuroraHostPin(saved.pin) else { return nil }
+        id = device.id
+        binding = saved
+        let parts = [CompanionInventory.key(account), saved.peerID, uuid.uuidString, pin.hex]
+        let scope = parts.map { Data($0.utf8).base64EncodedString() }.joined(separator: ".")
+        key = Self.digest(Data(scope.utf8))
+        // Offline catalog rows retain the saved binding but have no live certificate.
+        let lan = device.lanAddress.flatMap { MobileAddressKind($0) == .lan && inventory.direct[$0] == saved.peerID ? $0 : nil }
+        let mesh = device.tailscaleAddress.flatMap { MobileAddressKind($0) == .tailnetNode ? $0 : nil }
+        routes = device.online && device.certSha256Hex == saved.pin
+            ? MobileMediaRoute.candidates(lan: lan, tailnet: mesh)
+            : []
+    }
+
+    static func digest(_ bytes: Data) -> String {
+        SHA256.hash(data: bytes).map { String(format: "%02X", $0) }.joined()
+    }
+}
+
+/// Serialized disk access and decode, independent of discovery and media startup.
+actor DeviceCoverCache {
+    struct Preview: Sendable {
+        let image: CGImage
+        let revision: String
+
+        init?(_ data: Data) {
+            guard data.count <= Int(AURORA_WALLPAPER_MAX_BYTES),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  CGImageSourceGetType(source) as String? == UTType.jpeg.identifier,
+                  let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = props[kCGImagePropertyPixelWidth] as? Int,
+                  let height = props[kCGImagePropertyPixelHeight] as? Int,
+                  max(width, height) <= Int(AURORA_WALLPAPER_MAX_EDGE),
+                  data.withUnsafeBytes({ raw in
+                      aurora_wallpaper_valid(raw.bindMemory(to: UInt8.self).baseAddress, raw.count,
+                                             Int32(clamping: width), Int32(clamping: height))
+                  }),
+                  let decoded = CGImageSourceCreateImageAtIndex(source, 0,
+                      [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+                  decoded.width == width, decoded.height == height,
+                  CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return nil }
+            image = decoded
+            revision = DeviceCoverTarget.digest(data)
+        }
+    }
+
+    private let directory: URL?
+    private var deadlines: [String: ContinuousClock.Instant] = [:]
+    init(directory: URL? = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
+        .first?.appendingPathComponent("AuroraDeviceCovers", isDirectory: true)) {
+        self.directory = directory
+    }
+
+    func cached(_ target: DeviceCoverTarget) -> Preview? {
+        guard !Task.isCancelled, let file = directory?.appendingPathComponent(target.key + ".jpg"),
+              let attr = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              attr.isRegularFile == true, attr.isSymbolicLink != true,
+              let size = attr.fileSize, size <= Int(AURORA_WALLPAPER_MAX_BYTES),
+              let data = try? Data(contentsOf: file) else { return nil }
+        return Preview(data)
+    }
+
+    // A nil result preserves the displayed image and the previous file, including on 204.
+    func refresh(_ target: DeviceCoverTarget, revision: String,
+                 request: @Sendable (String, CompanionBinding, String) async -> (status: Int, data: Data)?
+                     = { await AuroraProtocolService.wallpaper(host: $0, binding: $1, query: $2) }) async -> Preview? {
+        let now = ContinuousClock.now
+        guard !Task.isCancelled, !target.routes.isEmpty, let directory,
+              deadlines[target.key].map({ $0 <= now }) ?? true else { return nil }
+        var buffer = [CChar](repeating: 0, count: Int(AURORA_WALLPAPER_QUERY_SIZE))
+        let capacity = buffer.count
+        guard aurora_wallpaper_query(revision, &buffer, capacity) else { return nil }
+        let query = String(cString: buffer)
+        let deadline = now + .milliseconds(Int(AURORA_WALLPAPER_REFRESH_MS))
+        deadlines[target.key] = deadline
+        for host in target.routes {
+            guard !Task.isCancelled, deadlines[target.key] == deadline else { return nil }
+            guard let reply = await request(host, target.binding, query) else { continue }
+            guard !Task.isCancelled, deadlines[target.key] == deadline,
+                  reply.status != 204 else { return nil }
+            guard reply.status == 200, let preview = Preview(reply.data) else { continue }
+            guard preview.revision != revision, !Task.isCancelled else { return nil }
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                var options: Data.WritingOptions = .atomic
+                #if os(iOS)
+                options.insert(.completeFileProtection)
+                #endif
+                guard !Task.isCancelled else { return nil }
+                try reply.data.write(to: directory.appendingPathComponent(target.key + ".jpg"), options: options)
+                return preview
+            } catch { return nil }
+        }
+        return nil
+    }
+}
 
 struct CompanionPeer: Decodable, Sendable, Equatable {
     let id: String
@@ -8,6 +122,14 @@ struct CompanionPeer: Decodable, Sendable, Equatable {
     let ipv4: String
     let online: Bool
     let os: String
+    var lan: String? = nil
+
+    var isNode: Bool { MobileAddressKind(ipv4) == .tailnetNode }
+
+    var lanCandidate: String? {
+        guard isNode, let lan, MobileAddressKind(lan) == .lan else { return nil }
+        return lan
+    }
 }
 
 /// Only a successful grant followed by authenticated Sunshine serverinfo establishes this
@@ -28,20 +150,23 @@ struct CompanionHost: Sendable {
     let binding: CompanionBinding
     var device: AuroraDevice
     var lockState: AuroraAgentLockState?
+    var announced = false
 
-    mutating func apply(_ capabilities: AuroraAgentCapabilities?) {
-        let verified = capabilities?.`protocol` == AuroraAgentCapabilities.wireProtocol
-        let features = verified ? Set(capabilities?.features ?? []) : []
-        device.supportsPower = features.contains("power")
-        device.supportsFiles = features.contains("files")
-        device.supportsClipboard = features.contains("clipboard")
-        device.supportsTerminal = features.contains("terminal")
-        if !features.contains("lockState") { lockState = nil }
+    @discardableResult
+    mutating func apply(_ capabilities: AuroraAgentCapabilities?) -> Bool {
+        let features = capabilities?.declaration ?? aurora_agent_capabilities_t()
+        device.supportsPower = features.power
+        device.supportsFiles = features.files
+        device.supportsClipboard = features.clipboard
+        device.supportsTerminal = features.terminal
+        if !features.lock_state { lockState = nil }
+        return features.lock_state
     }
 }
 
 enum CompanionDiscovery {
     static func presence(_ peer: CompanionPeer) -> DecodedPresencePacket? {
+        guard peer.isNode else { return nil }
         let bridge = AuroraNativeBridge.shared
         var nonce = [UInt8](repeating: 0, count: 16)
         guard SecRandomCopyBytes(kSecRandomDefault, 16, &nonce) == errSecSuccess,
@@ -57,7 +182,7 @@ enum CompanionDiscovery {
                          client: AuroraAgentClient) async -> [CompanionHost] {
         let candidates = peers.filter { peer in
             !peer.id.isEmpty && ["windows", "macos", "darwin"].contains(peer.os.lowercased())
-                && AuroraTLSRoute.isTailnet(peer.ipv4)
+                && peer.isNode
         }
         // Keep a slow or sleeping PC from serializing discovery for the whole account.
         return await withTaskGroup(of: (Int, CompanionHost?).self) { group in
@@ -66,7 +191,8 @@ enum CompanionDiscovery {
             @Sendable func resolve(_ index: Int, _ peer: CompanionPeer) async -> (Int, CompanionHost?) {
                 guard !Task.isCancelled else { return (index, nil) }
                 let cached = known[peer.id]
-                if peer.online, let announcement = presence(peer), announcement.hosting,
+                let reply = peer.online ? presence(peer) : nil
+                if let announcement = reply, announcement.hosting,
                    !Task.isCancelled,
                    let grant = try? await AuroraTailnetGrant.authorizeWithServerInfo(
                        peerID: peer.id, address: peer.ipv4, expectedHostCertHex: cached?.pin,
@@ -78,7 +204,9 @@ enum CompanionDiscovery {
                     return (index, found)
                 }
                 guard let cached else { return (index, nil) }
-                return (index, offline(cached, address: peer.ipv4))
+                var knownHost = offline(cached, address: peer.ipv4)
+                knownHost.announced = reply != nil
+                return (index, knownHost)
             }
             for _ in 0..<min(4, candidates.count) {
                 if let (index, peer) = next.next() {
@@ -96,33 +224,32 @@ enum CompanionDiscovery {
     }
 
     static func offline(_ binding: CompanionBinding, address: String) -> CompanionHost {
-        let mesh = AuroraTLSRoute.isTailnet(address)
+        let kind = MobileAddressKind(address)
         let device = AuroraDevice(id: "host-" + binding.hostUUID, name: binding.name, platform: binding.platform,
-            online: false, canStream: false, lanAddress: mesh ? nil : address,
-            tailscaleAddress: mesh ? address : nil, hostUuid: binding.hostUUID)
+            online: false, canStream: false, lanAddress: kind == .lan ? address : nil,
+            tailscaleAddress: kind == .tailnetNode ? address : nil, hostUuid: binding.hostUUID)
         return CompanionHost(binding: binding, device: device)
     }
 
     private static func capabilities(address: String, pin: String, peerID: String, platform: String,
                                      info: AuroraProtocolService.ServerInfo, client: AuroraAgentClient) async -> CompanionHost {
-        let mesh = AuroraTLSRoute.isTailnet(address)
+        let kind = MobileAddressKind(address)
         let binding = CompanionBinding(peerID: peerID, hostUUID: info.uniqueId, pin: pin,
                                        name: info.hostname, platform: platform)
         let device = AuroraDevice(id: "host-" + info.uniqueId, name: info.hostname, platform: platform,
-            online: true, canStream: true, lanAddress: mesh ? nil : address, tailscaleAddress: mesh ? address : nil,
+            online: true, canStream: true, lanAddress: kind == .lan ? address : nil, tailscaleAddress: kind == .tailnetNode ? address : nil,
             macAddress: info.mac.flatMap { $0.isEmpty || $0 == "00:00:00:00:00:00" ? nil : $0 },
             hostUuid: info.uniqueId, certSha256Hex: pin, serverCodecModeSupport: info.codecSupport)
         var host = CompanionHost(binding: binding, device: device)
         let capabilities = await client.queryCapabilities(host: address, certSha256Hex: pin)
-        host.apply(capabilities)
-        if capabilities?.features.contains("lockState") == true {
+        if host.apply(capabilities) {
             host.lockState = await client.queryLockState(host: address, certSha256Hex: pin)
         }
         return host
     }
 
     static func direct(_ address: String, binding: CompanionBinding, client: AuroraAgentClient) async -> CompanionHost? {
-        guard !Task.isCancelled, !AuroraTLSRoute.isTailnet(address),
+        guard !Task.isCancelled, MobileAddressKind(address) == .lan,
               let info = await AuroraProtocolService.probeServerInfo(host: address, certSha256Hex: binding.pin,
                                                                       expectedUUID: binding.hostUUID),
               !Task.isCancelled else { return nil }
@@ -154,33 +281,68 @@ struct CompanionInventory: Codable, Sendable {
     }
 
     mutating func attach(_ address: String, to binding: CompanionBinding) {
+        guard MobileAddressKind(address) == .lan else { return }
         direct = direct.filter { $0.value != binding.peerID }
         direct[address] = binding.peerID
         known[binding.peerID] = binding
     }
 
-    func merge(_ mesh: [CompanionHost], client: AuroraAgentClient) async -> [CompanionHost] {
-        var hosts = mesh
+    mutating func merge(_ mesh: [CompanionHost], peers: [CompanionPeer],
+                        client: AuroraAgentClient) async -> [CompanionHost] {
+        var local = [CompanionHost]()
+        var checked = Set<String>()
+        for peer in peers where peer.online {
+            guard !Task.isCancelled, let address = peer.lanCandidate, let binding = known[peer.id],
+                  direct[address] != peer.id,
+                  let found = await CompanionDiscovery.direct(address, binding: binding, client: client)
+            else { continue }
+            attach(address, to: binding)
+            checked.insert(address)
+            local.append(found)
+        }
         for address in direct.keys.sorted() {
-            guard !Task.isCancelled, let peer = direct[address], let binding = known[peer] else { continue }
-            let index = hosts.firstIndex { $0.binding.peerID == peer }
-            if let index, !hosts[index].binding.matches(binding) { continue }
-            if var found = await CompanionDiscovery.direct(address, binding: binding, client: client) {
-                if let index {
-                    found.device.tailscaleAddress = hosts[index].device.tailscaleAddress
-                    found.device.publicIPv6 = hosts[index].device.publicIPv6
-                    hosts[index] = found
-                } else {
-                    hosts.append(found)
-                }
-            } else if let index {
-                // A failed LAN route must not override a working mesh endpoint.
-                if !hosts[index].device.online { hosts[index].device.lanAddress = address }
-            } else {
-                hosts.append(CompanionDiscovery.offline(binding, address: address))
+            guard !Task.isCancelled, MobileAddressKind(address) == .lan, !checked.contains(address), let peer = direct[address],
+                  let binding = known[peer] else { continue }
+            if mesh.contains(where: { $0.binding.peerID == peer && !$0.binding.matches(binding) }) { continue }
+            let found = await CompanionDiscovery.direct(address, binding: binding, client: client)
+            if let found {
+                local.append(found)
+            } else if !mesh.contains(where: { $0.binding.peerID == peer && $0.device.online }) {
+                local.append(CompanionDiscovery.offline(binding, address: address))
             }
         }
-        var seen = Set<String>()
-        return hosts.filter { seen.insert($0.binding.hostUUID).inserted }
+        return Self.catalog(mesh: mesh, local: local)
+    }
+
+    static func catalog(mesh: [CompanionHost], local: [CompanionHost]) -> [CompanionHost] {
+        let hosts = mesh + local
+        guard !hosts.isEmpty else { return [] }
+        var keys = [String: Int32]()
+        func token(_ value: String) -> Int32 {
+            if value.isEmpty { return 0 }
+            if let key = keys[value] { return key }
+            let key = Int32(keys.count + 1)
+            keys[value] = key
+            return key
+        }
+        let candidates = hosts.enumerated().map { index, host in
+            aurora_presence_candidate(identity: token(host.binding.peerID),
+                host: token(host.binding.hostUUID.lowercased()), mesh: index < mesh.count,
+                live: host.announced || host.device.online, stream: host.device.canStream)
+        }
+        var rows = Array(repeating: aurora_presence_row(), count: hosts.count)
+        let count = aurora_presence_merge(candidates, candidates.count, true, &rows)
+        return rows.prefix(count).map { row in
+            var result = hosts[Int(row.primary)]
+            result.device.online = row.online
+            result.device.canStream = row.can_stream
+            if row.mesh >= 0 {
+                let remote = hosts[Int(row.mesh)].device
+                result.device.tailscaleAddress = remote.tailscaleAddress
+                result.device.publicIPv6 = remote.publicIPv6
+            }
+            if row.lan >= 0 { result.device.lanAddress = hosts[Int(row.lan)].device.lanAddress }
+            return result
+        }
     }
 }

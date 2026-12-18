@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "Discovery.h"
+#include "aurora_presence.h"
+#include <QVector>
 
 #include <QCollator>
 #include <QSet>
@@ -28,6 +30,20 @@ QHostAddress normalizeMappedAddress(const QHostAddress &address)
 }
 
 using StreamRoutes = QHash<QString, const StreamHost *>;
+
+struct PresenceIds {
+    QVector<QUuid> values{QUuid{}};
+    QHash<QUuid, int> keys;
+    int key(const QUuid &id) {
+        if (id.isNull()) return 0;
+        auto it = keys.constFind(id);
+        if (it != keys.cend()) return *it;
+        const int token = values.size();
+        values.append(id);
+        keys.insert(id, token);
+        return token;
+    }
+};
 
 StreamRoutes streamRoutes(const QList<StreamHost> &hosts)
 {
@@ -108,26 +124,14 @@ KnownIdentities resolveKnownIdentities(const QList<Device> &peers, const QList<P
     }
 
     KnownIdentities known;
+    PresenceIds ids;
     for (const auto &peer : peers) {
-        std::optional<QUuid> identity;
-        bool conflicting = false;
-        for (const auto &address : tailnetAddresses(peer)) {
-            const auto candidate = live.constFind(addressKey(address));
-            if (candidate == live.cend())
-                continue;
-            if (identity && *identity != candidate.value()) {
-                conflicting = true;
-                break;
-            }
-            identity = candidate.value();
-        }
-        if (conflicting)
-            continue;
-
-        if (identity)
-            known.insert(peer.id, *identity);
-        else if (const auto previous = saved.value(peer.id); !previous.isNull())
-            known.insert(peer.id, previous);
+        const auto addresses = tailnetAddresses(peer);
+        const int first = ids.key(live.value(addressKey(addresses.value(0))));
+        const int alternate = ids.key(live.value(addressKey(addresses.value(1))));
+        const int resolved = aurora_presence_identity(first, alternate, ids.key(saved.value(peer.id)));
+        if (resolved)
+            known.insert(peer.id, ids.values.at(resolved));
     }
     return known;
 }
@@ -166,33 +170,55 @@ QList<Device> merge(const QList<Device> &peers, const LanSnapshot *lan, const Ta
 {
     const auto lanRoutes = lan ? streamRoutes(lan->hosts) : StreamRoutes{};
     const auto tailnetRoutes = tailnet ? streamRoutes(tailnet->hosts) : StreamRoutes{};
-    QHash<QUuid, const PresentDevice *> local;
-    QList<QUuid> localOrder;
+    PresenceIds ids;
+    QVector<aurora_presence_candidate> candidates;
+    QVector<const StreamHost *> routes;
+    QVector<const Device *> mesh;
+    QVector<QString> hosts;
+    auto append = [&](const QUuid &id, const StreamHost *route, bool remote, bool live) {
+        int host = 0;
+        if (route) {
+            while (host < hosts.size() && !sameHostIdentity(hosts.at(host), route->id))
+                ++host;
+            if (host == hosts.size())
+                hosts.append(route->id);
+            ++host;
+        }
+        candidates.append(aurora_presence_candidate{ids.key(id), host, remote, live, route != nullptr});
+        routes.append(route);
+    };
     if (lan) {
-        for (const auto &device : lan->devices) {
-            auto entry = local.find(device.id);
-            if (entry == local.end()) {
-                local.insert(device.id, &device);
-                localOrder.append(device.id);
-            } else if (!lanRoutes.contains(addressKey(entry.value()->address)) &&
-                       lanRoutes.contains(addressKey(device.address))) {
-                entry.value() = &device;
+        for (const auto &item : lan->devices)
+            append(item.id, lanRoutes.value(addressKey(item.address)), false, !item.address.isNull());
+    }
+    const int offset = candidates.size();
+    if (tailnet) {
+        QSet<QString> present;
+        for (const auto &item : tailnet->devices)
+            present.insert(addressKey(item.address));
+        for (const auto &peer : peers) {
+            const auto id = tailnet->known.value(peer.id);
+            if (id.isNull()) continue;
+            bool live = false;
+            const StreamHost *route = nullptr;
+            for (const auto &address : tailnetAddresses(peer)) {
+                const auto key = addressKey(address);
+                if (!route) route = tailnetRoutes.value(key);
+                live |= present.contains(key);
             }
+            mesh.append(&peer);
+            append(id, route, true, live);
         }
     }
 
+    QVector<aurora_presence_row> rows(candidates.size());
+    const auto count = aurora_presence_merge(candidates.constData(), candidates.size(), false, rows.data());
     QList<Device> devices;
-    if (tailnet) {
-        QSet<QString> liveTailnet;
-        for (const auto &device : tailnet->devices)
-            liveTailnet.insert(addressKey(device.address));
-
-        for (const auto &peer : peers) {
-            const auto known = tailnet->known.constFind(peer.id);
-            if (known == tailnet->known.cend())
-                continue;
-
-            Device device;
+    for (size_t i = 0; i < count; ++i) {
+        const auto &row = rows.at(i);
+        Device device;
+        if (row.mesh >= 0) {
+            const auto &peer = *mesh.at(row.mesh - offset);
             device.id = peer.id;
             device.name = peer.name;
             device.platform = peer.platform;
@@ -200,43 +226,20 @@ QList<Device> merge(const QList<Device> &peers, const LanSnapshot *lan, const Ta
             device.alternateAddress = peer.alternateAddress;
             device.ipv6Address = peer.ipv6Address;
             device.tailnetVisible = true;
-            for (const auto &address : tailnetAddresses(peer)) {
-                const auto key = addressKey(address);
-                if (!device.tailnet) {
-                    if (const auto *route = tailnetRoutes.value(key))
-                        device.tailnet = *route;
-                }
-                device.online = device.online || liveTailnet.contains(key);
-            }
-
-            const auto *nearby = local.value(known.value());
-            if (nearby) {
-                const auto *route = lanRoutes.value(addressKey(nearby->address));
-                if (!device.tailnet || !route || sameHostIdentity(device.tailnet->id, route->id)) {
-                    if (route)
-                        device.lan = *route;
-                    device.lanAddress = nearby->address;
-                    local.remove(known.value());
-                }
-            }
-            device.online = device.online || device.tailnet.has_value() || !device.lanAddress.isNull();
-            devices.append(std::move(device));
+            if (const auto *route = routes.at(row.mesh)) device.tailnet = *route;
         }
-    }
-
-    for (const auto &id : std::as_const(localOrder)) {
-        const auto *peer = local.value(id);
-        if (!peer)
-            continue;
-        Device device;
-        device.id = QStringLiteral("lan:") + id.toString(QUuid::Id128);
-        device.name = peer->name;
-        device.platform = peer->platform;
-        device.address = peer->address;
-        device.lanAddress = peer->address;
-        device.online = true;
-        if (const auto *route = lanRoutes.value(addressKey(peer->address)))
-            device.lan = *route;
+        if (row.lan >= 0) {
+            const auto &nearby = lan->devices.at(row.lan);
+            if (row.mesh < 0) {
+                device.id = QStringLiteral("lan:") + nearby.id.toString(QUuid::Id128);
+                device.name = nearby.name;
+                device.platform = nearby.platform;
+                device.address = nearby.address;
+            }
+            device.lanAddress = nearby.address;
+            if (const auto *route = routes.at(row.lan)) device.lan = *route;
+        }
+        device.online = row.online;
         devices.append(std::move(device));
     }
 

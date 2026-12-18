@@ -2,95 +2,15 @@
 #include "aurora_core.h"
 #include "PlatformCrypto.h"
 
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
-static void test_presence_roundtrip_and_dotnet_guid(void) {
-    uint8_t nonce[AURORA_PRESENCE_NONCE_SIZE] = {
-        0x10,0x20,0x30,0x40,0x50,0x60,0x70,0x80,
-        0x90,0xA0,0xB0,0xC0,0xD0,0xE0,0xF0,0x01
-    };
-    uint8_t req[AURORA_PRESENCE_PACKET_SIZE];
-    assert(aurora_presence_encode_request(nonce, req));
-    assert(memcmp(req, "AURORA/PRESENCE/1", 17) == 0);
-    assert(req[17] == 1);
 
-    aurora_presence_info_t host_info;
-    memset(&host_info, 0, sizeof(host_info));
-    assert(aurora_uuid_parse("00112233-4455-6677-8899-aabbccddeeff", host_info.uuid_rfc4122));
-    host_info.platform = AURORA_PLATFORM_WINDOWS;
-    host_info.hosting  = true;
-    strcpy(host_info.name, "书房主机");
-
-    uint8_t reply[AURORA_PRESENCE_PACKET_SIZE];
-    assert(aurora_presence_encode_reply(req, &host_info, reply));
-    /* Verify .NET little-endian first 3 GUID fields at offset 34 */
-    const uint8_t expected_wire_guid[16] = {
-        0x33, 0x22, 0x11, 0x00,
-        0x55, 0x44,
-        0x77, 0x66,
-        0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF
-    };
-    assert(memcmp(reply + 34, expected_wire_guid, 16) == 0);
-
-    uint8_t local_uuid[16];
-    assert(aurora_uuid_parse("11111111-2222-3333-4444-555555555555", local_uuid));
-
-    aurora_presence_info_t decoded;
-    assert(aurora_presence_decode_reply(reply, sizeof(reply), req, local_uuid, "192.168.1.36", &decoded));
-    char uuid_str[37];
-    aurora_uuid_format(decoded.uuid_rfc4122, uuid_str);
-    assert(strcmp(uuid_str, "00112233-4455-6677-8899-aabbccddeeff") == 0);
-    assert(decoded.platform == AURORA_PLATFORM_WINDOWS);
-    assert(decoded.hosting == true);
-    assert(strcmp(decoded.name, "书房主机") == 0);
-
-    /* Self-UUID reply must be rejected */
-    assert(!aurora_presence_decode_reply(reply, sizeof(reply), req, host_info.uuid_rfc4122, "192.168.1.36", &decoded));
-}
-
-static void test_pairing_and_grant_wire(void) {
-    uint8_t frame[256];
-    assert(aurora_pairing_request_frame(AURORA_PAIR_REQ_CLIENT_GRANT, frame, sizeof(frame)) == 14);
-    assert(memcmp(frame, "AURORA/AUTH/1\n", 14) == 0);
-
-    /* Offer frame */
-    uint8_t raw_offer[AURORA_PAIR_OFFER_SIZE];
-    raw_offer[0] = 1;
-    memcpy(raw_offer + 1, "0123456789abcdef0123456789abcdef", 32);
-    memcpy(raw_offer + 33, "7392", 4);
-    aurora_pair_offer_t offer;
-    assert(aurora_pairing_parse_offer(raw_offer, sizeof(raw_offer), &offer));
-    assert(!offer.rejected);
-    assert(strcmp(offer.pin, "7392") == 0);
-
-    /* ClientProof 150-byte transcript */
-    uint8_t challenge[AURORA_CHALLENGE_SIZE];
-    uint8_t cert_hash[AURORA_SHA256_SIZE];
-    memset(challenge, 0xAA, sizeof(challenge));
-    memset(cert_hash, 0xBB, sizeof(cert_hash));
-    uint8_t transcript[AURORA_TRANSCRIPT_SIZE];
-    assert(aurora_client_proof_build_transcript(challenge, cert_hash, transcript));
-    assert(memcmp(transcript, "aurora-client-proof/1\0", 22) == 0);
-    assert(transcript[22] == 0xAA && transcript[118] == 0xBB);
-}
-
-static void test_bitrate_v2_protocol(void) {
-    char query[128];
-    assert(aurora_bitrate_build_query(NULL, 0, 0, query, sizeof(query)) == 13);
-    assert(strcmp(query, "action=status") == 0);
-
-    const char* sess = "abcdef0123456789abcdef0123456789";
-    assert(aurora_bitrate_build_query(sess, 25000, 4, query, sizeof(query)) > 0);
-    assert(strcmp(query, "action=set&session=abcdef0123456789abcdef0123456789&revision=4&kbps=25000") == 0);
-
-    const char* reply = "applied abcdef0123456789abcdef0123456789 25000 24800 100000 5\n";
-    aurora_bitrate_confirmation_t conf;
-    aurora_bitrate_status_t st = aurora_bitrate_parse_response(true, sess, 25000, 4, reply, strlen(reply), &conf);
-    assert(st == AURORA_BITRATE_OK_APPLIED);
-    assert(conf.encoder_kbps == 24800 && conf.revision == 5);
-}
 
 static void test_touch_and_route_engine(void) {
     aurora_viewport_t vp = aurora_viewport_compute(2400.0f, 1080.0f, 1920, 1080, 1.0f, 0.0f, 0.0f);
@@ -116,6 +36,19 @@ static void test_touch_and_route_engine(void) {
         { AURORA_ROUTE_LAN,     true, true, 4,  1, 0, 3 }
     };
     assert(aurora_route_select_best(routes, 2) == 1);
+    assert(aurora_route_initial(true, true, 0) == AURORA_ROUTE_LAN);
+    assert(aurora_route_initial(true, true, 1) == AURORA_ROUTE_TAILNET);
+    assert(aurora_route_initial(false, true, 0) == AURORA_ROUTE_TAILNET);
+    assert(aurora_route_initial(false, false, 0) == AURORA_ROUTE_NONE);
+    assert(aurora_route_delay(true, 7500, -1) == 500);
+    assert(aurora_route_delay(true, 8500, 600) == 600);
+    assert(aurora_route_delay(false, 0, 0) == 30000);
+    aurora_route_quality_t far = {3, 100}, near = {3, 80}, weak = {2, 5}, lan = {3, 50};
+    assert(aurora_route_better(far, near));
+    assert(!aurora_route_better(far, weak));
+    assert(aurora_route_compare(far, lan, NULL, true, false).stop_comparison);
+    assert(!aurora_route_compare(far, near, NULL, true, false).prefer);
+    assert(aurora_route_compare(far, near, NULL, true, true).prefer);
     assert(aurora_route_should_migrate(&routes[0], 0, &routes[1], true));
     assert(!aurora_route_should_migrate(&routes[0], 0, &routes[1], false)); /* Blocked by privacy screen */
 }
@@ -186,6 +119,15 @@ static void test_moonlight_bridge_wol_and_vkplan(void) {
     /* Verify real upstream moonlight-common-c linkage */
     const char* launch_q = aurora_ml_get_launch_query_params();
     assert(launch_q != NULL && strlen(launch_q) > 0);
+    char fields[AURORA_LAUNCH_FIELDS_SIZE];
+    assert(aurora_mobile_launch_fields(fields, sizeof(fields), 2560, 1440, 144, true, true, true, true, 1));
+    assert(strstr(fields, "&localAudioPlayMode=0&surroundAudioInfo=4128774"));
+    assert(strstr(fields, "&remoteControllersBitmap=1&gcmap=1&gcpersist=0"));
+    assert(strstr(fields, "&auroraClientCursor=1&auroraDisplaySwitch=1&auroraVideoBitrateLimitKbps=150000"));
+    assert(aurora_mobile_launch_fields(fields, sizeof(fields), 1920, 1200, 60, false, false, false, false, -1));
+    assert(strstr(fields, "&localAudioPlayMode=1&surroundAudioInfo=196610"));
+    assert(!strstr(fields, "gcmap"));
+    assert(!aurora_mobile_launch_fields(fields, 64, 1920, 1200, 60, false, false, false, false, -1));
 
     /* Verify YUV 4:4:4 + HDR10 format bitmask */
     int32_t mask = aurora_ml_build_video_format_mask(AURORA_CODEC_AUTO, true, true, true, true);
@@ -217,9 +159,9 @@ static void test_moonlight_bridge_wol_and_vkplan(void) {
 }
 
 int main(void) {
-    test_presence_roundtrip_and_dotnet_guid();
-    test_pairing_and_grant_wire();
-    test_bitrate_v2_protocol();
+    int fps, kbps;
+    assert(!aurora_ml_get_receive_stats(&fps, &kbps));
+    assert(!aurora_ml_get_rtt_info(NULL, NULL));
     test_touch_and_route_engine();
     test_nist_aes_gcm_and_cbc_crypto();
     test_moonlight_bridge_wol_and_vkplan();

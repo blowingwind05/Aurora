@@ -42,6 +42,7 @@ private:
     bool sendPendingSafetyChange();
     bool startSafetyCommand(Channel channel, QUuid &request, Stream::SessionSafetyAction action,
                             std::optional<int> gain = {});
+    aurora_safety_view_t gainView(int target = -1) const;
     void refreshAudioGain();
     void restoreAudioGain();
     bool startAudioGain(std::optional<int> gain = {});

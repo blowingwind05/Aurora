@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "../../../../../shared/protocol/aurora_presence.h"
 
 #include <QByteArray>
 #include <QHostAddress>
@@ -12,7 +13,10 @@
 
 namespace aurora::tailscale {
 
-enum class BackendState { Unknown, Starting, Stopped, NeedsLogin, NeedsApproval, Connected };
+enum class BackendState {
+    Unknown = AURORA_NODE_UNKNOWN, Starting = AURORA_NODE_STARTING, Stopped = AURORA_NODE_STOPPED,
+    NeedsLogin = AURORA_NODE_LOGIN, NeedsApproval = AURORA_NODE_APPROVAL, Connected = AURORA_NODE_CONNECTED
+};
 
 struct AccountIdentity
 {

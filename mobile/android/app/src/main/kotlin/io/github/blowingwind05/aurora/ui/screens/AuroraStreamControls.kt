@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.ui.screens
 
+import io.github.blowingwind05.aurora.core.AuroraNative
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -107,8 +108,10 @@ internal fun ColumnScope.StreamMenu(
         else -> "同步播放 · ${profile.streamVolumePercent}%"
     }
     val privacy = when {
-        session.privacyBusy -> "正在切换…"
-        !session.device.supportsPrivacy -> "不可用"
+        session.privacyRestoring -> "正在恢复显示器…"
+        session.privacyBusy -> "正在确认…"
+        !session.device.supportsPrivacy || session.privacyUnsupported -> "不可用"
+        !session.privacyConfirmed -> "未确认"
         session.privacyMode == PrivacyProtectionMode.Off -> "已关闭"
         else -> session.privacyMode.label
     }
@@ -234,7 +237,7 @@ private fun StreamSlider(
     format: (Int) -> String, commit: (Int) -> Unit,
 ) {
     // Local audio follows the finger. Send only the final bitrate to the remote encoder.
-    var preview by remember(value, enabled) { mutableStateOf<Int?>(null) }
+    var preview by remember(label, enabled) { mutableStateOf<Int?>(null) }
     val current = (preview ?: value).coerceIn(range.first, range.last)
     val readout = format(current)
     val blue = if (enabled) AuroraColors.Blue else AuroraColors.Muted
@@ -281,14 +284,15 @@ internal fun VideoSettings(
     val p = session.hostProfile
     val device = session.device
     val ready = !session.watchOnly && !session.switchingDisplay
-    Group("远端显示器", "新增虚拟屏", addDisplay.takeIf { ready && session.canCreateDisplay }) {
+    val idle = ready && session.pendingFps == null
+    Group("远端显示器", "新增虚拟屏", addDisplay.takeIf { idle && session.canCreateDisplay }) {
         session.sessionDisplays.ifEmpty { listOf(session.activeDisplay) }.chunked(3).forEach { displays ->
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 displays.forEach { d ->
-                    val active = d.id == session.activeDisplay.id
-                    Choice(d.name, active, ready && d.selectable) { selectDisplay(d) }
+                    val active = d.id == session.activeDisplayId
+                    Choice(d.name, active, ready && !active && d.selectable) { selectDisplay(d) }
                     if (d.isVirtual) {
-                        val closeable = ready && (d.removable || (active && session.sessionDisplays.any { !it.isVirtual && it.selectable }))
+                        val closeable = idle && (d.removable || (active && session.sessionDisplays.any { !it.isVirtual && it.selectable }))
                         Box(Modifier.size(44.dp).semantics { contentDescription = "关闭${d.name}" }
                             .clickable(enabled = closeable, role = Role.Button) { removeDisplay(d) },
                             contentAlignment = Alignment.Center) {
@@ -299,12 +303,13 @@ internal fun VideoSettings(
             }
         }
     }
-    val resolutions = listOf(HostResolutionMode.FollowHost, HostResolutionMode.P720,
-        HostResolutionMode.P1080, HostResolutionMode.P1440)
+    val resolutions = StreamPreferences.resolutions.filterNot { it == HostResolutionMode.P2160 }
+    val resolution = session.pendingResolution ?: p.resolutionMode
+    val canResize = idle && session.canResize
     Group("分辨率") {
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             resolutions.forEach { mode ->
-                Choice(mode.shortName, mode == p.resolutionMode, weight = if (mode == resolutions.first()) 1.4f else 1f) {
+                Choice(mode.shortName, mode == resolution, canResize, weight = if (mode == resolutions.first()) 1.4f else 1f) {
                     video(mode, null, null, null, null, null)
                 }
             }
@@ -312,43 +317,50 @@ internal fun VideoSettings(
     }
     Group("帧率") {
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            listOf(30, 60, 120, 144).forEach { fps ->
-                Choice(fps.toString(), fps == p.fps) { video(null, fps, null, null, null, null) }
+            StreamPreferences.fpsOptions.forEach { fps ->
+                Choice(fps.toString(), fps == (session.pendingFps ?: p.fps), idle && session.canSetFps) {
+                    video(null, fps, null, null, null, null)
+                }
             }
         }
     }
-    StreamSlider("视频码率", p.bitrateKbps, 500..150_000 step 500, enabled = true, live = false,
-        format = { if (it % 1000 == 0) "${it / 1000} Mbps" else "${it / 1000}.5 Mbps" }, commit = bitrate)
+    StreamSlider("视频码率", session.pendingBitrateKbps ?: session.metrics.bitrateKbps, StreamPreferences.bitrateSteps, enabled = !session.watchOnly, live = false,
+        format = { if (it % 1000 == 0) "${it / 1000} Mbps" else "${it / 1000f} Mbps" }, commit = bitrate)
     Group("更多分辨率") {
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Choice("铺满全屏", p.resolutionMode == HostResolutionMode.FitScreen) {
+            Choice("铺满全屏", resolution == HostResolutionMode.FitScreen, canResize) {
                 video(HostResolutionMode.FitScreen, null, null, null, null, null)
             }
-            if (session.activeDisplay.width >= 3200 || device.hostSupportsHevc || device.hostSupportsAv1 ||
-                p.resolutionMode == HostResolutionMode.P2160) {
-                Choice("4K", p.resolutionMode == HostResolutionMode.P2160) {
+            if (HostResolutionMode.P2160 in StreamPreferences.resolutions &&
+                (session.activeDisplay.width >= 3200 || device.hostSupportsHevc || device.hostSupportsAv1 ||
+                    p.resolutionMode == HostResolutionMode.P2160)) {
+                Choice("4K", resolution == HostResolutionMode.P2160, canResize) {
                     video(HostResolutionMode.P2160, null, null, null, null, null)
                 }
             }
         }
     }
     val (av1, hevc) = remember { AuroraStreamEngine.detectHardwareCodecs() }
+    fun plan(codec: VideoCodecOption, hdr: Boolean) = AuroraNative.videoPlan(
+        codec.coreCode, device.serverCodecModeSupport, av1, hevc, hdr, true)
+    val selected = plan(p.codec, p.hdrEnabled)
     Group("编码格式") {
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for (codec in VideoCodecOption.entries) {
-                if (codec == VideoCodecOption.AV1 && !(av1 && device.hostSupportsAv1)) continue
-                if (codec == VideoCodecOption.HEVC && !(hevc && (device.hostSupportsHevc || device.serverCodecModeSupport <= 1))) continue
+            for (codec in StreamPreferences.codecs) {
+                if (codec != VideoCodecOption.Auto && plan(codec, false).codec != codec.coreCode) continue
                 Choice(codec.badge, p.codec == codec) { video(null, null, codec, null, null, null) }
             }
         }
-        if (device.hostSupportsHdr10) Setting("HDR 10-bit", Symbol.Monitor, checked = p.hdrEnabled) {
+        if (plan(p.codec, true).hdr) Setting("HDR 10-bit", Symbol.Monitor, checked = p.hdrEnabled) {
             video(null, null, null, !p.hdrEnabled, null, null)
         }
-        if (device.hostSupportsYuv444) Setting("YUV 4:4:4", Symbol.Monitor, checked = p.yuv444Enabled) {
+        if (selected.yuv444) Setting("YUV 4:4:4", Symbol.Monitor, checked = p.yuv444Enabled) {
             video(null, null, null, null, !p.yuv444Enabled, null)
         }
     }
-    if (session.switchingDisplay) StreamHint("正在更新显示器…")
+    if (session.pendingResolution != null) StreamHint("正在确认分辨率…")
+    else if (session.switchingDisplay) StreamHint("正在更新显示器…")
+    else if (session.pendingFps != null) StreamHint("正在确认帧率…")
 }
 
 @Composable
@@ -414,7 +426,8 @@ internal fun AudioSettings(
 internal fun InputSettings(
     session: ActiveStreamSession, plans: List<VkPlanPreset>, usePlan: Boolean, dualStick: Boolean,
     onMode: (TouchInputMode) -> Unit, onPlan: (VkPlanPreset?) -> Unit, onEdit: () -> Unit,
-    onDualStick: (Boolean) -> Unit, onKeyboard: () -> Unit, onStats: (Boolean) -> Unit, onClipboard: () -> Unit,
+    onDualStick: (Boolean) -> Unit, onKeyboard: () -> Unit, onStats: (Boolean) -> Unit, onOpenText: () -> Unit,
+    clipboardReady: Boolean, onClipboardSync: (Boolean) -> Unit,
 ) {
     val p = session.hostProfile
     val enabled = !session.watchOnly
@@ -437,7 +450,10 @@ internal fun InputSettings(
         Setting("快捷扩展键盘", Symbol.Keyboard, enabled,
             if (session.extendedKeyboardVisible) "已展开" else "已收起", click = onKeyboard)
         Setting("性能统计", Symbol.Sliders, checked = p.showCornerStats) { onStats(!p.showCornerStats) }
-        Setting("剪贴板与文字", Symbol.Copy, enabled, click = onClipboard)
+        Setting("同步剪贴板", Symbol.Copy, clipboardReady, checked = session.clipboardEnabled) {
+            onClipboardSync(!session.clipboardEnabled)
+        }
+        Setting("发送文字", Symbol.Keyboard, enabled, click = onOpenText)
     }
     if (!enabled) StreamHint("当前为仅观看模式，无法发送输入。")
     if (enabled && p.inputMode == TouchInputMode.GamingVkPlan) {
@@ -459,22 +475,25 @@ internal fun InputSettings(
 internal fun PrivacySettings(
     session: ActiveStreamSession, state: AuroraUiState, setMode: (PrivacyProtectionMode) -> Unit, edit: () -> Unit,
 ) {
-    val supported = session.device.supportsPrivacy && !session.device.certSha256Hex.isNullOrBlank()
+    val supported = !session.privacyUnsupported && session.device.supportsPrivacy && !session.device.certSha256Hex.isNullOrBlank()
     val available = supported && !session.watchOnly && !session.privacyBusy && !state.savingWallpaper
     Group("隐私模式") {
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             for (mode in PrivacyProtectionMode.entries) {
-                Choice(mode.label, session.privacyMode == mode, available,
+                Choice(mode.label, session.privacyConfirmed && session.privacyMode == mode,
+                    available && (mode != PrivacyProtectionMode.DisplayOff || session.privacyDisplayOff),
                     weight = if (mode == PrivacyProtectionMode.Off) .65f else 1f) { setMode(mode) }
             }
         }
     }
-    Setting("设置隐私屏保", Symbol.Privacy, available && session.device.supportsCustomScreensaver,
+    Setting("设置隐私屏保", Symbol.Privacy, available && session.privacyConfirmed && session.device.supportsCustomScreensaver,
         state.savedWallpaper.title, click = edit)
     when {
         session.watchOnly -> StreamHint("仅观看模式无法更改隐私设置。")
         !supported -> StreamHint("当前连接不支持隐私保护。")
-        session.privacyBusy -> StreamHint("正在切换隐私模式…")
+        session.privacyRestoring -> StreamHint("正在恢复显示器并启动隐私屏保…")
+        session.privacyBusy -> StreamHint("正在确认隐私保护状态…")
+        !session.privacyConfirmed -> StreamHint("隐私保护状态暂未确认。")
         state.savingWallpaper -> StreamHint("正在保存样式…")
         !session.device.supportsCustomScreensaver -> StreamHint("被控端不支持自定义屏保。")
     }

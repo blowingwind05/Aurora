@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ControlAdapter.h"
+#include "aurora_session.h"
 
-#include "ClientProtocol.h"
+#include "../../../../../runtime/stream/session-control/SessionControlCodec.h"
 
 #include "EmbeddedStatusClient.h"
 #include "StreamProcess.h"
@@ -191,40 +192,6 @@ bool sameEndpoint(const Discovery::Endpoint &a, const Discovery::Endpoint &b)
         a.address.scopeId() == b.address.scopeId() && a.address == b.address;
 }
 
-Result parseBitrateResult(const Authorization &grant, const QByteArray &response)
-{
-    if (response == "unsupported")
-        return {Status::CapabilityUnavailable};
-    if (response == "stale")
-        return {Status::BitrateStale};
-    if (response == "busy")
-        return {Status::BitrateBusy};
-    if (response == "pending")
-        return {Status::BitratePending};
-    if (response == "expired")
-        return {Status::BitrateExpired};
-    if (response == "rejected")
-        return {Status::BitrateRejected};
-    if (response == "failed")
-        return {Status::BitrateFailed};
-
-    const bool setting = grant.operation == Operation::BitrateSet;
-    AuroraBitrate::Request request;
-    if (setting) {
-        if (!grant.bitrateChange)
-            return {Status::Unconfirmed};
-        const auto &change = *grant.bitrateChange;
-        request = {change.session.toLatin1(), QByteArray::number(change.kbps), change.revision};
-    }
-    AuroraBitrate::Confirmation reply;
-    if (!AuroraBitrate::parseConfirmation(request, response, reply))
-        return {Status::Unconfirmed};
-
-    return {setting ? Status::BitrateApplied : Status::BitrateReported, {},
-            VideoBitrate{QString::fromLatin1(reply.session), reply.requestedKbps, reply.encoderKbps,
-                         reply.maximumKbps, reply.revision}};
-}
-
 Result parseAppearanceResult(Operation operation, const QByteArray &response)
 {
     constexpr char binaryImage[] = "png\n";
@@ -237,8 +204,11 @@ Result parseAppearanceResult(Operation operation, const QByteArray &response)
         if (text == "unsupported")
             return {Status::CapabilityUnavailable};
         if (operation != Operation::AppearanceRead) {
-            if (text == "saved-live") return {Status::AppearanceRefreshQueued};
-            return {text == "saved" ? Status::Accepted : Status::Unconfirmed};
+            switch (aurora_privacy_save_result(0, text.constData(), text.size())) {
+            case AURORA_PRIVACY_SAVED_LIVE: return {Status::AppearanceRefreshQueued};
+            case AURORA_PRIVACY_SAVED: return {Status::Accepted};
+            default: return {Status::Unconfirmed};
+            }
         }
         if (text == "default")
             return {Status::AppearanceReported};
@@ -258,34 +228,6 @@ Result parseAppearanceResult(Operation operation, const QByteArray &response)
     if (!width || !height || width > 2880 || height > 2880)
         return {Status::InvalidImage};
     return {Status::AppearanceReported, {}, {}, encoded.isEmpty() ? png.toBase64() : encoded};
-}
-
-Result parseSafetyResult(const QByteArray &response, bool gainRequest)
-{
-    if (response == "unavailable")
-        return {Status::SafetyUnavailable};
-    if (response == "rejected")
-        return {Status::SafetyRejected};
-    if (response == "failed")
-        return {Status::SafetyFailed};
-    if (response == "pending")
-        return {Status::SafetyPending};
-    if (response == "unsupported")
-        return {Status::CapabilityUnavailable};
-
-    const std::string_view reply(response.constData(), static_cast<std::size_t>(response.size()));
-    if (gainRequest) {
-        const auto gain = StreamSession::parseCaptureGain(reply);
-        if (!gain)
-            return {Status::Unconfirmed};
-        Result result{Status::SafetyReported};
-        result.audioGain = gain;
-        return result;
-    }
-    const auto state = StreamSession::parseSafetyState(reply);
-    if (!state)
-        return {Status::Unconfirmed};
-    return {Status::SafetyReported, {}, {}, {}, {}, state};
 }
 
 Result parseResult(const Authorization &grant, int exitCode, const QByteArray &output)
@@ -309,31 +251,31 @@ Result parseResult(const Authorization &grant, int exitCode, const QByteArray &o
         const bool gainRequest = grant.safetyAction == SessionSafetyAction::GainStatus ||
                                  grant.safetyAction == SessionSafetyAction::GainSet;
         if (!gainRequest)
-            return parseSafetyResult(output.trimmed(), false);
+            return safetyReply(output.trimmed(), false);
         auto response = output;
         if (response.endsWith("\r\n"))
             response.chop(2);
         else if (response.endsWith('\n'))
             response.chop(1);
-        return parseSafetyResult(response, true);
+        return safetyReply(response, true);
     }
-    if (isBitrate(operation))
-        return parseBitrateResult(grant, output.trimmed());
+    if (isBitrate(operation)) {
+        if ((operation == Operation::BitrateSet) != grant.bitrateChange.has_value()) return {Status::Unconfirmed};
+        return bitrateReply(grant.bitrateChange, output.trimmed());
+    }
     if (isAppearance(operation))
         return parseAppearanceResult(operation, output);
     const auto response = QString::fromUtf8(output.constData(), output.size()).trimmed();
     if (isPower(operation))
         return {response == QLatin1String("accepted") ? Status::Accepted : Status::Unconfirmed};
-    if (response == QLatin1String("off"))
-        return {Status::PrivacyReported, PrivacyState::Off};
-    if (response == QLatin1String("on"))
-        return {Status::PrivacyReported, PrivacyState::On};
-    if (response == QLatin1String("display-off"))
-        return {Status::PrivacyReported, PrivacyState::DisplayOff};
-    if (response == QLatin1String("unavailable"))
-        return {Status::PrivacyReported, PrivacyState::Unavailable};
-    if (operation == Operation::PrivacyStatus && response == QLatin1String("unsupported"))
-        return {Status::PrivacyReported, PrivacyState::Unsupported};
+    const auto line = response.toUtf8();
+    switch (aurora_privacy_parse(line.constData(), line.size(), operation == Operation::PrivacyStatus)) {
+    case AURORA_PRIVACY_OFF: return {Status::PrivacyReported, PrivacyState::Off};
+    case AURORA_PRIVACY_ON: return {Status::PrivacyReported, PrivacyState::On};
+    case AURORA_PRIVACY_DISPLAY_OFF: return {Status::PrivacyReported, PrivacyState::DisplayOff};
+    case AURORA_PRIVACY_UNAVAILABLE: return {Status::PrivacyReported, PrivacyState::Unavailable};
+    case AURORA_PRIVACY_UNSUPPORTED: return {Status::PrivacyReported, PrivacyState::Unsupported};
+    }
     return {Status::Unconfirmed};
 }
 

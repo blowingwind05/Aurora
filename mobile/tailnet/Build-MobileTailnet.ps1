@@ -1,6 +1,6 @@
 #Requires -Version 7.3
 # Builds AuroraTailnet Mobile in-process library (.so for Android, .a/.h for iOS)
-# Reuses desktop/tailnet's verified tsnet core + mobile/tailnet multi-account & C-ABI bridge.
+# Reuses shared/tailnet with mobile/tailnet multi-account and C-ABI bindings.
 
 param(
     [ValidateSet('host-test', 'android-arm64', 'android-x64', 'ios-arm64', 'ios-sim-arm64')]
@@ -14,8 +14,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$version = '1.104.7'
-$commit = 'cbc74fe48ef1b1649f69a4d9a602319427e25102'
+. (Join-Path $PSScriptRoot '../../shared/tailnet/Source.ps1')
 
 if (-not (Test-Path -LiteralPath $GoExecutable)) {
     $GoExecutable = (Get-Command 'go' -CommandType Application -TotalCount 1).Source
@@ -52,15 +51,7 @@ $package = './cmd/aurora-tailnet-mobile'
 $packagePath = Join-Path $source $package
 $null = New-Item -ItemType Directory -Force -Path $packagePath
 
-# Copy shared desktop/tailnet files except desktop CLI main.go, desktop state_*.go & desktop tests
-$desktopTailnet = Join-Path $PSScriptRoot '../../desktop/tailnet'
-Get-ChildItem -LiteralPath $desktopTailnet -Filter '*.go' -File |
-    Where-Object { $_.Name -ne 'main.go' -and $_.Name -notlike 'state_*.go' -and $_.Name -notlike '*_test.go' } |
-    Copy-Item -Destination $packagePath -Force
-
-# Copy mobile/tailnet files
-Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.go' -File |
-    Copy-Item -Destination $packagePath -Force
+Copy-AuroraTailnetSources $PSScriptRoot $packagePath
 
 $features = '-tags=ts_omit_taildrop,ts_omit_drive,ts_omit_clientupdate,ts_omit_desktop_sessions'
 $flags = "-s -w -X tailscale.com/version.shortStamp=$version -X tailscale.com/version.gitCommitStamp=$commit"

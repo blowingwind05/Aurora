@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(aurora_core LANGUAGES C)
+project(aurora_core LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -93,10 +93,12 @@ add_library(auroracore STATIC
     src/aurora_core.c
     src/aurora_moonlight_bridge.c
 )
+set_target_properties(auroracore PROPERTIES OUTPUT_NAME AuroraMobileBridge)
 target_include_directories(auroracore PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
-target_link_libraries(auroracore PUBLIC aurora_moonlight_common)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../shared/AuroraShared.cmake")
+target_link_libraries(auroracore PUBLIC Aurora::Shared aurora_moonlight_common)
 if(UNIX AND NOT APPLE)
     target_link_libraries(auroracore PUBLIC m)
 endif()
@@ -104,7 +106,12 @@ endif()
 option(AURORA_CORE_BUILD_TESTS "Build aurora_core unit tests" ON)
 if(AURORA_CORE_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
     enable_testing()
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../shared/session/tests"
+                     "${CMAKE_CURRENT_BINARY_DIR}/shared-tests")
     add_executable(aurora_core_test tests/aurora_core_test.c)
     target_link_libraries(aurora_core_test PRIVATE auroracore)
     add_test(NAME aurora_core_test COMMAND aurora_core_test)
+    add_executable(aurora_receive_test tests/aurora_receive_test.c)
+    target_link_libraries(aurora_receive_test PRIVATE auroracore)
+    add_test(NAME aurora_receive_test COMMAND aurora_receive_test)
 endif()

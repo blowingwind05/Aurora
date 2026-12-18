@@ -10,6 +10,7 @@ import io.github.blowingwind05.aurora.model.MobileView
 import io.github.blowingwind05.aurora.model.WallpaperChoice
 import io.github.blowingwind05.aurora.protocol.AuroraIdentityStore
 import io.github.blowingwind05.aurora.protocol.AuroraProtocolClient
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -29,6 +30,44 @@ import java.security.Signature
 import java.util.UUID
 
 class AuroraMobileProtocolAndTouchTest {
+    @Test
+    fun strictFingerprintBytes() {
+        val pin = "aF".repeat(32)
+        assertArrayEquals(ByteArray(32) { 0xaf.toByte() }, AuroraNative.certificatePin(pin))
+        for (bad in listOf("", pin + " ", pin.dropLast(1), pin.dropLast(1) + "Ｇ", pin.dropLast(1) + "\u0000")) {
+            assertNull(AuroraNative.certificatePin(bad))
+        }
+    }
+
+    @Test
+    fun launchUsesOneHostFilteredPlan() {
+        val auto = AuroraNative.videoPlan(0, 0x30301, true, true, true, true)
+        assertEquals(AuroraNative.VideoPlan(0x301, 2, true, false), auto)
+        val fallback = AuroraNative.videoPlan(3, 0xC0101, true, true, true, true)
+        assertEquals(AuroraNative.VideoPlan(0x101, 2, false, true), fallback)
+        val fields = requireNotNull(AuroraNative.launchFields(2580, 1080, 120, fallback.hdr, fallback.yuv444, true, false))
+        assertTrue(fields.startsWith("&mode=2580x1080x120&hdrMode=0&chromaSamplingType=1&"))
+        assertTrue(fields.contains("&localAudioPlayMode=0&surroundAudioInfo=196610"))
+        assertEquals(1, fields.split('&').count { it == "auroraVideoBitrateLimitKbps=150000" })
+        assertEquals(2580 to 1080, HostResolutionMode.P1080.resolveDimensions(3440, 1440))
+        assertEquals(1920 to 1080, HostResolutionMode.FollowHost.resolveDimensions(1921, 1081))
+    }
+
+    @Test
+    fun presenceCatalogKeepsEvidenceAndBindingsSeparate() {
+        val rows = AuroraNative.mergePresence(listOf(
+            AuroraNative.PresenceCandidate("desk", null, false, true, false),
+            AuroraNative.PresenceCandidate("desk", "HOST-A", false, true, true),
+            AuroraNative.PresenceCandidate("desk", null, true, true, false),
+            AuroraNative.PresenceCandidate("saved", "host-a", false, false, false),
+            AuroraNative.PresenceCandidate("other", "host-b", true, false, false),
+        ))
+        assertEquals(listOf(
+            AuroraNative.PresenceRow(1, 1, 2, true, true),
+            AuroraNative.PresenceRow(4, -1, 4, false, false),
+        ), rows)
+        assertTrue(AuroraNative.mergePresence(emptyList()).isEmpty())
+    }
 
     @Test
     fun clientGrantSignsChallengeAndSendsDerCertificate() = runBlocking {
@@ -38,11 +77,17 @@ class AuroraMobileProtocolAndTouchTest {
             val client = AuroraProtocolClient(store)
             val identity = store.loadOrCreate()
             val challenge = ByteArray(96) { (it + 1).toByte() }
+            val scope = java.security.MessageDigest.getInstance("SHA-256").digest(
+                requireNotNull(AuroraNative.grantScope(9007199254740993L, "network".toByteArray(),
+                    "host-node".toByteArray(), "client-node".toByteArray())))
+            assertEquals("1de9b05ddd65cf3820f2fd028e322d0f1dc45d1c035f6c9236b698f842f45645",
+                scope.joinToString("") { "%02x".format(it) })
+            scope.copyInto(challenge, 64)
             val hostDigest = challenge.copyOfRange(32, 64)
             val key = ByteArray(32) { 42 }
             ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
                 server.soTimeout = 5000
-                val reply = async(Dispatchers.IO) { client.performLoopbackClientGrant(server.localPort, key) }
+                val reply = async(Dispatchers.IO) { client.performLoopbackClientGrant(server.localPort, key, scope) }
                 server.accept().use { socket ->
                     socket.soTimeout = 5000
                     val input = DataInputStream(socket.getInputStream())
@@ -111,6 +156,15 @@ class AuroraMobileProtocolAndTouchTest {
         assertEquals("windows", decoded.platform)
         assertTrue(decoded.hosting)
         assertEquals("书房主机", decoded.name)
+        fun readName(name: String): String? {
+            reply.fill(0, 52)
+            name.encodeToByteArray().copyInto(reply, 52)
+            return AuroraNative.decodePresenceReply(reply, req, "", "192.168.1.36")?.name
+        }
+        assertEquals("书房|🖥️", readName("　书房|🖥️　"))
+        assertEquals("192.168.1.36", readName("A\tB"))
+        assertEquals("192.168.1.36", readName("A\u0000B"))
+        assertNull(AuroraNative.decodePresenceReply(reply, req, decoded.uuid, "192.168.1.36"))
     }
 
     @Test

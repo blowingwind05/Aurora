@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "CompanionClient.h"
+#include "aurora_clipboard.h"
+#include "aurora_session.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QNetworkProxy>
@@ -11,6 +13,13 @@
 namespace Aurora {
 namespace {
 constexpr int frameLimit = 4 * 1024 * 1024;
+
+bool validClipboardText(const QString &text)
+{
+    if (text.size() > ACB_MAX_BYTES) return false;
+    const auto bytes = text.toUtf8();
+    return aurora_clipboard_valid_text(bytes.constData(), bytes.size());
+}
 }
 
 CompanionClient::CompanionClient(QString host, quint16 port, QByteArray pin, QSslConfiguration identity,
@@ -117,7 +126,7 @@ void CompanionClient::request(const QString &method, const QJsonObject &params, 
         return;
     }
     const auto id = QString::number(++nextId_);
-    const QJsonObject frame{{"jsonrpc","2.0"},{"id",id},{"method",method},{"params",params}};
+    const QJsonObject frame{{"jsonrpc",AURORA_AGENT_JSONRPC},{"id",id},{"method",method},{"params",params}};
     const auto data = QJsonDocument(frame).toJson(QJsonDocument::Compact) + '\n';
     if (data.size() > frameLimit || socket_->bytesToWrite() + socket_->encryptedBytesToWrite() > frameLimit) {
         reply({}, "Companion request exceeds buffer limit");
@@ -139,15 +148,17 @@ void CompanionClient::readReplies()
         const auto frame = QJsonDocument::fromJson(line).object();
         const auto id = frame.value("id").toString();
         const auto result = frame.value("result"), error = frame.value("error");
-        if (!line.endsWith('\n') || frame["jsonrpc"] != QStringLiteral("2.0") || !pending_.contains(id) ||
-            !((result.isObject() && error.isUndefined()) || (error.isObject() && result.isUndefined()))) {
+        const auto version = frame.value("jsonrpc").toString().toUtf8();
+        const auto kind = aurora_agent_response(version.constData(), version.size(), pending_.contains(id),
+            !result.isUndefined(), result.isObject(), !error.isUndefined(), error.isObject());
+        if (!line.endsWith('\n') || kind == AURORA_RPC_INVALID) {
             dropSocket("Invalid companion response");
             return;
         }
         backoffMs_ = 250;
         auto reply = pending_.take(id);
         QString message;
-        if (error.isObject()) {
+        if (kind == AURORA_RPC_ERROR) {
             message = error.toObject().value("message").toString();
             if (message.isEmpty()) message = "Companion request failed";
         }
@@ -173,7 +184,7 @@ void CompanionClient::ping(Reply<QString> reply)
 
 void CompanionClient::lockState(Reply<LockState> reply)
 {
-    request("system.lockState", {}, [reply](QJsonObject result, QString error) {
+    request(AURORA_AGENT_LOCK_METHOD, {}, [reply](QJsonObject result, QString error) {
         const auto locked = result.value("locked"), supported = result.value("supported");
         if (error.isEmpty() && !(locked.isBool() && supported.isBool())) error = "Invalid lock state response";
         if (error.isEmpty() && supported.toBool() && !locked.toBool() && result.value("lockCurtain").toBool()) {
@@ -191,15 +202,21 @@ void CompanionClient::readClipboard(Reply<QString> reply)
 {
     request("clipboard.get", {}, [reply](QJsonObject result, QString error) {
         const auto value = result.value("text");
-        if (error.isEmpty() && !value.isString()) error = "Invalid clipboard response";
-        reply(value.toString(), error);
+        const auto text = value.toString();
+        if (error.isEmpty() && (!value.isString() || !validClipboardText(text)))
+            error = "Invalid clipboard response";
+        reply(error.isEmpty() ? text : QString{}, error);
     });
 }
 
 void CompanionClient::writeClipboard(const QString &text, Reply<bool> reply)
 {
+    if (!validClipboardText(text)) {
+        reply(false, "Invalid clipboard text");
+        return;
+    }
     request("clipboard.set", {{"text",text}}, [reply](QJsonObject result, QString error) {
-        const bool ok = result.value("ok") == true;
+        const bool ok = error.isEmpty() && result.value("ok").toBool(false);
         if (!ok && error.isEmpty()) error = "Clipboard write failed";
         reply(ok, error);
     });

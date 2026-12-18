@@ -25,6 +25,7 @@ public:
     Q_INVOKABLE void send(const QString &action, const QString &deviceId = {}, int deviceEpoch = 0);
     Q_INVOKABLE void setFullScreenFloatingBall(bool enabled);
     Q_INVOKABLE void setFullScreenTopBarReveal(bool enabled);
+    Q_INVOKABLE void setAdaptiveBitrateEnabled(bool enabled);
     Q_INVOKABLE void sendPreference(const QString &action, int requestId, const QVariant &value);
     Q_INVOKABLE void sendTailscale(const QString &action, const QString &target, int revision);
     Q_INVOKABLE void sendSunshine(const QString &action, const QVariantMap &data);

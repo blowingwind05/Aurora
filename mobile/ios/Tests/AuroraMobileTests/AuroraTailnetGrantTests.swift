@@ -12,6 +12,30 @@ final class AuroraTailnetGrantTests: XCTestCase {
     private let host = Data(repeating: 0xab, count: 32)
     private let address = "100.76.1.20"
     private let peer = "host-node"
+
+    func testRenewOnlyTheRecordedPeerAndPin() throws {
+        let pin = hex(host)
+        var inventory = CompanionInventory()
+        var device = AuroraDevice(id: "host", name: "PC", online: true,
+                                  tailscaleAddress: address, hostUuid: "server", certSha256Hex: pin)
+        XCTAssertNil(Grant.Renewal(device: device, inventory: inventory))
+        inventory.known[peer] = CompanionBinding(peerID: peer, hostUUID: "server",
+                                                  pin: pin, name: "PC", platform: "windows")
+        XCTAssertEqual(Grant.Renewal(device: device, inventory: inventory)?.peerID, peer)
+        device.certSha256Hex = String(repeating: "12", count: 32)
+        XCTAssertNil(Grant.Renewal(device: device, inventory: inventory))
+        device.certSha256Hex = pin
+        inventory.known["other"] = CompanionBinding(peerID: "other", hostUUID: "server",
+                                                      pin: pin, name: "PC", platform: "windows")
+        XCTAssertNil(Grant.Renewal(device: device, inventory: inventory))
+    }
+
+    func testRenewalDoesNotLoopOnRejectionOrCancellation() {
+        XCTAssertEqual(Grant.Renewal.retryDelay(Grant.Failure.disconnected), 5000)
+        XCTAssertNil(Grant.Renewal.retryDelay(Grant.Failure.rejected))
+        XCTAssertNil(Grant.Renewal.retryDelay(Grant.Failure.trustMismatch))
+        XCTAssertNil(Grant.Renewal.retryDelay(CancellationError()))
+    }
     private let statusJSON = """
     {"BackendState":"Running","CurrentTailnet":{"StableID":"network"},
      "Self":{"ID":"client-node","UserID":9007199254740993},"TailscaleIPs":["100.76.1.10"],
@@ -130,7 +154,7 @@ final class AuroraTailnetGrantTests: XCTestCase {
         let scope = try status().scope(peerID: peer, address: address)
         let uuid = "00112233-4455-6677-8899-aabbccddeeff"
         func serverInfo(_ paired: Int) -> AuroraProtocolService.ServerInfo? {
-            let xml = #"<root status_code="200"><PairStatus>\#(paired)</PairStatus><uniqueid>\#(uuid)</uniqueid></root>"#
+            let xml = #"<root status_code="200"><PairStatus>\#(paired)</PairStatus><uniqueid>\#(uuid)</uniqueid><hostname>Studio</hostname><appversion>7</appversion></root>"#
             return AuroraProtocolService.parsePairedServerInfo(Data(xml.utf8), host: address, expectedUUID: uuid, rtt: 1)
         }
         let info = try await Grant.confirm(scope: scope, current: { scope }, probe: { serverInfo(1) })

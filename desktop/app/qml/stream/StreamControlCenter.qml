@@ -64,8 +64,7 @@ Column {
         if (value === undefined && submitted && submitted.key === key) value = submitted.value
         if (value === undefined) value = base.value
         if (key === "fps" || key === "bitrate") value = Number(value)
-        else if (key === "hdr") value = value === true || value === "on"
-        else if (key === "video-codec" || key === "audio-config") {
+        else if (key === "audio-config") {
             const normalize = v => String(v).toLowerCase().replace("-surround", "").replace(".", "")
             const option = base.options.find(o => normalize(o.value) === normalize(value))
             if (option) value = option.value
@@ -334,10 +333,6 @@ Column {
                 onRequested: value => center.submit("fps", value, v => center.session.frameRateRequested(v))
             }
             SettingError { key: "fps" }
-            SafetyNote {
-                objectName: "nextConnectionNote"
-                reminder: !center.session.videoSettingsApplyDuringSession ? qsTr("下次连接生效") : ""
-            }
             StreamBitrate {
                 width: parent.width
                 setting: center.setting("bitrate", center.session.preferences.bitrate)
@@ -346,26 +341,13 @@ Column {
                 liveLimit: center.session.liveVideoBitrateLimit
                 onRequested: kbps => center.submit("bitrate", kbps, v => center.session.bitrateRequested(v))
             }
-            StreamChoices {
-                width: parent.width
-                objectName: "codec"
-                busy: center.adjustmentPending
-                dropdown: true
-                label: qsTr("视频编码")
-                setting: center.setting("video-codec", center.session.preferences.codec)
-                onRequested: value => center.submit("video-codec", value, v => center.session.codecRequested(v))
-            }
-            SettingError { key: "video-codec" }
             StreamToggle {
                 width: parent.width
-                objectName: "hdr"
-                text: qsTr("启用 HDR（实验）")
-                setting: center.setting("hdr", center.session.preferences.hdr)
-                enabled: !!setting && setting.writable && !center.adjustmentPending
-                Accessible.description: center.adjustmentPending ? qsTr("等待确认") : ""
-                onChangeRequested: enabled => center.submit("hdr", enabled, v => center.session.hdrRequested(v))
+                objectName: "adaptiveBitrate"
+                text: qsTr("自适应码率")
+                setting: ({value: center.session.adaptiveBitrateEnabled !== false, writable: true})
+                onChangeRequested: checked => center.session.adaptiveBitrateEnabledRequested(checked)
             }
-            SettingError { key: "hdr" }
         }
     }
 

@@ -5,7 +5,7 @@
 #include <QHostAddress>
 #include <QList>
 
-#include "../../../protocol/identity/ClientProof.h"
+#include "ClientProof.h"
 
 #include <optional>
 
@@ -16,9 +16,10 @@ bool globalIpv6(const QHostAddress &address);
 inline constexpr quint16 Port = 43826;
 inline constexpr int BridgeKeySize = 32;
 
-enum class RequestKind { Pair, HostIdentity, HostRoutes, ClientGrant };
-inline constexpr int HostCertificateSha256Size = 32;
-inline constexpr int HostIdentityFrameSize = 1 + HostCertificateSha256Size;
+enum class RequestKind { Pair = AURORA_PAIR_REQ_PAIR, HostIdentity = AURORA_PAIR_REQ_HOST_IDENTITY,
+                         HostRoutes = AURORA_PAIR_REQ_HOST_ROUTES, ClientGrant = AURORA_PAIR_REQ_CLIENT_GRANT };
+inline constexpr int HostCertificateSha256Size = AURORA_SHA256_SIZE;
+inline constexpr int HostIdentityFrameSize = AURORA_HOST_IDENTITY_FRAME_SIZE;
 inline constexpr int HostRouteLimit = 4;
 inline constexpr int HostRoutesFrameSize = HostIdentityFrameSize + 1 + HostRouteLimit * 16;
 
@@ -44,7 +45,8 @@ inline constexpr int GrantProofHeaderSize = 4;
 inline constexpr int MaxGrantProofFrameSize = GrantProofHeaderSize +
     ClientProof::MaxCertificateBytes + ClientProof::MaxSignatureBytes;
 
-enum class GrantReply { Rejected, Accepted, Unsupported, Unavailable };
+enum class GrantReply { Rejected = AURORA_GRANT_REPLY_REJECTED, Accepted = AURORA_GRANT_REPLY_ACCEPTED,
+                        Unsupported = AURORA_GRANT_REPLY_UNSUPPORTED, Unavailable = AURORA_GRANT_REPLY_UNAVAILABLE };
 struct GrantProof {
     QByteArray certificate;
     QByteArray signature;

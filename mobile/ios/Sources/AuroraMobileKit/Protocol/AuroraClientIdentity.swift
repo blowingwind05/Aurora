@@ -2,14 +2,23 @@
 import CryptoKit
 import Foundation
 import Security
+import LocalAuthentication
 
 /// App-local GameStream transport identity. The private key stays a SecKey.
 public struct AuroraClientIdentity: @unchecked Sendable {
     public let identity: SecIdentity
     public let certificateDER: Data
 
+    private static let transport = Store(namespace: "io.github.blowingwind05.aurora.transport.mtls.v1")
+
     public static func loadOrCreate() throws -> AuroraClientIdentity {
-        try Store(namespace: "io.github.blowingwind05.aurora.transport.mtls.v1").loadOrCreate()
+        try transport.loadOrCreate()
+    }
+
+    static func existing() throws -> AuroraClientIdentity? {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        return try transport.load(context: context)
     }
 
     /// Pass the original message, including the domain's NUL for ClientProof.
@@ -93,8 +102,9 @@ public struct AuroraClientIdentity: @unchecked Sendable {
             return SecItemAdd(item as CFDictionary, nil)
         }
 
-        private func load() throws -> AuroraClientIdentity? {
+        fileprivate func load(context: LAContext? = nil) throws -> AuroraClientIdentity? {
             var lookup = index
+            if let context { lookup[kSecUseAuthenticationContext] = context }
             lookup[kSecReturnData] = true
             var result: CFTypeRef?
             let status = SecItemCopyMatching(lookup as CFDictionary, &result)
@@ -103,11 +113,12 @@ public struct AuroraClientIdentity: @unchecked Sendable {
             guard let fingerprint = result as? Data, fingerprint.count == 32 else {
                 throw securityError(errSecDecode)
             }
-            return try resolve(fingerprint)
+            return try resolve(fingerprint, context: context)
         }
 
-        private func resolve(_ fingerprint: Data) throws -> AuroraClientIdentity {
+        private func resolve(_ fingerprint: Data, context: LAContext? = nil) throws -> AuroraClientIdentity {
             var lookup = query(kSecClassIdentity, fingerprint: fingerprint)
+            if let context { lookup[kSecUseAuthenticationContext] = context }
             lookup[kSecReturnRef] = true
             var result: CFTypeRef?
             try checkStatus(SecItemCopyMatching(lookup as CFDictionary, &result))

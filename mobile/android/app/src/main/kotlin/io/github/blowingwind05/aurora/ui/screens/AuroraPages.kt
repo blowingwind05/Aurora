@@ -2,6 +2,9 @@
 package io.github.blowingwind05.aurora.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import io.github.blowingwind05.aurora.viewmodel.AuroraMobileViewModel.DeviceCover
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -83,17 +86,15 @@ private fun GroupHeading(text: String, first: Boolean = false) {
 fun DevicesPage(
     state: AuroraUiState,
     onRefresh: () -> Unit,
-    onAddHost: () -> Unit,
     onConnectDevice: (AuroraDevice) -> Unit,
     onOpenDeviceApps: (AuroraDevice) -> Unit,
-    onWakeDevice: (AuroraDevice) -> Unit,
     onDeviceTool: (AuroraDevice, String) -> Unit,
     onOpenDeviceMore: (AuroraDevice) -> Unit,
     onLoginTailscale: (() -> Unit)? = null,
+    covers: Map<String, DeviceCover> = emptyMap(),
 ) {
     Column(Modifier.fillMaxWidth()) {
         PageHeader("我的设备") {
-            AuroraIconButton(AuroraIconKind.Plus, "添加电脑", onAddHost)
             SpinningRefreshButton(state.devicesRefreshing, "刷新设备列表", onRefresh)
         }
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -101,15 +102,14 @@ fun DevicesPage(
                 key(device.id) {
                     AuroraDeviceCard(
                         device = device,
+                        cover = covers[device.id]?.takeIf { state.signedIn && it.matches(state.activeAccount, device) },
                         onConnect = { onConnectDevice(device) },
                         onOpenApps = { onOpenDeviceApps(device) },
-                        onWakeClick = { onWakeDevice(device) },
                         onToolClick = { onDeviceTool(device, it) },
                         onMoreClick = { onOpenDeviceMore(device) },
                     )
                 }
             }
-            // Local and manually added hosts remain available without a Tailscale login.
             if (!state.signedIn && onLoginTailscale != null) {
                 LoginCard(state, onLoginTailscale, fromDevices = true)
             } else if (state.devices.isEmpty()) {
@@ -118,8 +118,6 @@ fun DevicesPage(
                     title = "还没有发现其他 Aurora 设备",
                     subtitle = if (state.signedIn) "请在另一台设备上打开 Aurora，并登录同一个 Tailscale 账户。"
                         else "请连接同一局域网，或从底栏的 Tailscale 登录后查看跨网设备。",
-                    actionText = "手动输入电脑 IP",
-                    onAction = onAddHost,
                 )
             }
         }
@@ -129,9 +127,9 @@ fun DevicesPage(
 @Composable
 private fun AuroraDeviceCard(
     device: AuroraDevice,
+    cover: DeviceCover?,
     onConnect: () -> Unit,
     onOpenApps: () -> Unit,
-    onWakeClick: () -> Unit,
     onToolClick: (String) -> Unit,
     onMoreClick: () -> Unit,
 ) {
@@ -143,7 +141,12 @@ private fun AuroraDeviceCard(
                     role = Role.Button, onClickLabel = "连接${device.name}", onClick = onConnect,
                 ),
         ) {
-            AuroraWallpaperImage(
+            if (cover != null) Image(
+                bitmap = cover.bitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            ) else AuroraWallpaperImage(
                 wallpaperIdOrAsset = device.wallpaperId,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -170,11 +173,10 @@ private fun AuroraDeviceCard(
                     fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold,
                 )
             }
-            val wake = !device.online && !device.macAddress.isNullOrBlank()
-            if (wake || (device.online && device.canStream && device.apps.size > 1)) {
+            if (device.online && device.canStream && device.apps.size > 1) {
                 Box(
                     Modifier.align(Alignment.TopEnd).padding(end = 4.dp)
-                        .heightIn(min = 44.dp).clickable(role = Role.Button, onClick = if (wake) onWakeClick else onOpenApps),
+                        .heightIn(min = 44.dp).clickable(role = Role.Button, onClick = onOpenApps),
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(
@@ -183,8 +185,8 @@ private fun AuroraDeviceCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AuroraIcon(if (wake) AuroraIconKind.Power else AuroraIconKind.AppsDiamond, Color.White, size = 14.dp)
-                        Text(if (wake) "远程开机" else "应用", color = Color.White, fontSize = 12.sp, lineHeight = 16.sp)
+                        AuroraIcon(AuroraIconKind.AppsDiamond, Color.White, size = 14.dp)
+                        Text("应用", color = Color.White, fontSize = 12.sp, lineHeight = 16.sp)
                     }
                 }
             }
@@ -196,10 +198,11 @@ private fun AuroraDeviceCard(
         }
         Row(Modifier.fillMaxWidth().padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             DeviceBarAction("文件传输", AuroraIconKind.FolderSync, device,
-                enabled = device.online && (device.supportsFiles || device.supportsClipboard)) { onToolClick("文件传输") }
+                enabled = MobileView.FileHub.enabled && device.online && device.supportsFiles) { onToolClick("文件传输") }
             DeviceBarAction("终端", AuroraIconKind.SquareTerminal, device,
-                enabled = device.online && device.supportsTerminal) { onToolClick("终端") }
-            DeviceBarAction("端口映射", AuroraIconKind.PanelsTopLeft, device) { onToolClick("端口映射") }
+                enabled = MobileView.Terminal.enabled && device.online && device.supportsTerminal) { onToolClick("终端") }
+            DeviceBarAction("端口映射", AuroraIconKind.PanelsTopLeft, device,
+                enabled = MobileView.PortForward.enabled && device.online) { onToolClick("端口映射") }
             DeviceBarAction("更多工具", AuroraIconKind.AppsDiamond, device, enabled = true, onClick = onMoreClick)
         }
     }
@@ -217,7 +220,7 @@ private fun RowScope.DeviceBarAction(
     Column(
         Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(7.dp))
             .semantics { contentDescription = "${device.name} $label" }
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+            .clickable(enabled = enabled, role = Role.Button) { if (enabled) onClick() },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
     ) {
@@ -242,7 +245,7 @@ private fun LoginCard(state: AuroraUiState, onLogin: () -> Unit, fromDevices: Bo
         title = if (fromDevices) "登录后连接设备" else "登录 Tailscale",
         subtitle = when {
             pending -> "请在浏览器完成 Tailscale 授权，然后返回 Aurora。"
-            fromDevices -> "用 Tailscale 登录，查看自己的设备。也可点右上角的加号添加局域网电脑。"
+            fromDevices -> "用 Tailscale 登录，查看自己的设备。"
             else -> "登录后可跨网连接自己的设备。局域网内可以直接连接。"
         },
         actionText = when {
@@ -468,14 +471,13 @@ fun MorePage(
                 onNavigate(MobileView.About)
             }
         }
-        // Existing tunnels can still be stopped when their source device has gone offline.
-        if (state.portForwards.isNotEmpty()) {
-            AuroraCard(Modifier.padding(top = 14.dp)) {
-                AuroraSettingRow(
-                    "端口映射", leadingIcon = AuroraIconKind.PanelsTopLeft,
-                    valueText = "${state.portForwards.size} 条", showChevron = true,
-                ) { onNavigate(MobileView.PortForward) }
-            }
+        AuroraCard(Modifier.padding(top = 14.dp)) {
+            AuroraSettingRow(
+                "端口映射", leadingIcon = AuroraIconKind.PanelsTopLeft,
+                valueText = if (state.portForwards.isEmpty()) null else "${state.portForwards.size} 条",
+                enabled = MobileView.PortForward.enabled,
+                showChevron = MobileView.PortForward.enabled,
+            ) { if (MobileView.PortForward.enabled) onNavigate(MobileView.PortForward) }
         }
     }
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "HostAdminClient.h"
-#include "../../../../../../protocol/identity/ClientProof.h"
+#include "ClientProof.h"
 
 #include <QCoreApplication>
 #include <QDir>

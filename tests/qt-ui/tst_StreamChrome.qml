@@ -43,7 +43,7 @@ Item {
     SignalSpy { id: cancelSpy; target: chrome; signalName: "cancelRequested" }
     SignalSpy { id: disconnectSpy; target: chrome; signalName: "disconnectRequested" }
     SignalSpy { id: fpsSpy; target: chrome; signalName: "frameRateRequested" }
-    SignalSpy { id: hdrSpy; target: chrome; signalName: "hdrRequested" }
+    SignalSpy { id: hdrSpy; target: chrome; signalName: "adaptiveBitrateEnabledRequested" }
     SignalSpy { id: bitrateSpy; target: chrome; signalName: "bitrateRequested" }
     SignalSpy { id: privacySpy; target: chrome; signalName: "privacyModeRequested" }
     SignalSpy { id: safetySpy; target: chrome; signalName: "sessionSafetyRequested" }
@@ -115,7 +115,7 @@ Item {
                 { id: "pending", name: "远端显示器 3", ready: false }
             ]
             chrome.activeDisplayId = "main"
-            chrome.connectionMetrics = ({ fps: "不使用", latency: "12 ms", frameRate: "59.9 fps", networkLoss: "0%" })
+            chrome.connectionMetrics = ({ fps: "不使用", latency: "12 ms", frameRate: "59.9 fps", networkLoss: "0%", networkPath: "Tailscale · DERP 中继" })
             chrome.preferences = ({
                 resolution: { value: "1920x1080", writable: true, options: [
                     {value: "1280x720", label: "720p"}, {value: "1920x1080", label: "1080p"},
@@ -175,6 +175,10 @@ Item {
             click("connectionStatus")
             tryCompare(chrome, "panelKind", "connection")
             compare(lookup("metric:接收帧率").text, "59.9 fps")
+            compare(lookup("metric:连接路径").text, "Tailscale · DERP 中继")
+            chrome.connectionMetrics = Object.assign({}, chrome.connectionMetrics, {networkPath: "Tailscale · P2P 直连", adaptiveKbps: 8500})
+            tryVerify(function() { return lookup("metric:连接路径").text === "Tailscale · P2P 直连" })
+            compare(lookup("metric:自适应目标").text, "8.5 Mbps")
             compare(lookup("metric:网络丢帧").text, "0%")
             compare(findChild(chrome, "metric:平均解码耗时"), null)
             mouseClick(surface, 700, 480)
@@ -226,7 +230,8 @@ Item {
             click("controlCenter")
             tryCompare(lookup("streamPanel"), "height", 281)
             click("controlPage:quality")
-            tryVerify(function() { return lookup("streamPanel").height > 281 })
+            tryVerify(function() { return lookup("streamPanel").height > 0 && lookup("streamPanel").height < 281 })
+            verify(lookup("adaptiveBitrate").visible)
             keyClick(Qt.Key_Escape)
             tryCompare(lookup("streamPanel"), "height", 281)
             const disconnect = lookup("disconnectRemote")
@@ -312,7 +317,7 @@ Item {
             var scroller = lookup("streamPanelScroll")
             const backY = lookup("controlBack").mapToItem(chrome, 0, 0).y
             verify(scroller.contentHeight > scroller.height)
-            lookup("hdr").forceActiveFocus(Qt.TabFocusReason)
+            lookup("adaptiveBitrate").forceActiveFocus(Qt.TabFocusReason)
             verify(scroller.contentY > 0)
             compare(lookup("controlBack").mapToItem(chrome, 0, 0).y, backY)
             chrome.width = 320
@@ -341,7 +346,7 @@ Item {
             compare(fpsSpy.signalArguments[2][0], 144)
             verify(lookup("frameRate:60").selected)
             verify(!lookup("frameRate:30").selected)
-            const hdr = lookup("hdr")
+            const hdr = lookup("adaptiveBitrate")
             mouseMove(hdr, 12, hdr.height / 2)
             tryCompare(hdr, "hovered", true)
             compare(hdr.background.color, hdr.idleFill)
@@ -350,8 +355,8 @@ Item {
             verify(hdr.down)
             compare(hdr.background.color, hdr.idleFill)
             mouseRelease(hdr, 12, hdr.height / 2)
-            compare(hdrSpy.signalArguments[0][0], true)
-            tryCompare(hdr.Accessible, "checked", false)
+            compare(hdrSpy.signalArguments[0][0], false)
+            tryCompare(hdr.Accessible, "checked", true)
             lookup("controlBack").forceActiveFocus(Qt.TabFocusReason)
             hdr.forceActiveFocus(Qt.TabFocusReason)
             verify(hdr.visualFocus)
@@ -372,9 +377,7 @@ Item {
         function test_nextConnectionNotes() {
             chrome.videoSettingsApplyDuringSession = true
             menu("quality")
-            verify(!lookup("nextConnectionNote").visible)
-            chrome.videoSettingsApplyDuringSession = false
-            verify(lookup("nextConnectionNote").visible)
+            verify(lookup("adaptiveBitrate").visible)
             chrome.closePanel(false)
             menu("audio")
             verify(lookup("nextConnectionNote").visible)

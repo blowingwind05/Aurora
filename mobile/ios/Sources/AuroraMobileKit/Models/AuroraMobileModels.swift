@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
+import AuroraCoreC
 import SwiftUI
 
 public enum MobileView: String, Sendable {
@@ -13,6 +14,14 @@ public enum MobileView: String, Sendable {
     case terminal
     case portForward
     case fileHub
+
+    // Local availability takes precedence over advertised host capabilities.
+    var isAvailable: Bool {
+        switch self {
+        case .fileHub, .terminal, .portForward: return false
+        default: return true
+        }
+    }
 }
 
 public enum BottomTab: String, CaseIterable, Sendable {
@@ -32,7 +41,6 @@ public enum BottomTab: String, CaseIterable, Sendable {
 
 public enum SheetKind: String, Identifiable, Sendable {
     case feedback
-    case addHost
     case deviceMore
     case deviceApps
     case devicePower
@@ -46,7 +54,6 @@ public enum SheetKind: String, Identifiable, Sendable {
     public var defaultTitle: String {
         switch self {
         case .feedback: return "问题反馈"
-        case .addHost: return "添加电脑"
         case .deviceMore, .devicePower: return ""
         case .deviceApps: return "选择启动项"
         case .screensaver: return "隐私屏保壁纸"
@@ -65,25 +72,58 @@ public enum HostResolutionMode: String, CaseIterable, Codable, Sendable {
     case p1440 = "2K"
     case p2160 = "4K"
 
-    public func resolveDimensions(hostWidth: Int, hostHeight: Int) -> (width: Int, height: Int) {
-        let safeW = (hostWidth > 0 ? hostWidth : 1920) & ~1
-        let safeH = (hostHeight > 0 ? hostHeight : 1080) & ~1
+    var preferenceKey: String {
         switch self {
-        case .followHost: return (safeW, safeH)
-        case .fitScreen: return (2388, 1668)
-        case .p720: return (1280, 720)
-        case .p1080: return (1920, 1080)
-        case .p1440: return (2560, 1440)
-        case .p2160: return (3840, 2160)
+        case .p720: return "1280x720"
+        case .p1080: return "1920x1080"
+        case .p1440: return "2560x1440"
+        case .p2160: return "3840x2160"
+        default: return "host"
         }
+    }
+
+    var presetHeight: Int32 { aurora_video_preset(preferenceKey).height }
+
+    // Keep the fit preset's height but preserve the active monitor's aspect in-session.
+    var liveHeight: Int32 { self == .fitScreen ? 1668 : presetHeight }
+
+    public func resolveDimensions(hostWidth: Int, hostHeight: Int) -> (width: Int, height: Int) {
+        if self == .fitScreen { return (2388, Int(liveHeight)) }
+        let size = aurora_video_profile_size(Int32(clamping: hostWidth), Int32(clamping: hostHeight), presetHeight)
+        return (Int(size.width), Int(size.height))
+    }
+}
+
+enum StreamPreferences {
+    static let frameRates: [Int] = {
+        let spec = aurora_preference_find("fps")!.pointee
+        return (0..<spec.choice_count).map { Int(String(cString: spec.choices![$0]!))! }.sorted()
+    }()
+    static let defaultFPS = Int(String(cString: aurora_preference_find("fps")!.pointee.default_value!))!
+    static let bitrateRange: ClosedRange<Int> = {
+        let spec = aurora_preference_find("bitrate")!.pointee
+        return Int(spec.minimum)...Int(spec.maximum)
+    }()
+
+    static func defaultBitrate(_ resolution: HostResolutionMode, fps: Int) -> Int {
+        Int(aurora_preference_default_kbps(resolution.preferenceKey, String(fps)))
     }
 }
 
 public struct HostStreamProfile: Equatable, Codable, Sendable {
     public var hostKey: String
     public var resolutionMode: HostResolutionMode = .followHost
-    public var fps: Int = 60
-    public var bitrateKbps: Int = 25_000
+    public var fps = StreamPreferences.defaultFPS {
+        didSet { if !StreamPreferences.frameRates.contains(fps) { fps = StreamPreferences.defaultFPS } }
+    }
+    private var bitrateOverrideKbps: Int?
+    public var bitrateKbps: Int {
+        get { bitrateOverrideKbps ?? StreamPreferences.defaultBitrate(resolutionMode, fps: fps) }
+        set {
+            let range = StreamPreferences.bitrateRange
+            bitrateOverrideKbps = min(max(newValue, range.lowerBound), range.upperBound)
+        }
+    }
     public var codec: VideoCodecOption = .auto
     public var hdrEnabled: Bool = false
     public var yuv444Enabled: Bool = false
@@ -100,22 +140,20 @@ public struct HostStreamProfile: Equatable, Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case hostKey, resolutionMode, fps, bitrateKbps, codec, hdrEnabled, yuv444Enabled
+        case hostKey, resolutionMode, fps, codec, hdrEnabled, yuv444Enabled
+        case bitrateOverrideKbps = "bitrateKbps"
         case playAudioOnPhone, streamVolumePercent, muteHostSpeakers, inputMode, activeVkPresetId, showCornerStats
     }
-    private enum LegacyKey: String, CodingKey { case bitrateMbps }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(hostKey: try c.decode(String.self, forKey: .hostKey))
         resolutionMode = try c.decodeIfPresent(HostResolutionMode.self, forKey: .resolutionMode) ?? resolutionMode
-        fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? fps
-        if let kbps = try c.decodeIfPresent(Int.self, forKey: .bitrateKbps) {
-            bitrateKbps = min(max(kbps, 500), 150_000)
-        } else {
-            let old = try decoder.container(keyedBy: LegacyKey.self)
-            let mbps = try old.decodeIfPresent(Int.self, forKey: .bitrateMbps) ?? 25
-            bitrateKbps = min(max(mbps, 1), 150) * 1_000
+        if let rate = try c.decodeIfPresent(Int.self, forKey: .fps), StreamPreferences.frameRates.contains(rate) {
+            fps = rate
+        }
+        if let kbps = try c.decodeIfPresent(Int.self, forKey: .bitrateOverrideKbps) {
+            bitrateKbps = kbps
         }
         codec = try c.decodeIfPresent(VideoCodecOption.self, forKey: .codec) ?? codec
         hdrEnabled = try c.decodeIfPresent(Bool.self, forKey: .hdrEnabled) ?? hdrEnabled
@@ -141,22 +179,6 @@ public enum VideoCodecOption: String, CaseIterable, Codable, Sendable {
         case .h264: return 1
         case .hevc: return 2
         case .av1: return 3
-        }
-    }
-}
-
-public enum FrameRateOption: Int, CaseIterable, Sendable {
-    case fps60 = 60
-    case fps90 = 90
-    case fps120 = 120
-    case fps144 = 144
-
-    public var label: String {
-        switch self {
-        case .fps60: return "60 FPS"
-        case .fps90: return "90 FPS"
-        case .fps120: return "120 FPS ProMotion"
-        case .fps144: return "144 FPS 电竞"
         }
     }
 }
@@ -191,13 +213,15 @@ public enum PrivacyProtectionMode: String, CaseIterable, Sendable {
     case screensaver = "隐私屏保"
     case displayOff = "关闭显示器"
 
-    public var wireAction: String {
+    var protocolMode: Int32 {
         switch self {
-        case .off: return "off"
-        case .screensaver: return "on"
-        case .displayOff: return "display-off"
+        case .off: return Int32(AURORA_PRIVACY_OFF)
+        case .screensaver: return Int32(AURORA_PRIVACY_ON)
+        case .displayOff: return Int32(AURORA_PRIVACY_DISPLAY_OFF)
         }
     }
+
+    public var wireAction: String { String(cString: aurora_privacy_action(protocolMode)) }
 }
 
 public enum PowerActionKind: String, CaseIterable, Sendable {
@@ -462,7 +486,7 @@ public struct RemoteDisplay: Identifiable, Equatable, Sendable {
     public let name: String
     public let width: Int
     public let height: Int
-    public let refreshRate: Int
+    public let refreshRate: Double
     public let wallpaperId: String
     public let isVirtual: Bool
     public var selectable: Bool = false
@@ -473,7 +497,7 @@ public struct RemoteDisplay: Identifiable, Equatable, Sendable {
         name: String,
         width: Int = 1920,
         height: Int = 1080,
-        refreshRate: Int = 60,
+        refreshRate: Double = 60,
         wallpaperId: String = "mountain-valley",
         isVirtual: Bool = false
     ) {
@@ -529,10 +553,11 @@ public struct AuroraDevice: Identifiable, Equatable, Sendable {
     ]
 
     public var serverCodecModeSupport: Int32
-    public var hostSupportsAv1: Bool { (serverCodecModeSupport & 0xF0000) != 0 }
-    public var hostSupportsHevc: Bool { (serverCodecModeSupport & 0x00F00) != 0 }
-    public var hostSupportsHdr10: Bool { (serverCodecModeSupport & 0xA0A00) != 0 }
-    public var hostSupportsYuv444: Bool { (serverCodecModeSupport & 0x1C0C00) != 0 }
+    private var features: Int32 { aurora_video_features(UInt32(bitPattern: serverCodecModeSupport)) }
+    public var hostSupportsAv1: Bool { features & Int32(AURORA_HOST_AV1) != 0 }
+    public var hostSupportsHevc: Bool { features & Int32(AURORA_HOST_HEVC) != 0 }
+    public var hostSupportsHdr10: Bool { features & Int32(AURORA_HOST_HDR) != 0 }
+    public var hostSupportsYuv444: Bool { features & Int32(AURORA_HOST_444) != 0 }
 
     public init(
         id: String,
@@ -631,7 +656,118 @@ public struct WallpaperChoice: Identifiable, Equatable, Sendable {
     ]
 }
 
+func streamMbps(_ kbps: Int) -> String {
+    kbps % 1000 == 0 ? String(kbps / 1000) : String(Double(kbps) / 1000)
+}
+
+struct StreamReceiveStats: Equatable, Sendable {
+    let fpsHundredths: Int
+    let receivedKbps: Int
+    var rttMs: Int? = nil
+
+    static func current() -> Self? {
+        var fps: Int32 = 0
+        var kbps: Int32 = 0
+        guard aurora_ml_get_receive_stats(&fps, &kbps) else { return nil }
+        var rtt: UInt32 = 0
+        let measured = aurora_ml_get_rtt_info(&rtt, nil)
+        return Self(fpsHundredths: Int(fps), receivedKbps: Int(kbps), rttMs: measured ? Int(rtt) : nil)
+    }
+}
+
 public struct ActiveStreamSession: Equatable, Sendable {
+    // Control requests always use this playback's pinned endpoint. Keep LAN
+    // and tailnet discovery addresses intact for subsequent path comparisons.
+    var controlHost: String?
+    var allowsRouteSwitch: Bool {
+        !watchOnly && !switchingDisplay && pendingFps == nil && pendingResolution == nil &&
+        pendingBitrateKbps == nil && !privacyBusy && !privacyRestoring &&
+        safety.phase != .changing && safety.gainPhase != .changing
+    }
+    var controlDevice: AuroraDevice {
+        var endpoint = device
+        if let controlHost {
+            endpoint.lanAddress = controlHost
+            endpoint.tailscaleAddress = nil
+        }
+        return endpoint
+    }
+    var receiveStats: StreamReceiveStats?
+    var mediaPathLabel: String?
+    var mediaPathSuffix: String { mediaPathLabel.map { " · \($0)" } ?? "" }
+    var receiveFPSLabel: String {
+        guard let sample = receiveStats else { return "—" }
+        let tenths = (sample.fpsHundredths + 5) / 10
+        return "\(tenths / 10).\(tenths % 10)"
+    }
+    var receiveMbpsLabel: String { receiveStats.map { streamMbps($0.receivedKbps) } ?? "—" }
+
+    public var pendingBitrateKbps: Int? = nil
+    public var pendingFps: Int? = nil
+    var pendingResolution: HostResolutionMode?
+    var frameWidth: Int
+    var frameHeight: Int
+    var displayEpoch: UUID?
+    var displayInventory: DisplayInventory?
+
+    var selectedDisplayID: String? {
+        displayInventory?.activeDisplayId == nil ? nil : activeDisplay.id
+    }
+
+    var canSwitchDisplay: Bool {
+        displayEpoch != nil && displayInventory?.active != nil &&
+            displayInventory?.settled == true && !watchOnly && !switchingDisplay && pendingResolution == nil
+    }
+
+    var canEditDisplays: Bool { canSwitchDisplay && pendingFps == nil }
+
+    func resizePlan(_ mode: HostResolutionMode) -> DisplayInventory.Resize? {
+        guard canEditDisplays, let inventory = displayInventory,
+              inventory.active?.id == UInt32(activeDisplay.id) else { return nil }
+        return inventory.resize(mode)
+    }
+
+    func cadenceCommand(_ fps: Int) -> DisplayInventory.Command? {
+        guard canEditDisplays, StreamPreferences.frameRates.contains(fps), let target = UInt32(activeDisplay.id), let rate = Int32(exactly: fps),
+              displayInventory?.videoFps != rate else { return nil }
+        return displayInventory?.cadence(target: target, fps: rate)
+    }
+
+    func acceptsDisplayAction(from source: Self) -> Bool {
+        canSwitchDisplay && source.canSwitchDisplay && displayEpoch == source.displayEpoch &&
+            displayInventory == source.displayInventory
+    }
+
+    mutating func updateDisplays(_ result: DisplayInventory?, flow: DisplayInventory.Flow, busy: Bool) {
+        pendingResolution = flow.resize?.mode
+        pendingFps = flow.pendingFps.map { Int($0) }
+        switchingDisplay = busy && !flow.waitingForCadence
+        // A pending cadence list can have status "ok" but no selectable rows.
+        // Keep the last actionable inventory until a settled reply replaces it.
+        if flow.resize != nil || (flow.waitingForCadence && result?.settled != true) { return }
+        displayInventory = result
+        guard let result else { return }
+        sessionDisplays = result.displays.map { $0.display(canSelect: result.canSelect) }
+        canCreateDisplay = result.canCreate && result.settled
+        if let active = result.active, result.settled {
+            activeDisplay = active.display(canSelect: result.canSelect)
+            if let w = result.videoWidth, let h = result.videoHeight, let rate = result.videoFps,
+               aurora_video_format_valid(w, h, rate) {
+                frameWidth = Int(w)
+                frameHeight = Int(h)
+                resolutionLabel = "\(w)×\(h)"
+            }
+        }
+    }
+
+    var physicalFallback: RemoteDisplay? {
+        sessionDisplays.first { !$0.isVirtual && $0.selectable }
+    }
+
+    func canRemove(_ display: RemoteDisplay) -> Bool {
+        canEditDisplays && display.isVirtual && sessionDisplays.contains(display) &&
+            (activeDisplay.id == display.id ? physicalFallback != nil : display.removable)
+    }
     var safety = SessionSafetyState()
     public var device: AuroraDevice
     public var activeApp: SunshineAppEntry
@@ -641,6 +777,10 @@ public struct ActiveStreamSession: Equatable, Sendable {
     public var canCreateDisplay = false
     public var switchingDisplay = false
     public var privacyMode: PrivacyProtectionMode
+    var privacyConfirmed = false
+    var privacyBusy = false
+    var privacyRestoring = false
+    var privacyDisplayOff = false
     public var resolutionLabel: String
     public var codecLabel: String
     public var chromaLabel: String
@@ -660,10 +800,10 @@ public struct ActiveStreamSession: Equatable, Sendable {
     public var activeWheelMask: UInt8
 
     public var statusText: String { watchOnly ? "观看模式" : "已连接" }
-    public var capsuleSummary: String { "\(rttMs)ms · \(fps) FPS" }
+    var latencyLabel: String { receiveStats?.rttMs.map { String($0) } ?? "—" }
+    public var capsuleSummary: String { "\(latencyLabel)ms · \(receiveFPSLabel) FPS" }
     public var hudText: String {
-        let rate = bitrateKbps % 1000 == 0 ? String(bitrateKbps / 1000) : String(format: "%.1f", Double(bitrateKbps) / 1000)
-        return "\(resolutionLabel) · \(fps) FPS · \(codecLabel) \(chromaLabel)\(hdrActive ? " HDR10" : "") · \(rate) Mbps"
+        "\(resolutionLabel) · \(receiveFPSLabel) FPS · \(codecLabel) \(chromaLabel)\(hdrActive ? " HDR10" : "") · \(receiveMbpsLabel) Mbps\(mediaPathSuffix)"
     }
 
     public init(
@@ -674,8 +814,8 @@ public struct ActiveStreamSession: Equatable, Sendable {
         codecLabel: String = "AV1",
         chromaLabel: String = "4:2:0",
         hdrActive: Bool = false,
-        fps: Int = 60,
-        bitrateKbps: Int = 25_000,
+        fps: Int? = nil,
+        bitrateKbps: Int? = nil,
         rttMs: Int = 4
     ) {
         self.device = device
@@ -685,11 +825,14 @@ public struct ActiveStreamSession: Equatable, Sendable {
         self.sessionDisplays = device.displays
         self.privacyMode = .off
         self.resolutionLabel = resolutionLabel
+        let dimensions = resolutionLabel.split(separator: "×").compactMap { Int($0) }
+        frameWidth = dimensions.count == 2 ? dimensions[0] : activeDisplay.width
+        frameHeight = dimensions.count == 2 ? dimensions[1] : activeDisplay.height
         self.codecLabel = codecLabel
         self.chromaLabel = chromaLabel
         self.hdrActive = hdrActive
-        self.fps = fps
-        self.bitrateKbps = bitrateKbps
+        self.fps = fps ?? StreamPreferences.defaultFPS
+        self.bitrateKbps = bitrateKbps ?? StreamPreferences.defaultBitrate(.followHost, fps: fps ?? StreamPreferences.defaultFPS)
         self.rttMs = rttMs
         self.cursorX = 0.5
         self.cursorY = 0.5

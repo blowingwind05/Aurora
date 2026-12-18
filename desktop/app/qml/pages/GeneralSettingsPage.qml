@@ -24,6 +24,8 @@ Item {
     signal muteOnFocusLossRequested(bool enabled)
     signal fullScreenFloatingBallRequested(bool enabled)
     signal fullScreenTopBarRevealRequested(bool enabled)
+    signal adaptiveBitrateRequested(bool enabled)
+    signal pictureRequested(string key, string value)
 
     readonly property int inset: compact ? 8 : narrow ? 13 : 21
     readonly property int blockInset: narrow || compact ? 16 : 20
@@ -310,6 +312,71 @@ Item {
                     }
                 }
                 FieldNote { message: topBarRow.visible ? page.fullScreenTopBarRevealFeedback : "" }
+            }
+
+            SettingsCard {
+                title: qsTr("串流画面")
+                SettingRow {
+                    id: adaptiveRow
+                    label: qsTr("自适应码率")
+                    SettingsSwitch {
+                        objectName: "adaptiveBitrateSwitch"
+                        Accessible.name: adaptiveRow.label
+                        enabled: !page.updating
+                        checked: !page.preferences || page.preferences.adaptiveBitrateEnabled !== false
+                        onToggled: {
+                            const requested = checked
+                            checked = Qt.binding(() => !page.preferences || page.preferences.adaptiveBitrateEnabled !== false)
+                            page.adaptiveBitrateRequested(requested)
+                        }
+                    }
+                }
+                FieldNote { message: page.preferences ? page.preferences.adaptiveFeedback || "" : "" }
+                SettingRow {
+                    id: codecRow
+                    label: qsTr("视频编码格式")
+                    AuroraSettingChoice {
+                        objectName: "videoCodecChoice"
+                        Layout.preferredWidth: page.fieldWidth
+                        Accessible.name: codecRow.label
+                        readonly property var formats: ["auto", "H.264", "HEVC", "AV1"]
+                        model: [qsTr("自动（推荐）"), "H.264", "HEVC (H.265)", "AV1"]
+                        selectedIndex: formats.indexOf(page.preferences && page.preferences.videoCodec || "auto")
+                        enabled: !page.updating && !!page.preferences
+                        onSelectionRequested: index => page.pictureRequested("video-codec", formats[index])
+                    }
+                }
+                SettingRow {
+                    id: decoderRow
+                    label: qsTr("视频解码器")
+                    AuroraSettingChoice {
+                        objectName: "videoDecoderChoice"
+                        Layout.preferredWidth: page.fieldWidth
+                        Accessible.name: decoderRow.label
+                        readonly property var decoders: ["auto", "hardware", "software"]
+                        model: [qsTr("自动（推荐）"), qsTr("硬件解码"), qsTr("软件解码")]
+                        selectedIndex: page.preferences && page.preferences.hdrEnabled ? 0 :
+                            decoders.indexOf(page.preferences && page.preferences.videoDecoder || "auto")
+                        enabled: !page.updating && !!page.preferences && !page.preferences.hdrEnabled
+                        onSelectionRequested: index => page.pictureRequested("video-decoder", decoders[index])
+                    }
+                }
+                SettingRow {
+                    id: hdrRow
+                    label: qsTr("启用 HDR（实验）")
+                    SettingsSwitch {
+                        objectName: "videoHdrSwitch"
+                        Accessible.name: hdrRow.label
+                        enabled: !page.updating && !!page.preferences
+                        checked: !!page.preferences && !!page.preferences.hdrEnabled
+                        onToggled: {
+                            const requested = checked
+                            checked = Qt.binding(() => !!page.preferences && !!page.preferences.hdrEnabled)
+                            page.pictureRequested("hdr", requested ? "on" : "off")
+                        }
+                    }
+                }
+                FieldNote { message: page.preferences ? page.preferences.pictureFeedback || "" : "" }
             }
 
             SettingsCard {

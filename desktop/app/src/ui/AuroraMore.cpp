@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "AuroraMore.h"
+#include "aurora_session.h"
 
 #include <QHash>
 #include <QJsonArray>
@@ -8,8 +9,6 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QRegularExpression>
-#include <QStringList>
 #include <QUrl>
 
 #include <array>
@@ -39,26 +38,14 @@ const QHash<QString, QUrl> &projectLinks()
     return links;
 }
 
-using Version = std::array<int, 4>;
+using Version = std::array<int32_t, 4>;
 
 std::optional<Version> parseVersion(const QString &text)
 {
-    const auto parts = text.split(QLatin1Char('.'));
-    if (parts.size() < 2 || parts.size() > 4)
+    const auto bytes = text.toUtf8();
+    Version version;
+    if (!aurora_version_parse(bytes.constData(), bytes.size(), false, version.data()))
         return std::nullopt;
-
-    // System.Version accepts signed Int32 components with ASCII whitespace.
-    static const QRegularExpression component(QStringLiteral(
-        "\\A[\\x09-\\x0d ]*([+-]?[0-9]+)[\\x09-\\x0d ]*\\x00*\\z"));
-    Version version{};
-    for (int i = 0; i < parts.size(); ++i) {
-        const auto match = component.match(parts.at(i));
-        bool ok = false;
-        const int value = match.captured(1).toInt(&ok);
-        if (!ok || value < 0)
-            return std::nullopt;
-        version[i] = value;
-    }
     return version;
 }
 
@@ -81,23 +68,24 @@ QString releaseMessage(const QByteArray &body, const Version &current)
     }
 
     const auto info = document.object();
-    if (info.value(QStringLiteral("draft")) != QJsonValue(false) ||
-            info.value(QStringLiteral("prerelease")) != QJsonValue(false) ||
-            !info.value(QStringLiteral("tag_name")).isString()) {
+    const auto flag = [](const QJsonValue &value) { return value.isBool() ? int(value.toBool()) : -1; };
+    const auto tag = info.value(QStringLiteral("tag_name"));
+    const auto bytes = tag.toString().toUtf8();
+    Version latest;
+    switch (aurora_update_release(current.data(), flag(info.value(QStringLiteral("draft"))),
+            flag(info.value(QStringLiteral("prerelease"))), tag.isString() ? bytes.constData() : nullptr,
+            bytes.size(), latest.data())) {
+    case AURORA_UPDATE_INVALID_TAG:
+        return QStringLiteral("无法识别 GitHub 的正式版本号。");
+    case AURORA_UPDATE_AVAILABLE:
+        return QStringLiteral("发现新版本 %1。").arg(displayVersion(latest));
+    case AURORA_UPDATE_CURRENT:
+        return QStringLiteral("当前已是最新版本");
+    case AURORA_UPDATE_AHEAD:
+        return QStringLiteral("当前版本高于已发布的正式版本 %1。").arg(displayVersion(latest));
+    default:
         return QStringLiteral("GitHub 未返回可用的正式版本。");
     }
-
-    auto tag = info.value(QStringLiteral("tag_name")).toString().trimmed();
-    if (tag.startsWith(QLatin1Char('v'), Qt::CaseInsensitive))
-        tag.remove(0, 1);
-    const auto latest = parseVersion(tag);
-    if (!latest)
-        return QStringLiteral("无法识别 GitHub 的正式版本号。");
-    if (*latest > current)
-        return QStringLiteral("发现新版本 %1。").arg(displayVersion(*latest));
-    if (*latest == current)
-        return QStringLiteral("当前已是最新版本");
-    return QStringLiteral("当前版本高于已发布的正式版本 %1。").arg(displayVersion(*latest));
 }
 
 } // namespace

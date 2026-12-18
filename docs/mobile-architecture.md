@@ -13,9 +13,9 @@
 1. **媒体面与控制面彻底解耦**：
    - **媒体面（Media Plane）** 100% 复用上游 **`moonlight-common-c`**（仅保留 `+91/-6` 行极薄补丁）与 **Sunshine 硬件编码管线**，零成本继承开源社区持续演进的 **AV1 10-bit**、**YUV 4:4:4 原生桌面真彩**、**HDR10**、**60~144Hz ProMotion 高刷**、**Opus 多声道低延迟音频**、**10 点原生多点触控 (`LiSendTouchEvent`)** 与 **压感倾斜手写笔 (`LiSendPenEvent`)**。
    - **控制与生产力面（Control & Productivity Plane）** 统一对接宿主机伴生服务 **`HostCompanionServer`（TCP `43827` · `AURORA/AGENT/1` JSON-RPC 2.0 over mTLS，见 [companion.md](protocol-design/companion.md)）**，承载沙盒文件直传、跨端双向剪贴板、锁屏状态查询与电源控制（早期独立 Go 进程 `agent/` 已退役）。
-2. **双端纯原生 UI + 跨平台下沉 C17/Go 双核**：
+2. **双端原生 UI 与共享核心**：
    - 摒弃跨平台自绘 UI 带来的额外纹理拷贝与滚动阻尼违和感，Android 采用 **Kotlin + Jetpack Compose + `SurfaceView` HWC 硬件叠加层**，iOS 采用 **Swift + SwiftUI + `VideoToolbox` `AVSampleBufferDisplayLayer`**。
-   - 底层共享 **C17 核心 (`mobile/core`: `moonlight-common-c` + `enet` + 自包含 NIST AES-128-GCM/CBC + 弹道触控与 `vkplan` 轮盘引擎)** 与 **Go 核心 (`mobile/tailnet` 进程内用户态 WireGuard 组网 + 本地 `127.0.0.1` 端口映射引擎)**，**零 `VpnService` / `NEPacketTunnelProvider` 系统权限**，零 OpenSSL 15MB 包体膨胀。
+   - [AuroraCore](../shared/README.md) 维护跨端协议和会话策略。`mobile/core` 负责对接 `moonlight-common-c`、ENet、触控和虚拟按键。`shared/tailnet` 提供共同的 Go 节点，`mobile/tailnet` 增加多账户和进程内接口。
 3. **体验升级：从静态侧边栏迈向「零黑边全屏 + 灵动悬浮胶囊 HUD + 四态输入」**：
    - 串流态取消固定占屏的 `64dp` 右侧黑边栏，改为**可自由拖拽半透明灵动悬浮胶囊 (`Floating Edge Capsule HUD`)**，最大化手机屏幕有效可视面积。
    - 针对办公、绘画、3A 游戏与极客运维四大场景，提供 **触控板（含底部修饰键胶囊栏）**、**多点直触/手写笔（S-Pen / Apple Pencil 压感倾斜）**、**开放 JSON 虚拟键鼠轮盘 (`vkplan` 支持 WASD 外推疾跑锁、画布拖拽编辑与免登录剪贴板分享)**、**虚拟手柄（双摇杆 + 线性扳机 + 100Hz 陀螺仪体感）** 四态无缝切换，并内置 **Windows / macOS / 极客终端** 可停靠扩展软键盘。
@@ -28,8 +28,8 @@
 flowchart TB
     subgraph MobileUI["L1 · 双端原生 UI 与交互体验层"]
         direction LR
-        AndroidApp["Android 客户端 (Alpha · Kotlin + Jetpack Compose)<br/>灵动悬浮胶囊 HUD · 四态输入 · 扩展软键盘<br/>远程终端 · 127.0.0.1 端口映射 · 文件/剪贴板中心"]
-        iOSApp["iOS / iPadOS 客户端 (Alpha · Swift + SwiftUI)<br/>ProMotion 120Hz · Apple Pencil 压感倾斜<br/>远程终端 · Safari 本地端口映射 · 文件/剪贴板中心"]
+        AndroidApp["Android 客户端 (Alpha · Kotlin + Jetpack Compose)<br/>灵动悬浮胶囊 HUD · 四态输入 · 扩展软键盘<br/>设备工具 · 剪贴板同步"]
+        iOSApp["iOS / iPadOS 客户端 (Alpha · Swift + SwiftUI)<br/>ProMotion 120Hz · Apple Pencil 压感倾斜<br/>设备工具 · 剪贴板同步"]
     end
 
     subgraph MediaEngine["L2 · 超低延迟硬件音视频与外设管线"]
@@ -38,10 +38,10 @@ flowchart TB
         iOSMedia["Apple StreamEngine<br/>VideoToolbox + AVSampleBufferDisplayLayer<br/>AVAudioEngine + CoreHaptics + CoreMotion 100Hz"]
     end
 
-    subgraph SharedCore["L3 · 跨平台下沉双核 (C17 + Go)"]
+    subgraph SharedCore["L3 · 共享核心与移动端桥接 (C/C++ + Go)"]
         direction LR
-        C17Core["mobile/core (纯 C17 静态库)<br/>moonlight-common-c-aurora + enet<br/>自研零依赖 AES-128-GCM (12/16B IV) & CBC<br/>AURORA/PRESENCE/1 · ClientProof · WOL · vkplan 轮盘"]
-        GoTailnet["mobile/tailnet (进程内 Go tsnet)<br/>免 VPN 权限用户态 WireGuard 隧道<br/>多账户热切换 · 串流端口簇中继<br/>port-forward-* 本地 127.0.0.1 安全端口映射"]
+        C17Core["shared/ (AuroraCore) + mobile/core<br/>moonlight-common-c-aurora + enet<br/>自研零依赖 AES-128-GCM (12/16B IV) & CBC<br/>AURORA/PRESENCE/1 · ClientProof · vkplan 轮盘"]
+        GoTailnet["shared/tailnet + mobile/tailnet (进程内 Go tsnet)<br/>免 VPN 权限用户态 WireGuard 隧道<br/>多账户热切换 · 串流端口簇中继<br/>port-forward-* 本地 127.0.0.1 安全端口映射"]
     end
 
     subgraph HostSide["L4 · 被控端解耦双服务 (Windows / macOS / Linux)"]
@@ -69,9 +69,9 @@ flowchart TB
 - 在 [`aurora_platform_crypto.c`](../mobile/core/src/aurora_platform_crypto.c) 中实现符合 NIST SP 800-38A / SP 800-38D 标准测试向量的自包含 **AES-128-GCM（同时支持 RTSP/Video/Control 的 12 字节 IV 与 InputStream 的 16 字节 IV）**、**AES-128-CBC (PKCS#7)** 与系统级 CSPRNG（`BCryptGenRandom` / `arc4random_buf` / `/dev/urandom`），为移动端省去约 15MB 的 OpenSSL 动态库体积。
 
 ### 3.2 宿主机伴生服务协议（`AURORA/AGENT/1`）
-- **持久终端 (`terminal.*`)**：维护独立于视频流的后台 Shell 会话（PowerShell / cmd / zsh / bash）与 **256KB 环形重连输出缓冲 (`offset` 增量拉取)**，手机切后台或网络切换重连后完整恢复上下文。
-- **零公网暴露端口映射 (`mobile/tailnet/port_forward.go`)**：将远端主机的内网开发端口（如 `:5173` Vite、`:8888` JupyterLab、`:3000` Ollama WebUI、`:22` SSH）通过用户态 `tsnet` 安全映射至手机本地 `127.0.0.1:<localPort>`，同一公共 Wi-Fi 下的第三方设备无法扫描或访问。
-- **沙盒文件快传与双向剪贴板 (`fs.*` & `clipboard.*`)**：默认锚定 `~/Downloads/AuroraShare`，严格校验规范化路径，拒绝 `..` 目录穿越、符号链接逃逸与 Windows NTFS ADS 备用数据流，并对传输块执行 SHA-256 完整性校验。
+- 文件传输、端口映射与终端保留灰色入口。WOL 暂时停用，离线设备仍显示在列表中。
+- 内置节点继续为串流、配对和伴生通道提供内部转发。
+- 剪贴板使用已配对的双向 TLS 连接，见[伴生协议](protocol-design/companion.md)。
 
 ### 3.3 开放式 JSON `vkplan` 键鼠轮盘与多系统扩展软键盘
 - 内置 [`default_vk_plans.json`](../mobile/android/app/src/main/assets/vkplan/default_vk_plans.json)（FPS 战术竞技、ARPG/MOBA、Blender/CAD 创意单手盘）与 [`aurora_keyboards.json`](../mobile/android/app/src/main/assets/keyboard/aurora_keyboards.json)（Windows 全功能键、macOS `⌘/⌥` 快捷键、极客终端 `Ctrl+C` / `tmux ^B` 符号行）。
@@ -90,7 +90,7 @@ Aurora/
 └── mobile/
     ├── core/                               # 跨端共享纯 C17 核心 (moonlight-common-c + enet + aurora_core)
     │   ├── include/aurora_core.h           # 统一 C ABI (JNI 与 Swift Clang Module 共用)
-    │   ├── src/aurora_core.c               # Presence / Pairing / Touchpad 弹道物理 / WOL / vkplan 轮盘
+    │   ├── src/aurora_core.c               # 触控板手势与弹道
     │   ├── src/aurora_moonlight_bridge.c   # Moonlight 会话生命周期、AV1/4:4:4 掩码、OpusHead 与外设桥接
     │   ├── src/aurora_platform_crypto.c    # 零依赖 NIST AES-128-GCM/CBC 加密实现
     │   └── tests/aurora_core_test.c        # CTest 原生单测套件 (含 NIST 向量与协议回归)

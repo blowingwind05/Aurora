@@ -33,9 +33,18 @@ Stream.StreamSessionChrome {
 
 传入新的 JS 对象或数组发布快照，以触发 QML 更新。每个控制项的 `writable` 由宿主明确传入，`value` 表示已确认值。离散项还需传 `options: [{value, label, enabled}]`，其中 `enabled` 可省略。码率项传 `minimum`、`maximum` 和 `step`，单位均为 kbps。未提供的选项、数值和开关显示为不可用。画质和声道提交后立即显示候选值。宿主通过 `pendingPreferences` 发布在途值，确认后一次更新偏好和等待状态，失败时恢复确认值，并用 `videoSettingsErrorKey` 定位说明。码率拖动时实时预览，松手或键盘提交后同样等待回执；`bitrateError` 在滑杆下显示。
 
+### 控制中心的画质设置
+
+画质区只保留分辨率、帧率、码率和自适应码率开关。编码、解码和 HDR 在主设置中配置。自适应码率以用户设定的码率为恢复上限，临时下调不覆盖用户偏好。
+
+Windows NVENC 原地调整码率。Windows QSV、AMF、MF 和软件编码器，以及 macOS VideoToolbox 和软件编码器，均由候选编码器等待 IDR 帧后接手。等待可跨多个输入帧，界面以宿主确认为准。普通拒绝时恢复已确认值并继续播放，不重连。若分辨率或帧率切换后无法确认新画面是否已呈现，控制器仍可能按原配置重连以恢复播放。详见[即时码率与实时画质协议](../../../../docs/protocol-design/live-bitrate.md)。各编码器仍待真机验收。
+
+### 设置与请求信号
+
 | 输入 | 请求信号 | 生效时机 |
 | --- | --- | --- |
-| `preferences.resolution`、`frameRate`、`bitrate`、`codec`、`hdr` | `resolutionRequested(string resolution)`、`frameRateRequested(int fps)`、`bitrateRequested(int kbps)`、`codecRequested(string codec)`、`hdrRequested(bool enabled)` | 由会话控制器确认即时调整或同窗口重协商 |
+| `preferences.resolution`、`frameRate`、`bitrate` | `resolutionRequested(string resolution)`、`frameRateRequested(int fps)`、`bitrateRequested(int kbps)` | 当前会话，等待热调确认 |
+| `adaptiveBitrateEnabled` | `adaptiveBitrateEnabledRequested(bool enabled)` | 当前会话，自动调整依赖宿主码率控制能力 |
 | `preferences.audioConfiguration`、`remoteAudioMuted` | `audioConfigurationRequested(string configuration)`、`remoteAudioMutedRequested(bool muted)` | 声道按会话能力调整；兼容静音在下次连接生效 |
 | `preferences.swapMouseButtons`、`reverseScroll` | `swapMouseButtonsRequested(bool enabled)`、`reverseScrollRequested(bool enabled)` | 下次连接 |
 | `privacyScreen` | `privacyModeRequested(string mode)` | 当前会话 |

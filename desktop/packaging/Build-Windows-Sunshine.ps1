@@ -70,15 +70,20 @@ try {
     $entrySources = Get-ChildItem -LiteralPath (Join-Path $desktop 'runtime/host') -File -Filter 'AuroraHost*'
     Copy-Item -LiteralPath @($entrySources.FullName) -Destination (Join-Path $source 'src')
     Copy-Item -LiteralPath (Join-Path $desktop 'Assets/Aurora.ico') -Destination (Join-Path $source 'sunshine.ico') -Force
-    $bitrateSource = Join-Path $desktop 'protocol/bitrate/HostControl.h'
+    $bitrateSource = Join-Path $desktop 'runtime/host/VideoBitrateControl.h'
     Copy-Item -LiteralPath $bitrateSource -Destination (Join-Path $source 'src/aurora_video_bitrate.h')
-    $clientProofSource = Join-Path $desktop 'protocol/identity/ClientProof.h'
+    $clientProofSource = Join-Path $desktop '../shared/protocol/ClientProof.h'
+    $hostWire = @('aurora_identity.h','aurora_identity.c','aurora_bitrate.h','aurora_bitrate.c',
+                  'aurora_session.h','aurora_session_wire.c','aurora_display_wire.h','aurora_display_wire.c') |
+        ForEach-Object { Join-Path $desktop "../shared/protocol/$_" }
+    Copy-Item -LiteralPath $hostWire -Destination (Join-Path $source 'src')
     Copy-Item -LiteralPath $clientProofSource -Destination (Join-Path $source 'src/aurora_client_proof.h')
     $sourceIndex = Join-Path $desktop 'obj/upstream-sources/sunshine/windows-x64'
     & python $sourceTool index $sourceIndex $source | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Publishing the Sunshine source index failed.' }
 
     Invoke-BuildTool $cmake @('-S', $source, '-B', $build, '-G', 'Ninja',
+        "-DCMAKE_PROJECT_Sunshine_INCLUDE:FILEPATH=$source/src/AuroraHostShared.cmake",
         "-DCMAKE_MAKE_PROGRAM:FILEPATH=$ninja", "-DCMAKE_C_COMPILER:FILEPATH=$gcc", "-DCMAKE_CXX_COMPILER:FILEPATH=$gxx",
         '-DCMAKE_BUILD_TYPE=RelWithDebInfo',
         '-DBUILD_DOCS=OFF', '-DBUILD_TESTS=OFF', '-DSUNSHINE_ENABLE_TRAY=OFF',
@@ -137,6 +142,7 @@ try {
 
     $notices = Join-Path $deploy 'licenses'
     $null = New-Item -ItemType Directory -Path $notices
+    Copy-Item -LiteralPath $hostWire -Destination $notices
     Copy-Item -LiteralPath (@((Join-Path $source 'LICENSE'), $bitrateSource, $clientProofSource) + @($entrySources.FullName)) -Destination $notices
     Copy-Item -LiteralPath (Join-Path $virtualHid 'LICENSES/MIT.md') -Destination (Join-Path $notices 'libvirtualhid-MIT.md')
     Copy-Item -LiteralPath (Join-Path $ucrt 'share/licenses/zlib/LICENSE') -Destination (Join-Path $notices 'zlib-LICENSE.txt')

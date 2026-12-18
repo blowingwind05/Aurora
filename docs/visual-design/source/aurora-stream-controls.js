@@ -136,7 +136,7 @@
     updateRange(bitrate);
     updateRange(gain);
     menu.querySelector('[data-gain-group]').hidden = !gainAvailable;
-    timing(menu.querySelector('[data-deferred="quality"]'), deferred ? '下次连接生效' : '');
+    timing(menu.querySelector('[data-deferred="quality"]'), deferred ? '当前会话不支持调整画质' : '');
     timing(menu.querySelector('[data-deferred="audio"]'), deferred ? '音频配置下次连接生效' : '');
     timing(menu.querySelector('#bitrate-note'), liveLimit ? '本次会话最高可即时调至 ' + liveLimit + ' Mbps' : '');
     menu.querySelector('#input-deferred').hidden = mouseImmediate;
@@ -162,15 +162,9 @@
     if (view === 'quality') {
       field.closest('.control-group').append(menu.querySelector('#quality-feedback'));
     }
-    const deferred = !audioGain && (applyScenario.value === 'deferred' || name === 'legacy-mute');
+    const deferred = view !== 'quality' && !audioGain && (applyScenario.value === 'deferred' || name === 'legacy-mute');
     const liveBitrate = field === bitrate && Number(value) <= liveBitrateLimit();
-    const fails = applyScenario.value === 'failed';
-    const screensaver = menu.querySelector('[data-privacy-mode="screensaver"]').getAttribute('aria-pressed') === 'true';
-    if (!deferred && !audioGain && !liveBitrate && screensaver) {
-      render();
-      feedback(line, '请先关闭隐私屏保，再应用串流设置。', 'info');
-      return;
-    }
+    const fails = name !== 'adaptive-bitrate' && (applyScenario.value === 'failed' || (view === 'quality' && applyScenario.value === 'deferred'));
     if (requests.has(domain)) {
       if (!audioGain) return;
       clearTimeout(requests.get(domain).timer);

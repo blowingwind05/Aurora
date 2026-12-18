@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
+import AuroraCoreC
 
 /// One controller per transport. Replacements keep the logical ID, never the old transport's tasks.
 @MainActor
@@ -55,7 +56,7 @@ final class SessionSafetyController {
         state.phase = .checking
         publish(state)
         safetyTask = Task {
-            let reply = await read(.status)
+            let (reply, _) = await exchange(.status)
             guard active else { return }
             guard case let .ok(snapshot) = reply else {
                 unconfirmed(reply, gain: false)
@@ -66,7 +67,7 @@ final class SessionSafetyController {
                 restoreSwitches = false
                 for setting in SessionSafetySetting.allCases {
                     guard let target = preferences.switches[setting.rawValue],
-                          let latest = state.snapshot, latest.supports(setting), latest[setting] != target else { continue }
+                          state.snapshot?.view(setting, target: target).change == true else { continue }
                     await write(setting, target: target, restoring: true)
                     guard active, state.snapshot != nil else { return }
                 }
@@ -78,7 +79,7 @@ final class SessionSafetyController {
     }
 
     func set(_ setting: SessionSafetySetting, enabled: Bool) {
-        guard active, state.canChange(setting), state.snapshot?[setting] != enabled else { return }
+        guard active, state.phase == .ready, state.snapshot?.view(setting, target: enabled).change == true else { return }
         state.phase = .changing
         publish(state)
         safetyTask = Task {
@@ -90,7 +91,7 @@ final class SessionSafetyController {
     }
 
     func setGain(_ value: Int) {
-        guard active, state.canChangeGain, (0...100).contains(value), value != state.gain else { return }
+        guard active, state.canChangeGain, state.gainView(value).change else { return }
         state.gainPhase = .changing
         publish(state)
         gainTask = Task { await writeGain(value, restoring: false) }
@@ -100,14 +101,14 @@ final class SessionSafetyController {
         state.gainPhase = .checking
         publish(state)
         gainTask = Task {
-            let reply = await read(.gainStatus)
+            let (reply, _) = await exchange(.gainStatus)
             guard active else { return }
             guard case let .gain(value) = reply else {
                 unconfirmed(reply, gain: true)
                 return
             }
             state.gain = value
-            if restoreGain, let target = preferences.gain, (0...100).contains(target), target != value,
+            if restoreGain, let target = preferences.gain, state.gainView(target).change,
                state.snapshot != nil {
                 restoreGain = false
                 await writeGain(target, restoring: true)
@@ -121,12 +122,7 @@ final class SessionSafetyController {
 
     private func write(_ setting: SessionSafetySetting, target: Bool, restoring: Bool) async {
         guard active else { return }
-        let result = await send(.set(setting, target))
-        guard active else { return }
-        // A lost reply or pending mute might already have changed the PC. Read back, never replay the write.
-        let reply: SessionSafetyReply
-        if case .ok = result { reply = result }
-        else { reply = await read(.status, afterWrite: true) }
+        let (reply, matched) = await exchange(.set(setting, target))
         guard active else { return }
         guard case let .ok(snapshot) = reply else {
             unconfirmed(reply, gain: false)
@@ -134,7 +130,7 @@ final class SessionSafetyController {
             return
         }
         state.snapshot = snapshot
-        guard result.mayHaveApplied, snapshot[setting] == target else {
+        guard matched else {
             report("被控端未应用这项安全设置")
             return
         }
@@ -146,11 +142,7 @@ final class SessionSafetyController {
 
     private func writeGain(_ target: Int, restoring: Bool) async {
         guard active else { return }
-        let result = await send(.gain(target))
-        guard active else { return }
-        let reply: SessionSafetyReply
-        if case .gain = result { reply = result }
-        else { reply = await read(.gainStatus, afterWrite: true) }
+        let (reply, matched) = await exchange(.gain(target))
         guard active else { return }
         guard case let .gain(value) = reply else {
             unconfirmed(reply, gain: true)
@@ -159,7 +151,7 @@ final class SessionSafetyController {
         }
         state.gain = value
         state.gainPhase = .ready
-        if !result.mayHaveApplied || value != target {
+        if !matched {
             report("被控端未应用所选采集音量")
         } else if !restoring {
             preferences.gain = value
@@ -180,40 +172,44 @@ final class SessionSafetyController {
         publish(state)
     }
 
-    private func read(_ action: SessionSafetyAction, afterWrite: Bool = false) async -> SessionSafetyReply {
-        var wait: UInt64 = 350_000_000
-        var missing = 0
-        var unsupported = false
-        var attempt = 0
+    /// The shared policy chooses whether to verify. Only a status read can follow a write.
+    private func exchange(_ action: SessionSafetyAction) async -> (SessionSafetyReply, Bool) {
+        var step = aurora_safety_step_t()
+        step.policy = Int32(AURORA_SAFE_IOS)
+        step.phase = Int32(AURORA_SAFE_READ)
+        step.target = -1
+        switch action {
+        case .status: step.option = Int32(AURORA_SAFETY_STATUS)
+        case .gainStatus: step.option = Int32(AURORA_SAFETY_GAIN)
+        case let .set(setting, enabled):
+            step.phase = Int32(AURORA_SAFE_WRITE)
+            step.option = setting.option
+            step.target = enabled ? 1 : 0
+        case let .gain(value):
+            step.phase = Int32(AURORA_SAFE_WRITE)
+            step.option = Int32(AURORA_SAFETY_GAIN)
+            step.target = Int32(clamping: value)
+        case .finish: return (.invalid, false)
+        }
+        var request = action
         while active {
-            if attempt > 0 || afterWrite {
-                do { try await delay(wait) } catch { return .noResponse }
-                guard active else { return .noResponse }
-                wait = min(4_000_000_000, wait * 2)
+            let reply = await send(request)
+            guard active else { return (.noResponse, false) }
+            let next = reply.decision(&step)
+            guard next.delay_ms > 0 else {
+                return (next.exhausted ? .unavailable : reply, next.matched)
             }
-            let reply = await send(action)
-            attempt += 1
-            switch reply {
-            case .pending, .starting, .unavailable: break
-            case .noResponse:
-                missing += 1
-                if missing >= 5 { return .noResponse }
-            case .unsupported:
-                if unsupported { return .unsupported }
-            default: return reply
+            if step.phase == Int32(AURORA_SAFE_WRITE) {
+                step.original = step.reply
+                step.phase = Int32(AURORA_SAFE_VERIFY)
+                request = step.option == Int32(AURORA_SAFETY_GAIN) ? .gainStatus : .status
             }
-            unsupported = reply == .unsupported
-            if afterWrite && attempt >= 5 { return .unavailable }
+            step.attempt += 1
+            step.missing = next.missing
+            step.previous_unsupported = next.previous_unsupported
+            do { try await delay(UInt64(next.delay_ms) * 1_000_000) }
+            catch { return (.noResponse, false) }
         }
-        return .noResponse
-    }
-}
-
-private extension SessionSafetyReply {
-    var mayHaveApplied: Bool {
-        switch self {
-        case .ok, .gain, .pending, .noResponse: return true
-        default: return false
-        }
+        return (.noResponse, false)
     }
 }

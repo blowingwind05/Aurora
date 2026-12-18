@@ -111,6 +111,19 @@ final class SessionSafetyTests: XCTestCase {
     }
 
     @MainActor
+    func testMatchingReadAfterExplicitFailureOnlyUpdatesDisplayedGain() async {
+        let test = SafetyScript(["ok 0 1 0 1 1 1", "gain 80", "failed", "gain 0"])
+        let client = test.start()
+        await test.wait { client.state.canChangeGain }
+        client.setGain(0)
+        await test.wait { client.state.canChangeGain }
+        XCTAssertEqual(client.state.gain, 0)
+        XCTAssertEqual(test.sent, [.status, .gainStatus, .gain(0), .gainStatus])
+        XCTAssertTrue(test.persisted.isEmpty)
+        XCTAssertEqual(test.errors.count, 1)
+    }
+
+    @MainActor
     func testMissingCapabilitiesCannotMutateButGainIsIndependent() async {
         let test = SafetyScript(["ok 0 1 0 0 0 0", "gain 100", "gain 0"])
         let client = test.start()

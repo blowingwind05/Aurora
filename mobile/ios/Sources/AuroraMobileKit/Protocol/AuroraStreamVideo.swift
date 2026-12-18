@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AVFoundation
+import AuroraCoreC
 import CoreVideo
 import Foundation
 import IOSurface
@@ -11,7 +12,8 @@ import AppKit
 /// The host checks membership in the target's sent-frame set. Numbers wrap at 32 bits.
 struct AuroraDisplayBarrier {
     private var target: (generation: UInt32, first: UInt32)?
-    private var sent: (generation: UInt32, first: UInt32)?
+    private var lastGeneration: UInt32?
+    private var source: ObjectIdentifier?
     private var deadline: DispatchTime = .now()
 
     var pending: Bool { target != nil && DispatchTime.now() < deadline }
@@ -21,19 +23,53 @@ struct AuroraDisplayBarrier {
         return Int32(bitPattern: frame &- target.first) >= 0
     }
 
-    mutating func arm(generation: UInt32, first: UInt32) {
-        guard generation != 0 else { target = nil; return }
-        if let sent, sent.generation == generation && sent.first == first { return }
+    mutating func cancel() { target = nil }
+
+    @discardableResult
+    mutating func arm(generation: UInt32, first: UInt32, source: ObjectIdentifier? = nil) -> Bool {
+        guard generation != 0 else { cancel(); return false }
+        if let lastGeneration, Int32(bitPattern: generation &- lastGeneration) <= 0 { return false }
+        lastGeneration = generation
+        self.source = source
         target = (generation, first)
         // The host expires the pending switch after 15 seconds. Do not poll forever
         // if the app is backgrounded or Core Animation cannot expose its surface.
         deadline = .now() + .seconds(15)
+        return true
     }
 
-    mutating func displayed(_ frame: UInt32, send: (UInt32, UInt32) -> Bool) {
-        guard let target, accepts(frame), send(target.generation, frame) else { return }
-        sent = target
+    mutating func displayed(_ frame: UInt32, source: ObjectIdentifier? = nil,
+                            send: (UInt32, UInt32) -> Bool) {
+        guard let target, self.source == source, accepts(frame), send(target.generation, frame) else { return }
         self.target = nil
+    }
+}
+
+// Before iOS 17.4 the renderer exposes no displayed image. Require an
+// uninterrupted refresh interval while the isolated sample is rendering.
+struct AuroraRefreshConfirmation {
+    private var next: CFTimeInterval?
+
+    mutating func tick(timestamp: CFTimeInterval, target: CFTimeInterval, rendering: Bool) -> Bool {
+        guard rendering else { next = nil; return false }
+        if let next { return timestamp >= next }
+        next = target
+        return false
+    }
+}
+
+struct AuroraResizeFormat: Equatable {
+    let width: Int32
+    let height: Int32
+    let fps: Int32
+
+    var valid: Bool {
+        (1...7680).contains(width) && width.isMultiple(of: 2) &&
+        (1...4320).contains(height) && height.isMultiple(of: 2) && (30...240).contains(fps)
+    }
+
+    func matches(_ image: CVPixelBuffer) -> Bool {
+        CVPixelBufferGetWidth(image) == Int(width) && CVPixelBufferGetHeight(image) == Int(height)
     }
 }
 
@@ -43,11 +79,15 @@ final class AuroraStreamVideo: @unchecked Sendable {
     private final class Stream: @unchecked Sendable {
         let decoder: AuroraVideoDecoder
         let duration: CMTime
+        let format: AuroraResizeFormat
+        var minimumFrame: UInt32?
         var needsIDR = true
 
-        init(codec: AuroraVideoCodec, fps: Int32) {
+        init(codec: AuroraVideoCodec, format: AuroraResizeFormat, first: UInt32? = nil) {
+            self.format = format
+            minimumFrame = first
             decoder = AuroraVideoDecoder(codec: codec)
-            duration = CMTime(value: 1, timescale: max(1, fps))
+            duration = CMTime(value: 1, timescale: max(1, format.fps))
         }
     }
 
@@ -61,17 +101,25 @@ final class AuroraStreamVideo: @unchecked Sendable {
     private let queue = DispatchQueue(label: "Aurora.stream.video", qos: .userInteractive)
     private let lock = NSLock()
     private var active = false
+    private var confirmedDuration: CMTime?
     private var stream: Stream?
+    private var prepared: AuroraResizeFormat?
+    private var rollback: AuroraResizeFormat?
     private var queued = 0
     private var latest: Frame?
     private var barrier = AuroraDisplayBarrier()
 
     @MainActor let layer = AVSampleBufferDisplayLayer()
     @MainActor private var recent: [Frame] = []
-    @MainActor private var polling = false
+    @MainActor private weak var presented: Stream?
+    @MainActor var hasVideo: Bool {
+        guard let presented else { return false }
+        return lock.withLock { active && stream === presented }
+    }
+    @MainActor private var inspection: DispatchWorkItem?
     @MainActor private var legacyCandidate: Frame?
     @MainActor private var refreshLink: CADisplayLink?
-    @MainActor private var firstRefresh: CFTimeInterval?
+    @MainActor private var refresh = AuroraRefreshConfirmation()
 
     @MainActor init() {
         layer.videoGravity = .resizeAspect
@@ -93,6 +141,9 @@ final class AuroraStreamVideo: @unchecked Sendable {
     private func reset(active: Bool) {
         lock.withLock {
             self.active = active
+            prepared = nil
+            rollback = nil
+            confirmedDuration = nil
             stream = nil
             latest = nil
             barrier = AuroraDisplayBarrier()
@@ -100,46 +151,121 @@ final class AuroraStreamVideo: @unchecked Sendable {
         }
     }
 
-    func setup(format: Int32, fps: Int32) {
+    func confirmCadence(_ fps: Int32) {
+        lock.withLock {
+            guard active, fps > 0 else { return }
+            // A decoder setup may arrive after confirmation or repeat within this session.
+            confirmedDuration = CMTime(value: 1, timescale: fps)
+        }
+    }
+
+    func setup(format: Int32, fps: Int32, width: Int32 = 0, height: Int32 = 0) {
         lock.withLock {
             guard active else { return }
             latest = nil
-            stream = AuroraVideoCodec(format: format).map { Stream(codec: $0, fps: fps) }
+            prepared = nil
+            rollback = nil
+            barrier.cancel()
+            let initial = AuroraResizeFormat(width: width, height: height, fps: fps)
+            stream = AuroraVideoCodec(format: format).map { Stream(codec: $0, format: initial) }
             DispatchQueue.main.async { [weak self] in self?.clearLayer() }
         }
+    }
+
+    func prepareResize(width: Int32, height: Int32, fps: Int32) -> Bool {
+        let target = AuroraResizeFormat(width: width, height: height, fps: fps)
+        return lock.withLock {
+            guard active, let stream, stream.format.width > 0, stream.format.height > 0,
+                  target.valid, prepared == nil, !barrier.pending else { return false }
+            prepared = target
+            return true
+        }
+    }
+
+    // True asks the engine for an IDR. Keep the layer image but never reuse
+    // a decoder or its presentation callbacks across a format boundary.
+    func armResize(generation: UInt32, firstFrame: UInt32, width: Int32, height: Int32, fps: Int32) -> Bool {
+        lock.withLock {
+            guard let stream, let prepared, rollback == nil,
+                  prepared == AuroraResizeFormat(width: width, height: height, fps: fps) else { return false }
+            let next = Stream(codec: stream.decoder.codec, format: prepared, first: firstFrame)
+            guard barrier.arm(generation: generation, first: firstFrame, source: ObjectIdentifier(next))
+                else { return false }
+            rollback = AuroraResizeFormat(width: stream.format.width, height: stream.format.height,
+                                          fps: (confirmedDuration ?? stream.duration).timescale)
+            replace(with: next)
+            return true
+        }
+    }
+
+    func finishResize(applied: Bool) -> Bool {
+        lock.withLock {
+            guard prepared != nil else { return false }
+            defer { prepared = nil; rollback = nil }
+            guard let rollback, let stream else { return false }
+            barrier.cancel()
+            guard !applied else { return false }
+            replace(with: Stream(codec: stream.decoder.codec, format: rollback, first: stream.minimumFrame))
+            return true
+        }
+    }
+
+    private func replace(with next: Stream) {
+        stream = next
+        confirmedDuration = nil
+        latest = nil
+        DispatchQueue.main.async { [weak self] in self?.clearPresentation() }
     }
 
     func submit(_ data: Data, number: Int32, isIDR: Bool, ptsMs: UInt64) -> Int32 {
         lock.withLock {
             guard let stream else { return -1 }
+            let frame = UInt32(bitPattern: number)
+            if let minimum = stream.minimumFrame, Int32(bitPattern: frame &- minimum) < 0 { return 0 }
             guard !data.isEmpty, data.count <= 32 * 1024 * 1024, queued < 4,
                   let pts = Int64(exactly: ptsMs), isIDR || !stream.needsIDR else {
                 stream.needsIDR = true
                 return -1 // DR_NEED_IDR
             }
+            if stream.minimumFrame != nil { stream.minimumFrame = frame &+ 1 }
             stream.needsIDR = false
             queued += 1
             queue.async { [weak self] in
                 guard let self else { return }
                 defer { self.lock.withLock { self.queued -= 1 } }
-                guard self.lock.withLock({ self.stream === stream }) else { return }
-                let timing = CMSampleTimingInfo(duration: stream.duration,
+                guard let duration = self.lock.withLock({
+                    self.stream === stream ? (self.confirmedDuration ?? stream.duration) : nil
+                }) else { return }
+                let timing = CMSampleTimingInfo(duration: duration,
                     presentationTimeStamp: CMTime(value: pts, timescale: 1000), decodeTimeStamp: .invalid)
-                guard let image = stream.decoder.decode(data, isIDR: isIDR, timing: timing) else {
+                let start = DispatchTime.now().uptimeNanoseconds
+                guard let image = stream.decoder.decode(data, isIDR: isIDR, timing: timing),
+                      self.acceptsDecoded(image, from: stream) else {
                     stream.decoder.reset()
                     // The native callback has already returned. Request recovery on the next delta.
                     self.lock.withLock { stream.needsIDR = true }
                     return
                 }
-                self.publish(Frame(stream: stream, number: UInt32(bitPattern: number), image: image, timing: timing))
+                let decodeUs = (DispatchTime.now().uptimeNanoseconds - start) / 1_000
+                self.publish(Frame(stream: stream, number: UInt32(bitPattern: number), image: image, timing: timing),
+                             decodeUs: UInt32(clamping: decodeUs))
             }
             return 0
         }
     }
 
-    private func publish(_ frame: Frame) {
+    private func acceptsDecoded(_ image: CVPixelBuffer, from source: Stream) -> Bool {
+        lock.withLock {
+            guard stream === source else { return false }
+            // An encoder can change before its control reply arrives.
+            return (prepared == nil && source.minimumFrame == nil) || source.format.matches(image)
+        }
+    }
+
+    private func publish(_ frame: Frame, decodeUs: UInt32) {
         lock.withLock {
             guard stream === frame.stream else { return }
+            aurora_ml_video_decoded(decodeUs)
             // Coalesce decoded images only. Dropping compressed deltas would break references.
             let schedule = latest == nil
             latest = frame
@@ -152,17 +278,24 @@ final class AuroraStreamVideo: @unchecked Sendable {
 
     func arm(generation: UInt32, firstFrame: UInt32) {
         lock.withLock {
-            guard active else { return }
-            barrier.arm(generation: generation, first: firstFrame)
+            guard active, prepared == nil, let stream else { return }
+            barrier.arm(generation: generation, first: firstFrame, source: ObjectIdentifier(stream))
             DispatchQueue.main.async { [weak self] in self?.inspect() }
         }
     }
 
-    @MainActor private func clearLayer() {
+    @MainActor private func clearPresentation() {
+        presented = nil
+        inspection?.cancel()
+        inspection = nil
         recent.removeAll()
         refreshLink?.invalidate()
         refreshLink = nil
         legacyCandidate = nil
+    }
+
+    @MainActor private func clearLayer() {
+        clearPresentation()
         layer.flushAndRemoveImage()
     }
 
@@ -171,9 +304,10 @@ final class AuroraStreamVideo: @unchecked Sendable {
         if layer.status == .failed || layer.requiresFlushToResumeDecoding { clearLayer() }
         // Keep the latest decoded image while the renderer is full. The target may
         // send only one IDR followed by a static desktop.
-        if !layer.isReadyForMoreMediaData && retries > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(8)) { [weak self] in
-                self?.drain(source, retries: retries - 1)
+        if !layer.isReadyForMoreMediaData {
+            // Keep the sole static frame. Back off until readiness or stream replacement.
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(retries > 0 ? 8 : 100)) { [weak self] in
+                self?.drain(source, retries: max(0, retries - 1))
             }
             return
         }
@@ -182,10 +316,8 @@ final class AuroraStreamVideo: @unchecked Sendable {
             defer { latest = nil }
             return latest
         }
-        guard let frame, layer.isReadyForMoreMediaData,
-              let sample = Self.displaySample(frame.image, timing: frame.timing) else { return }
+        guard let frame, let sample = Self.displaySample(frame.image, timing: frame.timing) else { return }
         layer.enqueue(sample)
-        guard layer.status != .failed else { clearLayer(); return }
         recent.append(frame)
         if recent.count > 4 { recent.removeFirst() }
         inspect()
@@ -207,39 +339,64 @@ final class AuroraStreamVideo: @unchecked Sendable {
         layer.superlayer != nil && !layer.bounds.isEmpty && !layer.isHidden && layer.opacity > 0
     }
 
+    @MainActor private func needsInspection(_ frame: Frame) -> Bool {
+        lock.withLock {
+            active && stream === frame.stream &&
+                (presented !== frame.stream || barrier.accepts(frame.number))
+        }
+    }
+
+    // Attachment, renderer readiness and display-link ticks can all arrive
+    // after the last decoded frame. Never depend on a second frame to retry.
+    @MainActor private func retryInspection(after milliseconds: Int) {
+        guard inspection == nil, let last = recent.last, needsInspection(last) else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.inspection = nil
+            self?.inspect()
+        }
+        inspection = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(milliseconds), execute: work)
+    }
+
     @MainActor private func inspect() {
-        guard !polling, legacyCandidate == nil, let last = recent.last,
-              lock.withLock({ stream === last.stream && barrier.accepts(last.number) }) else { return }
+        guard inspection == nil, legacyCandidate == nil, let last = recent.last,
+              needsInspection(last) else { return }
+        guard attached else { retryInspection(after: 100); return }
+        if layer.status == .failed || layer.requiresFlushToResumeDecoding {
+            // Re-submit the last decoded image after renderer recovery. A
+            // static host may send no more frames after foregrounding.
+            layer.flushAndRemoveImage()
+            if let sample = Self.displaySample(last.image, timing: last.timing) {
+                layer.enqueue(sample)
+            }
+            retryInspection(after: 100)
+            return
+        }
         if #available(iOS 17.4, macOS 14.4, *) {
-            if attached, layer.status == .rendering, layer.isReadyForDisplay,
+            if layer.status == .rendering, layer.isReadyForDisplay,
                let displayed = layer.sampleBufferRenderer.displayedPixelBuffer(),
                let match = recent.last(where: { Self.sameImage($0.image, displayed) }) {
                 confirm(match)
             }
-            // A static desktop may never deliver another frame after the switch.
-            if lock.withLock({ barrier.pending }) {
-                polling = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(16)) { [weak self] in
-                    self?.polling = false
-                    self?.inspect()
-                }
-            }
+            retryInspection(after: 16)
         } else {
-            // Earlier systems cannot query the displayed surface. Isolate one decoded
-            // image across a refresh interval and require a rendering, attached layer.
-            guard attached, let sample = Self.displaySample(last.image, timing: last.timing) else { return }
+            // No displayedPixelBuffer on older systems. Isolate one image
+            // and require readiness across a full display refresh interval.
+            guard let sample = Self.displaySample(last.image, timing: last.timing) else { return }
             #if os(macOS)
-            guard let link = NSScreen.main?.displayLink(target: self, selector: #selector(refreshed(_:))) else { return }
+            guard let link = NSScreen.main?.displayLink(target: self, selector: #selector(refreshed(_:))) else {
+                retryInspection(after: 100)
+                return
+            }
             #else
             let link = CADisplayLink(target: self, selector: #selector(refreshed(_:)))
             #endif
             layer.flushAndRemoveImage()
             layer.enqueue(sample)
             legacyCandidate = last
-            firstRefresh = nil
+            refresh = AuroraRefreshConfirmation()
             refreshLink = link
             link.add(to: .main, forMode: .common)
-            // A suspended display can stop ticking. Release the image without acknowledging it.
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) { [weak self, weak link] in
                 guard let self, let link, self.refreshLink === link else { return }
                 self.finishRefresh(rendered: false)
@@ -249,10 +406,8 @@ final class AuroraStreamVideo: @unchecked Sendable {
 
     @MainActor @objc private func refreshed(_ link: CADisplayLink) {
         guard refreshLink === link else { return }
-        if let firstRefresh {
-            if link.timestamp >= firstRefresh { finishRefresh(rendered: true) }
-        } else {
-            firstRefresh = link.targetTimestamp
+        if refresh.tick(timestamp: link.timestamp, target: link.targetTimestamp, rendering: rendering) {
+            finishRefresh(rendered: true)
         }
     }
 
@@ -262,6 +417,7 @@ final class AuroraStreamVideo: @unchecked Sendable {
         guard let candidate = legacyCandidate else { return }
         legacyCandidate = nil
         if rendered { confirm(candidate) }
+        retryInspection(after: rendered ? 16 : 100)
         drain(candidate.stream)
     }
 
@@ -272,11 +428,18 @@ final class AuroraStreamVideo: @unchecked Sendable {
         return IOSurfaceGetID(a) == IOSurfaceGetID(b)
     }
 
+    @MainActor private var rendering: Bool {
+        guard attached, layer.status == .rendering, !layer.requiresFlushToResumeDecoding else { return false }
+        if #available(iOS 17.4, macOS 14.4, *) { return layer.isReadyForDisplay }
+        return true
+    }
+
     @MainActor private func confirm(_ frame: Frame) {
-        guard attached, layer.status == .rendering, !layer.requiresFlushToResumeDecoding else { return }
+        guard rendering else { return }
         lock.withLock {
-            guard stream === frame.stream else { return }
-            barrier.displayed(frame.number) { generation, number in
+            guard active, stream === frame.stream else { return }
+            presented = frame.stream
+            barrier.displayed(frame.number, source: ObjectIdentifier(frame.stream)) { generation, number in
                 AuroraNativeBridge.shared.sendDisplayBarrier(generation: generation, firstFrameIndex: number)
             }
         }

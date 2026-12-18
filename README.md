@@ -37,10 +37,11 @@ Aurora 是面向自有设备的开源远程桌面与串流应用，覆盖 Window
 | --- | --- |
 | [开发交接](docs/handoff.md) | 当前代码基线、CI 验证状态、目录结构与接手重点 |
 | [贡献指南](CONTRIBUTING.md) | 开发环境、双平台构建命令、代码定位、QML 色板约定与测试步骤 |
+| [跨端共享代码](shared/README.md) | 桌面与手机共用的设备发现、配对签名原文、码率协议和画面尺寸计算 |
 | [串流运行时](docs/streaming.md) | 建连与控制通道、跨平台 `SessionControlCore`、热调画质与隐私策略 |
 | [媒体引擎与能力边界](docs/sunshine-thin-patch-migration.md) | `sunshine-aurora` / `moonlight-aurora` 专用媒体引擎定位与非媒体解耦边界 |
 | [完整视觉设计](docs/visual-design/README.md) | 布局、色彩规范、交互原型、平台适配与验收口径 |
-| [上游引擎](desktop/upstream) · [内置 Tailscale](desktop/tailnet/README.md) | Moonlight / Sunshine 子模块锁定机制与 `AuroraTailnet` 节点构建 |
+| [上游引擎](desktop/upstream) · [内置 Tailscale](desktop/packaging/Tailnet.md) | Moonlight / Sunshine 子模块锁定机制与 `AuroraTailnet` 节点构建 |
 | [签名与下载验证](docs/signing.md) | 构建签名、来源证明与下载包 SHA-256 校验方法 |
 
 GitHub Actions 的 **Build Aurora for Windows** 产出 Windows x64 便携 ZIP 和安装器，**Build Aurora for macOS** 产出 Apple Silicon（`arm64`）与 Intel（`x64`）原生包，所有下载包均附带 SHA-256 校验文件。

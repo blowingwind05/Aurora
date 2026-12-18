@@ -248,7 +248,8 @@ Window {
         canDisconnect: connected
         readonly property var displayState: session && !window.finished ? session.displayState : ({})
         displays: (displayState.displays || []).map(function(entry) {
-            return { id: entry.id, name: entry.name, ready: entry.selectable && displayState.canSelect === true && !displayState.busy,
+            return { id: entry.id, name: entry.name, ready: entry.selectable && displayState.canSelect === true
+                        && (!displayState.busy || displayState.cadenceOnly === true),
                 aspectBlocked: entry.aspectBlocked,
                 kind: entry.kind === "virtual" ? qsTr("虚拟显示器") : qsTr("系统显示器"),
                 resolution: entry.resolution, refreshRate: entry.refreshRate,
@@ -268,7 +269,10 @@ Window {
         onDisplayRequested: function(id) { if (session) session.requestDisplay("select", id) }
         onCreateDisplayRequested: if (session) session.requestDisplay("create")
         onRemoveDisplayRequested: function(id) { if (session) session.requestDisplay("remove", id) }
-        connectionMetrics: session ? session.connectionMetrics : ({})
+        connectionMetrics: Object.assign({}, session ? session.connectionMetrics : {}, {
+            networkPath: window.companion.networkPath,
+            adaptiveKbps: window.controlState.adaptiveBitrate ? window.controlState.effectiveBitrateKbps : 0
+        })
         preferences: controlPreferences.values.resolution ? controlPreferences.settings : ({})
         inputSettingsApplyDuringSession: window.controlState.inputSettingsApplyDuringSession === true
         videoSettingsApplyDuringSession: !!preferences.resolution
@@ -318,8 +322,8 @@ Window {
         onResolutionRequested: function(value) { window.requestPictureSetting("resolution", value) }
         onFrameRateRequested: function(value) { window.requestPictureSetting("fps", value) }
         onBitrateRequested: function(value) { window.requestPictureSetting("bitrate", value) }
-        onCodecRequested: function(value) { window.requestPictureSetting("video-codec", value) }
-        onHdrRequested: function(enabled) { window.requestPictureSetting("hdr", enabled ? "on" : "off") }
+        adaptiveBitrateEnabled: window.generalSettings.adaptiveBitrateEnabled !== false
+        onAdaptiveBitrateEnabledRequested: enabled => window.bridge.setAdaptiveBitrateEnabled(enabled)
         onAudioConfigurationRequested: function(value) { window.requestPictureSetting("audio-config", value) }
         onRemoteAudioMutedRequested: function(muted) { if (session && !window.finished) session.rememberHostAudio(muted) }
         onSwapMouseButtonsRequested: function(enabled) { session.rememberInputPreference("mouse-buttons-swap", enabled) }

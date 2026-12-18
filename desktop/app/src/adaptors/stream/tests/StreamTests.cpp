@@ -196,12 +196,24 @@ void checkCommands(const QDir &root)
         QStringLiteral("--aurora-runtime|display-control|192.0.2.4:48989|") + uuid + QStringLiteral("|create|73"));
     display.display = {QStringLiteral("select"), 4, 73};
     CHECK(makeCommand(program, display, windows).error == CommandError::InvalidArguments);
-    for (int fps : {30, 60, 120, 144}) {
-        display.display = {QStringLiteral("configure"), 4, 0, 2560, 1440, fps};
-        result = makeCommand(program, display, windows);
-        CHECK(result.command && result.command->arguments.join('|') ==
-            QStringLiteral("--aurora-runtime|display-control|192.0.2.4:48989|") + uuid +
-            QStringLiteral("|configure|4|2560|1440|") + QString::number(fps));
+    for (const auto platform : {windows, mac}) {
+        for (const auto &operation : {QStringLiteral("configure"), QStringLiteral("cadence")}) {
+            for (int fps : {30, 60, 120, 144, 240}) {
+                display.display = {operation, 4, 0, 2560, 1440, fps};
+                result = makeCommand(program, display, platform);
+                CHECK(result.command && result.command->arguments.join('|') ==
+                    QStringLiteral("--aurora-runtime|display-control|192.0.2.4:48989|") + uuid +
+                    QStringLiteral("|") + operation + QStringLiteral("|4|2560|1440|") + QString::number(fps));
+            }
+            display.display.id = 0;
+            CHECK(makeCommand(program, display, platform).error == CommandError::InvalidArguments);
+            display.display = {operation, 4, 73, 2560, 1440, 60};
+            CHECK(makeCommand(program, display, platform).error == CommandError::InvalidArguments);
+            display.display = {operation, 4, 0, 2560, 1440, 241};
+            CHECK(makeCommand(program, display, platform).error == CommandError::InvalidArguments);
+            display.display = {operation, 4, 0, 0, 1440, 60};
+            CHECK(makeCommand(program, display, platform).error == CommandError::InvalidArguments);
+        }
     }
     display.display = {QStringLiteral("configure"), 4, 0, 1728, 1080, 60};
     result = makeCommand(program, display, windows);

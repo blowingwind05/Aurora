@@ -56,5 +56,6 @@ let package = Package(
             dependencies: ["AuroraMobileKit", "AuroraCoreC"],
             path: "Tests/AuroraMobileTests"
         ),
-    ]
+    ],
+    cxxLanguageStandard: .cxx17
 )

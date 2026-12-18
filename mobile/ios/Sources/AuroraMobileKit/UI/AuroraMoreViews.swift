@@ -25,11 +25,10 @@ struct MoreView: View {
             }
             .padding(6).homeCard()
 
-            if !store.portForwards.isEmpty {
-                HomeRow(title: "端口映射", icon: .panels, value: "\(store.portForwards.count) 条活跃",
-                        next: true, action: onPorts)
-                    .padding(6).homeCard()
-            }
+            HomeRow(title: "端口映射", icon: .panels,
+                    value: MobileView.portForward.isAvailable ? "\(store.portForwards.count) 条活跃" : "暂不可用",
+                    next: true, enabled: MobileView.portForward.isAvailable, action: onPorts)
+                .padding(6).homeCard()
         }
     }
 }

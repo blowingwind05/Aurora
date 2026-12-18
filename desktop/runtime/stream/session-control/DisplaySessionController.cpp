@@ -12,8 +12,8 @@ namespace Aurora::SessionControl {
 namespace Control = Stream::Control;
 namespace {
 
-constexpr int displayPollMs = 350;
-constexpr int topologyPollMs = 4000;
+constexpr int displayPollMs = AURORA_DISPLAY_POLL_MS;
+constexpr int topologyPollMs = AURORA_INVENTORY_POLL_MS;
 constexpr int barrierTimeoutMs = 2200;
 // Check just after DisplaySwitch's 18-second deadline.
 constexpr int switchTimeoutMs = 18050;
@@ -97,8 +97,9 @@ bool DisplaySessionController::blocksPlaybackReplacement() const
 QVariantMap DisplaySessionController::state() const
 {
     auto state = displaySnapshot_;
-    state.insert(QStringLiteral("busy"), !displayRequest_.isNull() || displaySwitch_.active());
-    state.insert(QStringLiteral("switchTarget"), displaySwitch_.target());
+    state.insert(QStringLiteral("busy"), (!displayRequest_.isNull() && !silentList_) || displaySwitch_.active());
+    state.insert(QStringLiteral("cadenceOnly"), cadenceOnly_);
+    state.insert(QStringLiteral("switchTarget"), cadenceOnly_ ? queuedSelection_ : displaySwitch_.target());
     state.insert(QStringLiteral("creating"), displayOperation_ == QLatin1String("create"));
     state.insert(QStringLiteral("message"), displayMessage_);
     if (!privacyAllowsChanges_()) {
@@ -151,8 +152,10 @@ bool DisplaySessionController::requestDisplay(const QString &operation, const QS
     const bool creating = operation == QLatin1String("create");
     const bool selecting = operation == QLatin1String("select");
     const auto context = transport_.context();
-    if (!context.displayAvailable || !context.controlsAvailable || !displayRequest_.isNull() ||
-        displaySwitch_.active() || (!reading && !privacyAllowsChanges_())) {
+    const bool superseding = selecting && cadenceOnly_;
+    if (!context.displayAvailable || !context.controlsAvailable ||
+        (!superseding && (!displayRequest_.isNull() || displaySwitch_.active())) ||
+        (!reading && !privacyAllowsChanges_())) {
         if (!reading && displayRequest_.isNull()) {
             setDisplayMessage(SessionControlText::tr("当前无法更改显示器，请等待会话操作完成。"));
             emit changed();
@@ -178,7 +181,22 @@ bool DisplaySessionController::requestDisplay(const QString &operation, const QS
     if (selecting) {
         if (id == displaySnapshot_.value(QStringLiteral("activeDisplayId")).toString())
             return false;
+        if (superseding) {
+            // The Mac transport owns the channel until its reply arrives. Skip
+            // further polling and keep playback live until that slot is free.
+            if (!displayRequest_.isNull()) {
+                queuedSelection_ = id;
+                emit changed();
+                return true;
+            }
+            fpsAfterSelection_ = displaySwitch_.format().fps;
+            ++displaySwitchSequence_;
+            cadenceOnly_ = false;
+            displaySwitch_.clear();
+        }
         if (!beginDisplaySwitch(id)) {
+            if (std::exchange(fpsAfterSelection_, 0))
+                emit formatChangeFinished(false, false, SessionControlText::tr("切屏未完成，已保留原帧率。"));
             setDisplayMessage(SessionControlText::tr("当前串流无法切换显示器。"));
             emit changed();
             return false;
@@ -202,13 +220,46 @@ bool DisplaySessionController::beginDisplaySwitch(const QString &id, AuroraDispl
     if (!context.displayAvailable || !context.controlsAvailable || !privacyAllowsChanges_() ||
         !target || id != QString::number(target) ||
         ((format.width || format.height || format.fps) && !format.valid()) ||
-        !displayRequest_.isNull() || displaySwitch_.active() ||
-        !transport_.sendDisplayCommand(StreamSession::DisplayPause))
+        displaySwitch_.active())
         return false;
-    displaySwitch_.begin(id, format);
-    displayPausePending_ = true;
+    if (!displayRequest_.isNull()) {
+        if (!silentList_ || !format.valid() || discardPrivacyInventory_) return false;
+        // Let the background list finish, then use its updated capabilities.
+        displaySwitch_.begin(id, format);
+        waitingForInventory_ = true;
+        ++displaySwitchSequence_;
+        return true;
+    }
+    const auto active = AuroraDisplayControls::videoFormat(displaySnapshot_);
+    const bool cadence = format.valid() && active.valid() && aurora_cadence_available(
+        displaySnapshot_.value("canSetFps").toBool(), displaySnapshot_.value("activeDisplayId").toUInt(),
+        target, active.width, active.height, format.width, format.height);
+    if (!cadence && !transport_.sendDisplayCommand(StreamSession::DisplayPause))
+        return false;
+    displaySwitch_.begin(id, format, format.valid() && active.valid() &&
+                         (active.width != format.width || active.height != format.height));
+    cadenceOnly_ = cadence;
     setDisplayMessage({});
     const auto sequence = ++displaySwitchSequence_;
+    if (cadence) {
+        // No viewport change. Never freeze the pointer or pause the decoder.
+        if (!startDisplayOperation(QStringLiteral("cadence"), id)) {
+            cadenceOnly_ = false;
+            displaySwitch_.clear();
+            return false;
+        }
+        QTimer::singleShot(5000, this, [this, sequence] {
+            // A superseded request now uses the transport's own timeout.
+            if (displaySwitchSequence_ != sequence || !cadenceOnly_ || !queuedSelection_.isEmpty()) return;
+            if (!displayRequest_.isNull()) {
+                transport_.cancelRequest(Channel::Display, displayRequest_);
+                clearRequest();
+            }
+            finishDisplaySwitch(SessionControlText::tr("未收到帧率确认，串流继续。"));
+        });
+        return true;
+    }
+    displayPausePending_ = true;
     QTimer::singleShot(barrierTimeoutMs, this, [this, sequence] {
         if (displaySwitchSequence_ == sequence && displayPausePending_)
             finishDisplaySwitch(SessionControlText::tr("主控播放进程未能暂停鼠标，串流已结束。"), true);
@@ -227,9 +278,11 @@ void DisplaySessionController::beginPausedDisplaySwitch(bool paused)
         return;
     displayPausePending_ = false;
     const auto format = displaySwitch_.format();
+    if (!paused)
+        return settleDisplaySwitch(SessionControlText::tr("播放组件暂时无法切换画面。"), false, false, false);
     if (format.valid()) {
         const auto parameters = format.arguments().join(QLatin1Char(',')).toLatin1();
-        if (!paused || !transport_.sendDisplayCommand(QByteArray(StreamSession::VideoFormatPrepare) + parameters + '\n'))
+        if (!transport_.sendDisplayCommand(QByteArray(StreamSession::VideoFormatPrepare) + parameters + '\n'))
             return finishDisplaySwitch(SessionControlText::tr("当前播放组件无法热切换画面。"), false, false, true);
         formatPreparationPending_ = true;
         const auto sequence = displaySwitchSequence_;
@@ -239,7 +292,7 @@ void DisplaySessionController::beginPausedDisplaySwitch(bool paused)
         });
         return;
     }
-    if (!paused || !startDisplayOperation(QStringLiteral("select"), displaySwitch_.target()))
+    if (!startDisplayOperation(QStringLiteral("select"), displaySwitch_.target()))
         finishDisplaySwitch(SessionControlText::tr("当前串流无法切换显示器。"));
 }
 
@@ -260,7 +313,7 @@ bool DisplaySessionController::startDisplayOperation(const QString &operation, c
     if (!displayRequest_.isNull() || !context.displayAvailable || !context.controlsAvailable)
         return false;
     const auto token = QUuid::createUuid();
-    const auto format = operation == QLatin1String("configure") ? displaySwitch_.format() :
+    const auto format = (operation == QLatin1String("configure") || operation == QLatin1String("cadence")) ? displaySwitch_.format() :
         AuroraDisplayControls::VideoFormat{};
     Request request{token, Control::Operation::DisplayControl};
     request.display = {operation, id.toUInt(),
@@ -271,6 +324,14 @@ bool DisplaySessionController::startDisplayOperation(const QString &operation, c
 
     displayRequest_ = token;
     displayOperation_ = operation;
+    if (operation != "list") {
+        inventoryChange_ = {};
+        if (operation == "create") inventoryChange_.operation = AURORA_CREATE;
+        if (operation == "remove") {
+            inventoryChange_.operation = AURORA_REMOVE;
+            inventoryChange_.target = id.toUInt();
+        }
+    }
     silentList_ = silentList;
     if (operation != QLatin1String("list")) {
         recheckingDisplays_ = false;
@@ -289,6 +350,13 @@ void DisplaySessionController::complete(const Control::Result &result)
     const auto context = transport_.context();
     if (context.finishing || !context.displayAvailable)
         return;
+
+    if (cadenceOnly_ && !queuedSelection_.isEmpty()) {
+        const auto target = std::exchange(queuedSelection_, QString());
+        if (!requestDisplay("select", target) && cadenceOnly_)
+            finishDisplaySwitch(SessionControlText::tr("当前串流无法切换显示器。"));
+        return;
+    }
 
     if (reading && std::exchange(discardPrivacyInventory_, false)) {
         refreshPrivacyDisplay();
@@ -325,6 +393,39 @@ void DisplaySessionController::complete(const Control::Result &result)
         discoveryPoll_.start(900);
     if (displaySwitch_.active()) {
         recheckingDisplays_ = false;
+        if (std::exchange(waitingForInventory_, false)) {
+            const auto id = displaySwitch_.target();
+            const auto format = displaySwitch_.format();
+            displaySwitch_.clear();
+            if (displaySnapshot_.value("activeDisplayId").toString() == id &&
+                displaySnapshot_.value("canConfigure").toBool() && beginDisplaySwitch(id, format))
+                return;
+            emit formatChangeFinished(false, false, SessionControlText::tr("当前显示器已变化，请重新选择画面设置。"));
+            emit changed();
+            return;
+        }
+        if (cadenceOnly_) {
+            const auto status = QJsonDocument::fromJson(result.displaySnapshot).object().value("status").toString();
+            const bool waiting = status == "pending" || snapshot.contains("pendingDisplayId");
+            if (!waiting && status == "ok" && snapshot.value("activeDisplayId").toString() == displaySwitch_.target() &&
+                AuroraDisplayControls::videoFormat(snapshot) == displaySwitch_.format()) {
+                // A scheduling hint for the local frame pacer, not an input barrier.
+                transport_.sendDisplayCommand(QByteArray(StreamSession::VideoCadence) +
+                                              QByteArray::number(displaySwitch_.format().fps) + '\n');
+                return finishDisplaySwitch({}, false, true);
+            }
+            if ((!waiting && !status.isEmpty() && status != "not-ready" && status != "ok") ||
+                snapshot.value("failedDisplayId").toString() == displaySwitch_.target() ||
+                result.status == Control::Status::CapabilityUnavailable ||
+                result.status == Control::Status::InvalidAuthorization)
+                return finishDisplaySwitch(SessionControlText::tr("被控端未应用所选帧率。"));
+            const auto sequence = displaySwitchSequence_;
+            QTimer::singleShot(displayPollMs, this, [this, sequence] {
+                if (cadenceOnly_ && displaySwitchSequence_ == sequence && !startDisplayOperation(QStringLiteral("list")))
+                    finishDisplaySwitch(SessionControlText::tr("未收到帧率确认，串流继续。"));
+            });
+            return;
+        }
         const bool configuring = displaySwitch_.format().valid();
         if (!reading && snapshot.isEmpty() && !result.displaySnapshot.isEmpty()) {
             const auto status = QJsonDocument::fromJson(result.displaySnapshot).object().value(QStringLiteral("status")).toString();
@@ -364,6 +465,33 @@ void DisplaySessionController::complete(const Control::Result &result)
         return;
     }
     const bool rechecking = std::exchange(recheckingDisplays_, false);
+    if (rechecking && !inventoryChange_.target) inventoryChange_ = {};
+    if (inventoryChange_.operation && !snapshot.isEmpty()) {
+        const auto affected = snapshot.value("displayId").toUInt();
+        const auto id = inventoryChange_.target ? inventoryChange_.target : affected;
+        const auto status = snapshot.value("status").toString();
+        if (id && (status == "ok" || status == "pending")) {
+            aurora_display_update_t update{};
+            update.affected = affected;
+            update.settled = status == "ok" && !snapshot.contains("pendingDisplayId");
+            for (const auto &item : snapshot.value("displays").toList()) {
+                const auto row = item.toMap();
+                if (row.value("id").toUInt() != id) continue;
+                update.present = true;
+                update.is_virtual = row.value("kind") == "virtual";
+                update.ready = row.value("ready").toBool();
+                break;
+            }
+            const auto step = aurora_display_advance(&inventoryChange_, update);
+            if (step.busy) topologyPoll_.start(step.delay_ms);
+            if (step.failed) setDisplayMessage(SessionControlText::tr("被控端未确认显示器变更。"));
+            else if (!step.busy) setDisplayMessage({});
+            else if (rechecking) setDisplayMessage(SessionControlText::tr("被控端未确认显示器变更。"));
+            emit changed();
+            return;
+        }
+        inventoryChange_ = {};
+    }
     if (silentList && !rechecking) {
         emit changed();
         return;
@@ -394,6 +522,8 @@ void DisplaySessionController::finishDisplaySwitch(const QString &message, bool 
     displayPausePending_ = false;
     formatPreparationPending_ = false;
     recheckingDisplays_ = false;
+    if (std::exchange(cadenceOnly_, false))
+        return settleDisplaySwitch(message, false, applied, false);
     if (uncertain)
         return settleDisplaySwitch(message, true, false, false);
 
@@ -430,11 +560,28 @@ void DisplaySessionController::settleDisplaySwitch(const QString &message, bool 
 {
     const bool configuring = displaySwitch_.format().valid();
     const bool refreshInventory = std::exchange(refreshAfterRejection_, false);
+    const int requested = std::exchange(fpsAfterSelection_, 0);
+    queuedSelection_.clear();
     displaySwitch_.clear();
     setDisplayMessage(message);
     if (uncertain && !displayRequest_.isNull()) {
         transport_.cancelRequest(Channel::Display, displayRequest_);
         clearRequest();
+    }
+    if (requested) {
+        const auto format = AuroraDisplayControls::videoFormat(displaySnapshot_);
+        const auto id = displaySnapshot_.value("activeDisplayId").toString();
+        const auto next = applied && !uncertain
+            ? aurora_cadence_followup(requested, format.fps,
+                format.valid() && displaySnapshot_.value("canSetFps").toBool())
+            : AURORA_FPS_DISCARD;
+        if (next == AURORA_FPS_REQUEST &&
+            beginDisplaySwitch(id, {format.width, format.height, requested}))
+            return;
+        if (next == AURORA_FPS_CONFIRMED)
+            transport_.sendDisplayCommand(QByteArray(StreamSession::VideoCadence) +
+                                          QByteArray::number(requested) + '\n');
+        emit formatChangeFinished(next == AURORA_FPS_CONFIRMED, false, message);
     }
     if (uncertain) {
         if (configuring && restoreVideoFormat_ && restoreVideoFormat_()) {
@@ -468,11 +615,16 @@ void DisplaySessionController::reset()
     displayPausePending_ = false;
     formatPreparationPending_ = false;
     releasePending_.reset();
+    fpsAfterSelection_ = 0;
+    queuedSelection_.clear();
+    cadenceOnly_ = false;
+    waitingForInventory_ = false;
     ++displaySwitchSequence_;
     refreshAfterRejection_ = false;
     recheckingDisplays_ = false;
     displaySwitch_.clear();
     displaySnapshot_.clear();
+    inventoryChange_ = {};
     setDisplayMessage({});
     emit changed();
 }

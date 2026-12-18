@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
+import AuroraCoreC
 
 /// The owner is the paired HTTPS client. The random ID selects just one logical playback for it.
 struct SessionSafetyBinding: Equatable, Sendable {
@@ -36,6 +37,11 @@ struct SessionSafetyBinding: Equatable, Sendable {
         }
     }
 
+    func moving(to address: String) -> Self? {
+        Self(account: scope.account, device: scope.device, app: scope.app, host: address,
+             port: port, fingerprint: scope.fingerprint, continuing: self)
+    }
+
     private static func hex(_ byte: UInt8) -> Bool {
         (48...57).contains(byte) || (97...102).contains(byte)
     }
@@ -64,6 +70,14 @@ struct SessionSafetyBinding: Equatable, Sendable {
 
 enum SessionSafetySetting: String, CaseIterable, Sendable {
     case lock, mute, restore
+
+    var option: Int32 {
+        switch self {
+        case .lock: return Int32(AURORA_SAFETY_LOCK)
+        case .mute: return Int32(AURORA_SAFETY_MUTE)
+        case .restore: return Int32(AURORA_SAFETY_RESTORE)
+        }
+    }
 }
 
 enum SessionSafetyAction: Equatable, Sendable {
@@ -76,8 +90,17 @@ enum SessionSafetyAction: Equatable, Sendable {
         case .status: return "status"
         case .gainStatus: return "gain-status"
         case .finish: return "finish"
-        case let .set(setting, enabled): return setting.rawValue + (enabled ? "-on" : "-off")
-        case let .gain(value): return (0...100).contains(value) ? "gain-\(value)" : nil
+        case let .set(setting, enabled): return Self.command(setting.option, enabled ? 1 : 0)
+        case let .gain(value): return Self.command(Int32(AURORA_SAFETY_GAIN), value)
+        }
+    }
+
+    private static func command(_ option: Int32, _ target: Int) -> String? {
+        guard let value = Int32(exactly: target) else { return nil }
+        var buffer = [CChar](repeating: 0, count: 16)
+        return buffer.withUnsafeMutableBufferPointer { bytes in
+            guard let name = aurora_safety_action(option, value, bytes.baseAddress) else { return nil }
+            return String(cString: name)
         }
     }
 }
@@ -90,21 +113,19 @@ struct SessionSafetySnapshot: Equatable, Sendable {
     let keepMutedAvailable: Bool
     let lockAvailable: Bool
 
-    func supports(_ setting: SessionSafetySetting) -> Bool {
-        switch setting {
-        case .mute: return muteAvailable
-        case .restore: return keepMutedAvailable
-        case .lock: return lockAvailable
-        }
+    var native: aurora_safety_state_t {
+        aurora_safety_state_t(muted: muted, restore_audio: restoreAudio, lock_on_end: lockOnEnd,
+                              mute_available: muteAvailable, keep_muted_available: keepMutedAvailable,
+                              lock_available: lockAvailable, starting: false)
     }
 
-    subscript(_ setting: SessionSafetySetting) -> Bool {
-        switch setting {
-        case .mute: return muted
-        case .restore: return restoreAudio
-        case .lock: return lockOnEnd
-        }
+    func view(_ setting: SessionSafetySetting, target: Bool = false) -> aurora_safety_view_t {
+        var state = native
+        return aurora_safety_view(&state, -1, setting.option, target ? 1 : 0, false)
     }
+
+    func supports(_ setting: SessionSafetySetting) -> Bool { view(setting).available }
+    subscript(_ setting: SessionSafetySetting) -> Bool { view(setting).value == 1 }
 }
 
 enum SessionSafetyReply: Equatable, Sendable {
@@ -112,29 +133,48 @@ enum SessionSafetyReply: Equatable, Sendable {
     case starting, pending, unavailable, rejected, failed, unsupported, invalid, noResponse
 
     static func parse(_ data: Data) -> Self {
-        guard !data.isEmpty, data.count <= 32, let text = String(data: data, encoding: .ascii) else {
-            return .invalid
+        guard !data.isEmpty, data.count <= 32 else { return .invalid }
+        return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Self in
+            let raw = bytes.bindMemory(to: CChar.self).baseAddress
+            var state = aurora_safety_state_t()
+            var gain: Int32 = -1
+            switch aurora_safety_response(raw, bytes.count, &state, &gain) {
+            case Int32(AURORA_SAFE_OK): break
+            case Int32(AURORA_SAFE_GAIN): return .gain(Int(gain))
+            case Int32(AURORA_SAFE_STARTING): return .starting
+            case Int32(AURORA_SAFE_PENDING): return .pending
+            case Int32(AURORA_SAFE_UNAVAILABLE): return .unavailable
+            case Int32(AURORA_SAFE_REJECTED): return .rejected
+            case Int32(AURORA_SAFE_FAILED): return .failed
+            case Int32(AURORA_SAFE_UNSUPPORTED): return .unsupported
+            default: return .invalid
+            }
+            return .ok(SessionSafetySnapshot(
+                muted: state.muted, restoreAudio: state.restore_audio, lockOnEnd: state.lock_on_end,
+                muteAvailable: state.mute_available, keepMutedAvailable: state.keep_muted_available,
+                lockAvailable: state.lock_available
+            ))
         }
-        switch text {
-        case "pending": return .pending
-        case "unavailable": return .unavailable
-        case "rejected": return .rejected
-        case "failed": return .failed
-        case "unsupported": return .unsupported
-        default: break
+    }
+}
+
+extension SessionSafetyReply {
+    func decision(_ step: inout aurora_safety_step_t) -> aurora_safety_decision_t {
+        var state = aurora_safety_state_t()
+        var gain: Int32 = -1
+        switch self {
+        case let .ok(snapshot): step.reply = Int32(AURORA_SAFE_OK); state = snapshot.native
+        case let .gain(value): step.reply = Int32(AURORA_SAFE_GAIN); gain = Int32(clamping: value)
+        case .pending: step.reply = Int32(AURORA_SAFE_PENDING)
+        case .starting: step.reply = Int32(AURORA_SAFE_STARTING)
+        case .unavailable: step.reply = Int32(AURORA_SAFE_UNAVAILABLE)
+        case .unsupported: step.reply = Int32(AURORA_SAFE_UNSUPPORTED)
+        case .failed: step.reply = Int32(AURORA_SAFE_FAILED)
+        case .rejected: step.reply = Int32(AURORA_SAFE_REJECTED)
+        case .noResponse: step.reply = Int32(AURORA_SAFE_MISSING)
+        case .invalid: step.reply = Int32(AURORA_SAFE_INVALID)
         }
-        let parts = text.split(separator: " ", omittingEmptySubsequences: false)
-        if parts.count == 2, parts[0] == "gain", let value = Int(parts[1]),
-           (0...100).contains(value), String(value) == parts[1] {
-            return .gain(value)
-        }
-        guard parts.count == 7, parts[0] == "ok" || parts[0] == "starting",
-              parts.dropFirst().allSatisfy({ $0 == "0" || $0 == "1" }) else { return .invalid }
-        guard parts[0] == "ok" else { return .starting }
-        return .ok(SessionSafetySnapshot(
-            muted: parts[1] == "1", restoreAudio: parts[2] == "1", lockOnEnd: parts[3] == "1",
-            muteAvailable: parts[4] == "1", keepMutedAvailable: parts[5] == "1", lockAvailable: parts[6] == "1"
-        ))
+        return aurora_safety_decide(step, &state, gain)
     }
 }
 
@@ -152,7 +192,12 @@ struct SessionSafetyState: Equatable, Sendable {
         phase == .ready && snapshot?.supports(setting) == true
     }
 
-    var canChangeGain: Bool { phase == .ready && gainPhase == .ready && gain != nil }
+    func gainView(_ target: Int) -> aurora_safety_view_t {
+        aurora_safety_view(nil, Int32(clamping: gain ?? -1), Int32(AURORA_SAFETY_GAIN),
+                           Int32(clamping: target), false)
+    }
+
+    var canChangeGain: Bool { phase == .ready && gainPhase == .ready && gainView(-1).available }
 }
 
 struct SessionSafetyPreferences: Codable, Equatable, Sendable {

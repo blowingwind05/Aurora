@@ -121,9 +121,11 @@ void NativeDesktop::publishCompanionState()
     if (!clipboardSaveError_.isEmpty()) clipboard = clipboardSaveError_;
     const auto general = snapshot.value(QStringLiteral("generalSettings")).toMap();
     const QVariantMap state{{"clipboardEnabled", clipboardEnabled_}, {"autoUnlockEnabled", autoUnlockEnabled_},
+        {"networkPath", streamPathLabel()},
         {"hasUnlockPassword", hasUnlockPassword_}, {"clipboardSyncMessage", clipboard}, {"autoUnlockMessage", unlock},
         {"fullScreenFloatingBall", general.value("fullScreenFloatingBall", true)},
         {"fullScreenTopBarReveal", general.value("fullScreenTopBarReveal", true)},
+        {"adaptiveBitrateEnabled", general.value("adaptiveBitrateEnabled", true)},
         {"topBarRevealFeedback", general.value("fullScreenTopBarRevealFeedback").toString()},
         {"floatingBallFeedback", general.value("floatingBallFeedback").toString()},
         {"unlockPasswordError", passwordError}, {"unlockDialogRevision", unlockDialogRevision_}};

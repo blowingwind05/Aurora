@@ -2,7 +2,6 @@
 package io.github.blowingwind05.aurora.viewmodel
 
 import android.app.Application
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
@@ -13,6 +12,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.blowingwind05.aurora.BuildConfig
 import io.github.blowingwind05.aurora.core.AuroraNative
+import io.github.blowingwind05.aurora.core.PrivacySession
 import io.github.blowingwind05.aurora.media.AuroraStreamEngine
 import io.github.blowingwind05.aurora.model.AccountProfile
 import io.github.blowingwind05.aurora.model.ActiveStreamSession
@@ -30,6 +30,7 @@ import io.github.blowingwind05.aurora.model.RemoteDisplay
 import io.github.blowingwind05.aurora.model.RouteKindLabel
 import io.github.blowingwind05.aurora.model.SheetKind
 import io.github.blowingwind05.aurora.model.StreamMetrics
+import io.github.blowingwind05.aurora.model.StreamPreferences
 import io.github.blowingwind05.aurora.model.SunshineAppEntry
 import io.github.blowingwind05.aurora.model.TerminalLineItem
 import io.github.blowingwind05.aurora.model.TouchInputMode
@@ -42,6 +43,12 @@ import io.github.blowingwind05.aurora.network.AuroraUpdateChecker
 import io.github.blowingwind05.aurora.protocol.AuroraAgentClient
 import io.github.blowingwind05.aurora.protocol.AuroraIdentityStore
 import io.github.blowingwind05.aurora.protocol.AuroraProtocolClient
+import io.github.blowingwind05.aurora.protocol.BitrateSession
+import io.github.blowingwind05.aurora.protocol.DesktopCoverCache
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import io.github.blowingwind05.aurora.protocol.DisplaySession
+import io.github.blowingwind05.aurora.protocol.DisplayTransport
 import io.github.blowingwind05.aurora.protocol.SafetyOption
 import io.github.blowingwind05.aurora.protocol.SafetyOwner
 import io.github.blowingwind05.aurora.protocol.SafetySession
@@ -50,8 +57,13 @@ import io.github.blowingwind05.aurora.protocol.SessionSafetyState
 import io.github.blowingwind05.aurora.protocol.SessionSafetyTransport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import io.github.blowingwind05.aurora.core.RoutePolicy
+import io.github.blowingwind05.aurora.protocol.PlaybackRoute
+import io.github.blowingwind05.aurora.protocol.PlaybackRoutes
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -79,9 +91,22 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     private var toastClearJob: Job? = null
     private var pairingJob: Job? = null
     private var streamLaunchJob: Job? = null
-    private var bitrateJob: Job? = null
+    private var bitrateSession: BitrateSession? = null
+
+    private fun closeBitrateSession() {
+        bitrateSession?.close()
+        bitrateSession = null
+    }
     private var streamEpoch = 0L
-    private var displayJob: Job? = null
+    private val privacy = PrivacySession()
+    private var privacyJob: Job? = null
+
+    private fun revokePrivacy() {
+        privacyJob?.cancel()
+        privacyJob = null
+        privacy.revoke()
+    }
+    private var displaySession: DisplaySession? = null
     private var safetyController: SessionSafetyController? = null
     private var accountAction: Job? = null
     private var pendingSwitch: String? = null
@@ -89,6 +114,23 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     private var discoveryJob: Job? = null
     private var resumed = false
     private var loginLinkDeadline = 0L
+    private var grantJob: Job? = null
+    private var grantRenewal: Pair<String, GrantRenewal>? = null
+    private var playbackRoutes: PlaybackRoutes? = null
+    private var routeJob: Job? = null
+    private var handingOff = false
+    private var settingsRevision = 0L
+
+    private fun cancelRoutes() {
+        grantJob?.cancel()
+        grantJob = null
+        routeJob?.cancel()
+        routeJob = null
+        playbackRoutes = null
+        handingOff = false
+    }
+
+    private var pathJob: Job? = null
     private var activeRelayLease: String? = null
     private var terminalEndpointPin: String? = null
     private var terminalReadOffset: Long = 0L
@@ -96,6 +138,116 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
 
     private val _uiState = MutableStateFlow(loadInitialState(application))
     val uiState: StateFlow<AuroraUiState> = _uiState.asStateFlow()
+
+    class DeviceCover(
+        private val account: AccountProfile, private val source: AuroraDevice, val bitmap: Bitmap,
+    ) {
+        fun matches(owner: AccountProfile?, device: AuroraDevice) = owner?.id == account.id &&
+            owner.login == account.login && owner.network == account.network && source.id == device.id &&
+            source.hostUuid == device.hostUuid && source.serverUuid == device.serverUuid &&
+            source.certSha256Hex.equals(device.certSha256Hex, true)
+    }
+
+    private val covers = MutableStateFlow<Map<String, DeviceCover>>(emptyMap())
+    val deviceCovers = covers.asStateFlow()
+    private val coverLock = Mutex()
+    private val nextCoverCheck = mutableMapOf<String, Long>()
+    private var coverJob: Job? = null
+
+    private fun decodeCover(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outMimeType != "image/jpeg" ||
+            !AuroraNative.wallpaperValid(bytes, bounds.outWidth, bounds.outHeight)) return null
+        val image = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        return image.takeIf { it.width == bounds.outWidth && it.height == bounds.outHeight }
+    }
+
+    private data class CoverTarget(
+        val device: AuroraDevice, val uuid: String, val pin: String, val cache: DesktopCoverCache<Bitmap>,
+    )
+
+    private suspend fun fetchCover(target: CoverTarget): Bitmap? {
+        val (device, uuid, pin, cache) = target
+        val routes = mutableListOf<suspend (String) -> ByteArray?>()
+        device.lanAddress?.let { host ->
+            routes.add { revision ->
+                protocolClient.fetchAuroraWallpaper(host, device.httpsPort, pin, uuid, revision)
+            }
+        }
+        device.tailscaleAddress?.let { peer ->
+            routes.add { revision ->
+                // Keep lease acquisition and cleanup paired even if playback starts during open.
+                val lease = withContext(kotlinx.coroutines.NonCancellable) {
+                    tailnetClient.openStreamRelay(peer)
+                } ?: return@add null
+                try {
+                    kotlin.coroutines.coroutineContext.ensureActive()
+                    protocolClient.fetchAuroraWallpaper("127.0.0.1", lease.localBasePort - 5, pin, uuid, revision)
+                } finally {
+                    withContext(kotlinx.coroutines.NonCancellable) {
+                        tailnetClient.closeStreamLease(lease.leaseId)
+                    }
+                }
+            }
+        }
+        return cache.refresh(routes)
+    }
+
+    private fun refreshCovers() {
+        coverJob?.cancel()
+        val state = _uiState.value
+        val account = state.activeAccount ?: return
+        val owner = accountBinding(account) ?: return
+        if (!resumed || !state.signedIn || state.currentView != MobileView.Devices || state.activeSession != null ||
+            accountAction?.isActive == true || streamLaunchJob?.isActive == true || pairingJob?.isActive == true) return
+        val devices = state.devices.associateBy { it.id }
+        covers.update { old -> old.filter { (id, cover) -> devices[id]?.let { cover.matches(account, it) } == true } }
+        coverJob = viewModelScope.launch(Dispatchers.IO) {
+            fun publish(device: AuroraDevice, image: Bitmap) {
+                covers.update {
+                    ensureActive()
+                    it + (device.id to DeviceCover(account, device, image))
+                }
+            }
+            coverLock.withLock {
+                val saved = prefs.all.filterKeys { it.startsWith("paired_cert_uuid_") }
+                val directory = File(getApplication<Application>().cacheDir, "desktop-covers")
+                nextCoverCheck.entries.removeAll { it.value <= SystemClock.elapsedRealtime() }
+                val pending = mutableListOf<CoverTarget>()
+                // Load all available covers before spending time on any network request.
+                for (device in state.devices) {
+                    ensureActive()
+                    val pin = device.certSha256Hex?.takeIf { AuroraProtocolClient.isCertificatePin(it) } ?: continue
+                    // Presence and GameStream UUIDs differ. An address hint must resolve to a saved pin
+                    // with a unique server identity, which the HTTPS probe then verifies.
+                    val uuid = device.serverUuid ?: saved.entries.singleOrNull {
+                        pin.equals(it.value as? String, true)
+                    }?.key?.removePrefix("paired_cert_uuid_") ?: continue
+                    if (uuid.isBlank() || !pin.equals(saved["paired_cert_uuid_$uuid"] as? String, true)) continue
+                    val cache = DesktopCoverCache(directory, owner, uuid, pin, ::decodeCover)
+                    val existing = covers.value[device.id]
+                    val allowed = device.online && device.canStream && cache.key !in nextCoverCheck
+                    if (existing == null || allowed) cache.read()?.let { if (existing == null) publish(device, it) }
+                    if (allowed) pending += CoverTarget(device, uuid, pin, cache)
+                }
+                if (pending.isEmpty() || runCatching { identityStore.loadExisting() }.getOrNull() == null) return@withLock
+                for (target in pending) {
+                    ensureActive()
+                    if (target.cache.key in nextCoverCheck) continue
+                    try {
+                        fetchCover(target)?.let { publish(target.device, it) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // A failed refresh leaves the old preview or the local preset visible.
+                    } finally {
+                        nextCoverCheck[target.cache.key] = SystemClock.elapsedRealtime() + AuroraNative.wallpaperLimits[2]
+                    }
+                }
+            }
+        }
+    }
 
     private fun loadInitialState(app: Application): AuroraUiState {
         val defaultInput = TouchInputMode.fromLabel(prefs.getString("default_input_mode", null))
@@ -109,7 +261,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             lowLatencyHwDecode = lowLatencyDecode,
             vkPresets = vkPresets,
             keyboardLayouts = keyboards,
-            defaultResolution = HostResolutionMode.fromKey(prefs.getString("default_resolution", "1080p")),
+            defaultResolution = HostResolutionMode.fromKey(prefs.getString("default_resolution", StreamPreferences.defaultResolution.wireKey)),
             defaultShowStats = prefs.getBoolean("default_show_stats", false),
         )
     }
@@ -125,14 +277,14 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         val prefix = "hp_${hostKey}_"
         val defaults = _uiState.value
         val defaultInput = defaults.defaultInputMode
-        val previousMbps = prefs.getInt("${prefix}bitrate", 25).coerceIn(1, 150)
+        fun savedInt(key: String) = if (prefs.contains(prefix + key)) prefs.getInt(prefix + key, 0) else null
         return HostStreamProfile(
             hostKey = hostKey,
             resolutionMode = HostResolutionMode.fromKey(prefs.getString("${prefix}res", defaults.defaultResolution.wireKey)),
-            fps = prefs.getInt("${prefix}fps", 60).coerceIn(30, 144),
-            bitrateKbps = prefs.getInt("${prefix}bitrate_kbps", previousMbps * 1000).coerceIn(500, 150_000),
-            codec = VideoCodecOption.fromBadgeOrLabel(prefs.getString("${prefix}codec", "自动")),
-            hdrEnabled = prefs.getBoolean("${prefix}hdr", false),
+            fps = StreamPreferences.restoreFps(savedInt("fps")),
+            bitrateOverrideKbps = savedInt("bitrate_kbps")?.coerceIn(StreamPreferences.bitrateRange),
+            codec = VideoCodecOption.fromBadgeOrLabel(prefs.getString("${prefix}codec", StreamPreferences.defaultCodec.badge)),
+            hdrEnabled = prefs.getBoolean("${prefix}hdr", StreamPreferences.defaultHdr),
             yuv444Enabled = prefs.getBoolean("${prefix}yuv444", false),
             playAudioOnPhone = prefs.getBoolean("${prefix}phone_audio", true),
             streamVolumePercent = prefs.getInt("${prefix}volume_percent", 80).coerceIn(0, 100),
@@ -148,7 +300,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         prefs.edit()
             .putString("${prefix}res", profile.resolutionMode.wireKey)
             .putInt("${prefix}fps", profile.fps)
-            .putInt("${prefix}bitrate_kbps", profile.bitrateKbps)
+            .also { editor -> profile.bitrateOverrideKbps?.let { editor.putInt("${prefix}bitrate_kbps", it) } }
             .putInt("${prefix}volume_percent", profile.streamVolumePercent)
             .putString("${prefix}codec", profile.codec.badge)
             .putBoolean("${prefix}hdr", profile.hdrEnabled)
@@ -188,33 +340,13 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         editor.apply()
     }
 
-    private fun savedDirectHostIps(): Set<String> =
-        prefs.getStringSet("saved_direct_ips", emptySet()).orEmpty()
-
-    private fun rememberDirectHostIp(ip: String) {
-        val updated = LinkedHashSet(savedDirectHostIps()).apply { add(ip) }
-        prefs.edit().putStringSet("saved_direct_ips", updated).apply()
-    }
-
-    fun removeSavedDevice(device: AuroraDevice) {
-        val updatedIps = LinkedHashSet(savedDirectHostIps()).apply {
-            device.lanAddress?.let { remove(it) }
-        }
-        prefs.edit().putStringSet("saved_direct_ips", updatedIps).apply()
-        _uiState.update { st ->
-            st.copy(
-                devices = st.devices.filterNot { it.id == device.id },
-                activeSheet = null,
-            )
-        }
-        showToast("已移除「${device.name}」")
-    }
-
     // =========================================================================
     // Navigation & Sheets
     // =========================================================================
 
     fun navigate(view: MobileView, deviceId: String? = null) {
+        if (!view.enabled) return
+        if (view != MobileView.Devices) coverJob?.cancel()
         _uiState.update { state ->
             state.copy(
                 selectedDeviceId = deviceId ?: state.selectedDeviceId,
@@ -224,6 +356,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             )
         }
         when (view) {
+            MobileView.Devices -> refreshCovers()
             MobileView.Terminal -> connectOrResumeTerminal()
             MobileView.PortForward -> refreshPortForwards()
             MobileView.FileHub -> refreshRemoteFiles()
@@ -232,6 +365,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun openSheet(kind: SheetKind, deviceId: String? = null) {
+        settingsRevision++
         _uiState.update { state ->
             val targetDevice = deviceId ?: state.selectedDeviceId
             state.copy(
@@ -297,14 +431,13 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         fallbackName: String = ip,
         fallbackPlatform: String = "windows",
         fallbackUuid: String? = null,
-        tailscaleIp: String? = null,
         wallpaperIdx: Int = 0,
     ): AuroraDevice? {
         val info = protocolClient.probeServerInfo(ip)
         val resolvedUuid = info?.uniqueId ?: fallbackUuid ?: "host-$ip"
         val pin = savedCertFor(resolvedUuid, ip)
         val agentCaps = pin?.let { agentClient.queryCapabilities(AuroraAgentClient.Endpoint(ip, it)) }
-        if (info == null && agentCaps == null && tailscaleIp == null) return null
+        if (info == null && agentCaps == null) return null
         val hostName = info?.hostname?.takeIf { it.isNotBlank() }
             ?: agentCaps?.hostname?.takeIf { it.isNotBlank() }
             ?: fallbackName
@@ -327,7 +460,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 name = "主显示器",
                 width = info?.displayWidth ?: 1920,
                 height = info?.displayHeight ?: 1080,
-                refreshRate = 60,
+                refreshRate = 60.0,
                 wallpaperId = wpId,
             )
         )
@@ -336,14 +469,14 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             id = "host-$resolvedUuid",
             name = hostName,
             platform = platform,
-            online = info != null || agentCaps != null,
-            canStream = info != null || tailscaleIp != null,
-            lanAddress = if (tailscaleIp == ip) null else ip,
-            tailscaleAddress = tailscaleIp,
+            online = true,
+            canStream = info != null,
+            lanAddress = ip,
             httpPort = info?.httpPort ?: AuroraNative.GAMESTREAM_HTTP_PORT,
             httpsPort = info?.httpsPort ?: AuroraNative.GAMESTREAM_HTTPS_PORT,
             macAddress = info?.macAddress,
             hostUuid = resolvedUuid,
+            serverUuid = info?.uniqueId,
             certSha256Hex = pin,
             serverCodecModeSupport = info?.serverCodecModeSupport ?: 0x0001,
             rttMs = info?.rttMs,
@@ -357,7 +490,15 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
 
     private suspend fun discoverDevices(status: AuroraTailnetClient.TailnetStatusSnapshot?, silent: Boolean) {
         val lanHits = protocolClient.scanLanPresence(timeoutMs = 700)
-        val discoveredByUuid = LinkedHashMap<String, AuroraDevice>()
+        val devices = mutableListOf<AuroraDevice>()
+        val candidates = mutableListOf<AuroraNative.PresenceCandidate>()
+        fun collect(device: AuroraDevice, presence: String? = null, mesh: Boolean = false) {
+            devices += device
+            val key = presence?.let { "presence:${it.lowercase()}" } ?: "host:${device.hostUuid.lowercase()}"
+            // Presence IDs and the serverinfo UUID belong to different namespaces.
+            val server = device.hostUuid.takeIf { presence == null || (!mesh && device.canStream) }
+            candidates += AuroraNative.PresenceCandidate(key, server, mesh, device.online, device.canStream)
+        }
         val profilesMap = HashMap(_uiState.value.hostProfiles)
 
         // 1. Real LAN UDP 48988 presence hosts
@@ -373,83 +514,46 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 name = hit.name,
                 platform = hit.platform.ifBlank { "windows" },
                 online = true,
-                canStream = hit.hosting,
+                canStream = false,
                 lanAddress = hit.address,
                 hostUuid = hit.presenceUuid,
                 certSha256Hex = savedCertFor(hit.presenceUuid, hit.address),
                 wallpaperId = WallpaperChoice.BuiltInPresets[idx % WallpaperChoice.BuiltInPresets.size].id,
             )
-            discoveredByUuid[dev.hostUuid] = dev
-            val pk = hostProfileKey(dev)
-            if (!profilesMap.containsKey(pk)) profilesMap[pk] = loadHostProfile(pk)
+            collect(dev, hit.presenceUuid)
         }
 
-        // 2. Saved manual/direct IPs (persisted across restarts)
-        for ((idx, savedIp) in savedDirectHostIps().withIndex()) {
-            if (discoveredByUuid.values.any { it.lanAddress == savedIp || it.tailscaleAddress == savedIp }) continue
-            val dev = probeHostDevice(ip = savedIp, wallpaperIdx = discoveredByUuid.size + idx)
-                ?: AuroraDevice(
-                    id = "saved-$savedIp",
-                    name = prefs.getString("host_name_$savedIp", savedIp) ?: savedIp,
-                    online = false,
-                    canStream = false,
-                    lanAddress = savedIp,
-                    macAddress = prefs.getString("host_mac_$savedIp", null),
-                    hostUuid = prefs.getString("host_uuid_$savedIp", "saved-$savedIp") ?: "saved-$savedIp",
-                    certSha256Hex = savedCertFor(prefs.getString("host_uuid_$savedIp", null), savedIp),
-                )
-            discoveredByUuid[dev.hostUuid] = dev
-            val pk = hostProfileKey(dev)
-            if (!profilesMap.containsKey(pk)) profilesMap[pk] = loadHostProfile(pk)
-        }
-
-        // 3. Real Tailscale mesh peers (when logged into Tailscale)
         if (status?.running == true) {
             for ((idx, peer) in status.peers.withIndex()) {
-                val peerIp = peer.ipv4
-                var presenceName = peer.hostname.ifBlank { peerIp }
-                var presencePlatform = peer.os.ifBlank { "windows" }
-                var canHost = false
-                var presenceUuid = peer.id
-
-                if (peer.online) {
-                    val nonce = ByteArray(16).also { random.nextBytes(it) }
-                    val req = AuroraNative.encodePresenceRequest(nonce)
-                    val reply = tailnetClient.probePeerPresence(peer.id, peerIp, req)
-                    if (reply != null) {
-                        val decoded = AuroraNative.decodePresenceReply(reply, req, "", peerIp)
-                        if (decoded != null) {
-                            presenceUuid = decoded.uuid
-                            presenceName = decoded.name
-                            presencePlatform = decoded.platform
-                            canHost = decoded.hosting
-                        }
-                    }
-                }
-
-                val existingLan = discoveredByUuid[presenceUuid]
-                if (existingLan != null) {
-                    discoveredByUuid[presenceUuid] = existingLan.copy(tailscaleAddress = peer.ipv4)
-                } else if (canHost || peer.online) {
-                    val tsDev = AuroraDevice(
-                        id = peer.id,
-                        name = presenceName,
-                        platform = presencePlatform,
-                        online = peer.online,
-                        canStream = peer.online && canHost,
-                        tailscaleAddress = peer.ipv4,
-                        hostUuid = presenceUuid,
-                        certSha256Hex = savedCertFor(presenceUuid, peer.ipv4),
-                        wallpaperId = WallpaperChoice.BuiltInPresets[(discoveredByUuid.size + idx) % WallpaperChoice.BuiltInPresets.size].id,
-                    )
-                    discoveredByUuid[presenceUuid] = tsDev.withCapabilities(companionCapabilities(tsDev))
-                    val pk = hostProfileKey(tsDev)
-                    if (!profilesMap.containsKey(pk)) profilesMap[pk] = loadHostProfile(pk)
-                }
+                if (!peer.online) continue
+                val nonce = ByteArray(16).also { random.nextBytes(it) }
+                val request = AuroraNative.encodePresenceRequest(nonce)
+                val reply = tailnetClient.probePeerPresence(peer.id, peer.ipv4, request) ?: continue
+                val hit = AuroraNative.decodePresenceReply(reply, request, "", peer.ipv4) ?: continue
+                // Mesh opens its stream relay only on demand. Preserve the existing
+                // hosting signal for that entry without treating peer.online as a reply.
+                val device = AuroraDevice(
+                    id = peer.id,
+                    name = hit.name,
+                    platform = hit.platform,
+                    online = true,
+                    canStream = hit.hosting,
+                    tailscaleAddress = peer.ipv4,
+                    tailnetPeerId = peer.id,
+                    hostUuid = hit.uuid,
+                    certSha256Hex = savedCertFor(hit.uuid, peer.ipv4),
+                    wallpaperId = WallpaperChoice.BuiltInPresets[(devices.size + idx) % WallpaperChoice.BuiltInPresets.size].id,
+                )
+                collect(device, hit.uuid, mesh = true)
             }
         }
 
-        val finalDevices = discoveredByUuid.values.toList()
+        val finalDevices = AuroraNative.mergePresence(candidates).map { row ->
+            val device = mergedDevice(devices, candidates, row)
+            val pk = hostProfileKey(device)
+            if (!profilesMap.containsKey(pk)) profilesMap[pk] = loadHostProfile(pk)
+            if (row.lan < 0) device.withCapabilities(companionCapabilities(device)) else device
+        }
         _uiState.update { state ->
             val nextSelected = state.selectedDeviceId.takeIf { sel -> finalDevices.any { it.id == sel } }
                 ?: finalDevices.firstOrNull()?.id.orEmpty()
@@ -459,59 +563,9 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 selectedDeviceId = nextSelected,
             )
         }
+        refreshCovers()
         if (!silent) {
             showToast(if (finalDevices.isEmpty()) "未发现在线电脑" else "已发现 ${finalDevices.count { it.online }} 台在线电脑")
-        }
-    }
-
-    fun addDirectHost(rawHost: String) {
-        val host = rawHost.trim().substringBefore(':')
-        if (host.isEmpty()) {
-            showToast("请输入电脑 IP 地址")
-            return
-        }
-        viewModelScope.launch {
-            val probedDev = probeHostDevice(ip = host, wallpaperIdx = _uiState.value.devices.size)
-            if (probedDev == null) {
-                showToast("无法连接 $host，请确认电脑已开启 Aurora 被控服务")
-                return@launch
-            }
-            rememberDirectHostIp(host)
-            prefs.edit()
-                .putString("host_name_$host", probedDev.name)
-                .putString("host_uuid_$host", probedDev.hostUuid)
-                .apply {
-                    if (!probedDev.macAddress.isNullOrBlank()) putString("host_mac_$host", probedDev.macAddress)
-                }
-                .apply()
-
-            val pk = hostProfileKey(probedDev)
-            val profile = loadHostProfile(pk)
-            _uiState.update { st ->
-                val merged = listOf(probedDev) + st.devices.filterNot {
-                    it.hostUuid == probedDev.hostUuid || it.lanAddress == host
-                }
-                st.copy(
-                    devices = merged,
-                    hostProfiles = st.hostProfiles + (pk to profile),
-                    selectedDeviceId = probedDev.id,
-                    activeSheet = null,
-                )
-            }
-            showToast("已添加「${probedDev.name}」")
-        }
-    }
-
-    fun wakeDevice(device: AuroraDevice) {
-        val mac = device.macAddress
-        if (mac.isNullOrBlank()) {
-            showToast("该设备未记录网卡物理地址，暂不支持网络唤醒")
-            return
-        }
-        viewModelScope.launch {
-            val directedBroadcast = device.lanAddress?.substringBeforeLast('.')?.plus(".255") ?: "255.255.255.255"
-            val sent = protocolClient.sendWakeOnLan(mac, broadcastHost = directedBroadcast)
-            showToast(if (sent) "已向「${device.name}」发送开机唤醒包" else "发送唤醒包失败")
         }
     }
 
@@ -543,11 +597,14 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
 
     fun onAppResumed() {
         resumed = true
+        refreshClipboard()
         observeAccount()
     }
 
     fun onAppPaused() {
+        coverJob?.cancel()
         resumed = false
+        stopClipboard()
         accountObserver?.cancel()
         discoveryJob?.cancel()
     }
@@ -564,16 +621,29 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         accountObserver = viewModelScope.launch {
             var previous: AuroraTailnetClient.TailnetStatusSnapshot? = null
             var first = true
+            var lastDiscovery = 0L
             while (true) {
                 val status = tailnetClient.readStatus()
                 if (status != null) {
                     val running = status.running
                     val profiles = status.profiles.map { it.copy(connected = running && it.id == status.activeId) }
                     val active = profiles.firstOrNull { it.id == status.activeId }
+                    val changedAccount = accountBinding(_uiState.value.activeAccount) != accountBinding(active)
+                    if (changedAccount || _uiState.value.signedIn != running) {
+                        if (changedAccount) grantJob?.cancel()
+                        // Temporary loss of Tailnet must not end healthy LAN playback.
+                        if (_uiState.value.activeSession != null &&
+                            (handingOff || (active != null && changedAccount))) {
+                            closeStream(finish = false)
+                        }
+                        invalidateClipboard()
+                        coverJob?.cancel()
+                        covers.value = emptyMap()
+                    }
                     val url = status.authUrl.takeIf { it.isNotBlank() && !running }
                     val openBrowser = loginLinkDeadline != 0L && url != null
                     val timedOut = loginLinkDeadline != 0L && SystemClock.elapsedRealtime() >= loginLinkDeadline
-                    if (running || openBrowser || timedOut || status.backendState == "NeedsMachineAuth") {
+                    if (running || openBrowser || timedOut || status.nodeState == AuroraNative.NODE_APPROVAL) {
                         loginLinkDeadline = 0L
                     }
                     _uiState.update { state ->
@@ -591,10 +661,10 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                         pendingSwitch = null
                         showToast("已切换至「${active.name}」")
                     }
-                    if (timedOut && !running && url == null && status.backendState == "NeedsLogin") {
+                    if (timedOut && !running && url == null && status.nodeState == AuroraNative.NODE_LOGIN) {
                         showToast("暂未收到登录链接，请检查网络后重试")
                     }
-                    if (status.backendState == "NeedsMachineAuth" && previous?.backendState != status.backendState) {
+                    if (status.nodeState == AuroraNative.NODE_APPROVAL && previous?.nodeState != status.nodeState) {
                         showToast("此设备正在等待 Tailscale 管理员批准")
                     }
                 } else {
@@ -605,8 +675,12 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                     }
                     _uiState.update { it.copy(accountRefreshing = false) }
                 }
-                if (first || (status != null && (previous == null || previous.activeId != status.activeId ||
+                val now = SystemClock.elapsedRealtime()
+                val refreshLan = now - lastDiscovery >= 30_000L && discoveryJob?.isActive != true &&
+                    _uiState.value.activeSession == null && streamLaunchJob?.isActive != true && pairingJob?.isActive != true
+                if (first || refreshLan || (status != null && (previous == null || previous.activeId != status.activeId ||
                         previous.running != status.running || previous.peers != status.peers))) {
+                    lastDiscovery = now
                     discoveryJob?.cancel()
                     val silent = !_uiState.value.devicesRefreshing
                     discoveryJob = viewModelScope.launch {
@@ -616,7 +690,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 }
                 first = false
                 if (status != null) previous = status
-                delay(if (status == null || status.backendState in listOf("NoState", "Starting", "NeedsMachineAuth") ||
+                delay(if (status == null || status.nodeState == AuroraNative.NODE_STARTING ||
+                    status.nodeState == AuroraNative.NODE_APPROVAL ||
                     loginLinkDeadline != 0L || status.authUrl.isNotEmpty()) 1_000L else 15_000L)
             }
         }
@@ -624,6 +699,11 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
 
     private fun changeAccount(expectLogin: Boolean = false, operation: suspend () -> Unit) {
         if (accountAction?.isActive == true) return
+        if (_uiState.value.activeSession != null) closeStream(finish = false)
+        streamLaunchJob?.cancel()
+        invalidateClipboard()
+        coverJob?.cancel()
+        covers.value = emptyMap()
         pendingSwitch = null
         accountObserver?.cancel()
         discoveryJob?.cancel()
@@ -652,7 +732,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     private fun clearAccountDevices() {
         _uiState.update { state ->
             state.copy(signedIn = false, activeAccount = null, portForwards = emptyList(),
-                devices = state.devices.filter { it.lanAddress != null }.map { it.copy(tailscaleAddress = null) },
+                devices = state.devices.filter { it.lanAddress != null }.map { it.copy(tailscaleAddress = null, tailnetPeerId = null) },
                 currentView = MobileView.Account)
         }
     }
@@ -720,6 +800,9 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun updateHostVideoConfig(
+        source: ActiveStreamSession,
+        screenWidth: Int,
+        screenHeight: Int,
         resolutionMode: HostResolutionMode? = null,
         fps: Int? = null,
         codec: VideoCodecOption? = null,
@@ -727,11 +810,20 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         yuv444Enabled: Boolean? = null,
         muteHostSpeakers: Boolean? = null,
     ) {
+        if (handingOff) return
+        settingsRevision++
         val sess = _uiState.value.activeSession ?: return
+        if (source.streamEpoch != sess.streamEpoch) return
         val cur = sess.hostProfile
+        if (resolutionMode != null) {
+            displaySession?.resize(source, resolutionMode, screenWidth, screenHeight)
+            return
+        }
+        if (fps != null) {
+            displaySession?.request(source, "cadence", fps = fps)
+            return
+        }
         val updated = cur.copy(
-            resolutionMode = resolutionMode ?: cur.resolutionMode,
-            fps = fps ?: cur.fps,
             codec = codec ?: cur.codec,
             hdrEnabled = hdrEnabled ?: cur.hdrEnabled,
             yuv444Enabled = yuv444Enabled ?: cur.yuv444Enabled,
@@ -743,19 +835,20 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun updateHostBitrateKbps(kbps: Int) {
+        if (handingOff) return
+        val controller = bitrateSession ?: return
         val sess = _uiState.value.activeSession ?: return
-        val target = ((kbps.coerceIn(500, 150_000) + 250) / 500) * 500
-        saveHostProfile(sess.hostProfile.copy(bitrateKbps = target))
-        bitrateJob?.cancel()
-        bitrateJob = viewModelScope.launch {
-            delay(200)
-            val applied = sess.device.certSha256Hex?.let {
-                protocolClient.sendLiveBitrate(sess.controlHost, sess.controlPort, it, target)
-            }
-            if (_uiState.value.activeSession?.device?.id != sess.device.id) return@launch
+        if (sess.watchOnly || !streamEngine.sessionRunning || sess.streamEpoch != streamEpoch) return
+        val target = AuroraNative.ratePreview(sess.metrics.bitrateKbps, sess.pendingBitrateKbps ?: 0, kbps)
+        if (target == 0) return
+        settingsRevision++
+        _uiState.update { it.copy(activeSession = it.activeSession?.copy(pendingBitrateKbps = target)) }
+        controller.adjust(target) { current, applied ->
+            if (applied != null) saveHostProfile(current.hostProfile.copy(bitrateOverrideKbps = applied))
+            _uiState.update { it.copy(activeSession = it.activeSession?.copy(pendingBitrateKbps = null)) }
             if (applied == null) {
-                showToast("远端未确认码率，已保留设置")
-                return@launch
+                showToast("远端未确认码率，已恢复原设置")
+                return@adjust
             }
             _uiState.update { st ->
                 val s = st.activeSession ?: return@update st
@@ -765,6 +858,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun updateHostInputMode(mode: TouchInputMode) {
+        settingsRevision++
         releaseAllVkWheelKeys()
         val sess = _uiState.value.activeSession ?: return
         val updated = sess.hostProfile.copy(inputMode = mode)
@@ -773,12 +867,14 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun updateHostPhoneAudio(enabled: Boolean) {
+        settingsRevision++
         val sess = _uiState.value.activeSession ?: return
         streamEngine.setAudioMuted(!enabled)
         saveHostProfile(sess.hostProfile.copy(playAudioOnPhone = enabled))
     }
 
     fun updateHostVolume(percent: Int) {
+        settingsRevision++
         val profile = _uiState.value.activeSession?.hostProfile ?: return
         val clamped = percent.coerceIn(0, 100)
         if (!profile.playAudioOnPhone || profile.streamVolumePercent == clamped) return
@@ -787,6 +883,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun updateHostCornerStats(enabled: Boolean) {
+        settingsRevision++
         val sess = _uiState.value.activeSession ?: return
         saveHostProfile(sess.hostProfile.copy(showCornerStats = enabled))
     }
@@ -794,6 +891,45 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     // =========================================================================
     // Real Moonlight + Bundled Sunshine Stream Lifecycle
     // =========================================================================
+
+    private data class LaunchRoute(
+        val host: String, val peer: String, val relayPort: Int,
+        val info: AuroraProtocolClient.ServerInfoSnapshot,
+    )
+
+    private suspend fun probeLaunchRoute(device: AuroraDevice): LaunchRoute? {
+        val lan = device.lanAddress
+        val mesh = device.tailscaleAddress
+        // A presence UUID is not the GameStream server UUID.
+        val knownId = device.serverUuid?.takeIf { it.isNotBlank() }
+        for (index in 0..1) {
+            kotlin.coroutines.coroutineContext.ensureActive()
+            val kind = AuroraNative.initialRoute(lan != null, mesh != null, index)
+            val peer = when (kind) {
+                1 -> lan
+                2 -> mesh
+                else -> null
+            } ?: break
+            val lease = if (kind == 2) tailnetClient.openStreamRelay(peer) ?: continue else null
+            var transferred = false
+            try {
+                val host = if (lease == null) peer else "127.0.0.1"
+                val port = lease?.localBasePort ?: device.httpPort
+                val info = protocolClient.probeServerInfo(host, httpPort = port) ?: continue
+                kotlin.coroutines.coroutineContext.ensureActive()
+                if (knownId != null && !info.uniqueId.equals(knownId, ignoreCase = true)) continue
+                val effective = if (lease == null) info else info.copy(httpPort = port, httpsPort = port - 5)
+                if (lease != null) activeRelayLease = lease.leaseId
+                transferred = true
+                return LaunchRoute(host, peer, lease?.localBasePort ?: 0, effective)
+            } finally {
+                if (lease != null && !transferred) withContext(kotlinx.coroutines.NonCancellable) {
+                    tailnetClient.closeStreamLease(lease.leaseId)
+                }
+            }
+        }
+        return null
+    }
 
     fun enterStream(
         device: AuroraDevice,
@@ -806,84 +942,98 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             showToast("电脑当前不在线")
             return
         }
+        if (handingOff) return
+        cancelRoutes()
+        grantRenewal = null
         streamLaunchJob?.cancel()
         pairingJob?.cancel()
+        activeRelayLease?.let { tailnetClient.releaseViewModelLeases(null, it) }
+        activeRelayLease = null
 
+        coverJob?.cancel()
         streamLaunchJob = viewModelScope.launch {
-            var targetHost = device.lanAddress
-            var relayBasePort = 0
-
-            if (targetHost == null && device.tailscaleAddress != null) {
-                val lease = tailnetClient.openStreamRelay(device.tailscaleAddress)
-                if (lease != null) {
-                    activeRelayLease = lease.leaseId
-                    targetHost = "127.0.0.1"
-                    relayBasePort = lease.localBasePort
-                } else {
-                    showToast("无法为此设备建立安全的 Tailscale 串流连接")
-                    return@launch
-                }
-            }
-
-            if (targetHost == null) {
-                showToast("未找到可用的主机网络地址")
+            val account = accountBinding(_uiState.value.activeAccount)
+            val route = probeLaunchRoute(device)
+            if (route == null) {
+                showToast("无法连接到「${device.name}」的串流服务")
                 return@launch
             }
-
-            val httpPort = if (relayBasePort > 0) relayBasePort else device.httpPort
-            val httpsPort = if (relayBasePort > 0) relayBasePort - 5 else device.httpsPort
-            val info = protocolClient.probeServerInfo(targetHost, httpPort = httpPort)
-            val probed = if (relayBasePort > 0) info?.copy(httpPort = httpPort, httpsPort = httpsPort) else info
-            if (probed == null) {
-                showToast("无法连接到「${device.name}」的串流服务 ($targetHost:$httpPort)")
-                return@launch
-            }
-
+            val (targetHost, peerAddress, relayBasePort, probed) = route
             val resolvedUuid = probed.uniqueId
-            val peerAddress = device.lanAddress ?: device.tailscaleAddress
-            var certHex = device.certSha256Hex ?: savedCertFor(resolvedUuid, peerAddress)
-            val savedPin = certHex
-            var publicIpv6 = device.publicIpv6
+            fun abortAuthorization() {
+                if (relayBasePort > 0) {
+                    activeRelayLease?.let { tailnetClient.releaseViewModelLeases(null, it) }
+                    activeRelayLease = null
+                }
+                showToast("无法验证已绑定的主机，请检查组网账号和设备授权后重试")
+            }
+            val stored = savedCertFor(resolvedUuid, null)
+            val savedPin = device.certSha256Hex ?: stored ?: savedCertFor(null, peerAddress)
+            if (stored != null && !stored.equals(savedPin, true)) {
+                abortAuthorization()
+                return@launch
+            }
+            val identity = withContext(Dispatchers.IO) {
+                if (savedPin != null) identityStore.loadExisting() else identityStore.loadOrCreate()
+            } ?: run {
+                abortAuthorization()
+                return@launch
+            }
+            var certHex = savedPin
+            var publicCandidates = listOfNotNull(device.publicIpv6).takeIf {
+                device.serverUuid.equals(resolvedUuid, true) && device.certSha256Hex != null
+            }.orEmpty()
             var effectiveProbed = probed
 
             // Verify existing mTLS authorization & pull HTTPS-only display dimensions + MAC
             if (!certHex.isNullOrBlank()) {
+                var pinMismatch = false
                 val pairedInfo = protocolClient.probePairedServerInfo(
                     host = targetHost,
                     httpsPort = probed.httpsPort,
                     expectedCertSha256Hex = certHex,
                     httpPortFallback = probed.httpPort,
+                    boundIdentity = identity,
+                    onPinMismatch = { pinMismatch = true },
                 )
-                if (pairedInfo?.paired == true && pairedInfo.uniqueId.equals(resolvedUuid, ignoreCase = true)) {
+                if (pinMismatch || (pairedInfo != null && !pairedInfo.uniqueId.equals(resolvedUuid, true))) {
+                    abortAuthorization()
+                    return@launch
+                }
+                if (pairedInfo?.paired == true) {
                     effectiveProbed = pairedInfo
                 } else {
                     certHex = null
                 }
             }
 
-            // The lock-screen service accepts same-account certificate grants through the pairing bridge.
-            if (certHex == null && relayBasePort > 0 && device.tailscaleAddress != null) {
-                val key = ByteArray(32).also(random::nextBytes)
-                val bridge = tailnetClient.openPairBridge(device.id, device.tailscaleAddress, key)
-                if (bridge != null) {
-                    val grant = try {
-                        protocolClient.performLoopbackClientGrant(bridge.localPort, key, savedPin)
-                    } finally {
-                        withContext(kotlinx.coroutines.NonCancellable) { tailnetClient.closePairLease(bridge.leaseId) }
-                    }
-                    if (grant?.accepted == true) {
-                        val verified = protocolClient.probePairedServerInfo(targetHost, probed.httpsPort,
-                            grant.hostCertSha256Hex, probed.httpPort)
-                        if (verified?.paired != true || !verified.uniqueId.equals(resolvedUuid, ignoreCase = true)) {
-                            showToast("无法验证主机的配对状态，请稍后重试")
-                            return@launch
-                        }
-                        certHex = grant.hostCertSha256Hex
-                        publicIpv6 = grant.publicIpv6Candidates.firstOrNull()
-                        effectiveProbed = verified
-                        persistPairedCert(resolvedUuid, peerAddress, grant.hostCertSha256Hex)
-                    }
+            // Media may already be on LAN. AUTH/1 always uses the independently
+            // authenticated mesh peer and confirms via the selected HTTPS endpoint.
+            val peer = GrantPeer.from(device, account)
+            if (certHex == null && peer != null && (savedPin != null || relayBasePort > 0)) {
+                fun current() = _uiState.value.let { state ->
+                    state.signedIn && accountBinding(state.activeAccount) == peer.account &&
+                        identityStore.loadExisting() === identity && savedCertFor(resolvedUuid, null) == stored
                 }
+                val grant = requestGrant(tailnetClient, protocolClient, random, peer, identity, resolvedUuid,
+                    savedPin, targetHost, probed.httpsPort, probed.httpPort, ::current)
+                if (grant is GrantResult.Verified && current()) {
+                    certHex = grant.pin
+                    publicCandidates = grant.addresses
+                    effectiveProbed = grant.info
+                    persistPairedCert(grant.info.uniqueId, peerAddress, grant.pin)
+                    val marker = peer.marker(resolvedUuid, grant.pin, identity.certificateSha256)
+                    prefs.edit().putBoolean(marker, true).apply()
+                    grantRenewal = marker to GrantRenewal().apply { record(grant, SystemClock.elapsedRealtime()) }
+                } else if (grant == GrantResult.Stop || !current()) {
+                    abortAuthorization()
+                    return@launch
+                }
+            }
+            // An expired grant, refused request or stale pin is never consent to pair again.
+            if (savedPin != null && certHex == null) {
+                abortAuthorization()
+                return@launch
             }
 
             // Portable hosts also support interactive PIN pairing.
@@ -925,10 +1075,11 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                         return@launch
                     }
                     persistPairedCert(resolvedUuid, peerAddress, newlyPaired)
-                    if (!verifiedInfo.macAddress.isNullOrBlank() && device.lanAddress != null) {
+                    if (relayBasePort == 0 && !verifiedInfo.macAddress.isNullOrBlank() && device.lanAddress != null) {
                         prefs.edit().putString("host_mac_${device.lanAddress}", verifiedInfo.macAddress).apply()
                     }
                     val updatedDevice = device.withCapabilities(null).copy(
+                        publicIpv6 = null,
                         name = verifiedInfo.hostname.ifBlank { device.name },
                         hostUuid = resolvedUuid,
                         httpPort = if (relayBasePort > 0) device.httpPort else verifiedInfo.httpPort,
@@ -964,13 +1115,13 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 return@launch
             }
 
-            if (!effectiveProbed.macAddress.isNullOrBlank() && device.lanAddress != null) {
+            if (relayBasePort == 0 && !effectiveProbed.macAddress.isNullOrBlank() && device.lanAddress != null) {
                 prefs.edit().putString("host_mac_${device.lanAddress}", effectiveProbed.macAddress).apply()
             }
             val pairedDevice = if (device.certSha256Hex.equals(certHex, ignoreCase = true)) device
                 else device.withCapabilities(null)
             val updatedDevice = pairedDevice.copy(
-                publicIpv6 = publicIpv6,
+                publicIpv6 = publicCandidates.firstOrNull(),
                 name = effectiveProbed.hostname.ifBlank { device.name },
                 hostUuid = resolvedUuid,
                 httpPort = if (relayBasePort > 0) device.httpPort else effectiveProbed.httpPort,
@@ -986,6 +1137,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 httpsPort = effectiveProbed.httpsPort,
                 relayBasePort = relayBasePort,
                 probed = effectiveProbed,
+                publicCandidates = publicCandidates,
                 certHex = certHex,
                 watchOnly = watchOnly,
                 requestedApp = appEntry,
@@ -1007,6 +1159,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         screenLandscapeW: Int,
         screenLandscapeH: Int,
         continuing: SafetySession? = null,
+        publicCandidates: List<String> = listOfNotNull(device.publicIpv6),
+        routeKind: RouteKindLabel = if (relayBasePort > 0) RouteKindLabel.TailnetRelay else RouteKindLabel.LanDirect,
     ) {
         AuroraNative.touchpadReset(1.35f)
         releaseAllVkWheelKeys()
@@ -1018,7 +1172,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 name = "主显示器",
                 width = probed.displayWidth,
                 height = probed.displayHeight,
-                refreshRate = 60,
+                refreshRate = 60.0,
                 selectable = false,
             )
         )
@@ -1058,6 +1212,9 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         }
         val safety = if (eligible) continuing ?: SafetySession(owner, random) else null
         val enrichedDevice = device.copy(
+            serverUuid = probed.uniqueId,
+            lanAddress = device.lanAddress.takeIf { relayBasePort == 0 },
+            serverCodecModeSupport = probed.serverCodecModeSupport,
             displays = liveDisplays,
             apps = mappedApps,
             supportsPower = if (device.agentAvailable) device.supportsPower else probed.supportsPower,
@@ -1068,11 +1225,17 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         val hostProfile = loadHostProfile(profileKey)
         val savedId = prefs.getString("hp_${profileKey}_wallpaper", null)
         val wallpaper = WallpaperChoice.BuiltInPresets.firstOrNull { it.id == savedId } ?: WallpaperChoice.Default
-        ++streamEpoch
-        val epoch = streamEpoch
+        cancelRoutes()
+        displaySession?.close()
+        displaySession = null
+        revokePrivacy()
+        pathJob?.cancel()
+        stopClipboard()
+        clipboardFocused = false
+        val epoch = ++streamEpoch
         safetyController?.retire()
         if (continuing == null) safetyController = null
-        bitrateJob?.cancel()
+        closeBitrateSession()
         val primaryDisplay = liveDisplays.first()
         val (streamW, streamH) = hostProfile.resolutionMode.resolveDimensions(
             hostWidth = primaryDisplay.width,
@@ -1081,17 +1244,24 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             screenLandscapeH = screenLandscapeH,
         )
 
-        val effectiveHdr = hostProfile.hdrEnabled && enrichedDevice.hostSupportsHdr10
-        val effectiveYuv444 = hostProfile.yuv444Enabled && enrichedDevice.hostSupportsYuv444
-        val chosenCodecBadge = if (hostProfile.codec == VideoCodecOption.Auto) {
-            AuroraStreamEngine.selectBestHardwareCodec().label
-        } else {
-            hostProfile.codec.badge
-        }
+        val (av1, hevc) = AuroraStreamEngine.detectHardwareCodecs()
+        val video = AuroraNative.videoPlan(hostProfile.codec.coreCode, probed.serverCodecModeSupport,
+            av1, hevc, hostProfile.hdrEnabled, hostProfile.yuv444Enabled)
+        streamEngine.prepareVideo(video)
+        val effectiveHdr = video.hdr
+        val effectiveYuv444 = video.yuv444
+        val chosenCodecBadge = VideoCodecOption.entries.first { it.coreCode == video.codec }.badge
         streamEngine.setStreamVolume(hostProfile.streamVolumePercent)
         streamEngine.setAudioMuted(!hostProfile.playAudioOnPhone)
 
+        clipboardKey = accountBinding(_uiState.value.activeAccount)?.takeIf { eligible }?.let {
+            clipboardPreference(it, owner.uuid, certHex)
+        }
         val initialSession = ActiveStreamSession(
+            clipboardPaired = clipboardKey != null,
+            clipboardEnabled = clipboardKey?.let { prefs.getBoolean(it, false) } == true,
+            streamEpoch = epoch,
+            privacyDisplayOff = probed.privacyDisplayOff,
             device = enrichedDevice,
             safetySessionId = safety?.id,
             safety = SessionSafetyState(unsupported = safety == null, gainUnsupported = safety == null),
@@ -1111,7 +1281,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 chromaLabel = if (effectiveYuv444) "4:4:4" else "4:2:0",
                 hdrActive = effectiveHdr,
                 rttMs = probed.rttMs,
-                routeKind = if (relayBasePort > 0) RouteKindLabel.TailnetRelay else RouteKindLabel.LanDirect,
+                routeKind = routeKind,
             ),
             cursor = CursorState(normalizedX = 0.5f, normalizedY = 0.5f, visible = !watchOnly),
         )
@@ -1166,15 +1336,75 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             height = streamH,
             fps = hostProfile.fps,
             bitrateKbps = hostProfile.bitrateKbps,
-            codecPref = hostProfile.codec.coreCode,
-            hdrEnabled = effectiveHdr,
-            yuv444Enabled = effectiveYuv444,
+            video = video,
             surround51 = false,
             watchOnly = watchOnly,
             riAesKey16 = launch.riKey16,
             riAesIv16 = launch.riIv16,
+            remoteStream = routeKind != RouteKindLabel.LanDirect,
         )
-        monitorDisplays()
+        bindStreamControls(initialSession, identity, owner, launch, safety, continuing != null)
+        if (probed.paired) monitorPlayback(initialSession, identity, owner, video, device.lanAddress, publicCandidates)
+    }
+
+    private fun bindStreamControls(
+        session: ActiveStreamSession,
+        identity: AuroraIdentityStore.ClientIdentity,
+        owner: SafetyOwner,
+        launch: AuroraProtocolClient.StreamLaunchResult,
+        safety: SafetySession?,
+        continuing: Boolean,
+    ) {
+        val epoch = session.streamEpoch
+        val targetHost = session.controlHost
+        val httpsPort = session.controlPort
+        val certHex = owner.pin
+        val enrichedDevice = session.device
+        fun currentStream(): ActiveStreamSession? {
+            val state = _uiState.value
+            return state.activeSession?.takeIf {
+                streamEngine.sessionRunning && epoch == streamEpoch && it.streamEpoch == epoch &&
+                    state.activeAccount?.id.orEmpty() == owner.account &&
+                    it.device.id == enrichedDevice.id && it.device.certSha256Hex.equals(certHex, true) &&
+                    it.controlHost == targetHost && it.controlPort == httpsPort
+            }
+        }
+        renewStreamGrant(session, identity, owner, ::currentStream)
+        if (session.metrics.routeKind == RouteKindLabel.TailnetRelay) activeRelayLease?.let { lease ->
+            pathJob = viewModelScope.launch {
+                sampleStreamPath(lease, current = { activeRelayLease == lease && currentStream() != null },
+                    query = tailnetClient::streamPath, clock = SystemClock::elapsedRealtime,
+                    observe = { raw, start, now -> AuroraNative.pathLabel(raw, start, now) })
+            }
+        }
+        if (safety != null) {
+            bitrateSession = BitrateSession(
+                viewModelScope, ::currentStream,
+                post = { query -> protocolClient.postBitrate(identity, targetHost, httpsPort, certHex, query) },
+            ).also { it.start() }
+        }
+        val displays = DisplayTransport(identity, targetHost, httpsPort, certHex)
+        displaySession = DisplaySession(
+            epoch, viewModelScope,
+            current = ::currentStream,
+            post = displays::post,
+            publish = { next -> _uiState.update { state ->
+                if (state.activeSession?.streamEpoch == epoch) state.copy(activeSession = next) else state
+            } },
+            confirm = { fps ->
+                streamEngine.confirmCadence(fps)
+                _uiState.value.activeSession?.let { saveHostProfile(it.hostProfile.copy(fps = fps)) }
+            },
+            present = streamEngine::armDisplaySwitchBarrier,
+            prepareResize = streamEngine::prepareResize,
+            armResize = streamEngine::armResize,
+            finishResize = streamEngine::finishResize,
+            saveResolution = { mode ->
+                currentStream()?.let { saveHostProfile(it.hostProfile.copy(resolutionMode = mode)) }
+            },
+            notice = { showToast(it) },
+        ).also { it.start() }
+        requestPrivacy(PrivacySession.STATUS)
         if (safety != null && launch.safetySessionId == safety.id) {
             val channel = SessionSafetyTransport(identity, targetHost, httpsPort, certHex)
             val prefix = owner.preferencePrefix
@@ -1198,7 +1428,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                     }
                 },
                 saved = { option ->
-                    if (prefix != null && continuing == null && current())
+                    if (prefix != null && !continuing && current())
                         prefs.getInt(prefix + option.wire, -1).takeIf { it >= 0 }
                     else null
                 },
@@ -1217,7 +1447,203 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    private fun renewStreamGrant(
+        session: ActiveStreamSession, identity: AuroraIdentityStore.ClientIdentity, owner: SafetyOwner,
+        currentStream: () -> ActiveStreamSession?,
+    ) {
+        grantJob?.cancel()
+        val peer = GrantPeer.from(session.device, accountBinding(_uiState.value.activeAccount)) ?: return
+        val marker = peer.marker(owner.uuid, owner.pin, identity.certificateSha256)
+        if (!prefs.getBoolean(marker, false)) return // A permanent PIN pairing needs no grant.
+        val renewal = grantRenewal?.takeIf { it.first == marker }?.second ?: GrantRenewal()
+        grantRenewal = marker to renewal
+        fun current(): Boolean {
+            val active = currentStream() ?: return false
+            return active.connectionError == null && active.device.serverUuid.equals(owner.uuid, true) &&
+                GrantPeer.from(active.device, accountBinding(_uiState.value.activeAccount)) == peer &&
+                savedCertFor(owner.uuid, null).equals(owner.pin, true) &&
+                identityStore.loadExisting() === identity
+        }
+        grantJob = viewModelScope.launch {
+            renewal.run(::current, { streamEngine.hasRenderedFrame }, SystemClock::elapsedRealtime) {
+                if (!_uiState.value.signedIn) return@run GrantResult.Retry
+                val result = requestGrant(tailnetClient, protocolClient, random, peer, identity, owner.uuid,
+                    owner.pin, session.controlHost, session.controlPort, session.device.httpPort, ::current)
+                if (result is GrantResult.Verified && current()) {
+                    playbackRoutes?.replacePublic(result.addresses,
+                        session.controlHost.takeIf { session.metrics.routeKind == RouteKindLabel.PublicIpv6 })
+                }
+                result
+            }
+        }
+    }
+
+    private fun monitorPlayback(
+        initial: ActiveStreamSession, identity: AuroraIdentityStore.ClientIdentity,
+        owner: SafetyOwner, video: AuroraNative.VideoPlan, lan: String?, public: List<String>,
+    ) {
+        val account = accountBinding(_uiState.value.activeAccount) ?: return
+        val device = initial.device
+        val mesh = device.tailscaleAddress
+        val active = when (initial.metrics.routeKind) {
+            RouteKindLabel.TailnetRelay -> PlaybackRoute(2, mesh ?: return)
+            RouteKindLabel.PublicIpv6 -> PlaybackRoute(3, initial.controlHost)
+            else -> PlaybackRoute(1, initial.controlHost)
+        }
+        if (!device.certSha256Hex.equals(owner.pin, true) || !AuroraProtocolClient.isCertificatePin(owner.pin) ||
+            owner.account.isBlank() || initial.activeApp.id <= 0 || !AuroraNative.isJniLoaded) return
+        val routes = PlaybackRoutes(protocolClient, tailnetClient, identity, owner.uuid, owner.pin,
+            initial.activeApp.id, lan, mesh, public, device.httpsPort)
+        if (active.kind == 3) routes.replacePublic(public, initial.controlHost)
+        playbackRoutes = routes
+        var endpoint = PlaybackEndpoint(active, initial.controlHost, initial.controlPort, activeRelayLease)
+        var epoch = initial.streamEpoch
+        fun current(): Boolean {
+            val state = _uiState.value
+            val s = state.activeSession ?: return false
+            return epoch == streamEpoch && epoch == s.streamEpoch && accountAction?.isActive != true &&
+                accountBinding(state.activeAccount) == account &&
+                s.device.id == device.id && s.device.serverUuid == owner.uuid &&
+                s.device.certSha256Hex.equals(owner.pin, true) && s.activeApp.id == initial.activeApp.id &&
+                s.watchOnly == initial.watchOnly && s.controlHost == endpoint.host && s.controlPort == endpoint.port &&
+                activeRelayLease == endpoint.lease
+        }
+        fun ready(recovery: Boolean): Boolean {
+            val state = _uiState.value
+            return current() && state.signedIn && resumed && state.currentView == MobileView.Stream && state.activeSheet == null &&
+                !state.savingWallpaper && state.activeSession?.canHandoff() == true &&
+                streamLaunchJob?.isActive != true &&
+                if (recovery) !streamEngine.sessionRunning && streamEngine.lostPlaybackTransport
+                else streamEngine.sessionRunning && streamEngine.hasRenderedFrame
+        }
+        routeJob = viewModelScope.launch {
+            var first = true
+            var recoveredEpoch: Long? = null
+            val discoverLan: suspend () -> List<String> = {
+                protocolClient.scanLanPresence(600).map { it.address }
+            }
+            while (current()) {
+                val recovery = !streamEngine.sessionRunning
+                if (recovery && (!streamEngine.lostPlaybackTransport || recoveredEpoch == epoch)) return@launch
+                if (!ready(recovery)) {
+                    delay(250)
+                    continue
+                }
+                val revision = settingsRevision
+                fun stable() = ready(recovery) && settingsRevision == revision
+                val winner = if (recovery) {
+                    recoveredEpoch = epoch
+                    routes.survey(endpoint.route, endpoint.relayPort, ::stable, discoverLan, recovery = true)
+                } else {
+                    routes.awaitBetter(endpoint.route, endpoint.relayPort, first, ::stable, discoverLan)
+                }
+                first = false
+                if (winner == null) {
+                    if (stable()) return@launch
+                    continue
+                }
+                val weak = if (recovery) -1L else RoutePolicy.weakMs()
+                val before = _uiState.value.activeSession ?: return@launch
+                val safety = safetyController?.session
+                if (safety?.id != before.safetySessionId || (safety != null && safety.owner != owner)) return@launch
+                var transportStarted = true
+                var info: AuroraProtocolClient.ServerInfoSnapshot? = null
+                try {
+                    handoffPlayback(
+                        original = endpoint,
+                        recovery = recovery,
+                        acquire = {
+                            if (winner.kind == 2) {
+                                tailnetClient.openStreamRelay(winner.address)?.let {
+                                    PlaybackEndpoint(winner, "127.0.0.1", it.localBasePort - 5, it.leaseId)
+                                }
+                            } else PlaybackEndpoint(winner, winner.address, device.httpsPort)
+                        },
+                        close = tailnetClient::closeStreamLease,
+                        ready = { stable() && routes.stillAdvertised(winner) && (weak < 0 || RoutePolicy.weakMs() >= weak) },
+                        current = ::current,
+                        verify = { target ->
+                            info = protocolClient.probePairedServerInfo(target.host, target.port, owner.pin,
+                                timeoutMs = 1500, boundIdentity = identity)
+                            val status = tailnetClient.readStatus()
+                            val profile = status?.profiles?.firstOrNull { it.id == status.activeId }
+                            status?.running == true && accountBinding(profile) == account &&
+                                identityStore.loadExisting() === identity &&
+                                (target.lease == null || status.peers.any { it.ipv4 == mesh && it.online }) &&
+                                info?.let { it.paired && it.uniqueId.equals(owner.uuid, true) &&
+                                    it.currentGame == before.activeApp.id } == true
+                        },
+                        detach = {
+                            if (!handingOff) {
+                                handingOff = true
+                                grantJob?.cancel()
+                                releaseAllVkWheelKeys()
+                                stopClipboard()
+                                pathJob?.cancel()
+                                revokePrivacy()
+                                closeBitrateSession()
+                                displaySession?.close()
+                                displaySession = null
+                                safetyController?.retire()
+                            }
+                            if (transportStarted) {
+                                streamEngine.stopForHandoff()
+                                transportStarted = false
+                            }
+                        },
+                        resume = { target ->
+                            val snapshot = requireNotNull(info)
+                            val m = before.metrics
+                            val launch = protocolClient.launchOrResumeApp(
+                                target.host, target.port, owner.pin, before.activeApp.id,
+                                m.width, m.height, m.fps, video.hdr, video.yuv444,
+                                muteHostSpeakers = before.hostProfile.muteHostSpeakers,
+                                resume = true, safetySessionId = safety?.id,
+                            )
+                            if (launch == null || !current()) null else {
+                                transportStarted = true
+                                streamEngine.startRealMoonlightConnection(
+                                    target.host, launch.sessionUrl0, snapshot.appVersion,
+                                    snapshot.serverCodecModeSupport, target.relayPort, m.width, m.height,
+                                    m.fps, m.bitrateKbps, video, watchOnly = before.watchOnly,
+                                    riAesKey16 = launch.riKey16, riAesIv16 = launch.riIv16,
+                                    remoteStream = target.route.kind != 1,
+                                )
+                                withTimeoutOrNull(10_000L) {
+                                    while (current() && streamEngine.sessionRunning && !streamEngine.hasRenderedFrame)
+                                        delay(50)
+                                    launch.takeIf { streamEngine.sessionRunning && streamEngine.hasRenderedFrame }
+                                }
+                            }
+                        },
+                        commit = { target, launch ->
+                            activeRelayLease = target.lease
+                            endpoint = target
+                            epoch = ++streamEpoch
+                            val next = requireNotNull(_uiState.value.activeSession).copy(
+                                streamEpoch = epoch, controlHost = target.host, controlPort = target.port,
+                                metrics = before.metrics.copy(routeKind = target.label, rttMs = requireNotNull(info).rttMs),
+                            )
+                            _uiState.update { it.copy(activeSession = next) }
+                            handingOff = false
+                            bindStreamControls(next, identity, owner, launch, safety, continuing = true)
+                            refreshClipboard()
+                        },
+                        failed = {
+                            _uiState.update { it.copy(activeSession = it.activeSession?.copy(
+                                connectionError = "换路失败，未能恢复原串流")) }
+                        },
+                    )
+                } finally {
+                    if (epoch == streamEpoch) handingOff = false
+                }
+            }
+        }
+    }
+
     fun updateSessionSafety(sessionId: String?, option: SafetyOption, value: Int) {
+        if (handingOff) return
+        settingsRevision++
         val active = _uiState.value.activeSession ?: return
         val controller = safetyController ?: return
         if (active.watchOnly || sessionId != active.safetySessionId || sessionId != controller.session.id ||
@@ -1241,15 +1667,21 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                     return@launch
                 }
                 previous.retire()
+                closeBitrateSession()
+                displaySession?.close()
                 streamEngine.stopSession()
                 val relay = if (sess.metrics.routeKind == RouteKindLabel.TailnetRelay) sess.controlPort + 5 else 0
                 startPairedStreamSession(
                     sess.device, sess.controlHost, sess.controlPort, relay, info, pin, sess.watchOnly,
                     sess.activeApp, sess.metrics.width, sess.metrics.height, continuing = previous.session,
+                    publicCandidates = playbackRoutes?.public ?: listOfNotNull(sess.device.publicIpv6),
+                    routeKind = sess.metrics.routeKind,
                 )
             }
             return
         }
+        closeBitrateSession()
+        displaySession?.close()
         streamEngine.stopSession()
         enterStream(
             device = sess.device,
@@ -1259,14 +1691,24 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         showToast("正在按新参数重新协商画面…")
     }
 
-    fun disconnectStream() {
+    fun disconnectStream() = closeStream(finish = true)
+
+    private fun closeStream(finish: Boolean) {
+        cancelRoutes()
+        grantRenewal = null
+        stopClipboard()
+        clipboardKey = null
         ++streamEpoch
-        displayJob?.cancel()
+        pathJob?.cancel()
+        pathJob = null
+        revokePrivacy()
+        displaySession?.close()
+        displaySession = null
         val ending = safetyController
-        val finishSupported = _uiState.value.activeSession?.safety?.unsupported != true
+        val finishSupported = finish && _uiState.value.activeSession?.safety?.unsupported != true
         safetyController = null
         ending?.retire()
-        bitrateJob?.cancel()
+        closeBitrateSession()
         releaseAllVkWheelKeys()
         streamLaunchJob?.cancel()
         streamLaunchJob = null
@@ -1290,110 +1732,74 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update { state ->
             state.copy(
                 activeSession = null,
+                savingWallpaper = false,
                 activeSheet = null,
                 currentView = MobileView.Devices,
             )
         }
+        refreshCovers()
     }
 
     // =========================================================================
     // Host Display Switching, Privacy & Power
     // =========================================================================
 
-    fun selectStreamDisplay(display: RemoteDisplay) = monitorDisplays("select", display)
-    fun addStreamDisplay() = monitorDisplays("create")
-    fun removeStreamDisplay(display: RemoteDisplay) = monitorDisplays("remove", display)
-
-    private fun monitorDisplays(operation: String = "list", display: RemoteDisplay? = null) {
-        val session = _uiState.value.activeSession ?: return
-        val cert = session.device.certSha256Hex ?: return
-        if (operation != "list" && (session.switchingDisplay || session.watchOnly)) return
-        if (operation == "create" && !session.canCreateDisplay) return
-        if (operation == "select" && (display?.selectable != true || session.activeDisplay.id == display.id)) return
-        val switchBack = operation == "remove" && display?.id == session.activeDisplay.id
-        val physical = session.sessionDisplays.firstOrNull { !it.isVirtual && it.selectable }
-        if (switchBack && physical == null) return
-        if (operation == "remove" && !switchBack && display?.removable != true) return
-        val epoch = streamEpoch
-        displayJob?.cancel()
-        if (operation != "list") _uiState.update { it.copy(activeSession = session.copy(switchingDisplay = true)) }
-        displayJob = viewModelScope.launch {
-            var command = if (switchBack) "select" else operation
-            var id = if (switchBack) physical?.id else display?.id
-            var removeAfterSwitch = switchBack
-            var awaiting = operation != "list"
-            var probes = 0
-            var lastGeneration: Int? = null
-            if (!awaiting) delay(800)
-            while (epoch == streamEpoch) {
-                val issue = awaiting && probes == 0
-                val result = protocolClient.queryOrSelectDisplays(session.controlHost, session.controlPort, cert,
-                    if (issue) command else "list", if (issue) id else null)
-                if (epoch != streamEpoch) break
-                val current = _uiState.value.activeSession ?: break
-                val active = result?.displays?.firstOrNull { it.id == result.activeId && it.ready }
-                val pending = result?.pendingId != null
-                if (result != null) {
-                    if (pending && result.generation != null && result.firstFrame != null && result.generation != lastGeneration) {
-                        lastGeneration = result.generation
-                        streamEngine.armDisplaySwitchBarrier(result.generation, result.firstFrame)
-                    }
-                    if (issue && command == "create") id = result.affectedId
-                    if (awaiting && !pending && active != null) {
-                        awaiting = when (command) {
-                            "select" -> active.id != id
-                            "remove" -> result.displays.any { it.id == id }
-                            "create" -> result.displays.none { it.id == id && it.ready }
-                            else -> false
-                        }
-                    }
-                    _uiState.update { state -> state.copy(activeSession = state.activeSession?.copy(
-                        activeDisplay = active ?: current.activeDisplay, sessionDisplays = result.displays,
-                        canCreateDisplay = result.canCreate && !pending,
-                        switchingDisplay = awaiting || pending || removeAfterSwitch)) }
-                    if (!awaiting && removeAfterSwitch && !pending && active?.id == physical?.id) {
-                        removeAfterSwitch = false
-                        if (result.displays.any { it.id == display?.id && it.removable }) {
-                            command = "remove"
-                            id = display?.id
-                            awaiting = true
-                            probes = 0
-                            continue
-                        }
-                        showToast("远端未允许移除这块显示器")
-                        _uiState.update { it.copy(activeSession = it.activeSession?.copy(switchingDisplay = false)) }
-                    }
-                }
-                if (awaiting && (++probes >= 25 || (result == null && issue))) {
-                    showToast("远端未确认显示器更改")
-                    awaiting = false
-                    removeAfterSwitch = false
-                    _uiState.update { it.copy(activeSession = it.activeSession?.copy(switchingDisplay = false)) }
-                }
-                delay(if (pending || awaiting) 300L else 4_000L)
-            }
-        }
+    fun selectStreamDisplay(source: ActiveStreamSession, display: RemoteDisplay) {
+        if (handingOff) return
+        settingsRevision++
+        displaySession?.request(source, "select", display.id)
     }
 
-    fun setPrivacyMode(mode: PrivacyProtectionMode) {
+    fun addStreamDisplay(source: ActiveStreamSession) {
+        if (handingOff) return
+        settingsRevision++
+        displaySession?.request(source, "create")
+    }
+
+    fun removeStreamDisplay(source: ActiveStreamSession, display: RemoteDisplay) {
+        if (handingOff) return
+        settingsRevision++
+        displaySession?.request(source, "remove", display.id)
+    }
+
+    fun setPrivacyMode(mode: PrivacyProtectionMode) = requestPrivacy(mode.protocolMode)
+
+    private fun requestPrivacy(action: Int) {
+        if (handingOff) return
+        settingsRevision++
         val session = _uiState.value.activeSession ?: return
-        if (session.privacyBusy || session.watchOnly) return
-        val epoch = streamEpoch
-        _uiState.update { st ->
-            val s = st.activeSession ?: return@update st
-            st.copy(activeSession = s.copy(privacyBusy = true))
-        }
-        viewModelScope.launch {
-            val response = session.device.certSha256Hex?.let { cert ->
-                protocolClient.sendAuroraPrivacy(session.controlHost, session.controlPort, cert, mode)
+        val cert = session.device.certSha256Hex ?: return
+        val epoch = session.streamEpoch
+        val account = _uiState.value.activeAccount?.id
+        val writable = session.device.supportsPrivacy && !session.watchOnly && !_uiState.value.savingWallpaper &&
+            epoch == streamEpoch && streamEngine.sessionRunning
+        val ticket = privacy.begin(action, writable, session.privacyDisplayOff)
+        if (ticket == 0L) return
+        privacyJob?.cancel()
+        _uiState.update { it.copy(activeSession = session.copy(privacyBusy = true)) }
+        privacyJob = viewModelScope.launch {
+            val reply = protocolClient.sendAuroraPrivacy(session.controlHost, session.controlPort, cert, action)
+            if (epoch != streamEpoch || _uiState.value.activeSession?.streamEpoch != epoch) return@launch
+            if (!streamEngine.sessionRunning || account != _uiState.value.activeAccount?.id) {
+                privacy.revoke()
+                _uiState.update { it.copy(activeSession = it.activeSession?.copy(privacyBusy = false, privacyConfirmed = false)) }
+                return@launch
             }
-            if (epoch != streamEpoch) return@launch
-            val confirmed = PrivacyProtectionMode.entries.firstOrNull { it.wireAction == response }
+            if (!privacy.finish(ticket, reply, android.os.SystemClock.elapsedRealtime())) return@launch
+            val confirmed = PrivacyProtectionMode.entries.firstOrNull { it.protocolMode == privacy.mode }
             _uiState.update { st ->
                 val s = st.activeSession ?: return@update st
-                st.copy(activeSession = s.copy(privacyMode = confirmed ?: s.privacyMode, privacyBusy = false))
+                st.copy(activeSession = s.copy(privacyMode = confirmed ?: s.privacyMode, privacyBusy = false,
+                    privacyConfirmed = confirmed != null, privacyUnsupported = privacy.mode == PrivacySession.UNSUPPORTED,
+                    privacyRestoring = privacy.restoring))
             }
-            if (confirmed != mode) showToast("远端未确认隐私保护状态")
+            if (confirmed != null && (!session.privacyConfirmed || confirmed != session.privacyMode))
+                displaySession?.privacyChanged(confirmed)
+            if (privacy.mismatch) showToast(if (confirmed == null) "远端未确认隐私保护状态" else "远端未应用此模式")
+            if (privacy.retryMs > 0) {
+                delay(privacy.retryMs)
+                if (epoch == streamEpoch && account == _uiState.value.activeAccount?.id) requestPrivacy(PrivacySession.STATUS)
+            }
         }
     }
 
@@ -1449,30 +1855,50 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun savePrivacyWallpaper() {
+        if (handingOff) return
+        settingsRevision++
         if (_uiState.value.savingWallpaper) return
         val choice = _uiState.value.draftWallpaper
         val session = _uiState.value.activeSession
         val targetDev = session?.device ?: _uiState.value.selectedDevice ?: return
         val epoch = streamEpoch
+        val account = _uiState.value.activeAccount?.id
+        val host = session?.controlHost ?: targetDev.lanAddress ?: targetDev.tailscaleAddress ?: return
+        val cert = targetDev.certSha256Hex?.takeIf { it.isNotBlank() } ?: return
+        if (!targetDev.supportsCustomScreensaver) return
+        val ticket = session?.let {
+            privacy.begin(PrivacySession.SAVE, !it.watchOnly && streamEngine.sessionRunning && it.streamEpoch == epoch,
+                it.privacyDisplayOff).takeIf { id -> id != 0L } ?: return
+        }
+        fun current() = epoch == streamEpoch && account == _uiState.value.activeAccount?.id &&
+            (if (session == null) _uiState.value.selectedDevice?.id == targetDev.id
+             else streamEngine.sessionRunning && _uiState.value.activeSession?.streamEpoch == epoch)
         _uiState.update { it.copy(savingWallpaper = true) }
-        viewModelScope.launch {
-            val host = session?.controlHost ?: targetDev.lanAddress ?: targetDev.tailscaleAddress
-            val cert = targetDev.certSha256Hex
+        privacyJob = viewModelScope.launch {
             val pngBytes = encodeWallpaperPngForHost(choice)
-            if (epoch != streamEpoch) return@launch
             val valid = choice == WallpaperChoice.Default || (pngBytes != null && pngBytes.size in 1..8_388_608)
-            val saved = valid && host != null && !cert.isNullOrBlank() &&
+            val response = if (valid && current())
                 protocolClient.saveAuroraPrivacyAppearance(host, session?.controlPort ?: targetDev.httpsPort, cert, pngBytes)
+            else 0
             if (epoch != streamEpoch) return@launch
-            if (!saved) {
-                _uiState.update { it.copy(savingWallpaper = false) }
-                showToast(if (valid) "远端未确认保存，已保留所选图片" else "图片读取失败或过大")
+            if (ticket != null && !privacy.finish(ticket, response, android.os.SystemClock.elapsedRealtime())) return@launch
+            _uiState.update { it.copy(savingWallpaper = false) }
+            if (!current()) return@launch
+            val receipt = if (ticket == null) response else privacy.receipt
+            if (receipt != PrivacySession.SAVED && receipt != PrivacySession.SAVED_LIVE) {
+                showToast(when {
+                    !valid -> "图片读取失败或过大"
+                    receipt == PrivacySession.IMAGE_UNSUPPORTED -> "被控端暂不支持自定义屏保"
+                    receipt == 0 -> "保存结果待确认，已保留所选图片"
+                    else -> "远端未确认保存，已保留所选图片"
+                })
                 return@launch
             }
             prefs.edit().putString("hp_${hostProfileKey(targetDev)}_wallpaper", choice.id.takeUnless { choice.isCustom }).apply()
             _uiState.update { it.copy(savedWallpaper = choice, savingWallpaper = false,
                 activeSheet = it.activeSheet.takeUnless { sheet -> sheet == SheetKind.Screensaver }) }
-            showToast("隐私屏保壁纸已更新")
+            showToast(if (receipt == PrivacySession.SAVED_LIVE) "样式已保存，正在更新当前屏保"
+                else "样式已保存，下次开启隐私屏保时生效")
         }
     }
 
@@ -1504,7 +1930,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
 
     fun onTouchpadMove(deltaDpX: Float, deltaDpY: Float, dtMs: Float, stageWidthDp: Float) {
         val sess = _uiState.value.activeSession ?: return
-        if (sess.watchOnly) return
+        if (sess.watchOnly || sess.pendingResolution != null) return
         val remoteW = sess.metrics.width.coerceAtLeast(1)
         val remoteH = sess.metrics.height.coerceAtLeast(1)
         val delta = AuroraNative.touchpadStep(deltaDpX, deltaDpY, dtMs, remoteW, stageWidthDp)
@@ -1521,7 +1947,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
 
     fun onTouchpadClick(rightButton: Boolean = false) {
         val sess = _uiState.value.activeSession ?: return
-        if (sess.watchOnly) return
+        if (sess.watchOnly || sess.pendingResolution != null) return
         val btn = if (rightButton) 3 else 1
         streamEngine.sendMouseButton(btn, true)
         streamEngine.sendMouseButton(btn, false)
@@ -1529,7 +1955,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
 
     fun onTouchpadScroll(deltaDpY: Float) {
         val sess = _uiState.value.activeSession ?: return
-        if (sess.watchOnly) return
+        if (sess.watchOnly || sess.pendingResolution != null) return
         val units = AuroraNative.touchpadScroll(deltaDpY, naturalScroll = true)
         if (units != 0) streamEngine.sendHighResScroll(units)
     }
@@ -1671,7 +2097,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     // =========================================================================
-    // Real Sidecar Tools: Persistent Terminal, Port-Forward, File & Clipboard
+    // Real Sidecar Tools: Persistent Terminal, Port-Forward, Files
     // =========================================================================
 
     private suspend fun <T> withAgentEndpoint(
@@ -1751,6 +2177,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun connectOrResumeTerminal() {
+        if (!MobileView.Terminal.enabled) return
         val device = _uiState.value.selectedDevice ?: return
         terminalEndpointPin = null
         _uiState.update { it.copy(terminalConnected = false, terminalSessionId = null, terminalLines = emptyList()) }
@@ -1797,6 +2224,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     fun sendTerminalSpecialKey(keySequence: String) = sendTerminalInput(keySequence)
 
     private fun sendTerminalInput(data: String, echo: String? = null) {
+        if (!MobileView.Terminal.enabled) return
         val state = _uiState.value
         val device = state.selectedDevice ?: return
         val sessionId = state.terminalSessionId
@@ -1832,6 +2260,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun refreshPortForwards() {
+        if (!MobileView.PortForward.enabled) return
         viewModelScope.launch {
             val active = tailnetClient.listPortForwards()
             val mapped = active.map { f ->
@@ -1854,6 +2283,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun createPortForward(label: String, remotePort: Int, requestedLocalPort: Int) {
+        if (!MobileView.PortForward.enabled) return
         val device = _uiState.value.selectedDevice
         if (device == null) {
             showToast("请先添加并选择一台电脑")
@@ -1897,6 +2327,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun stopPortForward(ruleId: String) {
+        if (!MobileView.PortForward.enabled) return
         viewModelScope.launch {
             tailnetClient.stopPortForward(ruleId)
             _uiState.update { st -> st.copy(portForwards = st.portForwards.filterNot { it.id == ruleId }) }
@@ -1905,8 +2336,9 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun refreshRemoteFiles() {
+        if (!MobileView.FileHub.enabled) return
         val device = _uiState.value.selectedDevice ?: return
-        _uiState.update { it.copy(remoteFiles = emptyList(), remoteClipboardPreview = "") }
+        _uiState.update { it.copy(remoteFiles = emptyList()) }
         if (!device.supportsFiles) return
         viewModelScope.launch {
             val remoteList = withAgentEndpoint(device) { agentClient.listFiles(it) }
@@ -1928,47 +2360,72 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun pullRemoteClipboard(context: Context) {
-        val device = _uiState.value.activeSession?.device ?: _uiState.value.selectedDevice ?: return
-        if (!device.supportsClipboard) {
-            showToast("被控端未提供剪贴板服务")
-            return
-        }
-        viewModelScope.launch {
-            val remoteText = withAgentEndpoint(device) { agentClient.getClipboard(it) }
-            if (!isCurrentAgentDevice(device)) return@launch
-            if (remoteText.isNullOrEmpty()) {
-                showToast(if (remoteText == null) "未能读取电脑剪贴板" else "电脑剪贴板为空")
-                return@launch
-            }
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@launch
-            cm.setPrimaryClip(ClipData.newPlainText("Aurora Remote Clipboard", remoteText))
-            _uiState.update { it.copy(remoteClipboardPreview = remoteText) }
-            showToast("已复制电脑剪贴板内容")
-        }
+    private var clipboardKey: String? = null
+    private var clipboardFocused = false
+    private var clipboardSync: StreamClipboardSync? = null
+
+    private fun stopClipboard() {
+        clipboardSync?.close()
+        clipboardSync = null
     }
 
-    fun pushLocalClipboard(context: Context) {
-        val device = _uiState.value.activeSession?.device ?: _uiState.value.selectedDevice ?: return
-        if (!device.supportsClipboard) {
-            showToast("被控端未提供剪贴板服务")
-            return
+    private fun invalidateClipboard() {
+        stopClipboard()
+        clipboardKey = null
+        _uiState.update { it.copy(activeSession = it.activeSession?.copy(
+            clipboardPaired = false, clipboardEnabled = false)) }
+    }
+
+    fun streamClipboardFocus(epoch: Long, focused: Boolean) {
+        if (streamEpoch != epoch) return
+        clipboardFocused = focused
+        refreshClipboard()
+    }
+
+    private fun currentClipboardKey(session: ActiveStreamSession): String? {
+        val state = _uiState.value
+        if (!state.signedIn || state.currentView != MobileView.Stream || session.streamEpoch != streamEpoch ||
+            session.watchOnly || !session.clipboardPaired || !session.device.supportsClipboard ||
+            !session.device.online || session.connectionError != null) return null
+        val account = accountBinding(state.activeAccount) ?: return null
+        val uuid = session.device.serverUuid ?: return null
+        val pin = session.device.certSha256Hex ?: return null
+        return clipboardPreference(account, uuid, pin).takeIf { it == clipboardKey }
+    }
+
+    fun setStreamClipboard(epoch: Long, enabled: Boolean) {
+        val session = _uiState.value.activeSession ?: return
+        if (epoch != session.streamEpoch) return
+        val key = currentClipboardKey(session) ?: return
+        prefs.edit().putBoolean(key, enabled).apply()
+        _uiState.update { it.copy(activeSession = session.copy(clipboardEnabled = enabled)) }
+        refreshClipboard()
+    }
+
+    private fun refreshClipboard() {
+        stopClipboard()
+        val session = _uiState.value.activeSession ?: return
+        val device = session.device
+        val key = currentClipboardKey(session) ?: return
+        fun current(): Boolean {
+            val active = _uiState.value.activeSession ?: return false
+            val stats = streamEngine.stats.value
+            return resumed && clipboardFocused && active.clipboardEnabled &&
+                !handingOff && streamEngine.sessionRunning && stats.active && stats.decodedFrames > 0 &&
+                active.streamEpoch == session.streamEpoch && active.device.id == device.id &&
+                currentClipboardKey(active) == key
         }
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        val localText = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
-        if (localText.isEmpty()) {
-            showToast("手机剪贴板没有文本")
-            return
-        }
-        viewModelScope.launch {
-            val ok = withAgentEndpoint(device) { agentClient.setClipboard(it, localText) }
-            if (isCurrentAgentDevice(device)) {
-                showToast(if (ok == true) "已同步到电脑剪贴板" else "电脑未确认剪贴板同步")
-            }
-        }
+        if (!current()) return
+        val manager = getApplication<Application>().getSystemService(ClipboardManager::class.java) ?: return
+        val sync = StreamClipboardSync(viewModelScope, AndroidClipboard(manager), ::current,
+            get = { withAgentEndpoint(device) { if (current()) agentClient.getClipboard(it) else null } },
+            set = { text -> withAgentEndpoint(device) { current() && agentClient.setClipboard(it, text) } == true })
+        clipboardSync = sync
+        runCatching { sync.start() }.onFailure { stopClipboard() }
     }
 
     fun uploadFileToHost(uri: Uri, displayName: String) {
+        if (!MobileView.FileHub.enabled) return
         val device = _uiState.value.selectedDevice ?: return
         if (!device.supportsFiles) {
             showToast("被控端未提供文件服务")
@@ -2020,6 +2477,10 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     override fun onCleared() {
+        cancelRoutes()
+        stopClipboard()
+        closeBitrateSession()
+        displaySession?.close()
         super.onCleared()
         pairingJob?.cancel()
         streamLaunchJob?.cancel()

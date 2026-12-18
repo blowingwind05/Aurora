@@ -114,6 +114,8 @@ AuroraMainWindow {
             onMuteOnFocusLossRequested: function(enabled) { shell.requestPreference("set-mute-on-focus-loss", enabled) }
             onFullScreenFloatingBallRequested: function(enabled) { shell.requestPreference("set-fullscreen-floating-ball", enabled) }
             onFullScreenTopBarRevealRequested: function(enabled) { shell.requestPreference("set-fullscreen-top-bar-reveal", enabled) }
+            onAdaptiveBitrateRequested: function(enabled) { shell.requestPreference("set-adaptive-bitrate", enabled) }
+            onPictureRequested: function(key, value) { shell.requestPreference("set-" + key, value) }
         }
     }
 

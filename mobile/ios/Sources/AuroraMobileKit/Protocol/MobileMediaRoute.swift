@@ -1,17 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
 import Network
+import AuroraCoreC
 
 /// The media sockets share one relay lease. HTTPS requests continue to pin the
 /// original PC identity on their own route, including after a transport change.
 struct MobileMediaRoute: Sendable {
     let address: String
     let basePort: UInt16
-    private let lease: String?
+    let lease: String?
+
+    var initialPathLabel: String {
+        if lease != nil { return "Tailscale" }
+        if MobileAddressKind(address) == .publicIPv6 { return "IPv6" }
+        return "局域网"
+    }
+
+    static var uptimeMs: Int64 { Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
+
+    // Only the caller that still owns the display epoch may publish this result to the core.
+    func samplePath(request: @escaping @Sendable (String) -> String? = { lease in
+        AuroraNativeBridge.shared.tailnetResult("stream-path", id: 86, params: ["lease": lease], as: String.self)
+    }) async -> String? {
+        guard let lease, !Task.isCancelled else { return nil }
+        let result = await Task.detached(priority: .utility) { request(lease) }.value
+        return Task.isCancelled ? nil : result
+    }
 
     private struct Lease: Decodable {
         let lease: String
         let port: UInt16
+    }
+
+    static func candidates(lan: String?, tailnet: String?) -> [String] {
+        (0...1).compactMap { index -> String? in
+            switch aurora_route_initial(lan != nil, tailnet != nil, UInt32(index)) {
+            case Int32(AURORA_ROUTE_LAN.rawValue): return lan
+            case Int32(AURORA_ROUTE_TAILNET.rawValue): return tailnet
+            default: return nil
+            }
+        }
     }
 
     static func open(_ host: String) async -> Self? {

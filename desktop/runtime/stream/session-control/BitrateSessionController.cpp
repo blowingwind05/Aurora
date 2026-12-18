@@ -31,8 +31,10 @@ void BitrateSessionController::addSettings(QVariantMap &settings) const
     settings.insert(QStringLiteral("liveVideoBitrateLimit"), liveLimitKbps());
     settings.remove(QStringLiteral("liveBitrateMaximum"));
     if (liveBitrate_) {
-        settings.insert(QStringLiteral("bitrate"), QString::number(liveBitrate_->requestedKbps));
-        if (capabilityReported_)
+        settings.insert(QStringLiteral("bitrate"), QString::number(flow_.ceiling_kbps > 0 ? flow_.ceiling_kbps : liveBitrate_->requestedKbps));
+        settings.insert(QStringLiteral("effectiveBitrateKbps"), liveBitrate_->requestedKbps);
+        settings.insert(QStringLiteral("adaptiveBitrate"), flow_.ceiling_kbps > 0 && liveBitrate_->requestedKbps != flow_.ceiling_kbps);
+        if (flow_.reported)
             settings.insert(QStringLiteral("liveBitrateMaximum"), liveBitrate_->maxRequestedKbps);
     }
 }
@@ -45,27 +47,57 @@ void BitrateSessionController::refresh()
             complete({Control::Status::StartFailed});
         return;
     }
-    if (context.liveBitrateSupported && context.displayAvailable && !capabilityReported_ && !poll_.isActive())
+    if (context.liveBitrateSupported && context.displayAvailable && !flow_.reported && !poll_.isActive())
         start(Control::Operation::BitrateStatus);
+}
+
+void BitrateSessionController::setAdaptiveEnabled(bool enabled)
+{
+    if (adaptiveEnabled_ == enabled) return;
+    adaptiveEnabled_ = enabled;
+    adaptive_.reset();
+    retryAfter_ = 0;
+}
+
+void BitrateSessionController::observeNetwork(qint64 now, NetworkSample sample)
+{
+    const auto context = transport_.context();
+    if (now < lastSample_) return;
+    lastSample_ = now;
+    if (!context.activePlayback || !context.controlsAvailable || !context.liveBitrateSupported ||
+        context.finishing || context.videoSettingsPending || busy() || updating_ || !liveLimitKbps() ||
+        now < retryAfter_ || !flow_.ceiling_kbps) return;
+    const auto &live = *liveBitrate_;
+    const int ceiling = std::min(flow_.ceiling_kbps, live.maxRequestedKbps);
+    const int target = adaptiveEnabled_
+        ? adaptive_.suggest(now, sample, live.requestedKbps, live.encoderKbps, ceiling)
+        : (live.requestedKbps != ceiling ? ceiling : 0);
+    if (!target) return;
+    adaptiveWrite_ = start(Control::Operation::BitrateSet,
+        Stream::BitrateChange{live.session, target, live.revision});
+    if (!adaptiveWrite_) retryAfter_ = now + 10000;
 }
 
 BitrateSessionController::Change BitrateSessionController::requestChange(int requestedKbps, int savedKbps)
 {
-    if (requestedKbps == (liveBitrate_ ? liveBitrate_->requestedKbps : savedKbps))
+    if (requestedKbps == (liveBitrate_ ? liveBitrate_->requestedKbps : savedKbps) && !temporaryRate())
         return Change::Unchanged;
     if (requestedKbps < 500 || requestedKbps > 150000 || !transport_.context().liveBitrateSupported)
         return Change::Unavailable;
     if (busy() || updating_)
         return Change::Busy;
-    if (transport_.context().controlsAvailable && !capabilityReported_) {
+    if (transport_.context().controlsAvailable && !flow_.reported) {
         refresh();
         return Change::Unconfirmed;
     }
     if (!liveBitrate_ || requestedKbps > liveBitrate_->maxRequestedKbps)
         return Change::Unavailable;
     if (start(Control::Operation::BitrateSet,
-              Stream::BitrateChange{liveBitrate_->session, requestedKbps, liveBitrate_->revision}))
+              Stream::BitrateChange{liveBitrate_->session, requestedKbps, liveBitrate_->revision})) {
+        adaptive_.reset();
+        retryAfter_ = lastSample_ + 5000;
         return Change::Started;
+    }
     qWarning() << "Session bitrate control: could not start bitrate change";
     return Change::Failed;
 }
@@ -87,7 +119,7 @@ bool BitrateSessionController::start(Control::Operation operation, std::optional
         updating_ = requestedKbps;
         errorTimer_.stop();
         error_.clear();
-        backoff_.reset();
+        flow_.retries = 0;
     }
     return true;
 }
@@ -99,41 +131,51 @@ void BitrateSessionController::complete(const Control::Result &result)
     const auto context = transport_.context();
     if (context.finishing || !context.activePlayback) {
         updating_.reset();
+        adaptiveWrite_ = false;
         return;
     }
     statusChecked_ = true;
 
-    const bool confirmed = result.bitrate && (!liveBitrate_ ||
-        (result.bitrate->session == liveBitrate_->session && result.bitrate->revision >= liveBitrate_->revision));
-    const bool readback = result.status == Control::Status::BitrateReported;
-    const bool applied = updating && (readback || result.status == Control::Status::BitrateApplied) &&
-        confirmed && result.bitrate->requestedKbps == *updating;
-    if (updating && !applied && (result.status == Control::Status::BitratePending ||
-        (readback && confirmed && result.bitrate->revision == liveBitrate_->revision))) {
-        if (const auto delay = backoff_.nextRetryMs()) {
-            poll_.start(*delay);
-            return;
-        }
+    using Status = Control::Status;
+    aurora_rate_reply_t reply{};
+    switch (result.status) {
+    case Status::BitrateReported: reply.status = AURORA_BITRATE_OK_STATUS; break;
+    case Status::BitrateApplied: reply.status = AURORA_BITRATE_OK_APPLIED; break;
+    case Status::BitratePending: reply.status = AURORA_BITRATE_PENDING; break;
+    case Status::BitrateBusy: reply.status = AURORA_BITRATE_BUSY; break;
+    case Status::TimedOut: reply.status = AURORA_BITRATE_UNAVAILABLE; break;
+    case Status::CapabilityUnavailable: reply.status = AURORA_BITRATE_UNSUPPORTED; break;
+    case Status::BitrateExpired: reply.status = AURORA_BITRATE_EXPIRED; break;
+    case Status::BitrateRejected: reply.status = AURORA_BITRATE_REJECTED; break;
+    case Status::BitrateFailed: reply.status = AURORA_BITRATE_FAILED; break;
+    default: reply.status = AURORA_BITRATE_INVALID; break;
+    }
+    reply.target = updating.value_or(0);
+    reply.automatic = adaptiveWrite_;
+    reply.had_rate = liveBitrate_.has_value();
+    if (liveBitrate_) reply.previous_revision = liveBitrate_->revision;
+    if (result.bitrate) {
+        reply.same_session = liveBitrate_ && liveBitrate_->session == result.bitrate->session;
+        reply.revision = result.bitrate->revision;
+        reply.actual = result.bitrate->requestedKbps;
+    }
+    const auto step = aurora_rate_advance(&flow_, reply);
+    if (step.poll_ms) {
+        poll_.start(step.poll_ms);
+        if (updating) return;
     }
     updating_.reset();
-    if (confirmed && (!updating || applied))
-        liveBitrate_ = result.bitrate;
-    const bool missingStatus = !updating && result.status == Control::Status::CapabilityUnavailable;
-    const bool unsupported = missingStatus && unsupportedStatusSeen_;
-    unsupportedStatusSeen_ = missingStatus;
-    if (unsupported)
-        liveBitrate_.reset();
-    const bool rejected = updating && (result.status == Control::Status::BitrateExpired ||
-        result.status == Control::Status::BitrateRejected || result.status == Control::Status::BitrateFailed);
-    capabilityReported_ = confirmed || unsupported || (rejected && capabilityReported_);
-    if (capabilityReported_)
-        backoff_.reset();
-    if (!updating) {
-        if (!capabilityReported_) {
+    adaptiveWrite_ = false;
+    if (step.accept) liveBitrate_ = result.bitrate;
+    if (step.clear) liveBitrate_.reset();
+    if (reply.automatic && !step.applied) {
+        retryAfter_ = lastSample_ + 10000;
+        adaptive_.reset();
+    }
+    if (reply.automatic || !updating) {
+        if (step.refresh) start(Control::Operation::BitrateStatus);
+        if (!updating && !flow_.reported)
             qWarning() << "Session bitrate status unconfirmed, result:" << static_cast<int>(result.status);
-            if (const auto delay = backoff_.nextRetryMs())
-                poll_.start(*delay);
-        }
         emit changed({});
         return;
     }
@@ -147,7 +189,7 @@ void BitrateSessionController::complete(const Control::Result &result)
         message = SessionControlText::tr("请求的码率超出本次串流的协商范围。");
     } else if (result.status == Control::Status::BitrateFailed) {
         message = SessionControlText::tr("编码器未能应用请求的码率。");
-    } else if (!applied) {
+    } else if (!step.applied) {
         message = SessionControlText::tr("未收到编码器确认，请重新检查当前码率。");
     }
     error_ = message;
@@ -157,24 +199,25 @@ void BitrateSessionController::complete(const Control::Result &result)
     }
     if (updating && result.status == Control::Status::CapabilityUnavailable)
         emit liveChangeUnsupported(*updating);
-    if (!applied && !rejected)
+    if (step.refresh)
         start(Control::Operation::BitrateStatus);
-    emit changeFinished(applied, message);
+    emit changeFinished(step.applied, message);
 }
 
 void BitrateSessionController::reset()
 {
+    adaptive_.reset();
+    flow_ = {};
+    adaptiveWrite_ = false;
+    retryAfter_ = lastSample_ = 0;
     poll_.stop();
     errorTimer_.stop();
-    backoff_.reset();
     const auto cancelled = std::exchange(request_, QUuid{});
     if (!cancelled.isNull())
         transport_.cancelRequest(Channel::Bitrate, cancelled);
     error_.clear();
     liveBitrate_.reset();
     statusChecked_ = false;
-    capabilityReported_ = false;
-    unsupportedStatusSeen_ = false;
     updating_.reset();
 }
 

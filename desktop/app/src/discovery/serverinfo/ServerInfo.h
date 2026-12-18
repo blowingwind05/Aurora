@@ -2,13 +2,14 @@
 #pragma once
 
 #include "../Discovery.h"
+#include "aurora_presence.h"
 
 #include <QByteArray>
 
 namespace Aurora::Discovery::ServerInfo {
 
 inline constexpr char NvstreamService[] = "_nvstream._tcp.local.";
-inline constexpr int MaxDocumentSize = 32768;
+inline constexpr int MaxDocumentSize = AURORA_SERVERINFO_MAX_BYTES;
 inline constexpr int ProbeTimeoutMs = 1100;
 inline constexpr int BatchConcurrency = 8;
 inline constexpr int EncoderIntervalMs = 300;

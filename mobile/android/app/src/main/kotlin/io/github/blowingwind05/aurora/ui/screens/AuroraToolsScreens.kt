@@ -549,16 +549,14 @@ private fun ActiveTunnelCard(
 }
 
 // ============================================================================
-// 3. 文件快传与剪贴板同步中心 (AuroraFileClipboardScreen — Backed by `AuroraAgent`)
+// 3. 文件快传 (AuroraFileScreen — Backed by `AuroraAgent`)
 // ============================================================================
 
 @Composable
-fun AuroraFileClipboardScreen(
+fun AuroraFileScreen(
     state: AuroraUiState,
     device: AuroraDevice,
     onBack: () -> Unit,
-    onPullRemoteClipboard: () -> Unit,
-    onPushLocalClipboard: () -> Unit,
     onPickFileToSend: () -> Unit,
     onRefreshRemoteFiles: () -> Unit,
 ) {
@@ -573,44 +571,9 @@ fun AuroraFileClipboardScreen(
     ) {
         ToolSubpageHeader(
             title = "${device.name} · 文件传输",
-            subtitle = "文件与剪贴板",
+            subtitle = "文件快传",
             onBack = onBack,
         )
-
-        // Bidirectional Clipboard Card
-        AuroraCard {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(14.dp),
-            ) {
-                Text("跨端剪贴板", color = AuroraColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                if (state.remoteClipboardPreview.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 44.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(AuroraColors.Paper)
-                            .padding(10.dp),
-                    ) {
-                        Text(
-                            text = state.remoteClipboardPreview,
-                            color = AuroraColors.Ink,
-                            fontSize = 12.sp,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                } else {
-                    Text("可从电脑读取剪贴板，或将手机剪贴板发送到电脑。", color = AuroraColors.Muted, fontSize = 12.sp)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    AuroraSecondaryButton(text = "拉取电脑剪贴板", onClick = onPullRemoteClipboard, modifier = Modifier.weight(1f))
-                    AuroraPrimaryButton(text = "发送手机剪贴板", onClick = onPushLocalClipboard, modifier = Modifier.weight(1f))
-                }
-            }
-        }
 
         // File Drop Card
         AuroraCard {

@@ -63,6 +63,10 @@ private:
     std::function<bool()> restoreVideoFormat_;
     QUuid displayRequest_;
     bool displayPausePending_ = false;
+    bool cadenceOnly_ = false;
+    int fpsAfterSelection_ = 0;
+    QString queuedSelection_;
+    bool waitingForInventory_ = false;
     bool formatPreparationPending_ = false;
     struct ReleaseOutcome
     {
@@ -77,6 +81,7 @@ private:
     bool silentList_ = false;
     bool discardPrivacyInventory_ = false;
     AuroraDisplayControls::DisplaySwitch displaySwitch_;
+    aurora_display_flow_t inventoryChange_{};
     AuroraDisplayControls::PrivacyDisplayRefresh privacyDisplayRefresh_;
     QTimer privacyDisplayPoll_{this};
     QTimer discoveryPoll_{this};

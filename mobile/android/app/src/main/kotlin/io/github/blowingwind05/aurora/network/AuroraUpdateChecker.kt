@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.network
 
+import io.github.blowingwind05.aurora.core.AuroraNative
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -39,8 +40,6 @@ object AuroraUpdateChecker {
     const val UNRECOGNIZED_VERSION = "无法识别 GitHub 的正式版本号。"
     const val UP_TO_DATE = "当前已是最新版本"
 
-    private val componentRegex = Regex("\\A[\\u0009-\\u000d ]*([+-]?[0-9]+)[\\u0009-\\u000d ]*\\u0000*\\z")
-
     data class AppVersion(
         val major: Int,
         val minor: Int,
@@ -48,12 +47,9 @@ object AuroraUpdateChecker {
         val revision: Int = 0,
     ) : Comparable<AppVersion> {
 
-        override fun compareTo(other: AppVersion): Int {
-            if (major != other.major) return major.compareTo(other.major)
-            if (minor != other.minor) return minor.compareTo(other.minor)
-            if (patch != other.patch) return patch.compareTo(other.patch)
-            return revision.compareTo(other.revision)
-        }
+        override fun compareTo(other: AppVersion): Int = AuroraNative.compareVersions(
+            major, minor, patch, revision, other.major, other.minor, other.patch, other.revision,
+        )
 
         fun displayString(): String =
             if (revision > 0) "$major.$minor.$patch.$revision" else "$major.$minor.$patch"
@@ -62,16 +58,17 @@ object AuroraUpdateChecker {
     }
 
     fun parseVersion(text: String): AppVersion? {
-        val parts = text.split('.')
-        if (parts.size < 2 || parts.size > 4) return null
-        val values = IntArray(4)
-        for (i in parts.indices) {
-            val match = componentRegex.matchEntire(parts[i]) ?: return null
-            val parsed = match.groupValues[1].toIntOrNull() ?: return null
-            if (parsed < 0) return null
-            values[i] = parsed
-        }
+        val values = AuroraNative.parseVersion(text.encodeToByteArray()) ?: return null
         return AppVersion(values[0], values[1], values[2], values[3])
+    }
+
+    // Same order as AURORA_UPDATE_* in aurora_session.h.
+    private enum class Release { NO_STABLE, INVALID_TAG, AVAILABLE, CURRENT, AHEAD }
+
+    private fun flag(value: JsonPrimitive?): Int = when (value?.takeUnless { it.isString }?.booleanOrNull) {
+        false -> 0
+        true -> 1
+        null -> -1
     }
 
     fun releaseMessage(body: ByteArray, current: AppVersion): String {
@@ -87,27 +84,20 @@ object AuroraUpdateChecker {
             return INVALID_JSON_ERROR
         }
 
-        val obj = element as? JsonObject ?: return NO_STABLE_RELEASE
-        val draft = obj["draft"] as? JsonPrimitive
-        val prerelease = obj["prerelease"] as? JsonPrimitive
-        val tagPrimitive = obj["tag_name"] as? JsonPrimitive
-
-        if (draft == null || draft.isString || draft.booleanOrNull != false ||
-            prerelease == null || prerelease.isString || prerelease.booleanOrNull != false ||
-            tagPrimitive == null || !tagPrimitive.isString
-        ) {
-            return NO_STABLE_RELEASE
-        }
-
-        var tag = tagPrimitive.content.trim()
-        if (tag.startsWith('v', ignoreCase = true)) {
-            tag = tag.substring(1)
-        }
-        val latest = parseVersion(tag) ?: return UNRECOGNIZED_VERSION
-        return when {
-            latest > current -> "发现新版本 ${latest.displayString()}。"
-            latest == current -> UP_TO_DATE
-            else -> "当前版本高于已发布的正式版本 ${latest.displayString()}。"
+        val obj = element as? JsonObject
+        val tag = (obj?.get("tag_name") as? JsonPrimitive)?.takeIf { it.isString }
+        val result = AuroraNative.parseVersion(
+            tag?.content?.encodeToByteArray(),
+            intArrayOf(current.major, current.minor, current.patch, current.revision),
+            flag(obj?.get("draft") as? JsonPrimitive), flag(obj?.get("prerelease") as? JsonPrimitive),
+        ) ?: return NO_STABLE_RELEASE
+        val latest = AppVersion(result[0], result[1], result[2], result[3])
+        return when (Release.entries.getOrNull(result[4])) {
+            Release.INVALID_TAG -> UNRECOGNIZED_VERSION
+            Release.AVAILABLE -> "发现新版本 ${latest.displayString()}。"
+            Release.CURRENT -> UP_TO_DATE
+            Release.AHEAD -> "当前版本高于已发布的正式版本 ${latest.displayString()}。"
+            Release.NO_STABLE, null -> NO_STABLE_RELEASE
         }
     }
 

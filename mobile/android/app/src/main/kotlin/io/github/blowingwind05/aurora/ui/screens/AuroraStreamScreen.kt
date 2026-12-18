@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -30,14 +29,18 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -73,6 +76,9 @@ import io.github.blowingwind05.aurora.model.VkPlanPreset
 import io.github.blowingwind05.aurora.model.WallpaperChoice
 import io.github.blowingwind05.aurora.protocol.SafetyOption
 import io.github.blowingwind05.aurora.ui.theme.AuroraColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -93,6 +99,8 @@ fun AuroraStreamScreen(
     onUpdateHostInputMode: (TouchInputMode) -> Unit,
     onUpdateHostPhoneAudio: (Boolean) -> Unit,
     onUpdateHostCornerStats: (Boolean) -> Unit,
+    onClipboardFocus: (Long, Boolean) -> Unit,
+    onClipboardSync: (Boolean) -> Unit,
     onSelectVkPreset: (VkPlanPreset) -> Unit,
     onToggleVkEditMode: () -> Unit,
     onMoveVkControl: (String, Float, Float) -> Unit,
@@ -108,8 +116,6 @@ fun AuroraStreamScreen(
     onRestoreWallpaper: () -> Unit,
     onSaveWallpaper: () -> Unit,
     onRequestPower: (PowerActionKind) -> Unit,
-    onPullClipboard: () -> Unit,
-    onPushClipboard: () -> Unit,
     onSendText: (String) -> Unit,
     onTouchpadMove: (Float, Float, Float, Float) -> Unit,
     onTouchpadClick: (Boolean) -> Unit,
@@ -128,6 +134,21 @@ fun AuroraStreamScreen(
     }
 
     val decoderStats by streamEngine.stats.collectAsState()
+    val view = androidx.compose.ui.platform.LocalView.current
+    val clipboardReady = decoderStats.active && decoderStats.decodedFrames > 0 &&
+        session.clipboardPaired && session.device.supportsClipboard && !session.watchOnly
+    DisposableEffect(view, session.streamEpoch, clipboardReady) {
+        val observer = view.viewTreeObserver
+        val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+            onClipboardFocus(session.streamEpoch, focused && clipboardReady)
+        }
+        observer.addOnWindowFocusChangeListener(listener)
+        listener.onWindowFocusChanged(view.hasWindowFocus())
+        onDispose {
+            if (observer.isAlive) observer.removeOnWindowFocusChangeListener(listener)
+            onClipboardFocus(session.streamEpoch, false)
+        }
+    }
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
     val density = LocalDensity.current
     val hostProfile = session.hostProfile
@@ -171,13 +192,14 @@ fun AuroraStreamScreen(
             .fillMaxSize()
             .background(AuroraColors.StreamStageBg),
     ) {
-        val stageWidthPx = with(density) { maxWidth.toPx() }
-        val stageHeightPx = with(density) { maxHeight.toPx() }
+        val stageWidthPx = constraints.maxWidth.toFloat()
+        val stageHeightPx = constraints.maxHeight.toFloat()
         val stageWidthDp = maxWidth.value
         val remoteW = session.metrics.width.coerceAtLeast(1)
         val remoteH = session.metrics.height.coerceAtLeast(1)
-        val remoteAspect = (remoteW.toFloat() / remoteH.toFloat()).coerceIn(0.5f, 3.6f)
-
+        val base = remember(stageWidthPx, stageHeightPx, remoteW, remoteH) {
+            AuroraNative.computeViewport(stageWidthPx, stageHeightPx, remoteW, remoteH)
+        }
         val viewport = remember(
             stageWidthPx, stageHeightPx,
             remoteW, remoteH,
@@ -195,7 +217,9 @@ fun AuroraStreamScreen(
         }
 
         // Stage pointer & gesture layer
+        val surfaceMetrics by rememberUpdatedState(session.metrics)
         val stageGestureModifier = when {
+            session.pendingResolution != null -> Modifier
             session.watchOnly -> Modifier.pointerInput("watchZoom", session.zoomScale > 1.01f) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     if (zoom != 1f || session.zoomScale > 1.01f) {
@@ -213,8 +237,7 @@ fun AuroraStreamScreen(
                     fun dispatchPointer(idx: Int, touchType: Int) {
                         val x = ev.getX(idx)
                         val y = ev.getY(idx)
-                        val normX = ((x - viewport.x) / viewport.width).coerceIn(0f, 1f)
-                        val normY = ((y - viewport.y) / viewport.height).coerceIn(0f, 1f)
+                        val (normX, normY) = AuroraNative.mapPointer(viewport, x, y)
                         val pressure = ev.getPressure(idx).coerceIn(0.05f, 1f)
                         val tool = ev.getToolType(idx)
 
@@ -323,12 +346,14 @@ fun AuroraStreamScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .aspectRatio(remoteAspect, matchHeightConstraintsFirst = true)
+                    .align(AbsoluteAlignment.TopLeft)
+                    .size(with(density) { base.width.toDp() }, with(density) { base.height.toDp() })
                     .graphicsLayer {
-                        scaleX = session.zoomScale
-                        scaleY = session.zoomScale
-                        translationX = session.panX
-                        translationY = session.panY
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        scaleX = if (base.width > 0f) viewport.width / base.width else 1f
+                        scaleY = if (base.height > 0f) viewport.height / base.height else 1f
+                        translationX = viewport.x
+                        translationY = viewport.y
                     },
             ) {
                 AndroidView(
@@ -338,9 +363,9 @@ fun AuroraStreamScreen(
                                 override fun surfaceCreated(h: SurfaceHolder) {
                                     streamEngine.attachVideoSurface(
                                         surface = h.surface,
-                                        width = remoteW,
-                                        height = remoteH,
-                                        fps = session.metrics.fps,
+                                        width = surfaceMetrics.width,
+                                        height = surfaceMetrics.height,
+                                        fps = surfaceMetrics.fps,
                                     )
                                 }
                                 override fun surfaceChanged(h: SurfaceHolder, format: Int, w: Int, ht: Int) = Unit
@@ -415,20 +440,39 @@ fun AuroraStreamScreen(
         }
 
         if (hostProfile.showCornerStats && decoderStats.decodedFrames > 0L) {
-            val metrics = session.metrics
-            val reading = "${metrics.height}p · ${metrics.fps} FPS · ${metrics.bitrateKbps / 1000f}M"
+            val active = decoderStats.active && streamEngine.sessionRunning
+            var path by remember(streamEngine, session.streamEpoch, active) {
+                mutableStateOf(streamPathBadge(session.metrics.routeKind, session.controlHost))
+            }
+            var reading by remember(streamEngine, session.streamEpoch, active) {
+                mutableStateOf("${receiveReading(null)} · —ms")
+            }
+            // Keep polling during frame stalls so expired samples disappear.
+            LaunchedEffect(streamEngine, session.streamEpoch, active) {
+                while (active && streamEngine.sessionRunning) {
+                    reading = withContext(Dispatchers.Default) {
+                        val rates = receiveReading(AuroraNative.getReceiveStats())
+                        val rtt = AuroraNative.getRttInfo()?.first
+                        "$rates · ${rtt ?: "—"}ms"
+                    }
+                    path = streamPathBadge(session.metrics.routeKind, session.controlHost) {
+                        AuroraNative.pathLabel(null, 0, android.os.SystemClock.elapsedRealtime())
+                    }
+                    delay(500)
+                }
+            }
             Text(
-                text = "$reading · ${decoderStats.rttMs}ms · ${decoderStats.codecFamily} · 解码 ${"%.1f".format(decoderStats.lastDecodeMs)}ms",
+                text = "${session.metrics.height}p · $reading · ${decoderStats.codecFamily} · 解码 ${"%.1f".format(decoderStats.lastDecodeMs)}ms · $path",
                 color = Color(0xFFF1F5F9), fontSize = 11.sp, fontFamily = FontFamily.Monospace,
                 modifier = Modifier.align(if (gaming) Alignment.TopCenter else Alignment.TopEnd)
                     .padding(safePadding)
                     .padding(end = if (gaming) 0.dp else 66.dp,
-                        top = if (gaming && session.privacyMode != PrivacyProtectionMode.Off) 30.dp else 8.dp)
+                        top = if (gaming && session.privacyConfirmed && session.privacyMode != PrivacyProtectionMode.Off) 30.dp else 8.dp)
                     .background(AuroraColors.StreamHudBg, RoundedCornerShape(6.dp))
                     .padding(horizontal = 7.dp, vertical = 3.dp),
             )
         }
-        if (session.privacyMode != PrivacyProtectionMode.Off) {
+        if (session.privacyConfirmed && session.privacyMode != PrivacyProtectionMode.Off) {
             StreamPrivacyBadge(
                 session.privacyMode,
                 Modifier.align(Alignment.TopStart).padding(safePadding).padding(start = 10.dp, top = 8.dp),
@@ -437,7 +481,7 @@ fun AuroraStreamScreen(
 
         Box(Modifier.fillMaxSize().padding(safePadding)) {
             // Removing the overlays cancels held buttons when opening the drawer.
-            if (page == null && gaming) {
+            if (page == null && gaming && session.pendingResolution == null) {
                 if (inputMode == TouchInputMode.GamingVkPlan) {
                     StreamGameKeys(
                         plan = if (usePlan || editing) state.activeVkPresetFor(hostProfile) else null,
@@ -503,7 +547,8 @@ fun AuroraStreamScreen(
                     onDualStick = { dualStick = it },
                     onKeyboard = ::toggleKeyboard,
                     onStats = onUpdateHostCornerStats,
-                    onClipboard = { page = StreamPage.Clipboard },
+                    clipboardReady = clipboardReady, onClipboardSync = onClipboardSync,
+                    onOpenText = { page = StreamPage.SendText },
                 )
                 StreamPage.Audio -> AudioSettings(
                     session, onSessionSafety,
@@ -523,7 +568,7 @@ fun AuroraStreamScreen(
                     onTaskView = { page = null; streamEngine.sendKeyCombo(9, 8) },
                     onLock = { page = null; onRequestPower(PowerActionKind.Lock) },
                 )
-                StreamPage.Clipboard -> StreamClipboard(onPullClipboard, onPushClipboard) {
+                StreamPage.SendText -> StreamTextEntry(false) {
                     onSendText(it)
                     page = null
                 }

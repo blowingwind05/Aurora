@@ -7,8 +7,6 @@ struct StreamDrawer: View {
     let session: ActiveStreamSession
     let size: CGSize
     @Binding var usePreset: Bool
-    let onPullClipboard: () -> Void
-    let onPushClipboard: () -> Void
     let toggleKeyboard: () -> Void
     let compose: () -> Void
     let close: () -> Void
@@ -126,10 +124,10 @@ struct StreamDrawer: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 2) {
-                    entry(.video, .monitor, "\(resolutionName(profile.resolutionMode)) · \(profile.fps) FPS")
+                    entry(.video, .monitor, "\(resolutionName(session.pendingResolution ?? profile.resolutionMode)) · \(profile.fps) FPS")
                     entry(.input, .pointer, session.watchOnly ? "仅观看" : modeName(profile.inputMode))
                     entry(.audio, .volume, audioSummary)
-                    entry(.privacy, .privacy, session.privacyMode == .off ? "已关闭" : session.privacyMode.rawValue)
+                    entry(.privacy, .privacy, privacySummary)
                     entry(.safety, .shield, safetySummary)
                 }
                 .padding(8).padding(.top, 2)
@@ -187,35 +185,35 @@ struct StreamDrawer: View {
                 HStack {
                     label("远端显示器")
                     Spacer()
-                    Button(action: store.addDisplay) {
+                    Button(action: { store.addDisplay(from: session) }) {
                         HStack(spacing: 4) {
                             StreamIcon(.plus, size: 14)
                             Text("新增虚拟屏")
                         }.frame(minHeight: 44)
                     }
                     .font(.system(size: 12, weight: .semibold))
-                    .disabled(!session.canCreateDisplay || session.switchingDisplay || session.watchOnly)
+                    .disabled(!session.canCreateDisplay || !session.canEditDisplays)
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
                         ForEach(session.sessionDisplays.isEmpty ? [session.activeDisplay] : session.sessionDisplays) { screen in
                             HStack(spacing: 0) {
-                                Button { store.selectDisplay(screen) } label: {
+                                Button { store.selectDisplay(screen, from: session) } label: {
                                     Text(screen.name).padding(.horizontal, 13).frame(minHeight: 44)
                                 }
-                                .disabled(!screen.selectable || screen.id == session.activeDisplay.id)
-                                .accessibilityAddTraits(screen.id == session.activeDisplay.id ? .isSelected : [])
+                                .disabled(!screen.selectable || screen.id == session.selectedDisplayID)
+                                .accessibilityAddTraits(screen.id == session.selectedDisplayID ? .isSelected : [])
                                 if screen.isVirtual {
-                                    Button { store.removeDisplay(screen) } label: {
+                                    Button { store.removeDisplay(screen, from: session) } label: {
                                         StreamIcon(.close, size: 16).frame(width: 44, height: 44)
                                     }
                                     .accessibilityLabel("关闭" + screen.name)
-                                    .disabled(!canRemove(screen))
+                                    .disabled(!session.canRemove(screen))
                                 }
                             }
                             .buttonStyle(.plain)
-                            .disabled(session.watchOnly || session.switchingDisplay)
-                            .background(screen.id == session.activeDisplay.id ? AuroraPalette.selected : AuroraPalette.paper,
+                            .disabled(!session.canSwitchDisplay)
+                            .background(screen.id == session.selectedDisplayID ? AuroraPalette.selected : AuroraPalette.paper,
                                         in: RoundedRectangle(cornerRadius: 8))
                         }
                     }
@@ -226,30 +224,33 @@ struct StreamDrawer: View {
                 label("分辨率")
                 HStack(spacing: 5) {
                     ForEach([HostResolutionMode.followHost, .p720, .p1080, .p1440], id: \.rawValue) { mode in
-                        chip(resolutionName(mode), selected: profile.resolutionMode == mode) {
-                            if profile.resolutionMode != mode { store.updateHostVideo(resolutionMode: mode) }
+                        chip(resolutionName(mode), selected: (session.pendingResolution ?? profile.resolutionMode) == mode) {
+                            store.updateHostVideo(resolutionMode: mode, from: session)
                         }
+                        .disabled(session.resizePlan(mode) == nil)
                     }
                 }
             }
             VStack(alignment: .leading, spacing: 4) {
                 label("帧率")
                 HStack(spacing: 5) {
-                    ForEach([30, 60, 120, 144], id: \.self) { fps in
-                        chip("\(fps)", selected: profile.fps == fps) {
-                            if profile.fps != fps { store.updateHostVideo(fps: fps) }
+                    ForEach(StreamPreferences.frameRates, id: \.self) { fps in
+                        chip("\(fps)", selected: (session.pendingFps ?? session.fps) == fps) {
+                            store.updateHostVideo(fps: fps, from: session)
                         }
+                        .disabled(session.cadenceCommand(fps) == nil)
                     }
                 }
             }
-            StreamSlider(title: "视频码率", value: profile.bitrateKbps, range: 500...150_000, step: 500,
+            StreamSlider(title: "视频码率", value: session.pendingBitrateKbps ?? session.bitrateKbps, range: StreamPreferences.bitrateRange, step: 500,
                          format: { "\(streamMbps($0)) Mbps" }, commit: store.updateHostBitrateKbps)
             DisclosureGroup("更多分辨率") {
                 HStack(spacing: 6) {
                     ForEach([HostResolutionMode.fitScreen, .p2160], id: \.rawValue) { mode in
-                        chip(mode.rawValue, selected: profile.resolutionMode == mode) {
-                            if profile.resolutionMode != mode { store.updateHostVideo(resolutionMode: mode) }
+                        chip(mode.rawValue, selected: (session.pendingResolution ?? profile.resolutionMode) == mode) {
+                            store.updateHostVideo(resolutionMode: mode, from: session)
                         }
+                        .disabled(session.resizePlan(mode) == nil)
                     }
                 }
             }
@@ -302,15 +303,15 @@ struct StreamDrawer: View {
                 row("快捷扩展键盘", .keyboard, session.extendedKeyboardVisible ? "已展开" : "已收起",
                     action: toggleKeyboard).disabled(session.watchOnly)
                 toggle("性能统计", .sliders, profile.showCornerStats, store.updateHostCornerStats)
+                #if os(iOS)
+                toggle("同步剪贴板", .clipboard, store.syncClipboard, store.updateClipboardSync)
+                    .disabled(!store.canSyncClipboard)
+                #endif
                 if profile.inputMode == .gamingVkPlan {
                     presetSelector.disabled(session.watchOnly)
                 }
-                DisclosureGroup {
-                    row("复制电脑剪贴板", .clipboard, action: onPullClipboard)
-                    row("发剪贴板到电脑", .clipboard, action: onPushClipboard)
-                    row("发送文字", .keyboard, action: compose)
-                } label: { rowLabel("剪贴板与文字", .clipboard) }
-                .disabled(session.watchOnly)
+                row("发送文字", .keyboard, action: compose)
+                    .disabled(session.watchOnly)
             }
         }
     }
@@ -420,20 +421,35 @@ struct StreamDrawer: View {
         }
     }
 
+    private var privacySummary: String {
+        if session.privacyRestoring { return "正在恢复显示器…" }
+        if session.privacyBusy { return "正在确认…" }
+        if !session.device.supportsPrivacy { return "不可用" }
+        if !session.privacyConfirmed { return "未确认" }
+        return session.privacyMode == .off ? "已关闭" : session.privacyMode.rawValue
+    }
+
     private var privacy: some View {
         Group {
             VStack(alignment: .leading, spacing: 6) {
                 label("隐私模式")
                 HStack(spacing: 5) {
                     ForEach(PrivacyProtectionMode.allCases, id: \.rawValue) { mode in
-                        chip(mode.rawValue, selected: session.privacyMode == mode) {
+                        chip(mode.rawValue, selected: session.privacyConfirmed && session.privacyMode == mode) {
                             store.selectPrivacy(mode)
-                        }
+                        }.disabled(mode == .displayOff && !session.privacyDisplayOff)
                     }
                 }
-                .disabled(session.watchOnly || session.device.certSha256Hex == nil)
+                .disabled(!session.device.supportsPrivacy || session.privacyBusy || store.savingWallpaper ||
+                          session.watchOnly || session.device.certSha256Hex == nil)
                 if session.watchOnly || session.device.certSha256Hex == nil {
                     hint(session.watchOnly ? "观看模式下仅可预览屏保。" : "设备尚未配对，仅可预览屏保。")
+                } else if !session.device.supportsPrivacy {
+                    hint("当前连接不支持隐私保护。")
+                } else if session.privacyRestoring {
+                    hint("正在恢复显示器并启动隐私屏保…")
+                } else if !session.privacyConfirmed {
+                    hint("隐私保护状态暂未确认。")
                 } else if session.privacyMode == .displayOff {
                     hint("已关闭物理显示器，当前由虚拟屏独占画面。")
                 }
@@ -459,11 +475,6 @@ struct StreamDrawer: View {
             }
             .disabled(session.watchOnly)
         }
-    }
-
-    private func canRemove(_ display: RemoteDisplay) -> Bool {
-        display.removable || (session.activeDisplay.id == display.id &&
-            session.sessionDisplays.contains { !$0.isVirtual && $0.selectable })
     }
 
     private func label(_ title: String) -> some View {

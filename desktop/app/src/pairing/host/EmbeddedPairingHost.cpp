@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "EmbeddedPairingHost.h"
+#include "../../../../../shared/protocol/aurora_presence.h"
 #include "HostPairingOffer.h"
 #include "LifecycleController.h"
 #include "PairingWire.h"
@@ -33,7 +34,7 @@ constexpr int pendingPollMs = 250;
 bool tailnetIpv4(const QHostAddress &address)
 {
     return address.protocol() == QAbstractSocket::IPv4Protocol &&
-        (address.toIPv4Address() & 0xffc00000u) == 0x64400000u;
+        aurora_ipv4_kind(address.toIPv4Address()) == AURORA_ADDRESS_TAILNET_NODE;
 }
 
 bool isEnrolled(const EmbeddedHostContext &context)

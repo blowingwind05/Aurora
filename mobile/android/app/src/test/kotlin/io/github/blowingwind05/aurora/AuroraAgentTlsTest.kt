@@ -5,6 +5,12 @@ import io.github.blowingwind05.aurora.protocol.AuroraAgentClient
 import io.github.blowingwind05.aurora.protocol.AuroraAgentClient.Endpoint
 import io.github.blowingwind05.aurora.protocol.AuroraAgentClient.LockState
 import io.github.blowingwind05.aurora.protocol.AuroraIdentityStore
+import io.github.blowingwind05.aurora.protocol.AuroraProtocolClient
+import io.github.blowingwind05.aurora.protocol.DesktopCoverCache
+import io.github.blowingwind05.aurora.core.AuroraNative
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import javax.imageio.ImageIO
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -30,6 +36,25 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManagerFactory
 
 class AuroraAgentTlsTest {
+    @Test
+    fun responseRequiresMatchedNumericIdAndOnlyAnObjectResult() {
+        fun decode(frame: String) = AuroraAgentClient.companionResult(Json.parseToJsonElement(frame).jsonObject, 7L)
+        val good = """{"jsonrpc":"2.0","id":7,"result":{}}"""
+        assertTrue(decode(good).isEmpty())
+        for (bad in listOf(
+            good.replace("2.0", "2.0\\u0000"),
+            good.replace("2.0", "1.0"),
+            good.replace("7", "8"),
+            good.replace("7", "\"7\""),
+            """{"jsonrpc":"2.0","id":7,"result":{},"error":null}""",
+            """{"jsonrpc":"2.0","id":7,"result":{},"error":{}}""",
+            """{"jsonrpc":"2.0","id":7,"error":{}}""",
+            """{"jsonrpc":"2.0","id":7,"result":null}""",
+            """{"jsonrpc":"2.0","id":7,"result":[]}""",
+            """{"jsonrpc":"2.0","id":7}""",
+        )) assertThrows(IOException::class.java) { decode(bad) }
+    }
+
     @get:Rule val files = TemporaryFolder()
     private val loopback = InetAddress.getByName("127.0.0.1")
     private val store by lazy { AuroraIdentityStore(files.newFolder("client")) }
@@ -86,19 +111,22 @@ class AuroraAgentTlsTest {
         val caps = exchange("system.capabilities", result, client::queryCapabilities) as AuroraAgentClient.AgentCapabilities
         assertTrue(caps.supportsFiles && caps.supportsClipboard && caps.supportsLockState)
         assertFalse(caps.supportsPower || caps.supportsTerminal)
+        val extra = caps.copy(features = setOf("terminal", "power", "files\u0000", "Clipboard", "lockStateX"))
+        assertTrue(extra.supportsPower && extra.supportsTerminal)
+        assertFalse(extra.supportsFiles || extra.supportsClipboard || extra.supportsLockState)
         assertNull(exchange("system.capabilities", result.replace("AGENT/1", "AGENT/2"), client::queryCapabilities))
         assertNull(exchange("system.capabilities", result.replace("\"files\"", "true"), client::queryCapabilities))
     }
 
     @Test
-    fun lockStatePreservesUnknownAndLegacyCurtain() {
+    fun lockStateRequiresExplicitObservation() {
         fun state(data: String) = exchange("system.lockState", data, client::queryLockState) { assertTrue(it.isEmpty()) }
         assertEquals(LockState.Locked, state("""{"locked":true,"supported":false,"sessionStateKnown":true}"""))
         assertEquals(LockState.Unknown, state("""{"locked":false,"supported":true,"sessionStateKnown":false}"""))
         assertEquals(LockState.Unknown, state("""{"locked":false,"supported":false}"""))
-        assertEquals(LockState.Locked, state("""{"locked":false,"supported":true,"lockCurtain":true}"""))
-        assertEquals(LockState.Unlocked, state("""{"locked":false,"supported":true}"""))
-        assertEquals(LockState.Unknown, state("""{"locked":"false","supported":true}"""))
+        assertEquals(LockState.Unknown, state("""{"locked":false,"supported":true,"lockCurtain":true}"""))
+        assertEquals(LockState.Unlocked, state("""{"locked":false,"supported":true,"sessionStateKnown":true}"""))
+        assertEquals(LockState.Unknown, state("""{"locked":"false","supported":true,"sessionStateKnown":true}"""))
     }
 
     @Test
@@ -255,6 +283,108 @@ class AuroraAgentTlsTest {
                 assertTrue(socket.getInputStream().readBytes().size < 8192)
             }
         }
+    }
+
+    @Test
+    fun desktopCoverUsesPairedIdentityAndConditionalJpeg() = runBlocking {
+        val protocol = AuroraProtocolClient(store)
+        assertArrayEquals(intArrayOf(524288, 960, 120000, 3500), AuroraNative.wallpaperLimits)
+        val jpeg = jpeg(16)
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(jpeg)
+            .joinToString("") { "%02X".format(it) }
+        suspend fun request(expected: String, paired: Int, revision: String, code: Int, size: Int? = null): ByteArray? {
+            listener().use { server ->
+                val response = async(Dispatchers.IO) {
+                    protocol.fetchAuroraWallpaper("127.0.0.1", server.localPort, pin, expected, revision)
+                }
+                fun serve(path: String, status: Int, bytes: ByteArray, size: Int = bytes.size) {
+                    (server.accept() as SSLSocket).use { socket ->
+                        socket.soTimeout = 3000
+                        val reader = socket.inputStream.bufferedReader()
+                        val line = reader.readLine()
+                        assertTrue(line, line.startsWith("GET /$path"))
+                        while (!reader.readLine().isNullOrEmpty()) Unit
+                        val head = "HTTP/1.1 $status Test\r\nConnection: close\r\n" +
+                            "Content-Type: image/jpeg\r\nContent-Length: $size\r\n\r\n"
+                        socket.outputStream.write(head.encodeToByteArray() + bytes)
+                    }
+                }
+                serve("serverinfo?", 200, ("<root status_code='200'><uniqueid>pc</uniqueid>" +
+                    "<hostname>PC</hostname><appversion/><PairStatus>$paired</PairStatus></root>").encodeToByteArray())
+                if (code > 0) {
+                    val body = if (code == 200) jpeg else byteArrayOf()
+                    serve("aurora-wallpaper?revision=$revision&", code, body, size ?: body.size)
+                }
+                return response.await()
+            }
+        }
+        assertArrayEquals(jpeg, request("PC", 1, "", 200))
+        assertArrayEquals(byteArrayOf(), request("pc", 1, hash, 204))
+        assertNull(request("other", 1, "", 0))
+        assertNull(request("pc", 0, "", 0))
+        assertNull(request("pc", 1, "", 404))
+        assertNull(request("pc", 1, "", 200, size = 524289))
+        listener().use { server ->
+            val rejected = async(Dispatchers.IO) {
+                protocol.fetchAuroraWallpaper("127.0.0.1", server.localPort, "0".repeat(64), "pc")
+            }
+            (server.accept() as SSLSocket).use { socket ->
+                socket.soTimeout = 3000
+                assertThrows(IOException::class.java) { socket.startHandshake() }
+            }
+            assertNull(rejected.await())
+        }
+        val empty = files.newFolder("no-identity")
+        assertNull(AuroraProtocolClient(AuroraIdentityStore(empty))
+            .fetchAuroraWallpaper("127.0.0.1", 1, pin, "pc"))
+        assertTrue(empty.listFiles()!!.isEmpty())
+    }
+
+    private fun jpeg(width: Int) = ByteArrayOutputStream().also {
+        ImageIO.write(BufferedImage(width, 8, BufferedImage.TYPE_INT_RGB), "jpeg", it)
+    }.toByteArray()
+
+    @Test
+    fun desktopCoverIsolatedAtomicCacheAndRouteFallback() = runBlocking {
+        val dir = files.newFolder("covers")
+        fun cache(account: String = "a", uuid: String = "pc", cert: String = pin) =
+            DesktopCoverCache(dir, account, uuid, cert) { bytes ->
+                val img = ImageIO.read(bytes.inputStream())
+                img?.width?.takeIf { AuroraNative.wallpaperValid(bytes, it, img.height) }
+            }
+        val c = cache()
+        assertNull(c.read())
+        val first = jpeg(24)
+        assertEquals(24, c.refresh(listOf({ assertEquals("", it); null }, { first })))
+        assertArrayEquals(first, dir.listFiles()!!.single().readBytes())
+        assertEquals(24, cache(uuid = "PC").read())
+        assertNull(cache("b").read())
+        assertNull(cache(uuid = "pc2").read())
+        assertNull(cache(cert = "A".repeat(64)).read())
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(first)
+            .joinToString("") { "%02X".format(it) }
+        assertNull(c.refresh(listOf({ assertEquals(hash, it); byteArrayOf() }, { error("204 retried") })))
+        assertNull(c.refresh(listOf({ byteArrayOf(1) }, { jpeg(961) })))
+        assertEquals(24, cache().read())
+        val stale = async { c.refresh(listOf({ coroutineContext[kotlinx.coroutines.Job]!!.cancel(); jpeg(32) })) }
+        stale.join()
+        assertTrue(stale.isCancelled)
+        assertEquals(24, cache().read())
+        assertEquals(48, c.refresh(listOf({ jpeg(48) }, { error("LAN hit retried") })))
+        assertEquals(48, cache().read())
+        assertEquals(1, dir.listFiles()!!.size)
+    }
+
+    @Test
+    fun clipboardUsesStrictFieldsAndUtf8ByteLimit() {
+        val limit = "é".repeat(128 * 1024)
+        assertTrue(exchange("clipboard.get", """{"text":"$limit"}""", client::getClipboard) == limit)
+        assertEquals("", exchange("clipboard.get", """{"text":""}""", client::getClipboard))
+        for (field in listOf("null", "42", "true", "[]", """ "a\u0000b" """, "\"$limit!\"")) {
+            assertTrue(exchange("clipboard.get", """{"text":$field}""", client::getClipboard) == null)
+        }
+        assertEquals(true, exchange("clipboard.set", """{"ok":true}""", { client.setClipboard(it, limit) }))
+        assertEquals(false, exchange("clipboard.set", """{"ok":1}""", { client.setClipboard(it, "") }))
     }
 
     @Test

@@ -3,41 +3,19 @@
 
 #include <QRandomGenerator>
 
-#include <algorithm>
-#include <cstring>
 
 namespace Aurora::Presence {
 namespace {
 
-constexpr char Magic[] = "AURORA/PRESENCE/1";
-constexpr int KindOffset = sizeof(Magic) - 1;
-constexpr int NonceOffset = KindOffset + 1;
-constexpr int IdOffset = NonceOffset + NonceSize;
-constexpr int GuidSize = 16;
-constexpr int PlatformOffset = IdOffset + GuidSize;
-constexpr int HostingOffset = PlatformOffset + 1;
-constexpr int NameOffset = HostingOffset + 1;
-constexpr char RequestKind = 1;
-constexpr char ReplyKind = 2;
+constexpr int NameOffset = PRESENCE_NAME_OFFSET;
+static_assert(NameOffset + NameSize == PacketSize);
 
-static_assert(KindOffset == 17 && NameOffset + NameSize == PacketSize);
-
-bool matches(const QByteArray &packet, char kind)
+const uint8_t *bytes(const QByteArray &data)
 {
-    return packet.size() == PacketSize && packet.at(KindOffset) == kind &&
-        std::memcmp(packet.constData(), Magic, KindOffset) == 0;
+    return reinterpret_cast<const uint8_t *>(data.constData());
 }
 
-void swapGuidFields(QByteArray &guid)
-{
-    // .NET Guid uses little-endian order for the first three fields.
-    auto *bytes = guid.data();
-    std::reverse(bytes, bytes + 4);
-    std::swap(bytes[4], bytes[5]);
-    std::swap(bytes[6], bytes[7]);
-}
-
-QByteArray encodeName(const QString &name)
+void encodeName(const QString &name, char *field)
 {
     // Bound conversion and use the same replacement for unpaired surrogates as .NET.
     QString text = name.left(NameSize + 1);
@@ -48,68 +26,16 @@ QByteArray encodeName(const QString &name)
             text[i] = QChar(0xfffd);
     }
 
-    auto utf8 = text.toUtf8();
-    if (utf8.size() > NameSize) {
-        int length = NameSize;
-        while ((static_cast<uchar>(utf8.at(length)) & 0xc0) == 0x80)
-            --length;
-        utf8.truncate(length);
-    }
-    return utf8;
-}
-
-int utf8SequenceSize(uchar lead)
-{
-    if (lead < 0x80) return 1;
-    if (lead >= 0xc2 && lead <= 0xdf) return 2;
-    if (lead >= 0xe0 && lead <= 0xef) return 3;
-    if (lead >= 0xf0 && lead <= 0xf4) return 4;
-    return 0;
-}
-
-bool utf8Continuation(uchar lead, uchar next, int offset)
-{
-    if ((next & 0xc0) != 0x80)
-        return false;
-    if (offset != 1)
-        return true;
-    return !(lead == 0xe0 && next < 0xa0) && !(lead == 0xed && next >= 0xa0) &&
-        !(lead == 0xf0 && next < 0x90) && !(lead == 0xf4 && next >= 0x90);
+    const auto utf8 = text.toUtf8();
+    aurora_presence_name_encode(utf8.constData(), utf8.size(), field, NameSize);
 }
 
 QString decodeName(const QByteArray &packet, const QHostAddress &source)
 {
-    const auto *name = packet.constData() + NameOffset;
-    int size = NameSize;
-    while (size > 0 && name[size - 1] == '\0')
-        --size;
-    if (std::memchr(name, '\0', size))
-        return source.toString();
-
-    // Match .NET replacement of each malformed UTF-8 prefix before decoding with Qt.
-    QByteArray valid;
-    valid.reserve(size);
-    for (int pos = 0; pos < size;) {
-        const auto lead = static_cast<uchar>(name[pos]);
-        const int expected = utf8SequenceSize(lead);
-        int length = 1;
-        while (length < expected && pos + length < size &&
-               utf8Continuation(lead, static_cast<uchar>(name[pos + length]), length))
-            ++length;
-        if (length == expected)
-            valid.append(name + pos, length);
-        else
-            valid.append("\xef\xbf\xbd", 3);
-        pos += length;
-    }
-
-    // A BOM inside this field is data. Decode under an ASCII prefix so Qt cannot strip it.
-    const auto decoded = QString::fromUtf8(" " + valid).mid(1).trimmed();
-    if (decoded.isEmpty() || std::any_of(decoded.cbegin(), decoded.cend(), [](QChar ch) {
-            return ch.category() == QChar::Other_Control;
-        }))
-        return source.toString();
-    return decoded;
+    char name[AURORA_PRESENCE_DECODED_MAX + 1];
+    const auto *decoded = aurora_presence_name_decode(bytes(packet) + NameOffset, name);
+    // A BOM inside this field is data. Prevent Qt from stripping it.
+    return decoded ? QString::fromUtf8(QByteArray(" ") + decoded).mid(1) : source.toString();
 }
 
 Platform decodePlatform(char value)
@@ -123,18 +49,11 @@ Platform decodePlatform(char value)
 
 QByteArray encodeAnnouncement(const QByteArray &nonce, const Announcement &local)
 {
-    if (local.id.isNull())
+    QByteArray packet(PacketSize, '\0');
+    if (nonce.size() != NonceSize || !aurora_wire_presence_reply(bytes(nonce), bytes(local.id.toRfc4122()),
+            static_cast<uint8_t>(local.platform), local.hosting, reinterpret_cast<uint8_t *>(packet.data())))
         return {};
-
-    auto packet = encodeRequest(nonce);
-    packet[KindOffset] = ReplyKind;
-    auto guid = local.id.toRfc4122();
-    swapGuidFields(guid);
-    std::memcpy(packet.data() + IdOffset, guid.constData(), GuidSize);
-    packet[PlatformOffset] = static_cast<char>(local.platform);
-    packet[HostingOffset] = local.hosting ? 1 : 0;
-    const auto name = encodeName(local.name);
-    std::memcpy(packet.data() + NameOffset, name.constData(), name.size());
+    encodeName(local.name, packet.data() + NameOffset);
     return packet;
 }
 
@@ -154,9 +73,7 @@ QByteArray encodeRequest(const QByteArray &nonce)
     if (nonce.size() != NonceSize)
         return {};
     QByteArray packet(PacketSize, '\0');
-    std::memcpy(packet.data(), Magic, KindOffset);
-    packet[KindOffset] = RequestKind;
-    std::memcpy(packet.data() + NonceOffset, nonce.constData(), NonceSize);
+    aurora_wire_presence_request(bytes(nonce), reinterpret_cast<uint8_t *>(packet.data()));
     return packet;
 }
 
@@ -169,8 +86,8 @@ QByteArray createRequest()
 
 QByteArray encodeReply(const QByteArray &request, const Announcement &local)
 {
-    return matches(request, RequestKind) ? encodeAnnouncement(request.mid(NonceOffset, NonceSize), local)
-                                         : QByteArray{};
+    if (!aurora_presence_matches(bytes(request), request.size(), 1)) return {};
+    return encodeAnnouncement(request.mid(PRESENCE_NONCE_OFFSET, NonceSize), local);
 }
 
 QByteArray announcementTemplate(const Announcement &local)
@@ -181,18 +98,13 @@ QByteArray announcementTemplate(const Announcement &local)
 std::optional<Response> decodeReply(const QByteArray &packet, const QByteArray &request,
                                      const QHostAddress &source, const QUuid &localId)
 {
-    if (source.isNull() || localId.isNull() || !matches(packet, ReplyKind) || !matches(request, RequestKind) ||
-        std::memcmp(packet.constData() + NonceOffset, request.constData() + NonceOffset, NonceSize) != 0)
+    uint8_t guid[AURORA_PRESENCE_GUID_SIZE];
+    if (source.isNull() || localId.isNull() || !aurora_wire_presence_decode(bytes(packet), packet.size(),
+            bytes(request), request.size(), bytes(localId.toRfc4122()), guid))
         return std::nullopt;
-
-    auto guid = packet.mid(IdOffset, GuidSize);
-    swapGuidFields(guid);
-    const auto id = QUuid::fromRfc4122(guid);
-    if (id.isNull() || id == localId)
-        return std::nullopt;
-
-    return Response{source, {id, decodeName(packet, source), decodePlatform(packet.at(PlatformOffset)),
-                              packet.at(HostingOffset) == 1}};
+    const auto id = QUuid::fromRfc4122(QByteArray(reinterpret_cast<const char *>(guid), sizeof(guid)));
+    return Response{source, {id, decodeName(packet, source), decodePlatform(packet.at(PRESENCE_PLATFORM_OFFSET)),
+                              packet.at(PRESENCE_HOSTING_OFFSET) == 1}};
 }
 
 } // namespace Aurora::Presence

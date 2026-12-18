@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "EmbeddedStatusClient.h"
+#include "../../../session/StreamPath.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -81,6 +82,79 @@ class RpcTests : public QObject
     Q_OBJECT
 
 private slots:
+    void latePathReplyPreservesCurrentRequest()
+    {
+        using Observation = Aurora::Session::StreamPath::Observation;
+        Aurora::Session::StreamPath path;
+        const auto old = QUuid::createUuid();
+        const auto current = QUuid::createUuid();
+        path.reset(current, true);
+        path.pending = 41;
+        QCOMPARE(path.accept(current, true, 41, "direct", 10), Observation::Changed);
+        path.pending = 42;
+        path.requestedAt = 3000;
+        QCOMPARE(path.accept(current, true, 41, "derp", 3001), Observation::Ignored);
+        QCOMPARE(path.accept(old, true, 42, "derp", 3002), Observation::Ignored);
+        QCOMPARE(path.accept(current, false, 42, "derp", 3003), Observation::Ignored);
+        QCOMPARE(path.pending, quint64(42));
+        QCOMPARE(path.history.current, AURORA_PATH_DIRECT);
+        QCOMPARE(path.history.observed_ms, int64_t(10));
+        QCOMPARE(path.accept(current, true, 42, "peer-relay", 3100), Observation::Changed);
+        QCOMPARE(path.history.current, AURORA_PATH_PEER_RELAY);
+        QCOMPARE(path.pending, quint64(0));
+    }
+
+    void pathHistory()
+    {
+        using Observation = Aurora::Session::StreamPath::Observation;
+        Aurora::Session::StreamPath path;
+        const auto attempt = QUuid::createUuid();
+        path.reset(attempt, true);
+        path.pending = 7;
+        QCOMPARE(path.accept(attempt, true, 7, "derp", 100), Observation::Changed);
+        path.pending = 8;
+        path.requestedAt = 3000;
+        QCOMPARE(path.accept(attempt, false, 8, "peer-relay", 3100), Observation::Ignored);
+        QCOMPARE(path.accept(attempt, true, 8, "direct", 3200), Observation::Changed);
+        QCOMPARE(path.history.first, AURORA_PATH_DERP);
+        path.pending = 9;
+        path.requestedAt = 6000;
+        QCOMPARE(path.accept(attempt, true, 9, "direct", 6100), Observation::Unchanged);
+        QCOMPARE(path.history.stable, AURORA_PATH_DIRECT);
+        QVERIFY(path.expire(14100));
+        QCOMPARE(path.history.current, AURORA_PATH_UNKNOWN);
+        path.pending = 10;
+        QCOMPARE(path.accept(attempt, true, 10, "derp", 15000), Observation::Unchanged);
+        QCOMPARE(path.history.current, AURORA_PATH_UNKNOWN);
+        path.reset(QUuid::createUuid(), true);
+        path.pending = 11;
+        path.requestedAt = 16000;
+        QCOMPARE(path.accept(attempt, true, 11, "direct", 16050), Observation::Ignored);
+        QVERIFY(!path.history.seen);
+        QCOMPARE(path.accept(path.attempt, true, 11, "peer-relay", 16070), Observation::Changed);
+        QCOMPARE(path.history.stable, AURORA_PATH_UNKNOWN);
+    }
+
+    void pathRpc()
+    {
+        Session s("rpc-path");
+        QVERIFY(s.client.requestStatus(generation));
+        QTRY_COMPARE(s.statuses.size(), 1);
+        EmbeddedStatusClient system(fixtureExecutable(), {}, nullptr, EmbeddedStatusClient::Mode::SystemPathOnly);
+        QVERIFY(!system.requestStatus(generation));
+        for (auto *client : {&s.client, &system}) {
+            QSignalSpy replies(client, &EmbeddedStatusClient::pathFinished);
+            const auto id = client->requestPath("self", "peer", peerAddress);
+            QVERIFY(id);
+            QVERIFY(!client->requestPath("self", "peer", peerAddress));
+            if (client == &s.client) QVERIFY(client->requestStatus(generation + 1));
+            QTRY_COMPARE(replies.size(), 1);
+            QCOMPARE(replies.first().at(0).toULongLong(), id);
+            QCOMPARE(replies.first().at(1).toString(), QString("derp"));
+        }
+        QTRY_COMPARE(s.statuses.size(), 2);
+    }
+
     void accountAndPublish()
     {
         Session session("rpc-session");

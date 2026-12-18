@@ -18,9 +18,11 @@ Column {
         var metrics = session.connectionMetrics
         var display = activeDisplay
         var rows = connection ? [
+            [qsTr("连接路径"), metrics.networkPath],
             [qsTr("画面分辨率"), metrics.resolution],
             [qsTr("接收帧率"), metrics.frameRate],
             [qsTr("接收码率"), metrics.bitrate],
+            [qsTr("自适应目标"), metrics.adaptiveKbps > 0 ? (metrics.adaptiveKbps / 1000).toFixed(1) + " Mbps" : ""],
             [qsTr("网络丢帧"), metrics.networkLoss],
             [qsTr("视频编码"), metrics.codec],
             [qsTr("平均解码耗时"), metrics.decodeTime]

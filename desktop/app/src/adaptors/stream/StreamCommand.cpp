@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "StreamCommand.h"
-#include "../../../../runtime/stream/qt-session/AuroraDisplayControls.h"
-#include "../../../../protocol/identity/ClientProof.h"
+#include "aurora_session.h"
+#include "../../../../runtime/stream/session-control/SessionControlCodec.h"
+#include "ClientProof.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -87,30 +88,8 @@ Command baseCommand(const QString &program, QProcessEnvironment environment)
 
 bool validSessionId(const QString &session)
 {
-    static const QRegularExpression pattern(QStringLiteral(R"(\A[0-9a-f]{32}\z)"));
-    return pattern.match(session).hasMatch();
-}
-
-QString safetyActionArgument(const Request &request)
-{
-    if (request.audioGain && request.safetyAction != SessionSafetyAction::GainSet)
-        return {};
-    switch (request.safetyAction) {
-    case SessionSafetyAction::Status: return QStringLiteral("status");
-    case SessionSafetyAction::MuteOn: return QStringLiteral("mute-on");
-    case SessionSafetyAction::MuteOff: return QStringLiteral("mute-off");
-    case SessionSafetyAction::RestoreOn: return QStringLiteral("restore-on");
-    case SessionSafetyAction::RestoreOff: return QStringLiteral("restore-off");
-    case SessionSafetyAction::LockOn: return QStringLiteral("lock-on");
-    case SessionSafetyAction::LockOff: return QStringLiteral("lock-off");
-    case SessionSafetyAction::Finish: return QStringLiteral("finish");
-    case SessionSafetyAction::GainStatus: return QStringLiteral("gain-status");
-    case SessionSafetyAction::GainSet:
-        if (request.audioGain && *request.audioGain >= 0 && *request.audioGain <= 100)
-            return QStringLiteral("gain-") + QString::number(*request.audioGain);
-        return {};
-    }
-    return {};
+    const auto bytes = session.toLatin1();
+    return aurora_valid_session_hex32(bytes.constData(), bytes.size());
 }
 
 QStringList operationArguments(const Request &request, const QString &endpoint)
@@ -162,7 +141,7 @@ QStringList operationArguments(const Request &request, const QString &endpoint)
     const auto &id = request.route.hostId;
     switch (request.operation) {
     case Operation::SessionSafety: {
-        const auto action = safetyActionArgument(request);
+        const auto action = Control::safetyArgument(request.safetyAction, request.audioGain);
         if (request.route.certificateSha256.size() != 32 || !validSessionId(request.safetySessionId) || action.isEmpty())
             return {};
         return {QStringLiteral("session-safety"), endpoint, id, request.safetySessionId, action};
@@ -172,49 +151,30 @@ QStringList operationArguments(const Request &request, const QString &endpoint)
             ? QStringList{QStringLiteral("route-probe"), endpoint, id, QStringLiteral("sample")} : QStringList{};
     case Operation::Restart: return {QStringLiteral("power"), endpoint, id, QStringLiteral("restart")};
     case Operation::Shutdown: return {QStringLiteral("power"), endpoint, id, QStringLiteral("shutdown")};
-    case Operation::PrivacyStatus: return {QStringLiteral("privacy"), endpoint, id, QStringLiteral("status")};
-    case Operation::PrivacyOn: return {QStringLiteral("privacy"), endpoint, id, QStringLiteral("on")};
-    case Operation::PrivacyOff: return {QStringLiteral("privacy"), endpoint, id, QStringLiteral("off")};
-    case Operation::PrivacyDisplayOff: return {QStringLiteral("privacy"), endpoint, id, QStringLiteral("display-off")};
+    case Operation::PrivacyStatus: return {QStringLiteral("privacy"), endpoint, id, QString::fromLatin1(aurora_privacy_action(AURORA_PRIVACY_STATUS))};
+    case Operation::PrivacyOn: return {QStringLiteral("privacy"), endpoint, id, QString::fromLatin1(aurora_privacy_action(AURORA_PRIVACY_ON))};
+    case Operation::PrivacyOff: return {QStringLiteral("privacy"), endpoint, id, QString::fromLatin1(aurora_privacy_action(AURORA_PRIVACY_OFF))};
+    case Operation::PrivacyDisplayOff: return {QStringLiteral("privacy"), endpoint, id, QString::fromLatin1(aurora_privacy_action(AURORA_PRIVACY_DISPLAY_OFF))};
     case Operation::AppearanceRead:
         return {QStringLiteral("privacy-appearance"), endpoint, id, QStringLiteral("read")};
     case Operation::AppearanceReset:
-        return {QStringLiteral("privacy-appearance"), endpoint, id, QStringLiteral("reset")};
+        return {QStringLiteral("privacy-appearance"), endpoint, id, QString::fromLatin1(aurora_privacy_appearance_action(true))};
     case Operation::AppearanceSave:
         if (!absoluteFilesystemPath(request.appearanceFile) || !QFileInfo(request.appearanceFile).isFile())
             return {};
-        return {QStringLiteral("privacy-appearance"), endpoint, id, QStringLiteral("save"), request.appearanceFile};
+        return {QStringLiteral("privacy-appearance"), endpoint, id, QString::fromLatin1(aurora_privacy_appearance_action(false)), request.appearanceFile};
     case Operation::DisplayControl: {
-        const auto &display = request.display;
-        QStringList args{QStringLiteral("display-control"), endpoint, id, display.operation};
-        const AuroraDisplayControls::VideoFormat format{display.width, display.height, display.fps};
-        if (display.operation == QLatin1String("configure")) {
-            if (!display.id || display.createRequest || !format.valid())
-                return {};
-            args.append(QString::number(display.id));
-            args.append(format.arguments());
-            return args;
-        }
-        if (display.width || display.height || display.fps)
-            return {};
-        if (display.id == 0 && display.operation == QLatin1String("create")) {
-            if (display.createRequest)
-                args.append(QString::number(display.createRequest));
-            return args;
-        }
-        if (display.id == 0 && !display.createRequest && display.operation == QLatin1String("list"))
-            return args;
-        if (display.id != 0 && !display.createRequest &&
-            (display.operation == QLatin1String("select") || display.operation == QLatin1String("remove"))) {
-            args.append(QString::number(display.id));
-            return args;
-        }
-        return {};
+        const auto display = Control::displayArguments(request.display);
+        if (!display) return {};
+        QStringList args{QStringLiteral("display-control"), endpoint, id, request.display.operation};
+        if (!display->id.isEmpty()) args.append(display->id);
+        args.append(display->format);
+        return args;
     }
     case Operation::BitrateStatus: return {QStringLiteral("bitrate"), endpoint, id, QStringLiteral("status")};
     case Operation::BitrateSet: {
         if (!request.bitrate || !validBitrateSession(request.bitrate->session) ||
-            request.bitrate->kbps < 500 || request.bitrate->kbps > 150000)
+            request.bitrate->kbps < AURORA_BITRATE_MIN_KBPS || request.bitrate->kbps > AURORA_BITRATE_MAX_KBPS)
             return {};
         return {QStringLiteral("bitrate"), endpoint, id, QStringLiteral("set"), request.bitrate->session,
                 QString::number(request.bitrate->kbps), QString::number(request.bitrate->revision)};
@@ -259,28 +219,15 @@ bool validBitrateSession(const QString &session)
 
 std::optional<RouteQuality> parseRouteQuality(const QByteArray &response)
 {
-    static const QRegularExpression pattern(QStringLiteral(R"(\Aaurora-route/1,([0-3]),([0-9]{1,5})\z)"));
-    const auto match = pattern.match(QString::fromLatin1(response.trimmed()));
-    if (!match.hasMatch())
-        return std::nullopt;
-
-    const int successful = match.captured(1).toInt();
-    const int median = match.captured(2).toInt();
-    if ((successful == 0 && median != 0) || median > 5000)
-        return std::nullopt;
-    return RouteQuality{successful, median};
+    const auto bytes = response.trimmed();
+    RouteQuality quality{};
+    if (!aurora_route_parse(bytes.constData(), bytes.size(), &quality)) return std::nullopt;
+    return quality;
 }
 
 bool betterRouteQuality(RouteQuality current, RouteQuality candidate)
 {
-    if (candidate.successfulChecks < 2 || candidate.successfulChecks < current.successfulChecks)
-        return false;
-    if (!current.successfulChecks)
-        return true;
-    const int threshold = qMax(15, current.medianMilliseconds / 5);
-    const int improvement = current.medianMilliseconds - candidate.medianMilliseconds;
-    return improvement >= threshold ||
-        (candidate.successfulChecks > current.successfulChecks && improvement >= 0);
+    return aurora_route_better(current, candidate);
 }
 
 RuntimePlatform currentPlatform()

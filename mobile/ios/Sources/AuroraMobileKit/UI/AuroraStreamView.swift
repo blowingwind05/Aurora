@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 @MainActor
 struct AuroraStreamView: View {
     @ObservedObject var store: AuroraMobileStore
     let session: ActiveStreamSession
-    let onPullClipboard: () -> Void
-    let onPushClipboard: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
@@ -30,8 +31,22 @@ struct AuroraStreamView: View {
                 .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
         }
         .background(AuroraPalette.streamStageBg.ignoresSafeArea())
+        #if os(iOS)
+        .background(StreamClipboardFocus(store: store, active: phase == .active && !composing))
+        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+            store.clipboardChanged()
+        }
+        #endif
         .ignoresSafeArea(.keyboard)
         .onChange(of: phase) { if $0 != .active { releaseModifiers() } }
+        .task(id: phase == .active ? session.displayEpoch : nil) {
+            guard phase == .active, let epoch = session.displayEpoch else { return }
+            await store.pollReceiveStats(epoch: epoch)
+        }
+        .task(id: phase == .active ? session.displayEpoch : nil) {
+            guard phase == .active, let epoch = session.displayEpoch else { return }
+            await store.pollMediaPath(epoch: epoch)
+        }
         .sheet(isPresented: $composing) {
             StreamTextComposer { text in
                 guard let current = store.activeSession, !current.watchOnly,
@@ -52,11 +67,12 @@ struct AuroraStreamView: View {
         return ZStack(alignment: .trailing) {
             ZStack {
                 StreamVideoSurface(store: store, session: session, mode: mode,
-                                   enabled: interactive && !session.editingVkLayout, size: size)
+                                   enabled: interactive && !session.editingVkLayout && session.pendingResolution == nil,
+                                   size: size)
                 if playing && !keyboardVisible && interactive {
                     StreamGameControls(store: store, profile: profile, size: size, usePreset: usePreset)
                 }
-                if session.privacyMode != .off {
+                if session.privacyConfirmed && session.privacyMode != .off {
                     HStack(spacing: 5) {
                         StreamIcon(.privacy, size: 14)
                         Text(session.privacyMode.rawValue).font(.system(size: 12, weight: .semibold))
@@ -68,8 +84,8 @@ struct AuroraStreamView: View {
                     .allowsHitTesting(false)
                 }
                 if profile.showCornerStats {
-                    let latency = session.rttMs > 0 ? "\(session.rttMs) ms" : "测量中"
-                    Text("\(latency) · \(session.resolutionLabel) · \(session.fps) FPS · \(session.codecLabel) · \(streamMbps(session.bitrateKbps)) Mbps")
+                    let latency = "\(session.latencyLabel) ms"
+                    Text("\(latency) · \(session.resolutionLabel) · \(session.receiveFPSLabel) FPS · \(session.codecLabel) · \(session.receiveMbpsLabel) Mbps\(session.mediaPathSuffix)")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundColor(.white)
                         .padding(6).background(AuroraPalette.streamHudBg, in: RoundedRectangle(cornerRadius: 5))
@@ -102,7 +118,6 @@ struct AuroraStreamView: View {
                     .onTapGesture { dismissDrawer() }.accessibilityHidden(true)
                     .transition(.opacity)
                 StreamDrawer(store: store, session: session, size: size, usePreset: $usePreset,
-                             onPullClipboard: onPullClipboard, onPushClipboard: onPushClipboard,
                              toggleKeyboard: toggleKeyboard, compose: { composing = true }, close: dismissDrawer)
                     .transition(reduceMotion ? .identity : .move(edge: .trailing))
             }
@@ -133,10 +148,6 @@ struct AuroraStreamView: View {
 private struct KeyboardHeight: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
-func streamMbps(_ kbps: Int) -> String {
-    kbps % 1000 == 0 ? String(kbps / 1000) : String(Double(kbps) / 1000)
 }
 
 private struct StreamOrb: View {

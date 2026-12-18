@@ -1580,6 +1580,12 @@ void NativeDesktop::handleRequest(const QJsonObject &request)
     }
 }
 
+void NativeDesktop::setAdaptiveBitrateEnabled(bool enabled)
+{
+    refreshPreferences({{"action", "set-adaptive-bitrate"}, {"preferenceValue", enabled},
+                        {"preferenceRequestId", preferenceRequestId + 1}});
+}
+
 void NativeDesktop::setFullScreenTopBarReveal(bool enabled)
 {
     refreshPreferences({{"action", "set-fullscreen-top-bar-reveal"}, {"preferenceValue", enabled},
@@ -1606,6 +1612,8 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
     QString muteOnFocusLossFeedback;
     QString floatingBallFeedback;
     QString fullScreenTopBarRevealFeedback;
+    QString adaptiveFeedback;
+    QString pictureFeedback;
     const auto muteOnFocusLossOption = QStringLiteral("mute-on-focus-loss");
     if (action == QLatin1String("set-close-to-tray")) {
         if (!trayAvailable || !value.isBool() || !preferences.setCloseToTray(value.toBool()))
@@ -1613,6 +1621,12 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
     } else if (action == QLatin1String("set-fullscreen-floating-ball")) {
         if (!value.isBool() || !preferences.setFullScreenFloatingBall(value.toBool()))
             floatingBallFeedback = tr("无法保存悬浮球设置。");
+    } else if (action == "set-video-codec" || action == "set-video-decoder" || action == "set-hdr") {
+        if (!value.isString() || !streamPreferences.set(action.mid(4), value.toString()))
+            pictureFeedback = tr("无法保存画面设置。");
+    } else if (action == QLatin1String("set-adaptive-bitrate")) {
+        if (!value.isBool() || !preferences.setAdaptiveBitrateEnabled(value.toBool()))
+            adaptiveFeedback = tr("无法保存自适应码率设置。");
     } else if (action == QLatin1String("set-fullscreen-top-bar-reveal")) {
         if (!value.isBool() || !preferences.setFullScreenTopBarReveal(value.toBool()))
             fullScreenTopBarRevealFeedback = tr("无法保存全屏顶栏设置。");
@@ -1662,6 +1676,7 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
     }
 
     preferenceRequestId = id;
+    const auto picture = streamPreferences.read();
     tray.setVisible(trayAvailable && preferences.closeToTray());
     snapshot.insert(QStringLiteral("generalSettings"), QVariantMap{
         {QStringLiteral("acknowledgedRequestId"), id},
@@ -1669,6 +1684,12 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
         {QStringLiteral("fullScreenFloatingBall"), preferences.fullScreenFloatingBall()},
         {QStringLiteral("floatingBallFeedback"), floatingBallFeedback},
         {QStringLiteral("fullScreenTopBarReveal"), preferences.fullScreenTopBarReveal()},
+        {QStringLiteral("adaptiveBitrateEnabled"), preferences.adaptiveBitrateEnabled()},
+        {QStringLiteral("adaptiveFeedback"), adaptiveFeedback},
+        {QStringLiteral("videoCodec"), picture.value(QStringLiteral("video-codec"))},
+        {QStringLiteral("videoDecoder"), picture.value(QStringLiteral("video-decoder"))},
+        {QStringLiteral("hdrEnabled"), picture.value(QStringLiteral("hdr")) == "on"},
+        {QStringLiteral("pictureFeedback"), pictureFeedback},
         {QStringLiteral("fullScreenTopBarRevealFeedback"), fullScreenTopBarRevealFeedback},
         {QStringLiteral("trayAvailable"), trayAvailable},
         {QStringLiteral("startupEnabled"), startupEnabled},
@@ -1677,7 +1698,7 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
         {QStringLiteral("closeFeedback"), closeFeedback},
         {QStringLiteral("startupFeedback"), startupFeedback},
         {QStringLiteral("sleepFeedback"), sleepFeedback},
-        {QStringLiteral("muteOnFocusLoss"), streamPreferences.read().value(muteOnFocusLossOption) == QLatin1String("on")},
+        {QStringLiteral("muteOnFocusLoss"), picture.value(muteOnFocusLossOption) == QLatin1String("on")},
         {QStringLiteral("muteOnFocusLossFeedback"), muteOnFocusLossFeedback}
     });
     if (sessionSupervisor && connection && connection->launched)

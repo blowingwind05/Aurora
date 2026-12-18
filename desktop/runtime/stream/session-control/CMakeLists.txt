@@ -13,7 +13,7 @@ find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core)
 
 add_library(aurora_session_control STATIC
     SessionControlCore.cpp SessionControlCore.h
-    SessionControlTransport.h SessionControlTypes.h SessionControlText.h
+    SessionControlTransport.h SessionControlTypes.h SessionControlText.h SessionControlCodec.h
     BitrateSessionController.cpp BitrateSessionController.h
     DisplaySessionController.cpp DisplaySessionController.h
     PrivacySessionController.cpp PrivacySessionController.h
@@ -21,7 +21,8 @@ add_library(aurora_session_control STATIC
 set_target_properties(aurora_session_control PROPERTIES AUTOMOC ON CXX_EXTENSIONS OFF)
 target_compile_features(aurora_session_control PUBLIC cxx_std_17)
 target_include_directories(aurora_session_control PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(aurora_session_control PUBLIC Qt${QT_VERSION_MAJOR}::Core)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../shared/AuroraShared.cmake")
+target_link_libraries(aurora_session_control PUBLIC Aurora::Shared Qt${QT_VERSION_MAJOR}::Core)
 if(MSVC)
     target_compile_options(aurora_session_control PRIVATE /utf-8)
 endif()

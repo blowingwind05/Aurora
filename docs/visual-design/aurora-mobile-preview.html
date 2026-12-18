@@ -8,7 +8,17 @@
   <script src="source/aurora-mobile.js" defer></script>
 </head>
 <body>
-  <div class="mobile-app" data-view="devices">
+  <div class="preview-toolbar" data-preview-toolbar>
+    <span class="preview-label">串流形态预览</span>
+    <div class="preview-seg" role="group" aria-label="设备形态">
+      <button type="button" data-form="16:9" aria-pressed="false">16:9 手机</button>
+      <button type="button" data-form="19.5:9" aria-pressed="true">19.5:9 全面屏</button>
+      <button type="button" data-form="4:3" aria-pressed="false">4:3 平板</button>
+    </div>
+    <label class="preview-lock"><input type="checkbox" data-demo-lock>模拟锁屏</label>
+  </div>
+
+  <div class="mobile-app" data-view="devices" data-form="19.5:9">
     <main class="mobile-content">
       <section data-view-panel="devices">
         <header class="page-header">
@@ -22,9 +32,9 @@
               <strong class="device-caption">书房主机</strong>
             </button>
             <div class="device-bar" role="group" aria-label="书房主机的操作">
-              <button type="button" data-device-action="文件传输"><i class="icon folder-sync" aria-hidden="true"></i><span>文件传输</span></button>
-              <button type="button" data-device-action="终端"><i class="icon square-terminal" aria-hidden="true"></i><span>终端</span></button>
-              <button type="button" data-device-action="端口映射"><i class="icon panels-top-left" aria-hidden="true"></i><span>端口映射</span></button>
+              <button type="button" data-device-action="文件传输" disabled><i class="icon folder-sync" aria-hidden="true"></i><span>文件传输</span></button>
+              <button type="button" data-device-action="终端" disabled><i class="icon square-terminal" aria-hidden="true"></i><span>终端</span></button>
+              <button type="button" data-device-action="端口映射" disabled><i class="icon panels-top-left" aria-hidden="true"></i><span>端口映射</span></button>
               <button type="button" data-open="device-more" data-device="study" aria-label="书房主机 更多工具" aria-haspopup="dialog"><i class="icon apps" aria-hidden="true"></i><span>更多工具</span></button>
             </div>
           </article>
@@ -53,12 +63,13 @@
           <button class="primary" type="button" data-login>登录 Tailscale</button>
         </div>
       </section>
+
       <section data-view-panel="settings" hidden>
         <header class="page-header"><div class="page-title-group"><button class="icon-button back" type="button" data-back-to-more="settings" aria-label="返回更多"><i class="icon next" aria-hidden="true"></i></button><h1>设置</h1></div></header>
         <h2 class="group-heading">串流</h2>
         <div class="settings-card">
           <button class="setting-row" type="button" data-open="quality">
-            <span>画质</span><span class="row-value" data-quality-value>自动</span><i class="icon next" aria-hidden="true"></i>
+            <span>默认分辨率</span><span class="row-value" data-quality-value>1080p</span><i class="icon next" aria-hidden="true"></i>
           </button>
           <button class="setting-row" type="button" data-open="input">
             <span>默认输入方式</span><span class="row-value" data-input-value>触控板</span><i class="icon next" aria-hidden="true"></i>
@@ -66,6 +77,7 @@
           <label class="setting-row"><span>显示性能统计</span><input class="switch" data-statistics type="checkbox" role="switch"></label>
         </div>
       </section>
+
       <section data-view-panel="account" hidden>
         <header class="page-header">
           <h1>Tailscale 账户</h1>
@@ -98,6 +110,7 @@
           <button class="primary" type="button" data-login>登录 Tailscale</button>
         </div>
       </section>
+
       <section data-view-panel="accounts" hidden>
         <header class="page-header">
           <div class="page-title-group"><button class="icon-button back" type="button" data-accounts-back aria-label="返回 Tailscale 账户"><i class="icon next" aria-hidden="true"></i></button><h1 tabindex="-1">切换账户</h1></div>
@@ -106,6 +119,7 @@
         <ul class="settings-card account-list" data-account-list></ul>
         <button class="settings-card add-account" type="button" data-open="add-account" aria-haspopup="dialog"><i class="icon plus" aria-hidden="true"></i><span>添加账户</span><i class="icon next" aria-hidden="true"></i></button>
       </section>
+
       <section data-view-panel="more" hidden>
         <header class="page-header"><h1>更多</h1></header>
         <div class="settings-card more-card">
@@ -117,6 +131,7 @@
           <button class="setting-row" type="button" data-nav="about"><i class="icon info" aria-hidden="true"></i><span>关于</span><i class="icon next" aria-hidden="true"></i></button>
         </div>
       </section>
+
       <section data-view-panel="about" hidden>
         <header class="page-header">
           <div class="page-title-group"><button class="icon-button back" type="button" data-back-to-more="about" aria-label="返回更多"><i class="icon next" aria-hidden="true"></i></button><h1 tabindex="-1">关于</h1></div>
@@ -146,89 +161,411 @@
         </section>
       </section>
     </main>
+
     <nav class="tab-bar" aria-label="主导航">
       <button type="button" data-nav="devices" aria-current="page"><i class="icon monitor" aria-hidden="true"></i><span>我的设备</span></button>
       <button type="button" data-nav="account"><span class="tab-avatar avatar" data-account-initial aria-hidden="true">林</span><img class="tab-avatar" data-signed-out-mark src="assets/icons/prototype/tailscale-dot.svg" alt="" hidden><span>Tailscale</span></button>
       <button type="button" data-nav="more"><i class="icon menu" aria-hidden="true"></i><span>更多</span></button>
     </nav>
 
+    <!-- ===== LANDSCAPE STREAM SESSION ===== -->
     <section class="stream" data-view-panel="stream" tabindex="-1" hidden aria-label="书房主机远控">
-      <div class="stream-stage" aria-label="远端桌面预览">
+      <div class="stream-stage" data-stream-stage aria-label="远端桌面预览">
         <img src="assets/wallpapers/default/mountain-valley.webp" alt="书房主机桌面预览">
-        <span class="performance" data-performance hidden>1080p · 60 FPS</span>
+        <div class="remote-cursor" data-remote-cursor aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M5 3l13.5 10.2-5.7.9 3.1 6.2-2.4 1.2-3.1-6.2-4.4 4.2z" fill="#ffffff" stroke="#111a26" stroke-width="1.6" stroke-linejoin="round"/></svg>
+        </div>
+        <span class="privacy-badge" data-privacy-badge hidden><i class="icon eye-off" aria-hidden="true"></i><span data-privacy-badge-text>隐私屏保</span></span>
+        <span class="performance" data-performance hidden>1080p · 59.9 FPS · 19.2 Mbps · P2P</span>
       </div>
-      <div class="stream-tools" aria-label="串流操作">
-        <button type="button" data-open="control" aria-label="控制中心"><i class="icon sliders" aria-hidden="true"></i>控制中心</button>
-        <button type="button" data-open="keyboard"><i class="icon keyboard" aria-hidden="true"></i>键盘</button>
-        <button type="button" data-open="input"><i class="icon pointer" aria-hidden="true"></i><span data-input-value>触控板</span></button>
-        <button type="button" data-open="display"><i class="icon monitor" aria-hidden="true"></i>显示器</button>
-        <button class="back" type="button" data-open="disconnect" aria-label="返回设备"><i class="icon next" aria-hidden="true"></i>返回</button>
+
+      <button type="button" class="unlock-once" data-manual-unlock hidden>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.85-1"/></svg>
+        <span>一键解锁</span>
+      </button>
+      <button class="stream-orb" type="button" data-orb aria-label="打开控制中心" aria-expanded="false">
+        <i class="icon sliders" aria-hidden="true"></i>
+      </button>
+
+      <!-- Extended Keyboard Dock (compact bottom overlay) -->
+      <div class="stream-keyboard" data-keyboard-dock hidden role="region" aria-label="快捷扩展键盘">
+        <div class="kbd-bar">
+          <div class="kbd-tabs" role="tablist">
+            <button type="button" role="tab" data-kbd-tab="common" aria-selected="true">常用键</button>
+            <button type="button" role="tab" data-kbd-tab="fn" aria-selected="false">功能 / 方向</button>
+            <button type="button" data-kbd-ime><i class="icon keyboard" aria-hidden="true"></i><span>系统输入法</span></button>
+          </div>
+          <button type="button" class="icon-button kbd-close" data-close-keyboard aria-label="收起扩展键盘"><i class="icon close" aria-hidden="true"></i></button>
+        </div>
+        <div class="kbd-rows" data-kbd-panel="common">
+          <div class="kbd-row">
+            <button type="button" class="kbd-key" data-key="Esc">Esc</button>
+            <button type="button" class="kbd-key" data-key="Tab">Tab</button>
+            <button type="button" class="kbd-key sticky" data-mod="Ctrl" aria-pressed="false">Ctrl</button>
+            <button type="button" class="kbd-key sticky" data-mod="Alt" aria-pressed="false">Alt</button>
+            <button type="button" class="kbd-key sticky" data-mod="Shift" aria-pressed="false">Shift</button>
+            <button type="button" class="kbd-key sticky" data-mod="Win" aria-pressed="false">Win</button>
+            <button type="button" class="kbd-key" data-key="Del">Del</button>
+            <button type="button" class="kbd-key" data-key="←">←</button>
+            <button type="button" class="kbd-key" data-key="↑">↑</button>
+            <button type="button" class="kbd-key" data-key="↓">↓</button>
+            <button type="button" class="kbd-key" data-key="→">→</button>
+          </div>
+          <div class="kbd-row">
+            <button type="button" class="kbd-key combo" data-key="Ctrl+C">复制</button>
+            <button type="button" class="kbd-key combo" data-key="Ctrl+V">粘贴</button>
+            <button type="button" class="kbd-key combo" data-key="Ctrl+Z">撤销</button>
+            <button type="button" class="kbd-key combo" data-key="Alt+Tab">切换窗口</button>
+            <button type="button" class="kbd-key combo" data-key="Win+D">显示桌面</button>
+            <button type="button" class="kbd-key combo" data-key="Ctrl+Alt+Del">Ctrl+Alt+Del</button>
+          </div>
+        </div>
+        <div class="kbd-rows" data-kbd-panel="fn" hidden>
+          <div class="kbd-row">
+            <button type="button" class="kbd-key" data-key="F1">F1</button>
+            <button type="button" class="kbd-key" data-key="F2">F2</button>
+            <button type="button" class="kbd-key" data-key="F3">F3</button>
+            <button type="button" class="kbd-key" data-key="F4">F4</button>
+            <button type="button" class="kbd-key" data-key="F5">F5</button>
+            <button type="button" class="kbd-key" data-key="F6">F6</button>
+            <button type="button" class="kbd-key" data-key="F7">F7</button>
+            <button type="button" class="kbd-key" data-key="F8">F8</button>
+            <button type="button" class="kbd-key" data-key="F9">F9</button>
+            <button type="button" class="kbd-key" data-key="F10">F10</button>
+            <button type="button" class="kbd-key" data-key="F11">F11</button>
+            <button type="button" class="kbd-key" data-key="F12">F12</button>
+          </div>
+          <div class="kbd-row">
+            <button type="button" class="kbd-key" data-key="Home">Home</button>
+            <button type="button" class="kbd-key" data-key="End">End</button>
+            <button type="button" class="kbd-key" data-key="PgUp">PgUp</button>
+            <button type="button" class="kbd-key" data-key="PgDn">PgDn</button>
+            <button type="button" class="kbd-key" data-key="PrtSc">截屏</button>
+            <button type="button" class="kbd-key" data-key="Enter">Enter</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Gaming Virtual Keys Overlay -->
+      <div class="stream-touch-overlay" data-overlay="gaming" hidden aria-label="游戏键位层">
+        <div class="stick-ring" aria-hidden="true">
+          <span class="dir-n">W</span><span class="dir-s">S</span><span class="dir-w">A</span><span class="dir-e">D</span>
+          <div class="stick-knob"></div>
+        </div>
+        <div class="game-pad-right">
+          <button type="button" class="vkey" data-key="Q">Q</button>
+          <button type="button" class="vkey" data-key="E">E</button>
+          <button type="button" class="vkey" data-key="R">R</button>
+          <button type="button" class="vkey" data-key="Shift">Shift</button>
+          <button type="button" class="vkey primary-vkey" data-key="左键">左键</button>
+          <button type="button" class="vkey" data-key="Space">Space</button>
+        </div>
+      </div>
+
+      <!-- Virtual Gamepad Overlay -->
+      <div class="stream-touch-overlay" data-overlay="gamepad" hidden aria-label="虚拟手柄层">
+        <div class="shoulder-group left">
+          <button type="button" class="shoulder-key" data-key="L2">L2</button>
+          <button type="button" class="shoulder-key" data-key="L1">L1</button>
+        </div>
+        <div class="shoulder-group right">
+          <button type="button" class="shoulder-key" data-key="R1">R1</button>
+          <button type="button" class="shoulder-key" data-key="R2">R2</button>
+        </div>
+        <div class="stick-ring" aria-hidden="true"><div class="stick-knob"></div></div>
+        <div class="abxy-group">
+          <button type="button" class="vkey abxy-y" data-key="Y">Y</button>
+          <button type="button" class="vkey abxy-x" data-key="X">X</button>
+          <button type="button" class="vkey abxy-b" data-key="B">B</button>
+          <button type="button" class="vkey abxy-a primary-vkey" data-key="A">A</button>
+        </div>
+      </div>
+
+      <!-- Flush Right-Slide Drawer: Level-1 Menu -> Level-2 Sub-pages (No title bar on Level-1) -->
+      <div class="drawer-backdrop" data-drawer-backdrop hidden>
+        <aside class="stream-drawer" data-drawer tabindex="-1" role="dialog" aria-modal="true" aria-label="远控菜单">
+          <header class="drawer-header" data-drawer-header hidden>
+            <button type="button" class="icon-button drawer-back" data-drawer-back aria-label="返回上一级"><i class="icon next" aria-hidden="true"></i></button>
+            <h2 id="drawer-title" data-drawer-title>画面</h2>
+          </header>
+
+          <!-- Level-1 Menu (No title header; tap outside or swipe right to dismiss) -->
+          <div class="drawer-menu" data-drawer-page="menu">
+            <div class="drawer-menu-list" role="group" aria-label="控制项">
+              <button type="button" class="drawer-menu-item" data-drawer-go="video">
+                <i class="icon monitor" aria-hidden="true"></i>
+                <span class="menu-name">画面</span>
+                <span class="menu-summary" data-summary-video>1080p · 60 FPS</span>
+                <i class="icon next" aria-hidden="true"></i>
+              </button>
+              <button type="button" class="drawer-menu-item" data-drawer-go="input">
+                <i class="icon pointer" aria-hidden="true"></i>
+                <span class="menu-name">输入</span>
+                <span class="menu-summary" data-summary-input>触控板</span>
+                <i class="icon next" aria-hidden="true"></i>
+              </button>
+              <button type="button" class="drawer-menu-item" data-drawer-go="audio">
+                <i class="icon volume" aria-hidden="true"></i>
+                <span class="menu-name">声音</span>
+                <span class="menu-summary" data-summary-audio>同步播放 · 80%</span>
+                <i class="icon next" aria-hidden="true"></i>
+              </button>
+              <button type="button" class="drawer-menu-item" data-drawer-go="privacy">
+                <i class="icon eye-off" aria-hidden="true"></i>
+                <span class="menu-name">隐私</span>
+                <span class="menu-summary" data-summary-privacy>已关闭</span>
+                <i class="icon next" aria-hidden="true"></i>
+              </button>
+              <button type="button" class="drawer-menu-item" data-drawer-go="safety">
+                <i class="icon shield" aria-hidden="true"></i>
+                <span class="menu-name">安全</span>
+                <span class="menu-summary" data-summary-safety>自动解锁已关</span>
+                <i class="icon next" aria-hidden="true"></i>
+              </button>
+            </div>
+
+            <footer class="drawer-footer">
+              <button type="button" class="drawer-foot-btn" data-toggle-keyboard><i class="icon keyboard" aria-hidden="true"></i><span>键盘</span></button>
+              <button type="button" class="drawer-foot-btn destructive" data-disconnect><i class="icon logout" aria-hidden="true"></i><span>断开远控</span></button>
+            </footer>
+          </div>
+
+          <!-- Level-2: Video & Displays -->
+          <section class="drawer-subpage" data-drawer-page="video" hidden>
+            <div class="drawer-group">
+              <div class="drawer-label-row">
+                <span class="drawer-label">远端显示器</span>
+                <button type="button" class="drawer-inline-action" data-add-virtual><i class="icon plus" aria-hidden="true"></i><span>新增虚拟屏</span></button>
+              </div>
+              <div class="chip-grid" data-display-chips></div>
+            </div>
+            <div class="drawer-group">
+              <span class="drawer-label">分辨率</span>
+              <div class="chip-grid">
+                <button type="button" class="chip" data-res="跟随主机" aria-pressed="false">跟随主机</button>
+                <button type="button" class="chip" data-res="720p" aria-pressed="false">720p</button>
+                <button type="button" class="chip" data-res="1080p" aria-pressed="true">1080p</button>
+                <button type="button" class="chip" data-res="2K" aria-pressed="false">2K</button>
+              </div>
+            </div>
+            <div class="drawer-group">
+              <span class="drawer-label">帧率</span>
+              <div class="chip-grid">
+                <button type="button" class="chip" data-fps="30" aria-pressed="false">30</button>
+                <button type="button" class="chip" data-fps="60" aria-pressed="true">60</button>
+                <button type="button" class="chip" data-fps="120" aria-pressed="false">120</button>
+                <button type="button" class="chip" data-fps="144" aria-pressed="false">144</button>
+              </div>
+            </div>
+            <div class="drawer-group">
+              <div class="drawer-label-row">
+                <label for="stream-bitrate" class="drawer-label">视频码率</label>
+                <strong class="drawer-slider-value" data-bitrate-value>25 Mbps</strong>
+              </div>
+              <input class="drawer-range" type="range" id="stream-bitrate" data-bitrate-slider min="0.5" max="150" step="0.5" value="25">
+            </div>
+          </section>
+
+          <!-- Level-2: Input & Controls -->
+          <section class="drawer-subpage" data-drawer-page="input" hidden>
+            <div class="drawer-group">
+              <span class="drawer-label">操控模式</span>
+              <div class="chip-grid two-col">
+                <button type="button" class="chip" data-stream-input="触控板" aria-pressed="true"><i class="icon pointer" aria-hidden="true"></i><span>触控板</span></button>
+                <button type="button" class="chip" data-stream-input="直接触控" aria-pressed="false"><i class="icon touch" aria-hidden="true"></i><span>直接触控</span></button>
+                <button type="button" class="chip" data-stream-input="游戏键位" aria-pressed="false"><i class="icon grid" aria-hidden="true"></i><span>游戏键位</span></button>
+                <button type="button" class="chip" data-stream-input="虚拟手柄" aria-pressed="false"><i class="icon gamepad" aria-hidden="true"></i><span>虚拟手柄</span></button>
+              </div>
+            </div>
+            <div class="drawer-card">
+              <button type="button" class="drawer-row" data-toggle-keyboard>
+                <i class="icon keyboard" aria-hidden="true"></i>
+                <span class="drawer-row-text"><strong>快捷扩展键盘</strong></span>
+                <span class="drawer-row-val" data-keyboard-state>已收起</span>
+                <i class="icon next" aria-hidden="true"></i>
+              </button>
+              <label class="drawer-row">
+                <i class="icon sliders" aria-hidden="true"></i>
+                <span class="drawer-row-text"><strong>性能统计</strong></span>
+                <input class="switch" data-stream-stats type="checkbox" role="switch">
+              </label>
+              <label class="drawer-row">
+                <i class="icon copy" aria-hidden="true"></i>
+                <span class="drawer-row-text"><strong>同步剪贴板</strong></span>
+                <input class="switch" data-stream-clipboard type="checkbox" role="switch">
+              </label>
+            </div>
+          </section>
+
+          <!-- Level-2: Audio -->
+          <section class="drawer-subpage" data-drawer-page="audio" hidden>
+            <div class="drawer-card">
+              <label class="drawer-row">
+                <i class="icon volume-mute" aria-hidden="true"></i>
+                <span class="drawer-row-text"><strong>被控端静音</strong></span>
+                <input class="switch" data-remote-mute type="checkbox" role="switch">
+              </label>
+              <label class="drawer-row">
+                <i class="icon volume" aria-hidden="true"></i>
+                <span class="drawer-row-text"><strong>同步声音到手机</strong></span>
+                <input class="switch" data-sync-audio type="checkbox" role="switch" aria-controls="stream-volume" checked>
+              </label>
+              <div class="stream-volume">
+                <div class="drawer-label-row">
+                  <label for="stream-volume" class="drawer-label">串流音量</label>
+                  <output for="stream-volume" class="drawer-slider-value" data-volume-value>80%</output>
+                </div>
+                <input class="drawer-range" id="stream-volume" type="range" min="0" max="100" step="1" value="80">
+              </div>
+            </div>
+          </section>
+
+          <!-- Level-2: Privacy -->
+          <section class="drawer-subpage" data-drawer-page="privacy" hidden>
+            <div class="drawer-group">
+              <span class="drawer-label">隐私模式</span>
+              <div class="chip-grid">
+                <button type="button" class="chip" data-privacy="关闭" aria-pressed="true">关闭</button>
+                <button type="button" class="chip" data-privacy="隐私屏保" aria-pressed="false">隐私屏保</button>
+                <button type="button" class="chip" data-privacy="关闭显示器" aria-pressed="false">关闭显示器</button>
+              </div>
+            </div>
+            <div class="drawer-card">
+              <button type="button" class="drawer-row" data-drawer-go="screensaver">
+                <i class="icon image" aria-hidden="true"></i>
+                <span class="drawer-row-text"><strong>设置隐私屏保</strong></span>
+                <span class="drawer-row-val" data-screensaver-summary>极光默认</span>
+                <i class="icon next" aria-hidden="true"></i>
+              </button>
+            </div>
+          </section>
+
+          <!-- Level-2: Safety -->
+          <section class="drawer-subpage" data-drawer-page="safety" hidden>
+            <div class="drawer-card">
+              <label class="drawer-row">
+                <i class="icon shield" aria-hidden="true"></i>
+                <span class="drawer-row-text"><strong>锁屏时自动解锁</strong></span>
+                <input class="switch" data-auto-unlock type="checkbox" role="switch">
+              </label>
+              <button type="button" class="drawer-row" data-manage-password>
+                <i class="icon key-round" aria-hidden="true"></i>
+                <span class="drawer-row-text"><strong>设置解锁密码</strong></span>
+                <i class="icon next" aria-hidden="true"></i>
+              </button>
+              <label class="drawer-row">
+                <i class="icon lock" aria-hidden="true"></i>
+                <span class="drawer-row-text"><strong>结束后锁定电脑</strong></span>
+                <input class="switch" data-lock-on-end type="checkbox" role="switch">
+              </label>
+            </div>
+          </section>
+
+          <!-- Sub-page: Screensaver Editor (2-column wide drawer, zero clipping at 375px height) -->
+          <div class="drawer-screensaver" data-drawer-page="screensaver" hidden>
+            <div class="ss-left">
+              <div class="ss-preview-frame" data-screensaver-stage>
+                <div class="ss-aurora-default" data-screensaver-aurora>
+                  <img src="assets/brand/Aurora-white.svg" alt="">
+                  <span>Aurora 隐私保护</span>
+                </div>
+                <img class="screensaver-preview" data-screensaver-preview src="assets/wallpapers/default/mountain-valley.webp" alt="隐私屏保本地预览" hidden>
+              </div>
+              <p class="ss-caption" data-screensaver-caption>书房主机 · 极光默认</p>
+              <div class="ss-actions">
+                <button class="quiet-text" type="button" data-restore>恢复默认</button>
+                <button class="primary compact-btn" type="button" data-save disabled>保存样式</button>
+              </div>
+            </div>
+            <div class="ss-right">
+              <div class="preset-heading">
+                <h3>预设样式</h3>
+                <button class="quiet-text" type="button" data-import><i class="icon plus" aria-hidden="true"></i><span>导入图片</span></button>
+                <input type="file" data-picture-file accept="image/*" hidden>
+              </div>
+              <div class="preset-grid" data-presets></div>
+            </div>
+          </div>
+        </aside>
       </div>
     </section>
 
+    <!-- ===== PORTRAIT CENTERED SHEET (Home / Account / More) ===== -->
     <dialog class="mobile-sheet" aria-labelledby="sheet-title">
-      <header class="sheet-header"><div class="sheet-handle" aria-hidden="true"></div><h2 id="sheet-title"></h2><button class="icon-button close-sheet" type="button" aria-label="关闭菜单"><i class="icon close" aria-hidden="true"></i></button></header>
+      <header class="sheet-header">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <button class="icon-button sheet-back" type="button" data-sheet-back hidden aria-label="返回"><i class="icon next" aria-hidden="true"></i></button>
+        <h2 id="sheet-title"></h2>
+        <button class="icon-button close-sheet" type="button" aria-label="关闭菜单"><i class="icon close" aria-hidden="true"></i></button>
+      </header>
       <div class="sheet-body">
         <section data-sheet-panel="feedback" hidden>
           <a class="setting-row" href="mailto:blowingwind05@mail.ustc.edu.cn"><i class="icon mail" aria-hidden="true"></i><span>blowingwind05@mail.ustc.edu.cn</span></a>
           <a class="setting-row" href="https://github.com/blowingwind05/Aurora/issues" target="_blank" rel="noopener noreferrer"><i class="icon github" aria-hidden="true"></i><span>GitHub Issues</span></a>
         </section>
+
+        <!-- Device More Tools (Synced with Desktop: Drill-down Copy IP + Auto Unlock + Power) -->
         <section data-sheet-panel="device-more" hidden>
-          <button class="setting-row" type="button" data-copy="lan"><i class="icon copy" aria-hidden="true"></i><span>复制局域网地址</span></button>
-          <button class="setting-row" type="button" data-copy="tailscale"><i class="icon copy" aria-hidden="true"></i><span>复制 Tailscale 地址</span></button>
+          <button class="setting-row" type="button" data-open="device-copy-ip"><i class="icon copy" aria-hidden="true"></i><span>复制 IP 地址</span><span class="row-value" data-ip-count>3 个</span><i class="icon next" aria-hidden="true"></i></button>
+          <button class="setting-row" type="button" data-open="device-unlock"><i class="icon key-round" aria-hidden="true"></i><span>自动解锁</span><span class="row-value" data-unlock-state>已保存</span><i class="icon next" aria-hidden="true"></i></button>
           <button class="setting-row" type="button" data-power="重启"><i class="icon rotate-ccw" aria-hidden="true"></i><span>重启</span></button>
           <button class="setting-row" type="button" data-power="关机"><i class="icon power" aria-hidden="true"></i><span>关机</span></button>
         </section>
+
+        <!-- In-place Drill-down: Copy IP Addresses (LAN / Tailscale / Public IPv6) -->
+        <section data-sheet-panel="device-copy-ip" hidden>
+          <button class="setting-row ip-row" type="button" data-copy="lan">
+            <span class="ip-meta"><strong>局域网</strong><small data-ip-val="lan">192.168.1.36</small></span>
+            <i class="icon copy" aria-hidden="true"></i>
+          </button>
+          <button class="setting-row ip-row" type="button" data-copy="tailscale">
+            <span class="ip-meta"><strong>Tailscale</strong><small data-ip-val="tailscale">100.100.0.36</small></span>
+            <i class="icon copy" aria-hidden="true"></i>
+          </button>
+          <button class="setting-row ip-row" type="button" data-copy="ipv6">
+            <span class="ip-meta"><strong>公网 IPv6</strong><small data-ip-val="ipv6">2001:da8:d800:4a4d::9b21</small></span>
+            <i class="icon copy" aria-hidden="true"></i>
+          </button>
+        </section>
+
+        <!-- Auto Unlock Setup -->
+        <section data-sheet-panel="device-unlock" hidden>
+          <p class="sheet-note" data-unlock-device></p>
+          <label class="setting-row" data-device-auto-row><span>锁屏时自动解锁</span><input class="switch" type="checkbox" role="switch" data-device-auto></label>
+          <div class="unlock-input-wrap">
+            <input class="sheet-input" type="password" data-unlock-input aria-label="解锁密码" autocomplete="off" placeholder="输入锁屏密码">
+            <button type="button" class="icon-button quiet" data-unlock-visibility aria-label="显示密码"><img width="17" height="17" src="assets/icons/lucide/eye.svg" alt=""></button>
+          </div>
+          <div class="sheet-actions">
+            <button class="quiet-text destructive" type="button" data-clear-unlock>清除密码</button>
+            <button class="primary" type="button" data-save-unlock disabled>保存</button>
+          </div>
+        </section>
+
         <section data-sheet-panel="device-power" hidden>
           <p class="sheet-note" data-power-note></p>
           <div class="sheet-actions"><button class="secondary" type="button" data-cancel>取消</button><button class="danger" type="button" data-power-confirm></button></div>
         </section>
-        <section data-sheet-panel="control" hidden>
-          <p class="sheet-note">书房主机 · <span>已连接</span></p>
-          <button class="setting-row" type="button" data-open="quality"><span>画质</span><span class="row-value" data-quality-value>自动</span><i class="icon next" aria-hidden="true"></i></button>
-          <button class="setting-row" type="button" data-open="input"><span>输入</span><span class="row-value" data-input-value>触控板</span><i class="icon next" aria-hidden="true"></i></button>
-          <button class="setting-row" type="button" data-open="privacy"><span>隐私保护</span><span class="row-value" data-privacy-state>关闭</span><i class="icon next" aria-hidden="true"></i></button>
-          <button class="setting-row destructive" type="button" data-open="disconnect"><i class="icon logout" aria-hidden="true"></i><span>断开远控</span></button>
-        </section>
+
         <section data-sheet-panel="quality" hidden>
-          <button class="setting-row choice" type="button" data-quality="自动" aria-pressed="true">自动</button>
+          <button class="setting-row choice" type="button" data-quality="跟随主机" aria-pressed="false">跟随主机</button>
           <button class="setting-row choice" type="button" data-quality="720p" aria-pressed="false">720p</button>
-          <button class="setting-row choice" type="button" data-quality="1080p" aria-pressed="false">1080p</button>
+          <button class="setting-row choice" type="button" data-quality="1080p" aria-pressed="true">1080p</button>
+          <button class="setting-row choice" type="button" data-quality="2K" aria-pressed="false">2K</button>
         </section>
+
         <section data-sheet-panel="input" hidden>
           <button class="setting-row choice" type="button" data-input="触控板" aria-pressed="true">触控板</button>
           <button class="setting-row choice" type="button" data-input="直接触控" aria-pressed="false">直接触控</button>
+          <button class="setting-row choice" type="button" data-input="游戏键位" aria-pressed="false">游戏键位</button>
+          <button class="setting-row choice" type="button" data-input="虚拟手柄" aria-pressed="false">虚拟手柄</button>
         </section>
-        <section data-sheet-panel="display" hidden>
-          <button class="setting-row choice" type="button" data-display="主显示器" aria-pressed="true">主显示器</button>
-          <button class="setting-row choice" type="button" data-display="显示器 2" aria-pressed="false">显示器 2</button>
-        </section>
-        <section data-sheet-panel="privacy" hidden>
-          <p class="sheet-note">被控设备 · 书房主机</p>
-          <button class="setting-row choice" type="button" data-privacy="关闭" aria-pressed="true">关闭</button>
-          <button class="setting-row choice" type="button" data-privacy="隐私屏保" aria-pressed="false">隐私屏保</button>
-          <button class="setting-row" type="button" data-open="screensaver"><span>设置隐私屏保</span><i class="icon next" aria-hidden="true"></i></button>
-        </section>
-        <section data-sheet-panel="screensaver" hidden>
-          <p class="sheet-note">书房主机 · 本地预览</p>
-          <img class="screensaver-preview" data-screensaver-preview src="assets/wallpapers/default/mountain-valley.webp" alt="隐私屏保本地预览">
-          <div class="preset-heading"><h3>内置壁纸</h3><button class="quiet-text" type="button" data-import>导入图片</button><input type="file" data-picture-file accept="image/*" hidden></div>
-          <div class="preset-grid" data-presets></div>
-          <div class="sheet-actions"><button class="quiet-text" type="button" data-restore>恢复默认</button><button class="primary" type="button" data-save disabled>保存样式</button></div>
-        </section>
-        <section data-sheet-panel="keyboard" hidden>
-          <label class="sheet-note" for="keyboard-input">输入文字</label>
-          <textarea id="keyboard-input" rows="3" placeholder="轻触这里输入"></textarea>
-          <div class="sheet-actions"><button type="button" class="primary" data-send-text>发送</button></div>
-        </section>
-        <section data-sheet-panel="disconnect" hidden>
-          <p class="sheet-note">结束与书房主机的远控会话。</p>
-          <div class="sheet-actions"><button type="button" class="secondary" data-cancel>继续远控</button><button type="button" class="danger" data-disconnect>断开远控</button></div>
-        </section>
+
         <section data-sheet-panel="add-account" hidden>
           <p class="sheet-note">在浏览器登录 Tailscale 并完成授权后，返回 Aurora。</p>
           <div class="sheet-actions"><button class="secondary" type="button" data-cancel>取消</button><button class="primary" type="button" data-add-account>前往登录</button></div>
         </section>
+
         <section data-sheet-panel="logout" hidden>
           <p class="sheet-note">退出后，需要重新登录才能连接设备。</p>
           <div class="sheet-actions"><button class="secondary" type="button" data-cancel>取消</button><button class="danger" type="button" data-logout>退出登录</button></div>

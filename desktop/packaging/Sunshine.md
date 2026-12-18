@@ -4,7 +4,7 @@
 
 Windows 和 macOS 共用 [AuroraHost 入口](../runtime/README.md)，由它读取启动凭据和监听停止信号，再调用 Sunshine 的托管运行接口。
 
-可从[上游源码阅读入口](../upstream/README.md)查看各平台的完整源码和固定提交。Windows 宿主的[码率状态机](../protocol/bitrate/HostControl.h)在 Aurora 仓库内维护，由构建送入 Sunshine 源码树。
+可从[上游源码阅读入口](../upstream/README.md)查看各平台的完整源码和固定提交。两个平台共用 [AuroraHostShared.cmake](../runtime/host/AuroraHostShared.cmake) 引入身份、码率、显示器和会话控制的[协议实现](../../shared/README.md)。宿主的[码率状态机](../runtime/host/VideoBitrateControl.h)在 Aurora 仓库内维护，由构建送入 Sunshine 源码树。
 
 ## 版本口径
 
@@ -26,7 +26,7 @@ $stream = ./desktop/packaging/Build-Windows-Streamer.ps1 -Qmake $qmake |
 $hostRuntime = ./desktop/packaging/Build-Windows-Sunshine.ps1 -Msys2Root $msys -WorkDirectory C:\aurora-native |
     Where-Object { $_ -is [IO.DirectoryInfo] } | Select-Object -Last 1
 $tailnet = Join-Path $env:TEMP ('aurora-tailnet-' + [guid]::NewGuid())
-./desktop/tailnet/Build-Tailnet.ps1 -Runtime win-x64 -OutputDirectory $tailnet -RunTests `
+./desktop/packaging/Build-Tailnet.ps1 -Runtime win-x64 -OutputDirectory $tailnet -RunTests `
     -Windres (Join-Path $msys 'ucrt64/bin/windres.exe')
 ./desktop/packaging/Build-Windows.ps1 -StreamerDirectory $stream.FullName `
     -SunshineDirectory $hostRuntime.FullName -TailscaleDirectory $tailnet -Qmake $qmake -Setup
@@ -82,7 +82,7 @@ macOS 使用同一个上游提交。构建脚本复用 Sunshine 的 macOS 应用
 arch=arm64
 : "${QT_ROOT_DIR:?Set the native Qt SDK directory}"
 tailnet="$(mktemp -d)"
-pwsh -NoProfile -File ./desktop/tailnet/Build-Tailnet.ps1 \
+pwsh -NoProfile -File ./desktop/packaging/Build-Tailnet.ps1 \
   -Runtime "osx-$arch" -OutputDirectory "$tailnet" -RunTests
 pwsh -NoProfile -File ./desktop/packaging/Build-Mac.ps1 \
   -Architecture "$arch" -Qmake "$QT_ROOT_DIR/bin/qmake" -TailscaleDirectory "$tailnet"

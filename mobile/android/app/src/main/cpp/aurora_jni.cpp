@@ -247,116 +247,7 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeTailnetShutdown(
     }
 }
 
-JNIEXPORT jbyteArray JNICALL
-Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeEncodePresenceRequest(
-    JNIEnv* env, jobject, jbyteArray nonce16
-) {
-    if (!nonce16 || env->GetArrayLength(nonce16) != AURORA_PRESENCE_NONCE_SIZE) {
-        return nullptr;
-    }
-    uint8_t nonce[AURORA_PRESENCE_NONCE_SIZE];
-    env->GetByteArrayRegion(nonce16, 0, AURORA_PRESENCE_NONCE_SIZE, reinterpret_cast<jbyte*>(nonce));
 
-    uint8_t pkt[AURORA_PRESENCE_PACKET_SIZE];
-    if (!aurora_presence_encode_request(nonce, pkt)) {
-        return nullptr;
-    }
-    jbyteArray out = env->NewByteArray(AURORA_PRESENCE_PACKET_SIZE);
-    env->SetByteArrayRegion(out, 0, AURORA_PRESENCE_PACKET_SIZE, reinterpret_cast<const jbyte*>(pkt));
-    return out;
-}
-
-JNIEXPORT jstring JNICALL
-Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeDecodePresenceReply(
-    JNIEnv* env, jobject,
-    jbyteArray replyPacket,
-    jbyteArray requestPacket,
-    jstring localUuidStr,
-    jstring fallbackAddress
-) {
-    if (!replyPacket || !requestPacket) return nullptr;
-    jsize rlen = env->GetArrayLength(replyPacket);
-    jsize qlen = env->GetArrayLength(requestPacket);
-    if (rlen != AURORA_PRESENCE_PACKET_SIZE || qlen != AURORA_PRESENCE_PACKET_SIZE) {
-        return nullptr;
-    }
-    uint8_t reply[AURORA_PRESENCE_PACKET_SIZE];
-    uint8_t req[AURORA_PRESENCE_PACKET_SIZE];
-    env->GetByteArrayRegion(replyPacket, 0, AURORA_PRESENCE_PACKET_SIZE, reinterpret_cast<jbyte*>(reply));
-    env->GetByteArrayRegion(requestPacket, 0, AURORA_PRESENCE_PACKET_SIZE, reinterpret_cast<jbyte*>(req));
-
-    uint8_t localUuid[16] = {};
-    if (localUuidStr) {
-        const char* u = env->GetStringUTFChars(localUuidStr, nullptr);
-        aurora_uuid_parse(u, localUuid);
-        env->ReleaseStringUTFChars(localUuidStr, u);
-    }
-
-    const char* fb = fallbackAddress ? env->GetStringUTFChars(fallbackAddress, nullptr) : "";
-    aurora_presence_info_t info;
-    bool ok = aurora_presence_decode_reply(reply, AURORA_PRESENCE_PACKET_SIZE, req, localUuid, fb, &info);
-    if (fallbackAddress) env->ReleaseStringUTFChars(fallbackAddress, fb);
-    if (!ok) return nullptr;
-
-    char uuidFormatted[37];
-    aurora_uuid_format(info.uuid_rfc4122, uuidFormatted);
-
-    std::string encoded = std::string(uuidFormatted) + "|" +
-                          aurora_platform_name(info.platform) + "|" +
-                          (info.hosting ? "1" : "0") + "|" +
-                          info.name;
-    return env->NewStringUTF(encoded.c_str());
-}
-
-JNIEXPORT jbyteArray JNICALL
-Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeBuildClientProofTranscript(
-    JNIEnv* env, jobject, jbyteArray challenge96, jbyteArray clientCertSha256
-) {
-    if (!challenge96 || !clientCertSha256 ||
-        env->GetArrayLength(challenge96) != AURORA_CHALLENGE_SIZE ||
-        env->GetArrayLength(clientCertSha256) != AURORA_SHA256_SIZE) {
-        return nullptr;
-    }
-    uint8_t chal[AURORA_CHALLENGE_SIZE];
-    uint8_t hash[AURORA_SHA256_SIZE];
-    env->GetByteArrayRegion(challenge96, 0, AURORA_CHALLENGE_SIZE, reinterpret_cast<jbyte*>(chal));
-    env->GetByteArrayRegion(clientCertSha256, 0, AURORA_SHA256_SIZE, reinterpret_cast<jbyte*>(hash));
-
-    uint8_t transcript[AURORA_TRANSCRIPT_SIZE];
-    if (!aurora_client_proof_build_transcript(chal, hash, transcript)) {
-        return nullptr;
-    }
-    jbyteArray out = env->NewByteArray(AURORA_TRANSCRIPT_SIZE);
-    env->SetByteArrayRegion(out, 0, AURORA_TRANSCRIPT_SIZE, reinterpret_cast<const jbyte*>(transcript));
-    return out;
-}
-
-JNIEXPORT jfloatArray JNICALL
-Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeComputeViewport(
-    JNIEnv* env, jobject,
-    jfloat stageW, jfloat stageH, jint remoteW, jint remoteH,
-    jfloat zoomScale, jfloat panX, jfloat panY
-) {
-    aurora_viewport_t vp = aurora_viewport_compute(stageW, stageH, remoteW, remoteH, zoomScale, panX, panY);
-    jfloat vals[4] = { vp.x, vp.y, vp.width, vp.height };
-    jfloatArray out = env->NewFloatArray(4);
-    env->SetFloatArrayRegion(out, 0, 4, vals);
-    return out;
-}
-
-JNIEXPORT jintArray JNICALL
-Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeMapDirectTouch(
-    JNIEnv* env, jobject,
-    jfloat vpX, jfloat vpY, jfloat vpW, jfloat vpH,
-    jfloat touchX, jfloat touchY
-) {
-    aurora_viewport_t vp = { vpX, vpY, vpW, vpH };
-    aurora_direct_touch_t dt = aurora_touch_map_direct(&vp, touchX, touchY);
-    jint vals[3] = { dt.inside_video ? 1 : 0, (jint)dt.norm_x, (jint)dt.norm_y };
-    jintArray out = env->NewIntArray(3);
-    env->SetIntArrayRegion(out, 0, 3, vals);
-    return out;
-}
 
 JNIEXPORT void JNICALL
 Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeTouchpadReset(
@@ -657,6 +548,52 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeSendDisplayBarrier(
     return (jint)aurora_ml_send_display_barrier((uint32_t)generation, (uint32_t)presentedFrame);
 }
 
+JNIEXPORT jint JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeAdaptiveTarget(
+    JNIEnv* env, jobject, jbyteArray status, jint ceilingKbps
+) {
+    if (!status) return aurora_ml_adaptive_target(nullptr, 0, ceilingKbps);
+    const auto size = env->GetArrayLength(status);
+    auto* bytes = env->GetByteArrayElements(status, nullptr);
+    if (!bytes) return 0;
+    const int target = aurora_ml_adaptive_target(reinterpret_cast<const char*>(bytes), size, ceilingKbps);
+    env->ReleaseByteArrayElements(status, bytes, JNI_ABORT);
+    return target;
+}
+
+JNIEXPORT void JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeAdaptiveReset(JNIEnv*, jobject) {
+    aurora_ml_adaptive_reset();
+}
+
+JNIEXPORT void JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeVideoDecoded(JNIEnv*, jobject, jint decodeUs) {
+    if (decodeUs >= 0) aurora_ml_video_decoded(static_cast<uint32_t>(decodeUs));
+}
+
+JNIEXPORT jstring JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_nativePathLabel(
+    JNIEnv* env, jobject, jstring value, jlong requestedMs, jlong nowMs
+) {
+    const char* raw = value ? env->GetStringUTFChars(value, nullptr) : nullptr;
+    if (value && !raw) return nullptr;
+    const char* label = aurora_ml_path_label(raw, requestedMs, nowMs);
+    if (raw) env->ReleaseStringUTFChars(value, raw);
+    return env->NewStringUTF(label);
+}
+
+JNIEXPORT jintArray JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeGetReceiveStats(
+    JNIEnv* env, jobject
+) {
+    int fpsHundredths = 0, receivedKbps = 0;
+    if (!aurora_ml_get_receive_stats(&fpsHundredths, &receivedKbps)) return nullptr;
+    const jint values[] = {fpsHundredths, receivedKbps};
+    jintArray out = env->NewIntArray(2);
+    if (out) env->SetIntArrayRegion(out, 0, 2, values);
+    return out;
+}
+
 JNIEXPORT jintArray JNICALL
 Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeGetRttInfo(
     JNIEnv* env, jobject
@@ -693,3 +630,8 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeResolveVkWheel(
 }
 
 } // extern "C"
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_io_github_blowingwind05_aurora_core_RoutePolicy_nativeWeakMs(JNIEnv *, jobject) {
+    return aurora_ml_weak_ms();
+}

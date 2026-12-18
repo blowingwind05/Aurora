@@ -5,32 +5,74 @@ const sheet = app.querySelector('.mobile-sheet');
 const sheetHeader = sheet.querySelector('.sheet-header');
 const sheetBody = sheet.querySelector('.sheet-body');
 const sheetPanels = [...sheet.querySelectorAll('[data-sheet-panel]')];
+const sheetBack = sheet.querySelector('[data-sheet-back]');
 const toast = app.querySelector('.toast');
 const image = app.querySelector('.stream-stage img');
 const stream = app.querySelector('.stream');
 const accountList = app.querySelector('[data-account-list]');
+
+const orb = app.querySelector('[data-orb]');
+const streamStage = app.querySelector('[data-stream-stage]');
+const remoteCursor = app.querySelector('[data-remote-cursor]');
+const privacyBadge = app.querySelector('[data-privacy-badge]');
+const privacyBadgeText = app.querySelector('[data-privacy-badge-text]');
+const drawerBackdrop = app.querySelector('[data-drawer-backdrop]');
+const drawer = app.querySelector('[data-drawer]');
+const drawerHeader = drawer.querySelector('[data-drawer-header]');
+const drawerTitle = app.querySelector('[data-drawer-title]');
+const drawerBack = app.querySelector('[data-drawer-back]');
+const drawerPages = [...app.querySelectorAll('[data-drawer-page]')];
+const kbdDock = app.querySelector('[data-keyboard-dock]');
+const displayChips = app.querySelector('[data-display-chips]');
+const audioSync = drawer.querySelector('[data-sync-audio]');
+const remoteMute = drawer.querySelector('[data-remote-mute]');
+const streamVolume = drawer.querySelector('#stream-volume');
+const volumeOutput = drawer.querySelector('[data-volume-value]');
+const passwordInput = sheet.querySelector('[data-unlock-input]');
+const savePassword = sheet.querySelector('[data-save-unlock]');
+const autoUnlock = drawer.querySelector('[data-auto-unlock]');
+const unlockOnce = stream.querySelector('[data-manual-unlock]');
+const demoLock = document.querySelector('[data-demo-lock]');
+const showPassword = sheet.querySelector('[data-unlock-visibility]');
+let enableOnSave = false;
+let unlockTimer;
+let draggedOrb = false;
+let dockSide;
+let dockPosition;
+const orbSize = 44;
+
 const profiles = [
   { name: '林小满', login: 'xiaoman@github', network: 'aurora-demo', address: '100.100.0.18' },
   { name: '周青', login: 'qing@example.com', network: 'lab-demo', address: '100.100.0.24' }
 ];
 const devices = {
-  study: { name: '书房主机', lan: '192.168.1.36', tailscale: '100.100.0.36', online: true },
-  living: { name: '客厅电脑', tailscale: '100.100.0.56', online: false }
-};
-const displayPhotos = {
-  主显示器: 'mountain-valley',
-  '显示器 2': 'baikal-piano'
+  study: {
+    name: '书房主机',
+    lan: '192.168.1.36',
+    tailscale: '100.100.0.36',
+    ipv6: '2001:da8:d800:4a4d::9b21',
+    online: true,
+    hasUnlock: true, autoUnlock: false, locked: false
+  },
+  living: {
+    name: '客厅电脑',
+    tailscale: '100.100.0.56',
+    online: false,
+    hasUnlock: false, autoUnlock: false, locked: false
+  }
 };
 const wallpapers = [
-  ['mountain-valley', '晴空山谷'], ['forest-path', '林间小径'],
-  ['blossom-grove', '花树下'], ['ginkgo-lakeside', '银杏湖畔'],
-  ['baikal-piano', '冰湖钢琴'], ['baikal-accordion', '冰湖手风琴'],
-  ['sunflower-field', '向日葵花田'], ['sunset-sky', '逆光云海']
-].map(([id, title]) => ({ title, url: 'assets/wallpapers/default/' + id + '.webp' }));
+  { id: 'aurora', title: '极光默认', auroraDefault: true, url: '' },
+  ...([
+    ['mountain-valley', '晴空山谷'], ['forest-path', '林间小径'],
+    ['blossom-grove', '花树下'], ['ginkgo-lakeside', '银杏湖畔'],
+    ['baikal-piano', '冰湖钢琴'], ['baikal-accordion', '冰湖手风琴'],
+    ['sunflower-field', '向日葵花田'], ['sunset-sky', '逆光云海']
+  ].map(([id, title]) => ({ id, title, url: 'assets/wallpapers/default/' + id + '.webp' })))
+];
 const sheetTitles = {
-  feedback: '反馈', control: '控制中心', quality: '画质', input: '输入方式',
-  display: '显示器', privacy: '隐私保护', screensaver: '设置隐私屏保', keyboard: '键盘',
-  disconnect: '断开远控', 'add-account': '添加 Tailscale 账户', logout: '退出登录'
+  feedback: '反馈', 'device-copy-ip': '复制 IP 地址', 'device-unlock': '自动解锁',
+  quality: '默认分辨率', input: '默认输入方式', 'add-account': '添加 Tailscale 账户', logout: '退出登录'
 };
 
 let signedIn = true;
@@ -44,11 +86,32 @@ let draftWallpaper = savedWallpaper;
 let sheetDrag;
 let sheetCloseTimer;
 
+// Stream session state
+let streamDisplays = [
+  { id: 'main', name: '主显示器', virtual: false, photo: 'assets/wallpapers/default/mountain-valley.webp' },
+  { id: 'ext', name: '显示器 2', virtual: false, photo: 'assets/wallpapers/default/baikal-piano.webp' }
+];
+let activeDisplayId = 'main';
+let virtualSeq = 0;
+let streamRes = '1080p';
+let streamFps = '60';
+let streamBitrate = 25;
+let streamInput = '触控板';
+let streamPrivacy = '关闭';
+let drawerPage = 'main';
+let drawerCloseTimer;
+let drawerDrag;
+let orbStowTimer;
+let orbDrag;
+let cursorPos = { x: 0.52, y: 0.46 };
+
 function navigate(view) {
   closeSheet();
+  closeDrawer(true);
   clearTimeout(toastTimer);
   toast.hidden = true;
   app.dataset.view = view;
+  document.body.dataset.previewStream = String(view === 'stream');
   panels.forEach(panel => { panel.hidden = panel.dataset.viewPanel !== view; });
   tabs.forEach(tab => {
     if (tab.dataset.nav === view) tab.setAttribute('aria-current', 'page');
@@ -57,7 +120,19 @@ function navigate(view) {
     else tab.removeAttribute('aria-current');
   });
   app.querySelector('.mobile-content').scrollTop = 0;
-  if (view === 'stream') stream.focus({ preventScroll: true });
+  if (view === 'stream') {
+    selectedDevice = 'study';
+    app.querySelector('[data-stream-clipboard]').checked = !!devices[selectedDevice].clipboardSync;
+    stream.focus({ preventScroll: true });
+    updateLock(devices.study.locked);
+    resetOrbPosition();
+  } else {
+    clearTimeout(orbStowTimer);
+    clearTimeout(unlockTimer);
+    unlockTimer = undefined;
+    unlockOnce.disabled = false;
+    unlockOnce.querySelector('span').textContent = '一键解锁';
+  }
   if (view === 'accounts' || view === 'about') {
     app.querySelector('[data-view-panel="' + view + '"] h1').focus();
   }
@@ -134,15 +209,41 @@ function activateProfile(profile, feedback) {
   message(feedback + profile.name);
 }
 
+/* =====================================================================
+   PORTRAIT CENTERED SHEET (Home / Account / More)
+   ===================================================================== */
 function showSheet(name) {
   resetSheetDrag();
-  if (name === 'screensaver') selectWallpaper(savedWallpaper);
   const device = devices[selectedDevice];
   let title = sheetTitles[name];
+  if (name !== 'device-unlock') resetPasswordField();
+  const isSub = name === 'device-copy-ip' || (name === 'device-unlock' && app.dataset.view !== 'stream');
+  sheetBack.hidden = !isSub;
+
   if (name === 'device-more') {
     title = device.name;
-    sheet.querySelector('[data-copy="lan"]').hidden = !device.lan;
+    const count = [device.lan, device.tailscale, device.ipv6].filter(Boolean).length;
+    sheet.querySelector('[data-ip-count]').textContent = count + ' 个';
+    sheet.querySelector('[data-unlock-state]').textContent = device.hasUnlock ? '已保存' : '未设置';
     sheet.querySelectorAll('[data-power]').forEach(button => { button.disabled = !device.online; });
+  }
+  if (name === 'device-copy-ip') {
+    for (const key of ['lan', 'tailscale', 'ipv6']) {
+      const btn = sheet.querySelector('[data-copy="' + key + '"]');
+      btn.hidden = !device[key];
+      if (device[key]) btn.querySelector('[data-ip-val="' + key + '"]').textContent = device[key];
+    }
+  }
+  if (name === 'device-unlock') {
+    const inStream = app.dataset.view === 'stream';
+    title = inStream ? (device.hasUnlock ? '更新解锁密码' : '设置解锁密码') : '自动解锁';
+    sheet.querySelector('[data-unlock-device]').textContent = device.name + ' · 原型演示，请使用测试文字';
+    sheet.querySelector('[data-device-auto-row]').hidden = inStream;
+    sheet.querySelector('[data-device-auto]').checked = device.autoUnlock;
+    sheet.querySelector('[data-clear-unlock]').hidden = !device.hasUnlock;
+    passwordInput.placeholder = !inStream && device.hasUnlock ? '留空保留已保存的密码' : '输入锁屏密码';
+    resetPasswordField();
+    updatePasswordSave();
   }
   if (name === 'device-power') {
     title = '要' + powerAction + '「' + device.name + '」吗？';
@@ -155,7 +256,7 @@ function showSheet(name) {
   sheetPanels.forEach(panel => { panel.hidden = panel.dataset.sheetPanel !== name; });
   sheetBody.scrollTop = 0;
   if (!sheet.open) sheet.showModal();
-  if (name === 'keyboard') sheet.querySelector('textarea').focus();
+  if (name === 'device-unlock' && app.dataset.view === 'stream') passwordInput.focus();
   if (name === 'device-power') sheet.querySelector('[data-sheet-panel="device-power"] [data-cancel]').focus();
 }
 
@@ -174,28 +275,20 @@ function resetSheetDrag() {
 
 function startSheetDrag(point, id) {
   if (sheetDrag || sheetCloseTimer) return false;
-  const rotated = getComputedStyle(sheet).getPropertyValue('--sheet-rotated').trim() === '1';
-  sheetDrag = {
-    id, rotated, x: point.clientX, y: point.clientY,
-    start: performance.now(), distance: 0
-  };
+  sheetDrag = { id, x: point.clientX, y: point.clientY, start: performance.now(), distance: 0 };
   return true;
 }
 
 function moveSheetDrag(point, id) {
   if (sheetDrag?.id !== id) return false;
-  const dx = point.clientX - sheetDrag.x;
-  const dy = point.clientY - sheetDrag.y;
-  const distance = sheetDrag.rotated ? -dx : dy;
-  const sideways = sheetDrag.rotated ? dy : dx;
+  const rotated = app.dataset.view === 'stream' && rotatedStream();
+  const dx = rotated ? point.clientY - sheetDrag.y : point.clientX - sheetDrag.x;
+  const dy = rotated ? sheetDrag.x - point.clientX : point.clientY - sheetDrag.y;
   if (!sheetDrag.distance) {
-    if (Math.max(Math.abs(distance), Math.abs(sideways)) < 8) return false;
-    if (distance <= Math.abs(sideways)) {
-      resetSheetDrag();
-      return false;
-    }
+    if (Math.max(Math.abs(dy), Math.abs(dx)) < 8) return false;
+    if (dy <= Math.abs(dx)) { resetSheetDrag(); return false; }
   }
-  sheetDrag.distance = Math.max(0, distance);
+  sheetDrag.distance = Math.max(0, dy);
   sheet.dataset.dragging = '';
   sheet.style.setProperty('--sheet-offset', sheetDrag.distance + 'px');
   return true;
@@ -203,7 +296,7 @@ function moveSheetDrag(point, id) {
 
 function finishSheetDrag(id, cancelled = false) {
   if (sheetDrag?.id !== id) return;
-  const { distance, start, rotated } = sheetDrag;
+  const { distance, start } = sheetDrag;
   sheetDrag = undefined;
   delete sheet.dataset.dragging;
   const fastSwipe = distance >= 36 && distance / Math.max(1, performance.now() - start) >= 0.55;
@@ -211,18 +304,14 @@ function finishSheetDrag(id, cancelled = false) {
     sheet.style.removeProperty('--sheet-offset');
     return;
   }
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    closeSheet();
-    return;
-  }
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { closeSheet(); return; }
   const bounds = sheet.getBoundingClientRect();
-  const remaining = rotated ? bounds.right : window.innerHeight - bounds.top;
+  const remaining = app.dataset.view === 'stream' && rotatedStream() ? bounds.right : window.innerHeight - bounds.top;
   sheet.style.setProperty('--sheet-offset', (distance + remaining + 2) + 'px');
   sheetCloseTimer = setTimeout(closeSheet, 180);
 }
 
 sheet.addEventListener('close', () => { if (!sheet.open) resetSheetDrag(); });
-
 sheetHeader.addEventListener('pointerdown', event => {
   if (!event.isPrimary || event.button !== 0 || event.target.closest('button')) return;
   if (startSheetDrag(event, event.pointerId)) sheetHeader.setPointerCapture(event.pointerId);
@@ -230,74 +319,484 @@ sheetHeader.addEventListener('pointerdown', event => {
 sheetHeader.addEventListener('pointermove', event => moveSheetDrag(event, event.pointerId));
 sheetHeader.addEventListener('pointerup', event => finishSheetDrag(event.pointerId));
 sheetHeader.addEventListener('lostpointercapture', event => finishSheetDrag(event.pointerId, true));
-
 sheetBody.addEventListener('touchstart', event => {
   if (event.touches.length !== 1 || sheetBody.scrollTop > 0 || event.target.closest('textarea, input')) return;
-  const [touch] = event.changedTouches;
-  startSheetDrag(touch, touch.identifier);
+  startSheetDrag(event.changedTouches[0], event.changedTouches[0].identifier);
 }, { passive: true });
 sheetBody.addEventListener('touchmove', event => {
   const [touch] = event.changedTouches;
-  if (event.touches.length !== 1) {
-    finishSheetDrag(touch.identifier, true);
-    return;
-  }
+  if (event.touches.length !== 1) { finishSheetDrag(touch.identifier, true); return; }
   if (event.cancelable && moveSheetDrag(touch, touch.identifier)) event.preventDefault();
 }, { passive: false });
 sheetBody.addEventListener('touchend', event => finishSheetDrag(event.changedTouches[0].identifier));
 sheetBody.addEventListener('touchcancel', event => finishSheetDrag(event.changedTouches[0].identifier, true));
 
-function setChoice(kind, current) {
-  sheet.querySelectorAll('[data-' + kind + ']').forEach(button => {
-    button.setAttribute('aria-pressed', String(button.dataset[kind] === current));
-  });
-  app.querySelectorAll('[data-' + kind + '-value]').forEach(label => { label.textContent = current; });
+/* =====================================================================
+   FLOATING ORB (44px touch target, 20px stowed handle)
+   ===================================================================== */
+function rotatedStream() {
+  return getComputedStyle(stream).getPropertyValue('--rotated').trim() === '1';
 }
 
+// Map touch points to landscape coordinates even when the preview is rotated in CSS.
+function streamPoint(event, element = stream) {
+  const bounds = element.getBoundingClientRect();
+  return rotatedStream()
+    ? { x: event.clientY - bounds.top, y: bounds.right - event.clientX }
+    : { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+}
+
+function placeOrb(x, y) {
+  orb.style.left = x + 'px';
+  orb.style.top = y + 'px';
+}
+
+function parkOrb() {
+  const width = stream.clientWidth;
+  const height = stream.clientHeight;
+  if (!width || !height || orbDrag) return;
+  const side = dockSide || 'right';
+  const keyboardHeight = kbdDock.hidden ? 0 : kbdDock.offsetHeight + 12;
+  const game = stream.hasAttribute('data-game-controls');
+  // Keep both upper shoulder keys and the lower control clusters accessible.
+  const minY = game ? 90 : 12;
+  const maxY = Math.max(minY, height - orbSize - Math.max(game ? 158 : 12, keyboardHeight));
+  const y = Math.max(minY, Math.min(maxY, dockPosition ?? minY));
+  const x = Math.max(12, Math.min(width - orbSize - 12, dockPosition ?? width / 2));
+  orb.style.removeProperty('right');
+  if (side === 'bottom' && !game && !keyboardHeight) {
+    orb.style.removeProperty('top');
+    orb.style.left = x + 'px';
+    orb.dataset.dock = 'bottom';
+  } else {
+    orb.style.removeProperty('left');
+    orb.style.top = y + 'px';
+    orb.dataset.dock = side === 'left' ? 'left' : 'right';
+  }
+}
+
+function resetOrbPosition() {
+  clearTimeout(orbStowTimer);
+  dockSide = null;
+  dockPosition = null;
+  orbDrag = undefined;
+  for (const name of ['dock', 'peek', 'dragging']) delete orb.dataset[name];
+  orb.style.removeProperty('left');
+  orb.style.removeProperty('right');
+  orb.style.top = stream.hasAttribute('data-game-controls') ? '90px' : '12px';
+  scheduleOrbAutoDock();
+}
+
+function scheduleOrbAutoDock() {
+  clearTimeout(orbStowTimer);
+  orbStowTimer = setTimeout(() => {
+    if (!drawerBackdrop.hidden || orbDrag || app.dataset.view !== 'stream') return;
+    parkOrb();
+    delete orb.dataset.peek;
+  }, 2200);
+}
+
+orb.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0) return;
+  clearTimeout(orbStowTimer);
+  for (const animation of orb.getAnimations()) animation.cancel();
+  draggedOrb = false;
+  const point = streamPoint(event);
+  orbDrag = { id: event.pointerId, ...point, left: orb.offsetLeft, top: orb.offsetTop };
+  orb.setPointerCapture(event.pointerId);
+});
+
+orb.addEventListener('pointermove', event => {
+  if (orbDrag?.id !== event.pointerId) return;
+  const point = streamPoint(event);
+  const dx = point.x - orbDrag.x;
+  const dy = point.y - orbDrag.y;
+  if (!draggedOrb && Math.hypot(dx, dy) < 6) return;
+  draggedOrb = true;
+  delete orb.dataset.dock;
+  orb.dataset.dragging = '';
+  placeOrb(
+    Math.max(0, Math.min(stream.clientWidth - orbSize, orbDrag.left + dx)),
+    Math.max(0, Math.min(stream.clientHeight - orbSize, orbDrag.top + dy))
+  );
+});
+
+function endOrbDrag(event) {
+  if (orbDrag?.id !== event.pointerId) return;
+  orbDrag = undefined;
+  delete orb.dataset.dragging;
+  if (!draggedOrb) {
+    scheduleOrbAutoDock();
+    return;
+  }
+  const x = orb.offsetLeft;
+  const y = orb.offsetTop;
+  const right = stream.clientWidth - x - orbSize;
+  const bottom = stream.clientHeight - y - orbSize;
+  const canDockBelow = !stream.hasAttribute('data-game-controls') && kbdDock.hidden;
+  if (canDockBelow && bottom < Math.min(x, right)) {
+    dockSide = 'bottom';
+    dockPosition = x;
+  } else {
+    dockSide = x < right ? 'left' : 'right';
+    dockPosition = y;
+  }
+  orb.dataset.peek = '';
+  parkOrb();
+  const target = { x: orb.offsetLeft, y: orb.offsetTop };
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    orb.animate([{ transform: 'translate(' + (x - target.x) + 'px,' + (y - target.y) + 'px)' },
+      { transform: 'translate(0,0)' }], { duration: 180, easing: 'ease-out' });
+  }
+  scheduleOrbAutoDock();
+}
+orb.addEventListener('pointerup', endOrbDrag);
+orb.addEventListener('lostpointercapture', endOrbDrag);
+orb.addEventListener('click', event => {
+  if (draggedOrb && event.detail > 0) return;
+  openDrawer('menu');
+});
+
+new ResizeObserver(() => {
+  if (app.dataset.view === 'stream' && !orbDrag && orb.dataset.dock) parkOrb();
+}).observe(stream);
+
+/* =====================================================================
+   COMPACT RIGHT-SLIDE DRAWER (All Stream Controls Live Here Directly)
+   ===================================================================== */
+function openDrawer(page = 'menu', immediate = false) {
+  clearTimeout(orbStowTimer);
+  clearTimeout(drawerCloseTimer);
+  drawerPage = page === 'main' ? 'menu' : page;
+  for (const element of stream.children) {
+    if (element !== drawerBackdrop) element.inert = true;
+  }
+  drawerBackdrop.hidden = false;
+  drawer.style.removeProperty('--drawer-drag');
+  delete drawer.dataset.dragging;
+  orb.setAttribute('aria-expanded', 'true');
+  orb.dataset.peek = '';
+  syncDrawerPage();
+  drawer.focus({ preventScroll: true });
+  if (immediate) {
+    drawerBackdrop.classList.add('is-open');
+  } else {
+    requestAnimationFrame(() => drawerBackdrop.classList.add('is-open'));
+  }
+}
+
+function closeDrawer(immediate = false) {
+  clearTimeout(drawerCloseTimer);
+  drawerBackdrop.classList.remove('is-open');
+  drawer.style.removeProperty('--drawer-drag');
+  delete drawer.dataset.dragging;
+  orb.setAttribute('aria-expanded', 'false');
+  for (const element of stream.children) element.inert = false;
+  if (drawer.contains(document.activeElement)) orb.focus({ preventScroll: true });
+  delete orb.dataset.peek;
+  if (immediate) {
+    drawerBackdrop.hidden = true;
+  } else {
+    drawerCloseTimer = setTimeout(() => { drawerBackdrop.hidden = true; }, 220);
+  }
+  if (app.dataset.view === 'stream') scheduleOrbAutoDock();
+}
+
+/* Swipe right on drawer to dismiss (mirrors native drawer gesture) */
+drawer.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0 || event.target.closest('input[type="range"]')) return;
+  drawerDrag = { id: event.pointerId, ...streamPoint(event), start: performance.now(), dx: 0, locked: false };
+});
+drawer.addEventListener('pointermove', event => {
+  if (drawerDrag?.id !== event.pointerId) return;
+  const point = streamPoint(event);
+  const dx = point.x - drawerDrag.x;
+  const dy = point.y - drawerDrag.y;
+  if (!drawerDrag.locked) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 10) return;
+    if (dx <= Math.abs(dy)) { drawerDrag = undefined; return; }
+    drawerDrag.locked = true;
+    try { drawer.setPointerCapture(event.pointerId); } catch {}
+  }
+  drawerDrag.dx = Math.max(0, dx);
+  drawer.dataset.dragging = '';
+  drawer.style.setProperty('--drawer-drag', drawerDrag.dx + 'px');
+});
+function finishDrawerDrag(event) {
+  if (drawerDrag?.id !== event.pointerId) return;
+  const { dx, start, locked } = drawerDrag;
+  drawerDrag = undefined;
+  delete drawer.dataset.dragging;
+  if (!locked) return;
+  const fast = dx >= 32 && dx / Math.max(1, performance.now() - start) >= 0.45;
+  if (dx >= 76 || fast) closeDrawer();
+  else drawer.style.removeProperty('--drawer-drag');
+}
+drawer.addEventListener('pointerup', finishDrawerDrag);
+drawer.addEventListener('pointercancel', () => {
+  drawerDrag = undefined;
+  delete drawer.dataset.dragging;
+  drawer.style.removeProperty('--drawer-drag');
+});
+
+/* Interactive Remote Cursor (Trackpad relative drag vs Direct Touch absolute tap) */
+function positionCursor() {
+  remoteCursor.style.left = (cursorPos.x * 100) + '%';
+  remoteCursor.style.top = (cursorPos.y * 100) + '%';
+}
+function spawnRipple(px, py) {
+  const r = document.createElement('span');
+  r.className = 'touch-ripple';
+  r.style.left = px + 'px';
+  r.style.top = py + 'px';
+  streamStage.append(r);
+  setTimeout(() => r.remove(), 360);
+}
+let stageTouch;
+streamStage.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0 || streamInput === '游戏键位' || streamInput === '虚拟手柄') return;
+  streamStage.setPointerCapture(event.pointerId);
+  const point = streamPoint(event, streamStage);
+  stageTouch = { id: event.pointerId, ...point, startX: point.x, startY: point.y, moved: false };
+  if (streamInput === '直接触控') {
+    updateDirectCursor(point);
+    spawnRipple(point.x, point.y);
+  }
+});
+
+function updateDirectCursor(point) {
+  cursorPos.x = Math.max(0, Math.min(1, point.x / streamStage.clientWidth));
+  cursorPos.y = Math.max(0, Math.min(1, point.y / streamStage.clientHeight));
+  positionCursor();
+}
+
+streamStage.addEventListener('pointermove', event => {
+  if (stageTouch?.id !== event.pointerId) return;
+  const point = streamPoint(event, streamStage);
+  const dx = point.x - stageTouch.x;
+  const dy = point.y - stageTouch.y;
+  stageTouch.x = point.x;
+  stageTouch.y = point.y;
+  if (Math.hypot(point.x - stageTouch.startX, point.y - stageTouch.startY) > 4) stageTouch.moved = true;
+  if (streamInput === '触控板') {
+    cursorPos.x = Math.max(0, Math.min(1, cursorPos.x + dx * 1.25 / streamStage.clientWidth));
+    cursorPos.y = Math.max(0, Math.min(1, cursorPos.y + dy * 1.25 / streamStage.clientHeight));
+    positionCursor();
+  } else if (streamInput === '直接触控') updateDirectCursor(point);
+});
+
+function endStageTouch(event) {
+  if (stageTouch?.id !== event.pointerId) return;
+  if (!stageTouch.moved && streamInput === '触控板') {
+    spawnRipple(cursorPos.x * streamStage.clientWidth, cursorPos.y * streamStage.clientHeight);
+  }
+  stageTouch = undefined;
+}
+streamStage.addEventListener('pointerup', endStageTouch);
+streamStage.addEventListener('lostpointercapture', endStageTouch);
+
+/* Interactive Analog / WASD Stick Physics */
+app.querySelectorAll('.stick-ring').forEach(ring => {
+  const knob = ring.querySelector('.stick-knob');
+  const maxR = 34;
+  let stickId = null;
+  function updateStick(clientX, clientY) {
+    const point = streamPoint({clientX, clientY}, ring);
+    let dx = point.x - ring.clientWidth / 2;
+    let dy = point.y - ring.clientHeight / 2;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR) { dx = dx * maxR / dist; dy = dy * maxR / dist; }
+    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+    ring.querySelector('.dir-n')?.classList.toggle('lit', dy < -12);
+    ring.querySelector('.dir-s')?.classList.toggle('lit', dy > 12);
+    ring.querySelector('.dir-w')?.classList.toggle('lit', dx < -12);
+    ring.querySelector('.dir-e')?.classList.toggle('lit', dx > 12);
+  }
+  ring.addEventListener('pointerdown', e => {
+    stickId = e.pointerId; ring.setPointerCapture(e.pointerId);
+    ring.classList.add('is-active'); updateStick(e.clientX, e.clientY);
+  });
+  ring.addEventListener('pointermove', e => { if (stickId === e.pointerId) updateStick(e.clientX, e.clientY); });
+  function resetStick(e) {
+    if (stickId !== e.pointerId) return;
+    stickId = null; ring.classList.remove('is-active');
+    knob.style.transform = '';
+    ring.querySelectorAll('span').forEach(s => s.classList.remove('lit'));
+  }
+  ring.addEventListener('pointerup', resetStick);
+  ring.addEventListener('lostpointercapture', resetStick);
+});
+
+const drawerPageTitles = {
+  video: '画面', input: '输入', audio: '声音', privacy: '隐私', safety: '安全',
+  screensaver: '设置隐私屏保'
+};
+
+function updateMenuSummaries() {
+  const sVideo = app.querySelector('[data-summary-video]');
+  const sInput = app.querySelector('[data-summary-input]');
+  const sAudio = app.querySelector('[data-summary-audio]');
+  const sPrivacy = app.querySelector('[data-summary-privacy]');
+  const sSafety = app.querySelector('[data-summary-safety]');
+  if (sVideo) sVideo.textContent = streamRes + ' · ' + streamFps + ' FPS';
+  if (sInput) sInput.textContent = streamInput;
+  const audible = audioSync.checked && streamVolume.valueAsNumber > 0;
+  const playback = remoteMute.checked ? '远端静音' : '同步播放';
+  const silent = remoteMute.checked ? '全部静音' : '仅远端播放';
+  sAudio.textContent = audible ? playback + ' · ' + streamVolume.value + '%' : silent;
+  if (sPrivacy) sPrivacy.textContent = streamPrivacy === '关闭' ? '已关闭' : streamPrivacy;
+  if (sSafety) {
+    const auto = app.querySelector('[data-auto-unlock]')?.checked;
+    const lock = app.querySelector('[data-lock-on-end]')?.checked;
+    sSafety.textContent = auto ? '自动解锁已开' : (lock ? '结束时锁屏' : '自动解锁已关');
+  }
+}
+
+function syncDrawerPage() {
+  clearTimeout(toastTimer);
+  toast.hidden = true;
+  const isMenu = drawerPage === 'menu';
+  drawer.dataset.wide = String(drawerPage === 'screensaver');
+  drawerHeader.hidden = isMenu;
+  if (!isMenu) drawerTitle.textContent = drawerPageTitles[drawerPage] || '';
+  drawer.setAttribute('aria-label', isMenu ? '远控菜单' : drawerTitle.textContent);
+  drawerPages.forEach(p => { p.hidden = p.dataset.drawerPage !== drawerPage; });
+  updateMenuSummaries();
+  if (drawerPage === 'screensaver') selectWallpaper(savedWallpaper);
+  drawer.querySelector('[data-drawer-page]:not([hidden])')?.scrollTo(0, 0);
+}
+
+function renderDisplayChips() {
+  const addBtn = app.querySelector('[data-add-virtual]');
+  const locked = streamPrivacy === '关闭显示器';
+  addBtn.disabled = locked || streamDisplays.filter(d => d.virtual).length >= 2;
+  const list = locked
+    ? [{ id: 'privacy-v', name: 'Aurora Virtual Display', virtual: true, photo: 'assets/wallpapers/default/mountain-valley.webp' }]
+    : streamDisplays;
+  displayChips.replaceChildren(...list.map(d => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip';
+    const isActive = locked || d.id === activeDisplayId;
+    btn.setAttribute('aria-pressed', String(isActive));
+    btn.textContent = d.name;
+    const choice = document.createElement('div');
+    choice.className = 'display-choice';
+    choice.append(btn);
+    if (d.virtual && !locked) {
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.setAttribute('aria-label', '关闭' + d.name);
+      del.className = 'chip-del';
+      del.innerHTML = '<i class="icon close" aria-hidden="true"></i>';
+      del.addEventListener('click', event => {
+        event.stopPropagation();
+        streamDisplays = streamDisplays.filter(item => item.id !== d.id);
+        if (isActive) {
+          activeDisplayId = streamDisplays[0].id;
+          image.src = streamDisplays[0].photo;
+        }
+        renderDisplayChips();
+        message('已关闭' + d.name);
+      });
+      choice.append(del);
+    }
+    btn.addEventListener('click', () => {
+      if (locked || d.id === activeDisplayId) return;
+      activeDisplayId = d.id;
+      image.src = d.photo;
+      renderDisplayChips();
+      message('已切换至' + d.name);
+    });
+    return choice;
+  }));
+}
+
+function updatePerfText() {
+  const slider = drawer.querySelector('[data-bitrate-slider]');
+  slider.style.setProperty('--fill', (streamBitrate - slider.min) / (slider.max - slider.min) * 100 + '%');
+  const labelRes = streamRes === '跟随主机' ? '1440p' : streamRes;
+  // Simulated receive window for the preview. The app uses live measurements.
+  app.querySelector('[data-performance]').textContent = `${labelRes} · ${(streamFps * .999).toFixed(1)} FPS · ${(streamBitrate * .768).toFixed(1)} Mbps · P2P`;
+}
+
+function setStreamInputMode(mode) {
+  streamInput = mode;
+  stream.toggleAttribute('data-game-controls', mode === '游戏键位' || mode === '虚拟手柄');
+  if (app.dataset.view === 'stream') {
+    if (orb.dataset.dock) parkOrb();
+    else resetOrbPosition();
+  }
+  app.querySelectorAll('[data-stream-input]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.streamInput === mode)));
+  app.querySelectorAll('[data-input-value]').forEach(el => { el.textContent = mode; });
+  app.querySelector('[data-overlay="gaming"]').hidden = mode !== '游戏键位';
+  app.querySelector('[data-overlay="gamepad"]').hidden = mode !== '虚拟手柄';
+}
+
+function toggleKeyboardDock(force) {
+  const next = typeof force === 'boolean' ? force : kbdDock.hidden;
+  kbdDock.hidden = !next;
+  if (orb.dataset.dock) parkOrb();
+  app.querySelector('[data-keyboard-state]').textContent = next ? '已展开' : '已收起';
+  if (next) {
+    closeDrawer();
+    kbdDock.querySelector('[aria-selected="true"]').focus({ preventScroll: true });
+  }
+}
+
+/* =====================================================================
+   PRIVACY SCREENSAVER PRESETS (Aurora Default + 8 Built-in Wallpapers)
+   ===================================================================== */
 function selectWallpaper(choice) {
   const previous = draftWallpaper;
   draftWallpaper = choice;
   if (previous.custom && previous !== savedWallpaper && previous !== choice) URL.revokeObjectURL(previous.url);
-  sheet.querySelector('[data-screensaver-preview]').src = choice.url;
-  [...sheet.querySelector('[data-presets]').children].forEach((button, index) => {
+  const auroraBox = app.querySelector('[data-screensaver-aurora]');
+  const previewImg = app.querySelector('[data-screensaver-preview]');
+  if (choice.auroraDefault) {
+    auroraBox.hidden = false;
+    previewImg.hidden = true;
+  } else {
+    auroraBox.hidden = true;
+    previewImg.hidden = false;
+    previewImg.src = choice.url;
+  }
+  app.querySelector('[data-screensaver-caption]').textContent = '书房主机 · ' + choice.title;
+  [...app.querySelector('[data-presets]').children].forEach((button, index) => {
     button.setAttribute('aria-pressed', String(wallpapers[index] === choice));
   });
-  sheet.querySelector('[data-save]').disabled = choice === savedWallpaper;
+  app.querySelector('[data-save]').disabled = choice === savedWallpaper;
 }
 
-const presetGrid = sheet.querySelector('[data-presets]');
+const presetGrid = app.querySelector('[data-presets]');
 for (const wallpaper of wallpapers) {
   const option = document.createElement('button');
-  const picture = document.createElement('img');
-  picture.src = wallpaper.url;
-  picture.alt = '';
   option.type = 'button';
-  option.append(picture, wallpaper.title);
+  if (wallpaper.auroraDefault) {
+    const media = document.createElement('span');
+    media.className = 'preset-aurora-thumb';
+    option.append(media, wallpaper.title);
+  } else {
+    const picture = document.createElement('img');
+    picture.src = wallpaper.url;
+    picture.alt = '';
+    option.append(picture, wallpaper.title);
+  }
   option.addEventListener('click', () => selectWallpaper(wallpaper));
   presetGrid.append(option);
 }
-selectWallpaper(savedWallpaper);
-renderAccount();
+
+/* =====================================================================
+   WIRE UP EVENTS
+   ===================================================================== */
+document.querySelectorAll('button[data-form]').forEach(btn => btn.addEventListener('click', () => {
+  app.dataset.form = btn.dataset.form;
+  document.querySelectorAll('button[data-form]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+  if (app.dataset.view === 'stream') resetOrbPosition();
+}));
 
 app.querySelectorAll('[data-nav]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.nav)));
-app.querySelector('[data-accounts-back]').addEventListener('click', () => {
-  navigate('account');
-  app.querySelector('[data-nav="accounts"]').focus();
-});
-sheet.querySelector('[data-add-account]').addEventListener('click', () => {
-  clearTimeout(accountSwitchTimer);
-  accountSwitchTimer = undefined;
-  accountList.removeAttribute('aria-busy');
-  const number = profiles.length + 1;
-  const profile = {
-    name: number === 3 ? '陈宁' : '演示账户 ' + number,
-    login: 'demo' + number + '@example.com',
-    network: 'tailnet-demo-' + number,
-    address: '100.100.1.' + number
-  };
-  profiles.push(profile);
-  activateProfile(profile, '已添加');
-});
+app.querySelector('[data-accounts-back]').addEventListener('click', () => { navigate('account'); app.querySelector('[data-nav="accounts"]').focus(); });
 app.querySelectorAll('[data-back-to-more]').forEach(button => button.addEventListener('click', () => {
   navigate('more');
   app.querySelector('[data-view-panel="more"] [data-nav="' + button.dataset.backToMore + '"]').focus();
@@ -306,146 +805,309 @@ app.querySelectorAll('[data-open]').forEach(button => button.addEventListener('c
   if (button.dataset.device) selectedDevice = button.dataset.device;
   showSheet(button.dataset.open);
 }));
-function enterStream() {
+sheetBack.addEventListener('click', () => showSheet('device-more'));
+
+app.querySelectorAll('[data-connect]').forEach(button => button.addEventListener('click', () => {
   if (!signedIn || activeProfile !== profiles[0]) return;
   navigate('stream');
-}
-
-app.querySelectorAll('[data-connect]').forEach(button => button.addEventListener('click', () => enterStream()));
+}));
 app.querySelectorAll('[data-device-action]:enabled').forEach(button => button.addEventListener('click', () => {
   message(button.dataset.deviceAction + ' · 原型演示');
 }));
 app.querySelectorAll('[data-login]').forEach(button => button.addEventListener('click', () => {
-  signedIn = true;
-  renderAccount();
-  navigate('devices');
-  message('已登录 Tailscale');
+  signedIn = true; renderAccount(); navigate('devices'); message('已登录 Tailscale');
 }));
 app.querySelector('[data-logout]').addEventListener('click', () => {
-  signedIn = false;
-  clearTimeout(accountSwitchTimer);
-  accountSwitchTimer = undefined;
-  accountList.removeAttribute('aria-busy');
-  closeSheet();
-  renderAccount();
-  navigate('devices');
-  message('已退出登录');
+  signedIn = false; clearTimeout(accountSwitchTimer); accountSwitchTimer = undefined;
+  accountList.removeAttribute('aria-busy'); closeSheet(); renderAccount(); navigate('devices'); message('已退出登录');
 });
 sheet.querySelector('.close-sheet').addEventListener('click', closeSheet);
 sheet.querySelectorAll('[data-cancel]').forEach(button => button.addEventListener('click', closeSheet));
-sheet.querySelector('[data-disconnect]').addEventListener('click', () => {
-  closeSheet();
-  navigate('devices');
-  message('已断开远控');
+sheet.querySelector('[data-add-account]').addEventListener('click', () => {
+  clearTimeout(accountSwitchTimer); accountSwitchTimer = undefined; accountList.removeAttribute('aria-busy');
+  const number = profiles.length + 1;
+  const profile = { name: number === 3 ? '陈宁' : '演示账户 ' + number, login: 'demo' + number + '@example.com', network: 'tailnet-demo-' + number, address: '100.100.1.' + number };
+  profiles.push(profile); activateProfile(profile, '已添加');
 });
+
 app.querySelector('[data-account-refresh]').addEventListener('click', event => refreshStatus(event.currentTarget, 'Tailscale 状态已刷新'));
 app.querySelector('[data-refresh]').addEventListener('click', event => refreshStatus(event.currentTarget, '设备列表已刷新'));
-
 function refreshStatus(button, done) {
-  button.disabled = true;
-  button.querySelector('.icon').classList.add('is-refreshing');
-  setTimeout(() => {
-    button.disabled = false;
-    button.querySelector('.icon').classList.remove('is-refreshing');
-    message(done);
-  }, 450);
+  button.disabled = true; button.querySelector('.icon').classList.add('is-refreshing');
+  setTimeout(() => { button.disabled = false; button.querySelector('.icon').classList.remove('is-refreshing'); message(done); }, 450);
 }
 
-app.querySelector('[data-account-copy]').addEventListener('click', event => {
-  copyAddress(event.currentTarget.previousElementSibling.textContent);
-});
+app.querySelector('[data-account-copy]').addEventListener('click', event => copyAddress(event.currentTarget.previousElementSibling.textContent));
 sheet.querySelectorAll('[data-copy]').forEach(button => button.addEventListener('click', () => {
   const address = devices[selectedDevice][button.dataset.copy];
-  closeSheet();
-  copyAddress(address);
+  closeSheet(); copyAddress(address);
 }));
-
 async function copyAddress(address) {
-  try {
-    await navigator.clipboard.writeText(address);
-    message('已复制地址');
-  } catch {
-    message(address);
-  }
+  try { await navigator.clipboard.writeText(address); message('已复制地址'); } catch { message(address); }
 }
+
+function renderLock() {
+  const device = devices.study;
+  autoUnlock.checked = device.autoUnlock;
+  demoLock.checked = device.locked;
+  stream.toggleAttribute('data-locked', device.locked);
+  drawer.querySelector('[data-manage-password] strong').textContent = device.hasUnlock ? '更新解锁密码' : '设置解锁密码';
+  unlockOnce.hidden = !device.locked || !device.hasUnlock || device.autoUnlock;
+  updateMenuSummaries();
+}
+
+function updateLock(locked) {
+  clearTimeout(unlockTimer);
+  unlockOnce.disabled = false;
+  unlockOnce.querySelector('span').textContent = '一键解锁';
+  devices.study.locked = locked && !(devices.study.autoUnlock && devices.study.hasUnlock);
+  renderLock();
+}
+
+function resetPasswordField() {
+  passwordInput.value = '';
+  passwordInput.type = 'password';
+  showPassword.querySelector('img').src = 'assets/icons/lucide/eye.svg';
+  showPassword.setAttribute('aria-label', '显示密码');
+}
+
+function updatePasswordSave() {
+  const canKeep = app.dataset.view !== 'stream' && devices[selectedDevice].hasUnlock;
+  savePassword.disabled = !passwordInput.value && !canKeep;
+}
+
+sheet.addEventListener('close', () => {
+  resetPasswordField();
+  enableOnSave = false;
+});
+passwordInput.addEventListener('input', updatePasswordSave);
+showPassword.addEventListener('click', () => {
+  const visible = passwordInput.type === 'password';
+  passwordInput.type = visible ? 'text' : 'password';
+  showPassword.querySelector('img').src = 'assets/icons/lucide/' + (visible ? 'eye-off' : 'eye') + '.svg';
+  showPassword.setAttribute('aria-label', visible ? '隐藏密码' : '显示密码');
+});
+savePassword.addEventListener('click', () => {
+  const device = devices[selectedDevice];
+  device.hasUnlock = true;
+  device.autoUnlock = app.dataset.view === 'stream'
+    ? enableOnSave || device.autoUnlock : sheet.querySelector('[data-device-auto]').checked;
+  if (selectedDevice === 'study') updateLock(device.locked);
+  closeSheet();
+  message('已保存解锁设置');
+});
+sheet.querySelector('[data-clear-unlock]').addEventListener('click', () => {
+  const device = devices[selectedDevice];
+  device.hasUnlock = false;
+  device.autoUnlock = false;
+  if (selectedDevice === 'study') updateLock(device.locked);
+  closeSheet();
+  message('已清除密码并关闭自动解锁');
+});
 sheet.querySelectorAll('[data-power]').forEach(button => button.addEventListener('click', () => {
-  powerAction = button.dataset.power;
-  showSheet('device-power');
+  powerAction = button.dataset.power; showSheet('device-power');
 }));
 sheet.querySelector('[data-power-confirm]').addEventListener('click', () => {
-  closeSheet();
-  message(powerAction + '请求 · 原型演示');
+  closeSheet(); message(powerAction + '请求 · 原型演示');
 });
+
 app.querySelector('[data-check-update]').addEventListener('click', event => {
-  const button = event.currentTarget;
-  const label = button.querySelector('span');
-  const icon = button.querySelector('.icon');
-  button.disabled = true;
-  label.textContent = '正在检查…';
-  icon.classList.add('is-refreshing');
-  setTimeout(() => {
-    label.textContent = '检查更新';
-    icon.classList.remove('is-refreshing');
-    button.disabled = false;
-    message('当前已是最新版本', 3000);
-  }, 600);
+  const button = event.currentTarget; const label = button.querySelector('span'); const icon = button.querySelector('.icon');
+  button.disabled = true; label.textContent = '正在检查…'; icon.classList.add('is-refreshing');
+  setTimeout(() => { label.textContent = '检查更新'; icon.classList.remove('is-refreshing'); button.disabled = false; message('当前已是最新版本', 3000); }, 600);
 });
+
 for (const kind of ['quality', 'input']) {
   sheet.querySelectorAll('[data-' + kind + ']').forEach(button => button.addEventListener('click', () => {
-    setChoice(kind, button.dataset[kind]);
+    const val = button.dataset[kind];
+    sheet.querySelectorAll('[data-' + kind + ']').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+    app.querySelectorAll('[data-' + kind + '-value]').forEach(el => { el.textContent = val; });
+    if (kind === 'quality') {
+      streamRes = val;
+      drawer.querySelectorAll('[data-res]').forEach(option => option.setAttribute('aria-pressed', String(option.dataset.res === val)));
+      updatePerfText();
+    }
+    if (kind === 'input') setStreamInputMode(val);
     closeSheet();
   }));
 }
-sheet.querySelectorAll('[data-display]').forEach(button => button.addEventListener('click', () => {
-  const display = button.dataset.display;
-  setChoice('display', display);
-  image.src = 'assets/wallpapers/default/' + displayPhotos[display] + '.webp';
-  image.alt = '书房主机 ' + display + '桌面预览';
-  closeSheet();
-  message('已切换至' + display);
-}));
-sheet.querySelectorAll('[data-privacy]').forEach(button => button.addEventListener('click', () => {
-  setChoice('privacy', button.dataset.privacy);
-  sheet.querySelector('[data-privacy-state]').textContent = button.dataset.privacy;
-  closeSheet();
-  message(button.dataset.privacy === '关闭' ? '已关闭隐私保护' : '已开启隐私屏保');
-}));
 app.querySelector('[data-statistics]').addEventListener('change', event => {
   app.querySelector('[data-performance]').hidden = !event.target.checked;
+  app.querySelector('[data-stream-stats]').checked = event.target.checked;
 });
-sheet.querySelector('[data-send-text]').addEventListener('click', () => {
-  const field = sheet.querySelector('textarea');
-  if (!field.value.trim()) return;
-  field.value = '';
-  closeSheet();
-  message('输入示例已提交');
+
+// Stream Drawer Events
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || sheet.open || app.dataset.view !== 'stream') return;
+  if (!drawerBackdrop.hidden) {
+    if (drawerPage !== 'menu') goBackDrawer();
+    else {
+      closeDrawer();
+      orb.focus({ preventScroll: true });
+    }
+  } else if (!kbdDock.hidden) toggleKeyboardDock(false);
 });
-const upload = sheet.querySelector('[data-picture-file]');
-sheet.querySelector('[data-import]').addEventListener('click', () => upload.click());
+drawerBackdrop.addEventListener('click', event => { if (event.target === drawerBackdrop) closeDrawer(); });
+function goBackDrawer() {
+  drawerPage = drawerPage === 'screensaver' ? 'privacy' : 'menu';
+  syncDrawerPage();
+}
+app.querySelectorAll('[data-drawer-back]').forEach(btn => btn.addEventListener('click', goBackDrawer));
+app.querySelectorAll('[data-drawer-go]').forEach(btn => btn.addEventListener('click', () => { drawerPage = btn.dataset.drawerGo; syncDrawerPage(); }));
+app.querySelector('[data-disconnect]').addEventListener('click', () => {
+  toggleKeyboardDock(false);
+  if (drawer.querySelector('[data-lock-on-end]').checked) devices.study.locked = true;
+  navigate('devices');
+  message('已断开远控');
+});
+
+app.querySelector('[data-add-virtual]').addEventListener('click', () => {
+  virtualSeq++;
+  const name = '虚拟显示器 ' + virtualSeq;
+  streamDisplays.push({ id: 'v' + virtualSeq, name, virtual: true, photo: 'assets/wallpapers/default/blossom-grove.webp' });
+  renderDisplayChips();
+  message('已新增' + name);
+});
+app.querySelectorAll('[data-res]').forEach(btn => btn.addEventListener('click', () => {
+  streamRes = btn.dataset.res;
+  app.querySelectorAll('[data-res]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+  updatePerfText(); updateMenuSummaries();
+}));
+app.querySelectorAll('[data-fps]').forEach(btn => btn.addEventListener('click', () => {
+  streamFps = btn.dataset.fps;
+  app.querySelectorAll('[data-fps]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+  updatePerfText(); updateMenuSummaries();
+}));
+app.querySelector('[data-bitrate-slider]').addEventListener('input', event => {
+  streamBitrate = Number(event.target.value);
+  app.querySelector('[data-bitrate-value]').textContent = streamBitrate + ' Mbps';
+  updatePerfText();
+});
+app.querySelectorAll('[data-stream-input]').forEach(btn => btn.addEventListener('click', () => {
+  setStreamInputMode(btn.dataset.streamInput);
+  updateMenuSummaries();
+  message('操控模式：' + streamInput);
+  if (streamInput === '游戏键位' || streamInput === '虚拟手柄') {
+    toggleKeyboardDock(false);
+    closeDrawer();
+  }
+}));
+app.querySelectorAll('[data-toggle-keyboard]').forEach(btn => btn.addEventListener('click', () => toggleKeyboardDock()));
+app.querySelector('[data-close-keyboard]').addEventListener('click', () => toggleKeyboardDock(false));
+app.querySelector('[data-stream-clipboard]').addEventListener('change', event => {
+  devices[selectedDevice].clipboardSync = event.target.checked;
+});
+app.querySelector('[data-stream-stats]').addEventListener('change', event => {
+  app.querySelector('[data-performance]').hidden = !event.target.checked;
+  app.querySelector('[data-statistics]').checked = event.target.checked;
+});
+remoteMute.addEventListener('change', event => {
+  updateMenuSummaries();
+  message(event.target.checked ? '已静音被控端' : '已恢复被控端声音');
+});
+function renderVolume() {
+  const percent = streamVolume.value + '%';
+  streamVolume.disabled = !audioSync.checked;
+  streamVolume.style.setProperty('--fill', percent);
+  streamVolume.setAttribute('aria-valuetext', percent);
+  volumeOutput.value = percent;
+  updateMenuSummaries();
+}
+
+audioSync.addEventListener('change', renderVolume);
+streamVolume.addEventListener('input', renderVolume);
+autoUnlock.addEventListener('change', () => {
+  if (autoUnlock.checked && !devices.study.hasUnlock) {
+    autoUnlock.checked = false;
+    enableOnSave = true;
+    showSheet('device-unlock');
+    return;
+  }
+  devices.study.autoUnlock = autoUnlock.checked;
+  updateLock(devices.study.locked);
+});
+drawer.querySelector('[data-manage-password]').addEventListener('click', () => showSheet('device-unlock'));
+demoLock.addEventListener('change', () => updateLock(demoLock.checked));
+app.querySelector('[data-lock-on-end]').addEventListener('change', updateMenuSummaries);
+app.querySelectorAll('[data-privacy]').forEach(btn => btn.addEventListener('click', () => {
+  streamPrivacy = btn.dataset.privacy;
+  app.querySelectorAll('[data-privacy]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+  privacyBadge.hidden = streamPrivacy === '关闭';
+  privacyBadgeText.textContent = streamPrivacy === '关闭显示器' ? '已关闭本地显示器' : '隐私屏保运行中';
+  renderDisplayChips(); updateMenuSummaries();
+  message(streamPrivacy === '关闭' ? '已关闭隐私保护' : '已开启' + streamPrivacy);
+}));
+unlockOnce.addEventListener('click', () => {
+  if (unlockOnce.hidden || unlockOnce.disabled) return;
+  unlockOnce.disabled = true;
+  unlockOnce.querySelector('span').textContent = '正在解锁…';
+  unlockTimer = setTimeout(() => updateLock(false), 650);
+});
+
+// Screensaver editor events
+const upload = app.querySelector('[data-picture-file]');
+app.querySelector('[data-import]').addEventListener('click', () => upload.click());
 upload.addEventListener('change', async () => {
-  const file = upload.files[0];
-  upload.value = '';
+  const file = upload.files[0]; upload.value = '';
   if (!file) return;
   const url = URL.createObjectURL(file);
-  const sample = new Image();
-  sample.src = url;
-  try {
-    await sample.decode();
-    if (sheet.open) {
-      selectWallpaper({ url, title: file.name, custom: true });
-      return;
-    }
-  } catch {
-    message('无法预览这张图片');
-  }
-  URL.revokeObjectURL(url);
+  const sample = new Image(); sample.src = url;
+  try { await sample.decode(); selectWallpaper({ url, title: file.name, custom: true }); }
+  catch { message('无法预览这张图片'); URL.revokeObjectURL(url); }
 });
-sheet.querySelector('[data-restore]').addEventListener('click', () => selectWallpaper(wallpapers[0]));
-sheet.querySelector('[data-save]').addEventListener('click', () => {
+app.querySelector('[data-restore]').addEventListener('click', () => selectWallpaper(wallpapers[0]));
+app.querySelector('[data-save]').addEventListener('click', () => {
   const previous = savedWallpaper;
   savedWallpaper = draftWallpaper;
   if (previous.custom && previous !== savedWallpaper) URL.revokeObjectURL(previous.url);
+  app.querySelector('[data-screensaver-summary]').textContent = savedWallpaper.title;
   selectWallpaper(savedWallpaper);
-  closeSheet();
   message('样式已保存到书房主机');
 });
+
+// Keyboard dock & touch overlay key feedback
+app.querySelectorAll('[data-kbd-tab]').forEach(btn => btn.addEventListener('click', () => {
+  app.querySelectorAll('[data-kbd-tab]').forEach(b => b.setAttribute('aria-selected', String(b === btn)));
+  app.querySelectorAll('[data-kbd-panel]').forEach(p => { p.hidden = p.dataset.kbdPanel !== btn.dataset.kbdTab; });
+}));
+app.querySelector('[data-kbd-ime]').addEventListener('click', () => message('唤起系统输入法'));
+app.querySelectorAll('.kbd-key.sticky').forEach(btn => btn.addEventListener('click', () => {
+  btn.setAttribute('aria-pressed', String(btn.getAttribute('aria-pressed') !== 'true'));
+}));
+app.querySelectorAll('[data-key]').forEach(btn => btn.addEventListener('click', () => message('已发送：' + btn.dataset.key, 1100)));
+
+// Initialize
+renderVolume();
+selectWallpaper(savedWallpaper);
+renderDisplayChips();
+updatePerfText();
+renderAccount();
+
+// Preview specific scenarios, e.g. #view=stream&drawer=video or #view=stream&locked=1.
+function applyHash() {
+  const hash = location.hash.slice(1);
+  if (!hash) return;
+  const params = new URLSearchParams(hash);
+  if (params.get('form')) {
+    app.dataset.form = params.get('form');
+    document.querySelectorAll('button[data-form]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.form === app.dataset.form)));
+  }
+  const view = params.get('view');
+  if (panels.some(panel => panel.dataset.viewPanel === view)) navigate(view);
+  if (params.has('locked')) updateLock(params.get('locked') === '1');
+  if (params.get('orb') === 'stowed') {
+    clearTimeout(orbStowTimer);
+    orb.dataset.dock = 'right';
+    delete orb.dataset.peek;
+    parkOrb();
+  }
+  if (params.get('drawer')) {
+    const target = params.get('tab') || params.get('drawer');
+    openDrawer(drawerPages.some(panel => panel.dataset.drawerPage === target) ? target : 'menu', true);
+  }
+  if (params.get('kbd') === '1') toggleKeyboardDock(true);
+  if (params.get('mode')) setStreamInputMode(params.get('mode'));
+  if (params.get('sheet') && sheetPanels.some(panel => panel.dataset.sheetPanel === params.get('sheet'))) showSheet(params.get('sheet'));
+}
+applyHash();
+window.addEventListener('hashchange', applyHash);

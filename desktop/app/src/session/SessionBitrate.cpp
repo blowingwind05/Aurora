@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "SessionSupervisor.h"
+#include "aurora_video.h"
 
 #include <utility>
 
@@ -16,8 +17,9 @@ QVariantMap SessionSupervisor::controlState() const
 {
     const auto settings = videoSettings();
     auto preferences = confirmedVideoSettings_.toVariantMap();
-    if (settings.contains("bitrate"))
-        preferences.insert("bitrate", settings.value("bitrate"));
+    for (const auto *key : {"fps", "bitrate"})
+        if (settings.contains(key))
+            preferences.insert(key, settings.value(key));
     QVariantMap pending;
     if (videoChange_ && phase_ != Phase::Stopping) {
         if (!videoOption_.isEmpty())
@@ -32,6 +34,8 @@ QVariantMap SessionSupervisor::controlState() const
             {"bitrateError", videoOption_ == "bitrate" ? error : QString()},
             {"videoSettingsMessage", error}, {"videoSettingsErrorKey", error.isEmpty() ? QString() : videoOption_},
             {"bitrateMaximum", settings.value("bitrateMaximum")},
+            {"adaptiveBitrate", settings.value("adaptiveBitrate", false)},
+            {"effectiveBitrateKbps", settings.value("effectiveBitrateKbps", 0)},
             {"liveVideoBitrateLimit", settings.value("liveVideoBitrateLimit")}};
 }
 
@@ -44,13 +48,17 @@ void SessionSupervisor::finishVideoBitrateChange(bool applied, const QString &me
 {
     if (!videoChange_ || videoChange_->step != VideoStep::UpdatingBitrate)
         return;
-    if (!applied && videoChange_->bitrateAfterFormat) {
-        // The host has already committed the format. Retry the complete request
-        // once; a failed replacement restores the untouched previous settings.
-        beginVideoReplacement();
+    const auto commit = aurora_video_bitrate_result(applied, videoChange_->bitrateAfterFormat);
+    if (commit == AURORA_VIDEO_COMMIT_FORMAT) {
+        // Commit only the format. The previous confirmed bitrate remains authoritative.
+        videoChange_->bitrateAfterFormat = 0;
+        videoChange_->step = VideoStep::UpdatingFormat;
+        finishVideoFormatChange(true, false, {});
+        videoMessage_ = tr("画面已调整，码率未更改。");
+        emit videoSettingsChanged();
         return;
     }
-    if (applied) {
+    if (commit == AURORA_VIDEO_COMMIT_ALL) {
         view_.preferenceArguments = std::move(videoChange_->requested.preferenceArguments);
         view_.sessionPreferences = std::move(videoChange_->requested.sessionPreferences);
         confirmedVideoSettings_ = view_.sessionPreferences;

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "DesktopPreferences.h"
-#include "../../../runtime/stream/AuroraStreamSessionProtocol.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -15,7 +14,7 @@
 #include <QStringList>
 #include <QTextStream>
 
-#include <cmath>
+#include "aurora_preferences.h"
 #include <optional>
 
 namespace Aurora::Preferences {
@@ -23,6 +22,7 @@ namespace {
 
 const auto ExitOnClose = QStringLiteral("exit-on-close");
 const auto DisableFullScreenTopBarReveal = QStringLiteral("disable-fullscreen-top-bar-reveal");
+const auto DisableAdaptiveBitrate = QStringLiteral("disable-adaptive-bitrate");
 const auto DisableFullScreenFloatingBall = QStringLiteral("disable-fullscreen-floating-ball");
 const auto HostSleepMode = QStringLiteral("host-sleep-mode");
 const auto AllowManagedHost = QStringLiteral("allow-managed-host");
@@ -33,6 +33,7 @@ const auto StreamFile = QStringLiteral("stream-preferences.json");
 const auto Bitrate = QStringLiteral("bitrate");
 const auto ClipboardSync = QStringLiteral("clipboard-sync");
 const auto AutoUnlock = QStringLiteral("auto-unlock");
+const auto LockOnEnd = QStringLiteral("lock-on-end");
 
 constexpr int MaxStreamBytes = 16 * 1024;
 
@@ -81,78 +82,33 @@ bool setMarker(const QString &path, bool present)
     return !entry.exists() && !entry.isSymLink();
 }
 
-const QMap<QString, QStringList> &streamOptions()
+const aurora_preference_spec_t *streamSpec(const QString &option)
 {
-    static const QStringList defaultOn{QStringLiteral("on"), QStringLiteral("off")};
-    static const QStringList defaultOff{QStringLiteral("off"), QStringLiteral("on")};
-    // The first value is the desktop default from StreamPreferenceStore.
-    static const QMap<QString, QStringList> options{
-        {QStringLiteral("resolution"), {QStringLiteral("host"), QStringLiteral("1280x720"),
-            QStringLiteral("1920x1080"), QStringLiteral("2560x1440"), QStringLiteral("3840x2160")}},
-        {QStringLiteral("fps"), {QStringLiteral("60"), QStringLiteral("30"),
-            QStringLiteral("120"), QStringLiteral("144")}},
-        {QStringLiteral("display-mode"), {QStringLiteral("windowed"), QStringLiteral("fullscreen"),
-            QStringLiteral("borderless")}},
-        {QStringLiteral("vsync"), defaultOn},
-        {QStringLiteral("frame-pacing"), defaultOff},
-        {QStringLiteral("audio-config"), {QStringLiteral("stereo"), QStringLiteral("5.1-surround"),
-            QStringLiteral("7.1-surround")}},
-        {QStringLiteral("audio-on-host"), defaultOff},
-        {QStringLiteral("mute-on-focus-loss"), defaultOff},
-        {QStringLiteral("keep-awake"), defaultOn},
-        // Ignore legacy relative-mode overrides, including per-device preferences.
-        {QStringLiteral("absolute-mouse"), {QStringLiteral("on")}},
-        {ClipboardSync, defaultOn},
-        {AutoUnlock, defaultOff},
-        {QStringLiteral("capture-system-keys"), {QStringLiteral("never"), QStringLiteral("fullscreen"),
-            QStringLiteral("always")}},
-        {QStringLiteral("touchscreen-trackpad"), defaultOff},
-        {QStringLiteral("mouse-buttons-swap"), defaultOff},
-        {QStringLiteral("reverse-scroll-direction"), defaultOff},
-        {QStringLiteral("swap-gamepad-buttons"), defaultOff},
-        {QStringLiteral("background-gamepad"), defaultOff},
-        {QStringLiteral("video-decoder"), {QStringLiteral("auto"), QStringLiteral("hardware"),
-            QStringLiteral("software")}},
-        {QStringLiteral("video-codec"), {QStringLiteral("auto"), QStringLiteral("H.264"),
-            QStringLiteral("HEVC"), QStringLiteral("AV1")}},
-        {QStringLiteral("hdr"), defaultOff},
-        {QStringLiteral("performance-overlay"), defaultOff},
-        {QStringLiteral("game-optimization"), defaultOn},
-        {QStringLiteral("quit-after"), defaultOff},
-    };
-    return options;
+    if (option.contains(QChar::Null))
+        return nullptr;
+    return aurora_preference_find(option.toLatin1().constData());
 }
 
 bool validStreamValue(const QString &option, const QString &value)
 {
-    if (option == Bitrate) {
-        const int kbps = value.toInt();
-        return kbps >= 500 && kbps <= 150000 && value == QString::number(kbps);
-    }
-    if (option == QLatin1String("capture-audio-gain")) {
-        const int gain = value.toInt();
-        return gain >= 0 && gain <= 100 && value == QString::number(gain);
-    }
-    if (option == QLatin1String("privacy-mode"))
-        return value == QLatin1String("off") || value == QLatin1String("screensaver") || value == QLatin1String("display-off");
-    if (option == QLatin1String("lock-on-end") || option == QLatin1String("mute") || option == QLatin1String("restore-audio"))
+    if (option == AutoUnlock || option == LockOnEnd)
         return value == QLatin1String("on") || value == QLatin1String("off");
 
-    const auto &options = streamOptions();
-    const auto entry = options.constFind(option);
-    return entry != options.cend() && entry->contains(value);
+    return !option.contains(QChar::Null) && !value.contains(QChar::Null)
+        && aurora_preference_valid(option.toLatin1().constData(), value.toLatin1().constData());
 }
 
 const QStringList &sessionControlOptions()
 {
-    static const QStringList options{
-        QStringLiteral("resolution"), QStringLiteral("fps"), Bitrate, QStringLiteral("video-codec"),
-        QStringLiteral("hdr"), QStringLiteral("performance-overlay"), QStringLiteral("audio-config"),
-        QStringLiteral("audio-on-host"), QStringLiteral("mute-on-focus-loss"), QStringLiteral("absolute-mouse"),
-        QStringLiteral("mouse-buttons-swap"), QStringLiteral("reverse-scroll-direction"), QStringLiteral("display-mode"),
-        QStringLiteral("lock-on-end"), QStringLiteral("mute"), QStringLiteral("restore-audio"),
-        QStringLiteral("capture-audio-gain"), QStringLiteral("privacy-mode")
-    };
+    static const auto options = [] {
+        QStringList result{LockOnEnd};
+        for (size_t i = 0; const auto *spec = aurora_preference_at(i); ++i) {
+            const auto key = QString::fromLatin1(spec->key);
+            if (spec->scope != AURORA_PREF_STARTUP && key != ClipboardSync)
+                result.append(key);
+        }
+        return result;
+    }();
     return options;
 }
 
@@ -201,6 +157,16 @@ bool GeneralPreferences::closeToTray() const
 bool GeneralPreferences::setCloseToTray(bool enabled) const
 {
     return setMarker(preferencePath(directory_, ExitOnClose), !enabled);
+}
+
+bool GeneralPreferences::adaptiveBitrateEnabled() const
+{
+    return directory_.isEmpty() || !QFileInfo(preferencePath(directory_, DisableAdaptiveBitrate)).isFile();
+}
+
+bool GeneralPreferences::setAdaptiveBitrateEnabled(bool enabled) const
+{
+    return setMarker(preferencePath(directory_, DisableAdaptiveBitrate), !enabled);
 }
 
 bool GeneralPreferences::fullScreenTopBarReveal() const
@@ -299,24 +265,16 @@ QString StreamPreferenceSnapshot::value(const QString &option) const
     if (entry != overrides.cend() && validStreamValue(option, entry.value()))
         return entry.value();
 
+    if (option == AutoUnlock)
+        return QStringLiteral("off");
     if (option == Bitrate) {
-        const auto resolution = value(QStringLiteral("resolution"));
-        int factor = 5;
-        if (resolution == QLatin1String("3840x2160"))
-            factor = 40;
-        else if (resolution == QLatin1String("2560x1440"))
-            factor = 20;
-        else if (resolution == QLatin1String("1920x1080"))
-            factor = 10;
-        const int fps = value(QStringLiteral("fps")).toInt();
-        // Keep the existing 30/60 rates and use Moonlight's slower scaling above 60 FPS.
-        const double rateFactor = fps <= 60 ? fps / 30.0 : 2.0 * std::sqrt(fps / 60.0);
-        return QString::number(std::lround(factor * 2 * rateFactor) * 500);
+        return QString::number(aurora_preference_default_kbps(
+            value(QStringLiteral("resolution")).toLatin1().constData(),
+            value(QStringLiteral("fps")).toLatin1().constData()));
     }
 
-    const auto &options = streamOptions();
-    const auto defaults = options.constFind(option);
-    return defaults == options.cend() ? QString() : defaults->first();
+    const auto *spec = streamSpec(option);
+    return spec && spec->default_value ? QString::fromLatin1(spec->default_value) : QString();
 }
 
 StreamPreferenceSnapshot StreamPreferenceSnapshot::withHostOverrides(const QMap<QString, QString> &hostOverrides) const
@@ -333,17 +291,17 @@ QStringList StreamPreferenceSnapshot::arguments(bool useViewerDefault, bool useB
 {
     QMap<QString, QString> effective;
     for (auto entry = overrides.cbegin(); entry != overrides.cend(); ++entry) {
-        if (entry.key() == ClipboardSync || entry.key() == AutoUnlock)
-            continue;
-        if ((entry.key() == Bitrate || streamOptions().contains(entry.key())) && validStreamValue(entry.key(), entry.value()))
+        const auto *spec = streamSpec(entry.key());
+        if (spec && spec->launch_option && validStreamValue(entry.key(), entry.value()))
             effective.insert(entry.key(), entry.value());
     }
     if (effective.value(QStringLiteral("resolution")) == QLatin1String("host"))
         effective.remove(QStringLiteral("resolution"));
 
     const auto addDefault = [&effective](const QString &option) {
-        if (!effective.contains(option))
-            effective.insert(option, streamOptions().constFind(option)->first());
+        const auto *spec = streamSpec(option);
+        if (spec && spec->default_value && !effective.contains(option))
+            effective.insert(option, QString::fromLatin1(spec->default_value));
     };
     if (useViewerDefault)
         addDefault(QStringLiteral("display-mode"));
@@ -386,7 +344,7 @@ namespace {
 
 std::optional<SessionControlChange> parseSessionControlLine(const QString &line, const QString &prefix)
 {
-    if (line.size() > 128 || !line.startsWith(prefix))
+    if (line.size() > AURORA_SETTING_LINE_MAX || !line.startsWith(prefix))
         return std::nullopt;
     const auto fields = line.mid(prefix.size()).split(QLatin1Char('\t'));
     if (fields.size() != 2)
@@ -404,8 +362,10 @@ std::optional<SessionControlChange> SessionControlChange::fromLine(const QString
 
 std::optional<SessionControlChange> SessionControlChange::fromReconfigureLine(const QString &line)
 {
-    const auto change = parseSessionControlLine(line, QString::fromLatin1(StreamSession::Reconfigure));
-    return change && change->isPlaybackSetting() ? change : std::nullopt;
+    const auto bytes = line.toUtf8();
+    aurora_preference_record_t record{};
+    if (!aurora_reconfigure_parse(bytes.constData(), bytes.size(), &record)) return std::nullopt;
+    return SessionControlChange{QString::fromLatin1(record.key), QString::fromLatin1(record.value)};
 }
 
 bool SessionControlChange::isValid() const
@@ -416,15 +376,13 @@ bool SessionControlChange::isValid() const
 
 bool SessionControlChange::isVideoSetting() const
 {
-    return isValid() && (option == QLatin1String("resolution") || option == QLatin1String("fps") ||
-        option == Bitrate || option == QLatin1String("video-codec") || option == QLatin1String("hdr"));
+    const auto *spec = streamSpec(option);
+    return spec && spec->scope == AURORA_PREF_VIDEO && validStreamValue(option, value);
 }
 
 bool SessionControlChange::isPlaybackSetting() const
 {
-    return isVideoSetting() ||
-        ((option == QLatin1String("audio-config") || option == QLatin1String("audio-on-host") ||
-          option == QLatin1String("absolute-mouse")) && isValid());
+    return validStreamValue(option, value) && aurora_preference_playback(option.toLatin1().constData());
 }
 
 StreamPreferences::StreamPreferences(const QString &directory)
