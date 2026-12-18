@@ -41,8 +41,8 @@ using NativeEventResult = long;
 class WindowsFrameFilter final : public QObject, public QAbstractNativeEventFilter
 {
 public:
-    WindowsFrameFilter(QWindow &window, HWND handle, QColor background)
-        : QObject(&window), handle_(handle),
+    WindowsFrameFilter(QWindow &window, HWND handle, QColor background, bool edgeResize)
+        : QObject(&window), handle_(handle), edgeResize_(edgeResize),
           brush_(CreateSolidBrush(RGB(background.red(), background.green(), background.blue())))
     {
         QCoreApplication::instance()->installNativeEventFilter(this);
@@ -69,6 +69,11 @@ public:
         if (event.hwnd != handle_)
             return false;
 
+        // Keep the native frame for maximization, but give the stream the entire client area.
+        if (!edgeResize_ && event.message == WM_NCHITTEST) {
+            *result = HTCLIENT;
+            return true;
+        }
         if (event.message == WM_ERASEBKGND && brush_) {
             RECT client{};
             if (GetClientRect(handle_, &client) && FillRect(reinterpret_cast<HDC>(event.wParam), &client, brush_)) {
@@ -103,13 +108,14 @@ private:
     }
 
     const HWND handle_;
+    const bool edgeResize_;
     const HBRUSH brush_;
     bool fullscreenMarked_ = false;
 };
 
 } // namespace
 
-bool installWindowsWindowFrame(QWindow &window, QColor resizeBackground)
+bool installWindowsWindowFrame(QWindow &window, QColor resizeBackground, bool edgeResize)
 {
     const auto handle = reinterpret_cast<HWND>(window.winId());
     constexpr LONG_PTR requiredStyles = WS_CAPTION | WS_THICKFRAME;
@@ -119,7 +125,7 @@ bool installWindowsWindowFrame(QWindow &window, QColor resizeBackground)
         return false;
     }
 
-    auto *filter = new WindowsFrameFilter(window, handle, resizeBackground);
+    auto *filter = new WindowsFrameFilter(window, handle, resizeBackground, edgeResize);
     // Keep the requested client size when removing the original title bar.
     constexpr UINT flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
     if (SUCCEEDED(extendFrame(handle)) && SetWindowPos(handle, nullptr, 0, 0, client.right, client.bottom, flags))

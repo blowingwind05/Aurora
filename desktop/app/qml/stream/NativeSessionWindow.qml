@@ -22,9 +22,7 @@ Window {
     property bool nativeWindowsFrame: false
     readonly property int videoTop: chrome.contentTop
     readonly property bool windowsChrome: Aurora.AuroraTheme.windows
-    readonly property int resizeInset: windowsChrome && !chrome.fullScreen && visibility !== Window.Maximized ? 5 : 0
-    readonly property rect videoViewport: Qt.rect(resizeInset, videoTop,
-        Math.max(0, width - resizeInset * 2), Math.max(0, height - videoTop - resizeInset))
+    readonly property rect videoViewport: Qt.rect(0, videoTop, width, Math.max(0, height - videoTop))
 
     width: 1040
     height: 640
@@ -333,33 +331,4 @@ Window {
                 session.setPrivacyMode(mode)
         }
     }
-
-    Repeater {
-        model: window.resizeInset > 0 ? [
-            Qt.LeftEdge, Qt.RightEdge, Qt.TopEdge, Qt.BottomEdge,
-            Qt.LeftEdge | Qt.TopEdge, Qt.RightEdge | Qt.TopEdge,
-            Qt.LeftEdge | Qt.BottomEdge, Qt.RightEdge | Qt.BottomEdge
-        ] : []
-
-        MouseArea {
-            required property int modelData
-            objectName: "streamResizeHandle-" + modelData
-            readonly property bool resizeLeft: (modelData & Qt.LeftEdge) !== 0
-            readonly property bool resizeRight: (modelData & Qt.RightEdge) !== 0
-            readonly property bool resizeTop: (modelData & Qt.TopEdge) !== 0
-            readonly property bool resizeBottom: (modelData & Qt.BottomEdge) !== 0
-            readonly property bool resizeHorizontal: resizeLeft || resizeRight
-            readonly property bool resizeVertical: resizeTop || resizeBottom
-
-            width: resizeHorizontal ? (resizeVertical ? 10 : window.resizeInset) : window.width - 20
-            height: resizeVertical ? (resizeHorizontal ? 10 : window.resizeInset) : window.height - 20
-            x: resizeLeft ? 0 : resizeRight ? window.width - width : 10
-            y: resizeTop ? 0 : resizeBottom ? window.height - height : 10
-            hoverEnabled: true
-            cursorShape: resizeHorizontal && resizeVertical ? (resizeLeft === resizeTop ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor)
-                : resizeHorizontal ? Qt.SizeHorCursor : Qt.SizeVerCursor
-            onPressed: window.startSystemResize(modelData)
-        }
-    }
-
 }
