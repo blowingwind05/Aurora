@@ -679,7 +679,7 @@ bool testFullscreenTransitions(bool revealOnly)
         if (trial == 0) {
             auto controller = (id<AuroraFullscreenTitleFixture>)viewer.window.toolbar.delegate;
             const auto frame = viewer.window.frame;
-            const NSPoint edge = NSMakePoint(NSMidX(frame), NSMaxY(frame) - 1);
+            const NSPoint edge = NSMakePoint(NSMidX(frame), NSMaxY(viewer.window.screen.frame) - 1);
             const NSPoint away = NSMakePoint(NSMidX(frame), NSMidY(frame));
             const auto now = CACurrentMediaTime();
             auto* view = reinterpret_cast<NSView*>(title->winId());
@@ -690,12 +690,15 @@ bool testFullscreenTransitions(bool revealOnly)
             if (!check(title->isVisible() && view.window.parentWindow == viewer.window &&
                        NSHeight(view.window.frame) == 44 && NSEqualRects(frame, viewer.window.frame) &&
                        !viewer.window.toolbar.visible, "hover reveals a separate full-width title panel")) return false;
-            [controller updateFullscreenTitleAt:away time:now + 0.5];
-            [controller updateFullscreenTitleAt:away time:now + 1.0];
+            [controller updateFullscreenTitleAt:edge time:now + 0.45];
+            [controller updateFullscreenTitleAt:edge time:now + 0.9];
+            if (!check(title->isVisible(), "the physical screen edge keeps the panel open")) return false;
+            [controller updateFullscreenTitleAt:away time:now + 0.95];
+            [controller updateFullscreenTitleAt:away time:now + 1.4];
             if (!check(!title->isVisible(), "leaving the top edge hides the overlay")) return false;
             updateAuroraCompanionState(viewer.sdl, R"({"fullScreenTopBarReveal":false,"fullScreenFloatingBall":false})");
-            [controller updateFullscreenTitleAt:edge time:now + 1.1];
             [controller updateFullscreenTitleAt:edge time:now + 1.5];
+            [controller updateFullscreenTitleAt:edge time:now + 1.9];
             if (!check(!title->isVisible(), "disabled hover stays hidden")) return false;
             SDL_KeyboardEvent key{};
             key.type = SDL_KEYDOWN;
