@@ -638,7 +638,10 @@ void SessionSupervisor::handleLine(QByteArray line)
 
     QVariantMap metrics;
     SessionControl::NetworkSample sample;
+    const bool awaitingSize = reportedVideoSize_.isEmpty();
     if (parseSample(line, metrics, sample, reportedVideoSize_)) {
+        if (awaitingSize && !reportedVideoSize_.isEmpty())
+            emit initialVideoSize(reportedVideoSize_);
         const bool poor = sample.poor;
         if (!networkClock_.isValid()) networkClock_.start();
         if (platform_ == Stream::RuntimePlatform::Windows && phase_ == Phase::Streaming &&

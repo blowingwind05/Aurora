@@ -14,6 +14,8 @@
 #include <QQmlEngine>
 #include <QTimer>
 #include <QWindow>
+#include <QScreen>
+#include "../../../runtime/stream/AuroraStreamWindow.h"
 
 StreamSessionWindow::StreamSessionWindow(QQmlEngine &engine, const QUrl &source)
     : engine_(engine), source_(source)
@@ -54,6 +56,16 @@ QString StreamSessionWindow::prepare(const QUuid &attempt, const QString &device
 
     connect(window, &QWindow::activeChanged, this, [this, window] {
         if (window_.get() == window && window->isActive()) emit activated();
+    });
+    connect(&session, &Aurora::Session::SessionSupervisor::initialVideoSize, window,
+            [window, initial = window->size(), fitted = false](const QSize &video) mutable {
+        if (fitted) return;
+        fitted = true;
+        if (window->visibility() != QWindow::Windowed || window->size() != initial || !window->screen()) return;
+        const QSize viewport = window->property("videoViewport").toRect().size();
+        const auto bounds = window->screen()->availableGeometry().marginsRemoved(window->frameMargins());
+        window->setGeometry(Aurora::Stream::initialVideoFrame(window->geometry(), viewport, video,
+                                                            bounds, window->minimumSize()));
     });
     object.release();
     window_.reset(window);

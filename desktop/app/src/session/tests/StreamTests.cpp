@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTemporaryDir>
+#include "../../../../runtime/stream/AuroraStreamWindow.h"
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -434,6 +435,23 @@ void checkWindowsJob(const QString &program)
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    const QRect frame(440, 200, 1040, 640);
+    const QSize viewport(1030, 591);
+    const QSize minimum(400, 280);
+    const QRect work(0, 0, 1920, 1040);
+    for (const QSize video : {QSize(1920, 1080), QSize(2940, 1912), QSize(1920, 1200),
+                              QSize(1080, 1920), QSize(3440, 1440)}) {
+        const auto fitted = initialVideoFrame(frame, viewport, video, work, minimum);
+        const auto content = fitted.size() - (frame.size() - viewport);
+        CHECK(work.contains(fitted));
+        CHECK(fitted.center() == frame.center());
+        CHECK(fitted.height() <= 936);
+        CHECK(qAbs(content.height() - double(content.width()) * video.height() / video.width()) <= 1);
+    }
+    CHECK(initialVideoFrame(frame, viewport, {}, work, minimum) == frame);
+    const QRect secondary(-1280, -80, 1280, 720);
+    CHECK(secondary.contains(initialVideoFrame(QRect(-490, 100, 1040, 640), viewport,
+                                              QSize(1600, 1200), secondary, minimum)));
     const auto arguments = app.arguments();
 #ifdef Q_OS_WIN
     if (arguments.size() == 3 && arguments.at(1) == "--supervisor")
