@@ -4,7 +4,6 @@
 #include <QMessageAuthenticationCode>
 #include <QtEndian>
 
-#include <algorithm>
 #include <cstring>
 
 namespace Aurora::Pairing {
@@ -44,7 +43,6 @@ QHostAddress addressFromBytes(const char *bytes, int length)
     return QHostAddress(address);
 }
 
-bool isDigit(char value) { return value >= '0' && value <= '9'; }
 }
 
 bool globalIpv6(const QHostAddress &address)
@@ -55,39 +53,34 @@ bool globalIpv6(const QHostAddress &address)
 
 QByteArray requestFrame(RequestKind kind)
 {
-    // Both requests have the same bounded size, including the newline.
-    switch (kind) {
-    case RequestKind::Pair: return QByteArrayLiteral("AURORA/PAIR/1\n");
-    case RequestKind::HostIdentity: return QByteArrayLiteral("AURORA/CERT/1\n");
-    case RequestKind::HostRoutes: return QByteArrayLiteral("AURORA/CERT/2\n");
-    case RequestKind::ClientGrant: return QByteArrayLiteral("AURORA/AUTH/1\n");
-    }
-    return {};
+    uint8_t frame[AURORA_PAIR_REQUEST_SIZE];
+    const auto size = aurora_pairing_request_frame(static_cast<aurora_pair_request_kind_t>(kind), frame, sizeof frame);
+    return QByteArray(reinterpret_cast<const char *>(frame), int(size));
 }
 
 std::optional<RequestKind> parseRequestFrame(const QByteArray &frame)
 {
-    if (frame == requestFrame(RequestKind::Pair))
-        return RequestKind::Pair;
-    if (frame == requestFrame(RequestKind::HostIdentity))
-        return RequestKind::HostIdentity;
-    if (frame == requestFrame(RequestKind::HostRoutes))
-        return RequestKind::HostRoutes;
-    if (frame == requestFrame(RequestKind::ClientGrant))
-        return RequestKind::ClientGrant;
-    return std::nullopt;
+    aurora_pair_request_kind_t kind;
+    if (!aurora_pairing_parse_request(reinterpret_cast<const uint8_t *>(frame.constData()), frame.size(), &kind))
+        return std::nullopt;
+    return static_cast<RequestKind>(kind);
 }
 
 QByteArray hostIdentityFrame(const QByteArray &certificateSha256)
 {
-    return certificateSha256.size() == HostCertificateSha256Size
-        ? QByteArray(1, '\2') + certificateSha256 : QByteArray{};
+    uint8_t frame[AURORA_HOST_IDENTITY_FRAME_SIZE];
+    if (!aurora_pairing_encode_host_identity(reinterpret_cast<const uint8_t *>(certificateSha256.constData()),
+                                              certificateSha256.size(), frame))
+        return {};
+    return QByteArray(reinterpret_cast<const char *>(frame), sizeof frame);
 }
 
 QByteArray parseHostIdentityFrame(const QByteArray &frame)
 {
-    return frame.size() == HostIdentityFrameSize && frame.at(0) == '\2'
-        ? frame.mid(1) : QByteArray{};
+    uint8_t digest[AURORA_SHA256_SIZE];
+    if (!aurora_pairing_parse_host_identity(reinterpret_cast<const uint8_t *>(frame.constData()), frame.size(), digest))
+        return {};
+    return QByteArray(reinterpret_cast<const char *>(digest), sizeof digest);
 }
 
 QByteArray hostRoutesFrame(const QByteArray &certificateSha256, const QList<QHostAddress> &addresses,
@@ -122,28 +115,26 @@ QByteArray hostRoutesFrame(const QByteArray &certificateSha256, const QList<QHos
     return frame;
 }
 
-std::optional<HostRoutes> parseHostRoutesFrame(const QByteArray &frame)
+static HostRoutes toHostRoutes(const aurora_host_routes_t &wire)
 {
-    if (frame.size() != HostRoutesFrameSize || frame.at(0) != '\3')
-        return std::nullopt;
-    const int count = static_cast<unsigned char>(frame.at(HostIdentityFrameSize));
-    if (count > HostRouteLimit)
-        return std::nullopt;
-
-    HostRoutes result{frame.mid(1, HostCertificateSha256Size), {}};
-    result.supportsClientGrant = count < HostRouteLimit && frame.endsWith(grantCapability);
-    if (result.supportsClientGrant && count <= HostRouteLimit - 2 &&
-        frame.mid(frame.size() - 32, grantInstanceTag.size()) == grantInstanceTag)
-        result.grantInstance = frame.mid(frame.size() - 32 + grantInstanceTag.size(), grantInstanceSize);
-    for (int index = 0; index < count; ++index) {
+    HostRoutes result{QByteArray(reinterpret_cast<const char *>(wire.cert_sha256), AURORA_SHA256_SIZE), {}};
+    result.supportsClientGrant = wire.supports_client_grant;
+    if (wire.has_grant_instance)
+        result.grantInstance = QByteArray(reinterpret_cast<const char *>(wire.grant_instance), AURORA_GRANT_INSTANCE_SIZE);
+    for (int i = 0; i < wire.ipv6_count; ++i) {
         Q_IPV6ADDR bytes{};
-        std::memcpy(bytes.c, frame.constData() + HostIdentityFrameSize + 1 + index * 16, 16);
-        const QHostAddress address(bytes);
-        if (!globalIpv6(address) || result.publicIpv6.contains(address))
-            return std::nullopt;
-        result.publicIpv6.append(address);
+        std::memcpy(bytes.c, wire.public_ipv6[i], sizeof(bytes.c));
+        result.publicIpv6.append(QHostAddress(bytes));
     }
     return result;
+}
+
+std::optional<HostRoutes> parseHostRoutesFrame(const QByteArray &frame)
+{
+    aurora_host_routes_t wire{};
+    if (!aurora_pairing_parse_host_routes(reinterpret_cast<const uint8_t *>(frame.constData()), frame.size(), &wire))
+        return {};
+    return toHostRoutes(wire);
 }
 
 QByteArray clientGrantInstance(const QString &sunshineSession)
@@ -161,14 +152,13 @@ QByteArray grantChallenge(const QByteArray &nonce, const QByteArray &hostFingerp
     if (nonce.size() != ClientProof::DigestSize || nonce == QByteArray(nonce.size(), '\0') ||
         hostFingerprint.size() != HostCertificateSha256Size || owner <= 0 || hostNode == clientNode)
         return {};
-    auto scope = QByteArrayLiteral("aurora-tailnet-scope/1\0");
-    for (const auto &part : {QByteArray::number(owner), tailnet.toUtf8(), hostNode.toUtf8(), clientNode.toUtf8()}) {
-        if (part.isEmpty() || part.size() > 512 || part.contains('\0'))
-            return {};
-        const auto length = qToBigEndian(quint16(part.size()));
-        scope.append(reinterpret_cast<const char *>(&length), sizeof(length));
-        scope.append(part);
-    }
+    const auto network = tailnet.toUtf8(), host = hostNode.toUtf8(), client = clientNode.toUtf8();
+    QByteArray scope(AURORA_GRANT_SCOPE_MAX, '\0');
+    const auto size = aurora_grant_scope(owner, network.constData(), network.size(),
+        host.constData(), host.size(), client.constData(), client.size(),
+        reinterpret_cast<uint8_t *>(scope.data()), scope.size());
+    if (!size) return {};
+    scope.resize(int(size));
     return QByteArray(1, '\4') + nonce + hostFingerprint +
         QCryptographicHash::hash(scope, QCryptographicHash::Sha256) +
         hostRoutesFrame(hostFingerprint, addresses, !grantInstance.isEmpty(), grantInstance);
@@ -176,13 +166,11 @@ QByteArray grantChallenge(const QByteArray &nonce, const QByteArray &hostFingerp
 
 std::optional<ClientGrantOffer> parseGrantChallenge(const QByteArray &frame)
 {
-    if (frame.size() != GrantChallengeFrameSize || frame.at(0) != '\4')
+    aurora_grant_challenge_t wire{};
+    if (!aurora_pairing_parse_grant_challenge(reinterpret_cast<const uint8_t *>(frame.constData()), frame.size(), &wire))
         return {};
-    const auto routes = parseHostRoutesFrame(frame.right(HostRoutesFrameSize));
-    const auto challenge = frame.mid(1, ClientProof::ChallengeSize);
-    if (!routes || routes->certificateSha256 != challenge.mid(ClientProof::DigestSize, ClientProof::DigestSize))
-        return {};
-    return ClientGrantOffer{challenge, *routes};
+    return ClientGrantOffer{QByteArray(reinterpret_cast<const char *>(wire.challenge), AURORA_CHALLENGE_SIZE),
+                            toHostRoutes(wire.routes)};
 }
 
 QByteArray grantProofFrame(const GrantProof &proof)
@@ -190,10 +178,12 @@ QByteArray grantProofFrame(const GrantProof &proof)
     if (proof.certificate.isEmpty() || proof.certificate.size() > ClientProof::MaxCertificateBytes ||
         proof.signature.isEmpty() || proof.signature.size() > ClientProof::MaxSignatureBytes)
         return {};
-    QByteArray frame(GrantProofHeaderSize, '\0');
-    qToBigEndian(quint16(proof.certificate.size()), frame.data());
-    qToBigEndian(quint16(proof.signature.size()), frame.data() + 2);
-    return frame + proof.certificate + proof.signature;
+    QByteArray frame(GrantProofHeaderSize + proof.certificate.size() + proof.signature.size(), '\0');
+    const auto size = aurora_pairing_encode_grant_proof(
+        reinterpret_cast<const uint8_t *>(proof.certificate.constData()), proof.certificate.size(),
+        reinterpret_cast<const uint8_t *>(proof.signature.constData()), proof.signature.size(),
+        reinterpret_cast<uint8_t *>(frame.data()), frame.size());
+    return size ? frame : QByteArray{};
 }
 
 int grantProofFrameSize(const QByteArray &header)
@@ -218,39 +208,33 @@ std::optional<GrantProof> parseGrantProof(const QByteArray &frame)
 
 QByteArray grantReplyFrame(GrantReply reply)
 {
-    switch (reply) {
-    case GrantReply::Rejected: return QByteArray(1, '\0');
-    case GrantReply::Accepted: return QByteArray(1, '\5');
-    case GrantReply::Unsupported: return QByteArray(1, '\6');
-    case GrantReply::Unavailable: return QByteArray(1, '\7');
-    }
-    return {};
+    uint8_t byte;
+    if (!aurora_pairing_encode_grant_reply(static_cast<aurora_grant_reply_t>(reply), &byte))
+        return {};
+    return QByteArray(1, char(byte));
 }
 
 std::optional<GrantReply> parseGrantReply(const QByteArray &frame)
 {
-    for (const auto reply : {GrantReply::Rejected, GrantReply::Accepted, GrantReply::Unsupported, GrantReply::Unavailable}) {
-        if (frame == grantReplyFrame(reply))
-            return reply;
-    }
-    return {};
+    const auto reply = aurora_pairing_parse_grant_reply(reinterpret_cast<const uint8_t *>(frame.constData()), frame.size());
+    if (reply == AURORA_GRANT_REPLY_INVALID)
+        return std::nullopt;
+    return static_cast<GrantReply>(reply);
 }
 
 QByteArray dialProof(const QByteArray &key, const QByteArray &challenge)
 {
-    return proof(QByteArrayLiteral("AURORA/PAIR/DIAL/1"), key, challenge);
+    return proof(QByteArrayLiteral(AURORA_PAIR_DIAL_DOMAIN), key, challenge);
 }
 
 Offer parseOffer(const QByteArray &frame)
 {
-    if (frame.size() == 1 && frame[0] == 0)
-        return {Offer::State::Rejected, {}, {}};
-    if (frame.size() != 37 || frame[0] != 1 ||
-        !std::all_of(frame.constBegin() + 1, frame.constBegin() + 33, [](char value) {
-            return isDigit(value) || (value >= 'a' && value <= 'f');
-        }) || !std::all_of(frame.constBegin() + 33, frame.constEnd(), isDigit))
+    aurora_pair_offer_t offer;
+    if (!aurora_pairing_parse_offer(reinterpret_cast<const uint8_t *>(frame.constData()), frame.size(), &offer))
         return {};
-    return {Offer::State::Ready, frame.mid(1, 32), frame.right(4)};
+    if (offer.rejected)
+        return {Offer::State::Rejected, {}, {}};
+    return {Offer::State::Ready, QByteArray(offer.marker), QByteArray(offer.pin)};
 }
 
 std::optional<EmbeddedSources> verifyEmbeddedSources(const QByteArray &frame, const QByteArray &key,

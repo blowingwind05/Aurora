@@ -19,9 +19,7 @@ struct HomeSheet: View {
     let onCopy: (String) -> Void
     let onOpenURL: (String) -> Void
     let addAccount: () -> Void
-    @State private var hostIpDraft = ""
     @State private var addressesOpen = false
-    @State private var removing = false
 
     // A refresh can remove the original selection. Never act on the first other device.
     private var device: AuroraDevice? {
@@ -33,7 +31,6 @@ struct HomeSheet: View {
         switch kind {
         case .deviceMore:
             if addressesOpen { return "复制 IP 地址" }
-            if removing { return "从列表移除" }
             return device?.name ?? "设备不可用"
         case .devicePower:
             guard let device, let action = store.pendingPowerAction else { return "电源操作" }
@@ -46,24 +43,13 @@ struct HomeSheet: View {
 
     var body: some View {
         CenteredDialog(title: title, back: addressesOpen ? returnToTools : nil,
-                       allowContentDrag: kind != .addHost, dismiss: store.closeSheet) {
+                       dismiss: store.closeSheet) {
             switch kind {
             case .deviceMore, .deviceApps, .devicePower:
                 if let device {
                     deviceContent(device)
                 } else {
                     note("设备已不在列表中，请关闭后刷新。")
-                }
-            case .addHost:
-                TextField("电脑局域网 IP，例如 192.168.31.204", text: $hostIpDraft)
-                    .textFieldStyle(.roundedBorder).font(.system(size: 14))
-                    .autocorrectionDisabled()
-                    .padding(.horizontal, 8).frame(minHeight: 44)
-                actions {
-                    PrimaryModalButton(title: "连接并添加",
-                                       disabled: hostIpDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-                        store.addDirectHost(hostIpDraft)
-                    }
                 }
             case .feedback:
                 HomeRow(title: "blowingwind05@mail.ustc.edu.cn", icon: .mail) {
@@ -135,9 +121,6 @@ struct HomeSheet: View {
                 }
                 .disabled(!target.online || !target.canStream)
             }
-        } else if removing {
-            note("要从本机列表移除「\(target.name)」吗？")
-            actions { DangerModalButton(title: "移除") { store.removeDevice(target) } }
         } else {
             tools(target)
         }
@@ -182,14 +165,6 @@ struct HomeSheet: View {
             if target.online && !target.supportsPower {
                 note("此设备未提供电源控制。")
             }
-            Button { removing = true } label: {
-                Text("从列表移除").font(.system(size: 14))
-                    .foregroundStyle(AuroraPalette.destructiveText)
-                    .padding(.horizontal, 8)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
         }
     }
 

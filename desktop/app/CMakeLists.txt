@@ -9,7 +9,7 @@ target_sources(Aurora PRIVATE
     src/ui/StreamSessionWindow.cpp src/ui/StreamSessionWindow.h
     src/desktop/HostNetworkInfo.cpp src/desktop/HostNetworkInfo.h
     src/desktop/NativeDesktop.cpp src/desktop/NativeDesktop.h
-    src/desktop/NativeDesktopCompanion.cpp src/desktop/NativeDesktopSessions.cpp src/desktop/NativeDesktopRouteQuality.cpp src/desktop/NativeDesktopPairing.cpp src/desktop/NativeDesktopPairingHost.cpp
+    src/desktop/NativeDesktopCompanion.cpp src/desktop/NativeDesktopSessions.cpp src/desktop/NativeDesktopPath.cpp src/desktop/NativeDesktopRouteQuality.cpp src/desktop/NativeDesktopPairing.cpp src/desktop/NativeDesktopPairingHost.cpp
     src/desktop/NativeDesktopWallpapers.cpp src/desktop/NativeDesktopPower.cpp
     src/desktop/NativeDevicePresence.cpp src/desktop/NativeDevicePresence.h
     src/platform/DesktopTray.cpp src/platform/DesktopTray.h src/platform/TrayMenuPlacement.h
@@ -32,8 +32,9 @@ if(WIN32)
         src/desktop/NativeDesktopHostProvisioning.cpp)
     target_link_libraries(Aurora PRIVATE dwmapi iphlpapi ole32 uuid)
     set_target_properties(Aurora PROPERTIES WIN32_EXECUTABLE ON)
-    target_link_options(Aurora PRIVATE "/ENTRY:mainCRTStartup" "/MANIFEST:EMBED"
-        "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/../Aurora.manifest")
+    # Let CMake supply the manifest to both incremental mt.exe and release link.exe.
+    target_sources(Aurora PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../Aurora.manifest")
+    target_link_options(Aurora PRIVATE "/ENTRY:mainCRTStartup")
 endif()
 if(APPLE)
     enable_language(OBJCXX)
@@ -65,7 +66,7 @@ if(WIN32)
     add_subdirectory(src/pairing/systemhost)
     target_link_libraries(Aurora PRIVATE AuroraSystemTailscale Aurora::SystemPairingCoordinator)
 endif()
-target_link_libraries(Aurora PRIVATE Qt${QT_VERSION_MAJOR}::Quick Qt${QT_VERSION_MAJOR}::QuickControls2
+target_link_libraries(Aurora PRIVATE Aurora::Shared Qt${QT_VERSION_MAJOR}::Quick Qt${QT_VERSION_MAJOR}::QuickControls2
     Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Widgets
     aurora_companion_client aurora_security
     aurora_native_platform aurora_native_discovery aurora_native_serverinfo aurora_native_pairing_client aurora_native_presence aurora_native_session

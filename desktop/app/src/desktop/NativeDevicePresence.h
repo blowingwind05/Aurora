@@ -41,6 +41,7 @@ private:
     void receiveScan(quint64 request, const Aurora::Presence::ScanResult &result);
     void sendEmbeddedProbes();
     void finishEmbeddedScan();
+    void publishTailnetScan(QList<Aurora::Discovery::PresentDevice> devices);
     void clearEmbeddedScan();
     void startRouteSurvey();
     void continueRouteSurvey();

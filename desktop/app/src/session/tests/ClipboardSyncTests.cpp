@@ -207,6 +207,36 @@ private slots:
         QVERIFY(f.engine.statusMessage().isEmpty());
     }
 
+    void retryDoesNotPushConcealedReplacement()
+    {
+        Fixture f;
+        f.engine.setEnabled(true);
+        f.read();
+        f.engine.notifyLocalClipboardChanged();
+        f.written("offline");
+        f.local = "private replacement";
+        f.concealed = true;
+        QTRY_COMPARE_WITH_TIMEOUT(f.pulls, 2, 4200);
+        QCOMPARE(f.pushed.size(), 1);
+        f.read();
+        QVERIFY(f.engine.available());
+    }
+
+    void lateWriteCannotRestoreOldDigest()
+    {
+        Fixture f;
+        f.engine.setEnabled(true);
+        f.read();
+        f.engine.notifyLocalClipboardChanged();
+        f.engine.setEnabled(false);
+        f.engine.setEnabled(true);
+        f.written();
+        f.read();
+        f.engine.notifyLocalClipboardChanged();
+        QCOMPARE(f.pushed.size(), 2);
+        f.written();
+    }
+
     void failedLocalWriteCanBeRetried()
     {
         Fixture f;

@@ -25,8 +25,7 @@ add_library(aurora_native_stream_control STATIC ControlAdapter.cpp ControlAdapte
 add_library(Aurora::StreamControl ALIAS aurora_native_stream_control)
 set_target_properties(aurora_native_stream_control PROPERTIES AUTOMOC ON CXX_EXTENSIONS OFF)
 target_compile_features(aurora_native_stream_control PUBLIC cxx_std_17)
-target_include_directories(aurora_native_stream_control PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../protocol/bitrate")
+target_include_directories(aurora_native_stream_control PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(aurora_native_stream_control PUBLIC aurora_native_stream aurora_native_serverinfo AuroraNativeTailscale)
 
 if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR))

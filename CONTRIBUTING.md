@@ -4,7 +4,7 @@
 
 ## 开发环境
 
-- **通用要求**：C++17、Qt Quick、CMake、PowerShell 7.3+、Python 3.10+、Go 1.27.4（用于构建内置 Tailscale 节点，见[节点构建说明](desktop/tailnet/README.md)）。
+- **通用要求**：C++17、Qt Quick、CMake、PowerShell 7.3+、Python 3.10+、Go 1.27.4（用于构建内置 Tailscale 节点，见[节点构建说明](desktop/packaging/Tailnet.md)）。
 - **Windows x64**：
   - Aurora 主程序与 Moonlight 引擎：Visual Studio x64 开发者环境 + Qt 6.6.3 MSVC x64 SDK（含 `qmake`、`windeployqt`）。
   - Sunshine 宿主引擎：MSYS2 UCRT64（GCC 14+、CMake、Ninja、GNU `windres` 及预处理器）。
@@ -34,7 +34,7 @@ $msys2 = 'C:\msys64'
 
 pwsh -File ./desktop/packaging/Build-Windows-Streamer.ps1 -Qmake $qmake
 pwsh -File ./desktop/packaging/Build-Windows-Sunshine.ps1 -Msys2Root $msys2
-pwsh -File ./desktop/tailnet/Build-Tailnet.ps1 -Runtime win-x64 -OutputDirectory ./desktop/obj/tailnet-win -RunTests -Windres (Join-Path $msys2 'ucrt64/bin/windres.exe')
+pwsh -File ./desktop/packaging/Build-Tailnet.ps1 -Runtime win-x64 -OutputDirectory ./desktop/obj/tailnet-win -RunTests -Windres (Join-Path $msys2 'ucrt64/bin/windres.exe')
 
 $streamer = 'C:\build\aurora\Streamer'
 $sunshine = 'C:\build\aurora\Sunshine'
@@ -48,7 +48,7 @@ pwsh -File ./desktop/packaging/Build-Windows.ps1 -StreamerDirectory $streamer -S
 以下以 Apple Silicon（`arm64`）原生构建为例；Intel 环境把 `arm64` 和 `osx-arm64` 换成 `x64` 和 `osx-x64`。如果 `qmake` 不在 `PATH` 中，传 `-Qmake` 指定完整路径：
 
 ```powershell
-pwsh -File ./desktop/tailnet/Build-Tailnet.ps1 -Runtime osx-arm64 -OutputDirectory ./desktop/obj/tailnet-mac -RunTests
+pwsh -File ./desktop/packaging/Build-Tailnet.ps1 -Runtime osx-arm64 -OutputDirectory ./desktop/obj/tailnet-mac -RunTests
 pwsh -File ./desktop/packaging/Build-Mac.ps1 -Architecture arm64 -TailscaleDirectory ./desktop/obj/tailnet-mac
 ```
 
@@ -65,6 +65,7 @@ GitHub Actions 在 `main` 上读取同名仓库变量，并通过 `AURORA_MAC_SI
 | [desktop/app/src/main.cpp](desktop/app/src/main.cpp) | Qt 进程入口与应用组装 |
 | [desktop/app/qml](desktop/app/qml) | `Main.qml`、页面、主题与串流会话控件 |
 | [desktop/app/src/ui](desktop/app/src/ui) | QML 状态桥接与串流窗口适配 |
+| [shared/](shared/README.md) | 跨端协议与业务规则。新增桌面和手机都需要的逻辑时，优先在这里实现一次并补跨端测试 |
 | [desktop/app/src/desktop](desktop/app/src/desktop) | 账号、设备、会话与被控流程编排 |
 | [desktop/app/src/adaptors](desktop/app/src/adaptors) | `host/`、`stream/`、`tailscale/` 子进程与协议适配层 |
 | [desktop/app/src/platform](desktop/app/src/platform) | 单实例、系统托盘、开机自启与平台窗口适配 |

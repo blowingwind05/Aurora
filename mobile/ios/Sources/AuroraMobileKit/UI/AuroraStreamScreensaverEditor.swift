@@ -14,7 +14,7 @@ struct StreamScreensaverEditor: View {
     @State private var failed = false
 
     private var canSave: Bool {
-        !session.watchOnly && session.device.certSha256Hex != nil && !store.savingWallpaper
+        session.privacyConfirmed && !session.privacyBusy && !session.watchOnly && session.device.certSha256Hex != nil && !store.savingWallpaper
             && !importing && draft != store.savedWallpaper
     }
 

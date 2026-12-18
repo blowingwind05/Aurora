@@ -31,6 +31,10 @@ class AuroraUpdateCheckerTest {
         val cases = listOf(
             Triple(releaseJson(" V0.8.0.1 "), 200, "发现新版本 0.8.0.1。"),
             Triple(releaseJson("v0.8"), 200, AuroraUpdateChecker.UP_TO_DATE),
+            Triple(releaseJson("\u3000V0.8\u00a0"), 200, AuroraUpdateChecker.UP_TO_DATE),
+            Triple(releaseJson(""), 200, AuroraUpdateChecker.UNRECOGNIZED_VERSION),
+            Triple("""{"draft":"false","prerelease":false,"tag_name":"9.9"}""".toByteArray(), 200, AuroraUpdateChecker.NO_STABLE_RELEASE),
+            Triple("""{"draft":true,"prerelease":false,"tag_name":"bad"}""".toByteArray(), 200, AuroraUpdateChecker.NO_STABLE_RELEASE),
             Triple(releaseJson("0.8.0.0"), 200, AuroraUpdateChecker.UP_TO_DATE),
             Triple(releaseJson("0.10"), 200, "发现新版本 0.10.0。"),
             Triple(releaseJson("0.7.9.1"), 200, "当前版本高于已发布的正式版本 0.7.9.1。"),

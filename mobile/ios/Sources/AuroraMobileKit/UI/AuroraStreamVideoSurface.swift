@@ -15,17 +15,24 @@ struct StreamVideoSurface: View {
     @State private var lastPoint: CGPoint?
     @State private var moved = false
 
-    private var videoSize: CGSize {
-        let dims = session.resolutionLabel.split(separator: "×").compactMap { Int($0) }
-        let w = dims.count == 2 ? dims[0] : session.activeDisplay.width
-        let h = dims.count == 2 ? dims[1] : session.activeDisplay.height
-        let ratio = CGFloat(max(1, w)) / CGFloat(max(1, h))
-        let width = min(size.width, size.height * ratio)
-        return CGSize(width: width, height: width / ratio)
+    @Environment(\.displayScale) private var displayScale
+
+    private func videoViewport(zoom: CGFloat, pan: CGSize) -> CGRect {
+        let w = session.frameWidth
+        let h = session.frameHeight
+        let pixels = AuroraNativeBridge.shared.computeViewport(
+            stageSize: CGSize(width: size.width * displayScale, height: size.height * displayScale),
+            remoteWidth: max(1, w), remoteHeight: max(1, h), zoomScale: zoom,
+            panOffset: CGSize(width: pan.width * displayScale,
+                              height: pan.height * displayScale))
+        return CGRect(x: pixels.minX / displayScale, y: pixels.minY / displayScale,
+                      width: pixels.width / displayScale, height: pixels.height / displayScale)
     }
 
     var body: some View {
-        let video = videoSize
+        let video = videoViewport(zoom: 1, pan: .zero).size
+        let viewport = videoViewport(zoom: session.zoomScale, pan: session.panOffset)
+        let scale = video.width > 0 ? viewport.width / video.width : 1
         ZStack {
             #if canImport(UIKit)
             UIKitVideoLayerBridge(engine: store.streamEngine, enabled: enabled, direct: mode == .directTouch)
@@ -46,8 +53,8 @@ struct StreamVideoSurface: View {
             }
         }
         .frame(width: video.width, height: video.height)
-        .scaleEffect(session.zoomScale)
-        .offset(session.panOffset)
+        .scaleEffect(scale)
+        .offset(x: viewport.midX - size.width / 2, y: viewport.midY - size.height / 2)
         .frame(width: size.width, height: size.height)
         .contentShape(Rectangle())
         .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("streamStage"))
@@ -154,9 +161,8 @@ private final class AppleTouchPencilVideoView: UIView {
     private func forward(_ touch: UITouch, _ phase: Phase) {
         guard let id = contacts[touch] else { return }
         if phase == .up || phase == .cancel { contacts.removeValue(forKey: touch) }
-        let location = touch.location(in: self)
-        let x = Float(min(1, max(0, location.x / max(1, bounds.width))))
-        let y = Float(min(1, max(0, location.y / max(1, bounds.height))))
+        // UIKit has already converted the contact to the fitted view's local coordinates.
+        let (x, y) = AuroraNativeBridge.shared.mapPointer(viewport: bounds, point: touch.location(in: self))
         if touch.type == .pencil {
             let pressure = touch.maximumPossibleForce > 0 ? Float(min(1, max(0, touch.force / touch.maximumPossibleForce))) : 0.5
             engine?.sendApplePencil(eventType: phase.rawValue, normX: x, normY: y, pressure: pressure,

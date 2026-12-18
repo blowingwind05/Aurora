@@ -5,7 +5,7 @@
 #include <QCryptographicHash>
 #include <QGuiApplication>
 #include <QPointer>
-#include <algorithm>
+#include <cstring>
 #include <utility>
 
 #ifdef Q_OS_WIN
@@ -18,17 +18,21 @@
 namespace Aurora::Session {
 namespace {
 
-constexpr int MaxBytes = 256 * 1024;
-const auto TooLarge = QStringLiteral("剪贴板文本超过 256 KB，已跳过同步");
-
-// An empty digest marks an oversized payload. Check the UTF-16 length first
-// to bound the temporary UTF-8 allocation even for a very large clipboard.
-QByteArray digest(const QString &text)
+aurora_clipboard_sample_t sampleFor(const QString &text, bool concealed, bool failed)
 {
-    if (text.size() > MaxBytes)
-        return {};
-    const auto bytes = text.toUtf8();
-    return bytes.size() <= MaxBytes ? QCryptographicHash::hash(bytes, QCryptographicHash::Sha256) : QByteArray{};
+    aurora_clipboard_sample_t sample{};
+    sample.failed = failed;
+    sample.concealed = concealed;
+    sample.bytes = text.size();
+    if (aurora_clipboard_needs_digest(sample)) {
+        const auto bytes = text.toUtf8();
+        sample.bytes = bytes.size();
+        if (aurora_clipboard_needs_digest(sample)) {
+            const auto digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+            std::memcpy(sample.sha256, digest.constData(), sizeof(sample.sha256));
+        }
+    }
+    return sample;
 }
 
 #ifdef Q_OS_WIN
@@ -114,10 +118,10 @@ LocalClipboardAdapter nativeLocalClipboardAdapter()
 ClipboardSyncEngine::ClipboardSyncEngine(LocalClipboardAdapter local, RemoteClipboardTransport remote, QObject *parent)
     : QObject(parent), local_(std::move(local)), remote_(std::move(remote))
 {
-    poll_.setInterval(1200);
+    poll_.setInterval(ACB_POLL_MS);
     retry_.setSingleShot(true);
     connect(&poll_, &QTimer::timeout, this, &ClipboardSyncEngine::syncNow);
-    connect(&retry_, &QTimer::timeout, this, &ClipboardSyncEngine::syncNow);
+    connect(&retry_, &QTimer::timeout, this, [this] { dispatch(ACB_RETRY); });
 }
 
 void ClipboardSyncEngine::setStatus(bool available, const QString &message)
@@ -132,155 +136,74 @@ void ClipboardSyncEngine::setStatus(bool available, const QString &message)
     }
 }
 
-void ClipboardSyncEngine::setEnabled(bool enabled)
+void ClipboardSyncEngine::setEnabled(bool value)
 {
-    if (enabled_ == enabled)
-        return;
-    ++generation_;
-    enabled_ = enabled;
-    localPending_ = false;
-    oversizedLocal_ = false;
-    lastSyncedHash_.clear();
-    retry_.stop();
-    retryMs_ = 2000;
-    poll_.stop();
-    setStatus(false, {});
-    emit enabledChanged();
-    if (enabled_) {
-        poll_.start();
-        syncNow();
-    }
-}
-
-void ClipboardSyncEngine::transportFailed(const QString &error)
-{
-    retry_.start(retryMs_);
-    retryMs_ = std::min(8000, retryMs_ * 2);
-    setStatus(false, error);
+    if (enabled() != value)
+        dispatch(value ? ACB_ENABLE : ACB_DISABLE);
 }
 
 void ClipboardSyncEngine::syncNow()
 {
-    if (!enabled_ || retry_.isActive() || writing_)
-        return;
-    if (localPending_) {
-        pushLocal();
-        return;
-    }
-    if (reading_)
-        return;
-    if (!remote_.readRemote || !remote_.writeRemote || !local_.readLocal || !local_.writeLocal) {
-        transportFailed(tr("剪贴板同步不可用"));
-        return;
-    }
-    reading_ = true;
-    remote_.readRemote([this, guard = QPointer<ClipboardSyncEngine>(this), generation = generation_,
-                        revision = localRevision_](const QString &error, const QString &text) {
-        if (!guard)
-            return;
-        reading_ = false;
-        if (generation != generation_) {
-            syncNow();
-            return;
-        }
-        // A newer local change owns the clipboard, even if its push has already completed.
-        if (revision != localRevision_)
-            return;
-        if (!error.isEmpty()) {
-            transportFailed(error);
-            return;
-        }
-        retryMs_ = 2000;
-        if (text.isEmpty()) {
-            setStatus(true, oversizedLocal_ ? TooLarge : QString{});
-            return;
-        }
-        const auto hash = digest(text);
-        if (hash.isEmpty()) {
-            setStatus(true, TooLarge);
-            return;
-        }
-        if (hash == lastSyncedHash_) {
-            setStatus(true, oversizedLocal_ ? TooLarge : QString{});
-            return;
-        }
-        // QClipboard can notify synchronously from setText().
-        const auto previous = lastSyncedHash_;
-        lastSyncedHash_ = hash;
-        const auto localError = local_.writeLocal(text);
-        if (!localError.isEmpty())
-            lastSyncedHash_ = previous;
-        else
-            oversizedLocal_ = false;
-        setStatus(true, localError);
-    });
+    dispatch(ACB_POLL);
 }
 
 void ClipboardSyncEngine::notifyLocalClipboardChanged()
 {
-    if (!enabled_)
-        return;
-    ++localRevision_;
-    localPending_ = true;
-    pushLocal();
+    dispatch(ACB_LOCAL_CHANGED);
 }
 
-void ClipboardSyncEngine::pushLocal()
+void ClipboardSyncEngine::dispatch(aurora_clipboard_event_t event, const QString &error,
+                                   const QString &text, bool concealed)
 {
-    if (writing_ || retry_.isActive())
-        return;
-    localPending_ = false;
-    if (!local_.readLocal || !remote_.writeRemote) {
-        transportFailed(tr("剪贴板同步不可用"));
-        return;
+    const auto step = aurora_clipboard_step(state_.get(), event, sampleFor(text, concealed, !error.isEmpty()));
+    if (event == ACB_DISABLE) {
+        poll_.stop();
+        retry_.stop();
+    } else if (event == ACB_ENABLE) {
+        poll_.start();
     }
-    QString text;
-    bool concealed = false;
-    const auto localError = local_.readLocal(text, concealed);
-    if (!localError.isEmpty()) {
-        localPending_ = true;
-        transportFailed(localError);
-        return;
+    if (step.retry_ms)
+        retry_.start(step.retry_ms);
+    switch (step.message) {
+    case ACB_CLEAR: setStatus(step.available, {}); break;
+    case ACB_ERROR: setStatus(step.available, error); break;
+    case ACB_TOO_LARGE: setStatus(step.available, tr("剪贴板文本超过 256 KB，已跳过同步")); break;
+    case ACB_KEEP: break;
     }
-    oversizedLocal_ = false;
-    if (concealed || text.isEmpty()) {
-        if (message_ == TooLarge)
-            setStatus(available_, {});
-        return;
+    if (event == ACB_ENABLE || event == ACB_DISABLE)
+        emit enabledChanged();
+
+    switch (step.action) {
+    case ACB_IDLE:
+        break;
+    case ACB_READ_LOCAL: {
+        QString local;
+        bool hidden = false;
+        const auto failure = local_.readLocal && remote_.writeRemote
+            ? local_.readLocal(local, hidden) : tr("剪贴板同步不可用");
+        dispatch(ACB_LOCAL_READ, failure, local, hidden);
+        break;
     }
-    const auto hash = digest(text);
-    if (hash.isEmpty()) {
-        oversizedLocal_ = true;
-        setStatus(available_, TooLarge);
-        return;
-    }
-    if (hash == lastSyncedHash_) {
-        if (message_ == TooLarge)
-            setStatus(available_, {});
-        return;
-    }
-    writing_ = true;
-    remote_.writeRemote(text, [this, guard = QPointer<ClipboardSyncEngine>(this), generation = generation_,
-                               hash](const QString &error) {
-        if (!guard)
-            return;
-        writing_ = false;
-        if (generation != generation_) {
-            syncNow();
-            return;
+    case ACB_WRITE_LOCAL:
+        dispatch(ACB_LOCAL_WRITTEN, local_.writeLocal(text));
+        break;
+    case ACB_READ_REMOTE:
+        if (!remote_.readRemote || !remote_.writeRemote || !local_.readLocal || !local_.writeLocal) {
+            dispatch(ACB_REMOTE_READ, tr("剪贴板同步不可用"));
+            break;
         }
-        if (!error.isEmpty()) {
-            // Re-read on retry so a concealed or superseded copy is never queued as text.
-            localPending_ = true;
-            transportFailed(error);
-            return;
-        }
-        lastSyncedHash_ = hash;
-        retryMs_ = 2000;
-        setStatus(true, {});
-        if (localPending_)
-            pushLocal();
-    });
+        remote_.readRemote([guard = QPointer<ClipboardSyncEngine>(this)](const QString &failure, const QString &value) {
+            if (guard)
+                guard->dispatch(ACB_REMOTE_READ, failure, value);
+        });
+        break;
+    case ACB_WRITE_REMOTE:
+        remote_.writeRemote(text, [guard = QPointer<ClipboardSyncEngine>(this)](const QString &failure) {
+            if (guard)
+                guard->dispatch(ACB_REMOTE_WRITTEN, failure);
+        });
+        break;
+    }
 }
 
 } // namespace Aurora::Session

@@ -3,6 +3,7 @@
 
 #include "ControlAdapter.h"
 #include "StreamProcess.h"
+#include "aurora_video.h"
 
 #include <QThread>
 
@@ -10,6 +11,12 @@
 #include <utility>
 
 namespace Aurora::Session {
+
+static QByteArray videoOptionKey(const QString &option)
+{
+    // Keep QString's exact comparison semantics at the C string boundary.
+    return option.contains(QChar::Null) ? QByteArray() : option.toUtf8();
+}
 
 SessionPlaybackSettings SessionSupervisor::freezePlayback(SessionPlaybackSettings settings)
 {
@@ -103,7 +110,10 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
     auto replacement = settings.sessionPreferences.toVariantMap();
     const int requestedKbps = replacement.take(QStringLiteral("bitrate")).toInt();
     const int savedKbps = previous.take(QStringLiteral("bitrate")).toInt();
-    if (platform_ == Stream::RuntimePlatform::Windows && previous == replacement && requestedKbps >= 500) {
+    const auto changePlan = aurora_video_change_plan_build(
+        platform_ == Stream::RuntimePlatform::Windows, allowHotFormat, previous == replacement,
+        requestedKbps, savedKbps, controls_.bitrate().liveLimitKbps());
+    if (changePlan.try_bitrate) {
         using Change = SessionControl::BitrateSessionController::Change;
         switch (controls_.bitrate().requestChange(requestedKbps, savedKbps)) {
         case Change::Unchanged: return false;
@@ -119,19 +129,15 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
         }
     }
 
-    // Format changes preserve the current encoder budget. Only start a combined
-    // change when the second request fits the live limit and recovery is safe.
-    const bool changeBitrate = requestedKbps != savedKbps;
-    const bool canSequence = requestedKbps >= 500 && requestedKbps <= controls_.bitrate().liveLimitKbps() &&
-        !quitsRemoteApp(worker_->arguments()) && !quitsRemoteApp(arguments);
-    if (allowHotFormat && platform_ == Stream::RuntimePlatform::Windows && (!changeBitrate || canSequence)) {
+    if (changePlan.try_format) {
         if (const auto plan = controls_.display().planVideoFormat(previous, replacement, reportedVideoSize_)) {
-            if (!canUseSessionControls() || controls_.bitrate().busy() || !controls_.privacy().allowsDisplayChanges() ||
-                controls_.display().blocksPlaybackReplacement() ||
-                controls_.safety().hasPendingAudioGainWrite())
+            const auto action = aurora_video_format_action(plan->alreadyCurrent, canUseSessionControls(),
+                controls_.bitrate().changing(), controls_.privacy().allowsDisplayChanges(),
+                controls_.display().blocksPlaybackReplacement());
+            if (action == AURORA_VIDEO_FORMAT_BLOCKED)
                 return reject(tr("当前无法热切换画面，请等待会话操作完成。"));
-            videoChange_ = VideoChange{std::move(settings), VideoStep::UpdatingFormat, changeBitrate ? requestedKbps : 0};
-            if (plan->alreadyCurrent) {
+            videoChange_ = VideoChange{std::move(settings), VideoStep::UpdatingFormat, changePlan.bitrate_after_format};
+            if (action == AURORA_VIDEO_FORMAT_CURRENT) {
                 finishVideoFormatChange(true, false, {});
                 return true;
             }
@@ -146,16 +152,21 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
         }
     }
 
-    if (platform_ == Stream::RuntimePlatform::Windows && quitsRemoteApp(worker_->arguments()))
+    const auto action = aurora_video_replacement_action(videoOptionKey(videoOption_).constData(),
+        platform_ == Stream::RuntimePlatform::MacOS, worker_ && quitsRemoteApp(worker_->arguments()),
+        controls_.allowsPlaybackReplacement(), quitsRemoteApp(arguments), controls_.safety().hasPendingAudioGainWrite());
+    switch (action) {
+    case AURORA_VIDEO_KEEP_CURRENT:
+        return reject(tr("当前会话无法应用这项画质设置，已保留原画面。"));
+    case AURORA_VIDEO_QUITS_APP:
         return reject(tr("停止串流会退出远端应用，当前会话无法更改画面设置。"));
-    if (platform_ == Stream::RuntimePlatform::Windows && !controls_.allowsPlaybackReplacement())
+    case AURORA_VIDEO_DISPLAY_BUSY:
         return reject(tr("请等待当前显示器操作完成，再更改画面设置。"));
-    if (platform_ == Stream::RuntimePlatform::Windows && quitsRemoteApp(arguments))
+    case AURORA_VIDEO_INVALID_ARGUMENTS:
         return reject(tr("无法应用这组画面设置。"));
-    if (controls_.safety().hasPendingAudioGainWrite())
+    case AURORA_VIDEO_AUDIO_PENDING:
         return reject(tr("采集音量调整尚未确认，请稍后重试画质设置。"));
-
-    if (platform_ == Stream::RuntimePlatform::MacOS) {
+    case AURORA_VIDEO_HANDOFF:
         if (!sendMacSwitchRequest())
             return reject(tr("当前播放无法安全交接，已保留原设置。"));
 
@@ -164,10 +175,12 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
         videoMessage_.clear();
         emit videoSettingsChanged();
         return true;
+    case AURORA_VIDEO_REPLACE:
+        videoChange_ = VideoChange{std::move(settings)};
+        return beginVideoReplacement();
+    default:
+        Q_UNREACHABLE();
     }
-
-    videoChange_ = VideoChange{std::move(settings)};
-    return beginVideoReplacement();
 }
 
 bool SessionSupervisor::beginVideoReplacement()
@@ -194,7 +207,12 @@ void SessionSupervisor::finishVideoFormatChange(bool applied, bool fallback, con
 {
     if (!videoChange_ || videoChange_->step != VideoStep::UpdatingFormat)
         return;
-    if (applied && videoChange_->bitrateAfterFormat) {
+    const auto result = aurora_video_format_result(applied, fallback, !message.isEmpty(),
+        videoOptionKey(videoOption_).constData(), controls_.display().state().value("videoFps").toInt(),
+        videoChange_->bitrateAfterFormat);
+    if (result.effective_fps)
+        videoChange_->requested.sessionPreferences.insert("fps", QString::number(result.effective_fps));
+    if (result.commit == AURORA_VIDEO_REQUEST_BITRATE) {
         // Keep both the previous settings and the original worker until the
         // encoder acknowledges the new budget. The display barrier is released.
         using Change = SessionControl::BitrateSessionController::Change;
@@ -209,9 +227,7 @@ void SessionSupervisor::finishVideoFormatChange(bool applied, bool fallback, con
     }
     auto settings = std::move(videoChange_->requested);
     videoChange_.reset();
-    if (fallback && applyVideoSettings(std::move(settings), false))
-        return;
-    if (applied) {
+    if (result.commit == AURORA_VIDEO_COMMIT_FORMAT) {
         const auto actualBitrate = confirmedVideoSettings_.value(QStringLiteral("bitrate"));
         view_.preferenceArguments = std::move(settings.preferenceArguments);
         view_.sessionPreferences = std::move(settings.sessionPreferences);
@@ -219,8 +235,8 @@ void SessionSupervisor::finishVideoFormatChange(bool applied, bool fallback, con
         if (!actualBitrate.isUndefined())
             confirmedVideoSettings_.insert(QStringLiteral("bitrate"), actualBitrate);
     }
-    if (!fallback)
-        videoMessage_ = applied ? QString() : message;
+    videoMessage_ = applied ? QString() : (result.default_error
+        ? tr("画质调整未生效，已保留原设置。") : message);
     emit videoSettingsApplied(applied, attempt_);
     emit videoSettingsChanged();
 }
@@ -310,27 +326,33 @@ void SessionSupervisor::restartVideo(VideoStep step)
     });
 }
 
+aurora_playback_stage_t SessionSupervisor::playbackStage() const
+{
+    if (!videoChange_) return AURORA_PLAY_NORMAL;
+    switch (videoChange_->step) {
+    case VideoStep::Draining: return AURORA_PLAY_DRAIN;
+    case VideoStep::Applying: return AURORA_PLAY_APPLY;
+    case VideoStep::Discarding: return AURORA_PLAY_DISCARD;
+    case VideoStep::Restoring: return AURORA_PLAY_RESTORE;
+    default: return AURORA_PLAY_NORMAL;
+    }
+}
+
 void SessionSupervisor::playbackFailed(SessionResult result)
 {
     const bool running = worker_ && worker_->state() != QProcess::NotRunning;
-    if (running && platform_ == Stream::RuntimePlatform::MacOS && videoChange_ &&
-        (videoChange_->step == VideoStep::Applying || videoChange_->step == VideoStep::Restoring)) {
-        // Wait for the native launcher to report readiness or exit. A user cancel can still stop it.
+    switch (aurora_playback_failure(playbackStage(), platform_ == Stream::RuntimePlatform::MacOS,
+                                   running, phase_ != Phase::Stopping && canRestartVideo())) {
+    case AURORA_PLAY_WAIT:
         videoMessage_ = tr("串流组件尚未确认播放状态。");
         emit videoSettingsChanged();
         return;
-    }
-    if (phase_ != Phase::Stopping && videoChange_ && videoChange_->step == VideoStep::Applying && canRestartVideo()) {
-        if (running) {
-            videoChange_->step = VideoStep::Discarding;
-            stopPlaybackWorker();
-        } else {
-            restartVideo(VideoStep::Restoring);
-        }
-    } else if (running) {
-        beginStop(result.reason);
-    } else {
-        finish(result);
+    case AURORA_PLAY_STOP_NEW:
+        videoChange_->step = VideoStep::Discarding;
+        return stopPlaybackWorker();
+    case AURORA_PLAY_START_OLD: return restartVideo(VideoStep::Restoring);
+    case AURORA_PLAY_STOP: return beginStop(result.reason);
+    default: return finish(result);
     }
 }
 

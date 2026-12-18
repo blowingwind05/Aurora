@@ -37,6 +37,7 @@ Item {
         width: 340
         deviceId: "fixture"
         displayName: "MacBook"
+        enabledTools: ["files", "terminal", "ports"]
         online: true
         canConnect: true
         lanAddress: ""
@@ -97,6 +98,7 @@ Item {
             for (let i = 0; i < columns.length; ++i) {
                 const button = columns[i].children.find(item => item.text === labels[i])
                 verify(button && button.icon.source.toString())
+                compare(button.enabled, i === 3)
                 compare(button.display, card.compactTools ? AbstractButton.TextUnderIcon : AbstractButton.TextBesideIcon)
                 compare(columns[i].width, more.parent.parent.width / 4)
             }

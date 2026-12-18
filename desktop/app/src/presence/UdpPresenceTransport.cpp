@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "UdpPresenceTransport.h"
 #include "PresenceAddress.h"
+#include "../../../../shared/protocol/aurora_presence.h"
 
 #include <QNetworkDatagram>
 #include <QNetworkProxy>
@@ -20,13 +21,11 @@ using aurora::tailscale::BackendState;
 
 constexpr int ReceiveBatchSize = 64;
 
-bool isLanAddress(const QHostAddress &address)
+quint32 broadcastFor(const LanSubnet &link)
 {
-    if (address.protocol() != QAbstractSocket::IPv4Protocol || address.isLoopback())
-        return false;
-    const auto ip = address.toIPv4Address();
-    const auto first = ip >> 24;
-    return first > 0 && first < 224 && (ip & 0xffc00000u) != 0x64400000u;
+    if (link.address.protocol() != QAbstractSocket::IPv4Protocol ||
+        link.mask.protocol() != QAbstractSocket::IPv4Protocol) return 0;
+    return aurora_lan_broadcast(link.address.toIPv4Address(), link.mask.toIPv4Address());
 }
 
 bool canBind(const QHostAddress &binding, QAbstractSocket::NetworkLayerProtocol family)
@@ -44,25 +43,20 @@ bool listen(QUdpSocket &socket, const QHostAddress &binding, QAbstractSocket::Ne
 
 bool LanSubnet::isUsable() const
 {
-    return isLanAddress(address) && mask.protocol() == QAbstractSocket::IPv4Protocol && mask.toIPv4Address() != 0;
+    return broadcastFor(*this) != 0;
 }
 
 QHostAddress LanSubnet::broadcastAddress() const
 {
-    return isUsable() ? QHostAddress(address.toIPv4Address() | ~mask.toIPv4Address()) : QHostAddress{};
+    const auto broadcast = broadcastFor(*this);
+    return broadcast ? QHostAddress(broadcast) : QHostAddress{};
 }
 
 bool LanSubnet::contains(const QHostAddress &remote) const
 {
     const auto candidate = normalizeMappedAddress(remote);
-    if (!isUsable() || !isLanAddress(candidate) || candidate == address)
-        return false;
-
-    const auto netmask = mask.toIPv4Address();
-    const auto ip = candidate.toIPv4Address();
-    const auto network = address.toIPv4Address() & netmask;
-    const auto host = ip & ~netmask;
-    return (ip & netmask) == network && host != 0 && host != ~netmask;
+    return isUsable() && candidate.protocol() == QAbstractSocket::IPv4Protocol &&
+           aurora_lan_contains(address.toIPv4Address(), mask.toIPv4Address(), candidate.toIPv4Address());
 }
 
 bool LanSubnet::operator==(const LanSubnet &other) const

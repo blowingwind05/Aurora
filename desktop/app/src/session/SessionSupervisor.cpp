@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "SessionSupervisor.h"
+#include "aurora_preferences.h"
 #include "LocalSecretStore.h"
 #include "ControlAdapter.h"
 #include "StreamProcess.h"
@@ -24,49 +25,30 @@ constexpr int runtimeDeadlineMs = 4000;
 constexpr int videoReadyDeadlineMs = 15000;
 constexpr int stopGraceMs = 6000;
 constexpr int maxProbeBytes = 256;
-constexpr int maxLineBytes = 160;
+constexpr int maxLineBytes = AURORA_CONNECTION_REPORT_LIMIT;
 
-bool parseSample(const QByteArray &line, QVariantMap &metrics, bool &poor, QSize &videoSize)
+bool parseSample(const QByteArray &line, QVariantMap &metrics, SessionControl::NetworkSample &sample, QSize &videoSize)
 {
-    const QByteArray prefix("aurora-connection/1,");
-    if (!line.startsWith(prefix))
-        return false;
-    const auto fields = line.mid(prefix.size()).split(',');
-    if (fields.size() != 9)
-        return false;
-
-    int values[9];
-    for (int index = 0; index < fields.size(); ++index) {
-        const auto &field = fields.at(index);
-        auto digits = field;
-        if (digits.startsWith('-') || digits.startsWith('+'))
-            digits.remove(0, 1);
-        if (digits.isEmpty() || !std::all_of(digits.cbegin(), digits.cend(), [](char ch) { return ch >= '0' && ch <= '9'; }))
-            return false;
-        bool parsed = false;
-        values[index] = field.toInt(&parsed);
-        if (!parsed)
-            return false;
-    }
-
-    if (values[0] > 0 && values[1] > 0) {
-        videoSize = QSize(values[0], values[1]);
-        metrics.insert("resolution", QStringLiteral("%1 \u00d7 %2").arg(values[0]).arg(values[1]));
+    aurora_connection_report_t report{};
+    if (!aurora_connection_parse(line.constData(), line.size(), &report)) return false;
+    sample = report.network;
+    if (report.width > 0 && report.height > 0) {
+        videoSize = QSize(report.width, report.height);
+        metrics.insert("resolution", QStringLiteral("%1 \u00d7 %2").arg(report.width).arg(report.height));
     }
     const QStringList codecs{QStringLiteral("H.264"), QStringLiteral("HEVC"), QStringLiteral("AV1")};
-    if (values[2] >= 1 && values[2] <= codecs.size())
-        metrics.insert("codec", codecs.at(values[2] - 1));
-    if (values[3] > 0)
-        metrics.insert("frameRate", QString::number(values[3] / 100.0, 'f', 1) + " FPS");
-    if (values[4] > 0)
-        metrics.insert("bitrate", QString::number(values[4] / 1000.0, 'f', 1) + " Mbps");
-    if (values[5] >= 0 && values[5] <= 10000)
-        metrics.insert("networkLoss", QString::number(values[5] / 100.0, 'f', 1) + '%');
-    if (values[6] >= 0)
-        metrics.insert("decodeTime", QString::number(values[6] / 1000.0, 'f', 1) + " ms");
-    if (values[7] > 0)
-        metrics.insert("latency", QString::number(values[7]) + " ms");
-    poor = values[8] == 1;
+    if (report.codec >= 1 && report.codec <= codecs.size())
+        metrics.insert("codec", codecs.at(report.codec - 1));
+    if (sample.fpsHundredths > 0)
+        metrics.insert("frameRate", QString::number(sample.fpsHundredths / 100.0, 'f', 1) + " FPS");
+    if (sample.receivedKbps > 0)
+        metrics.insert("bitrate", QString::number(sample.receivedKbps / 1000.0, 'f', 1) + " Mbps");
+    if (sample.lossHundredths >= 0 && sample.lossHundredths <= 10000)
+        metrics.insert("networkLoss", QString::number(sample.lossHundredths / 100.0, 'f', 1) + '%');
+    if (sample.decodeUs >= 0)
+        metrics.insert("decodeTime", QString::number(sample.decodeUs / 1000.0, 'f', 1) + " ms");
+    if (sample.rttMs > 0)
+        metrics.insert("latency", QString::number(sample.rttMs) + " ms");
     return true;
 }
 
@@ -359,11 +341,15 @@ void SessionSupervisor::launchPlayback()
 
 void SessionSupervisor::publishCompanionState(const QVariantMap &state)
 {
+    const bool adaptive = state.value("adaptiveBitrateEnabled", true).toBool();
+    controls_.bitrate().setAdaptiveEnabled(adaptive);
     if (!companionUiReady_ || phase_ != Phase::Streaming || !worker_ || worker_->state() != QProcess::Running)
         return;
     // This worker channel carries only display flags and bounded, non-secret status text.
     QJsonObject fields;
     fields.insert("unlockDialogRevision", state.value("unlockDialogRevision").toInt());
+    fields.insert("networkPath", state.value("networkPath").toString().left(32));
+    fields.insert("adaptiveBitrateEnabled", adaptive);
     for (const auto *key : {"clipboardEnabled", "autoUnlockEnabled", "hasUnlockPassword"})
         fields.insert(key, state.value(key).toBool());
     fields.insert("fullScreenFloatingBall", state.value("fullScreenFloatingBall", true).toBool());
@@ -376,9 +362,9 @@ void SessionSupervisor::publishCompanionState(const QVariantMap &state)
     for (const auto *key : {"floatingBallFeedback", "topBarRevealFeedback", "autoUnlockMessage", "clipboardSyncMessage"}) {
         auto message = state.value(key).toString().left(40);
         fields.insert(key, message);
-        while (encode().size() > StreamSession::PairedControlRequestLimit) {
+        while (!message.isEmpty() && encode().size() > StreamSession::PairedControlRequestLimit) {
             message.chop(1);
-            if (!message.isEmpty() && message.back().isHighSurrogate())
+            if (!message.isEmpty() && message.at(message.size() - 1).isHighSurrogate())
                 message.chop(1);
             fields.insert(key, message);
         }
@@ -612,7 +598,7 @@ void SessionSupervisor::handleLine(QByteArray line)
         return;
     }
     if (platform_ == Stream::RuntimePlatform::MacOS && line.startsWith(StreamSession::Reconfigure)) {
-        if (line.size() <= 128 && canChangeMacPlayback())
+        if (line.size() <= AURORA_SETTING_LINE_MAX && canChangeMacPlayback())
             emit playbackReconfigureRequested(QString::fromUtf8(line));
         else
             denyPlaybackReconfigure();
@@ -662,8 +648,14 @@ void SessionSupervisor::handleLine(QByteArray line)
     }
 
     QVariantMap metrics;
-    bool poor = false;
-    if (parseSample(line, metrics, poor, reportedVideoSize_)) {
+    SessionControl::NetworkSample sample;
+    if (parseSample(line, metrics, sample, reportedVideoSize_)) {
+        const bool poor = sample.poor;
+        if (!networkClock_.isValid()) networkClock_.start();
+        if (platform_ == Stream::RuntimePlatform::Windows && phase_ == Phase::Streaming &&
+            !controls_.display().switchActive() && !controls_.safety().hasPendingAudioGainWrite()) {
+            controls_.bitrate().observeNetwork(networkClock_.elapsed(), sample);
+        }
         if (metrics != metrics_ || poor != networkPoor_) {
             metrics_ = std::move(metrics);
             if (poor != networkPoor_) {
@@ -693,16 +685,17 @@ void SessionSupervisor::handleLine(QByteArray line)
             return;
         }
         const QByteArray prefix("aurora-stream-setting/1\t");
-        if (line.size() > 128 || !line.startsWith(prefix))
+        if (line.size() > AURORA_SETTING_LINE_MAX || !line.startsWith(prefix))
             return;
         const auto fields = line.mid(prefix.size()).split('\t');
-        static const QList<QByteArray> options{
-            "resolution", "fps", "bitrate", "video-codec", "hdr", "performance-overlay", "audio-config",
-            "audio-on-host", "mute-on-focus-loss", "absolute-mouse", "mouse-buttons-swap", "reverse-scroll-direction",
-            "clipboard-sync", "auto-unlock", "lock-on-end", "mute", "restore-audio", "capture-audio-gain", "privacy-mode",
-            "fullscreen-floating-ball", "fullscreen-top-bar-reveal"
+        if (fields.size() != 2 || fields.last().isEmpty()) return;
+        static const QList<QByteArray> desktopOptions{
+            "auto-unlock", "lock-on-end",
+            "fullscreen-floating-ball", "fullscreen-top-bar-reveal", "adaptive-bitrate"
         };
-        if (fields.size() == 2 && options.contains(fields.first()) && !fields.last().isEmpty())
+        const auto *spec = aurora_preference_find(fields.first().constData());
+        if (desktopOptions.contains(fields.first()) ||
+            (spec && spec->scope != AURORA_PREF_STARTUP && fields.first() != "display-mode"))
             emit preferenceChangeRequested(QString::fromLatin1(fields.first()), QString::fromUtf8(fields.last()));
     }
 }
@@ -738,23 +731,16 @@ void SessionSupervisor::workerFinished(int code, QProcess::ExitStatus status)
         }
         return nextProbe();
     }
-    const bool macHandoff = platform_ == Stream::RuntimePlatform::MacOS && videoChange_ &&
-        videoChange_->step == VideoStep::Draining;
-    if (macHandoff && status == QProcess::NormalExit && code == StreamSession::RouteSwitched &&
-        switchState_ == SwitchState::Requested) {
-        return restartVideo(VideoStep::Applying);
+    const bool normal = status == QProcess::NormalExit;
+    const bool acknowledged = normal && code == StreamSession::RouteSwitched && switchState_ == SwitchState::Requested;
+    switch (aurora_playback_exit(playbackStage(), platform_ == Stream::RuntimePlatform::MacOS,
+                                acknowledged, normal && code == 0, forcedStop_ || !normal)) {
+    case AURORA_PLAY_START_NEW: return restartVideo(VideoStep::Applying);
+    case AURORA_PLAY_START_OLD: return restartVideo(VideoStep::Restoring);
+    case AURORA_PLAY_DRAIN_FAILED: return finish({SessionEnd::WorkerStartFailed, code, forcedStop_});
+    case AURORA_PLAY_HANDOFF: return finish({SessionEnd::RouteSwitched, code});
+    default: break;
     }
-    if (!macHandoff && videoChange_ &&
-        (videoChange_->step == VideoStep::Draining || videoChange_->step == VideoStep::Discarding)) {
-        const bool first = videoChange_->step == VideoStep::Draining;
-        // The old process and its job must finish before creating another invitation.
-        if (forcedStop_ || status != QProcess::NormalExit || (first && code != 0))
-            return finish({SessionEnd::WorkerStartFailed, code, forcedStop_});
-        return restartVideo(first ? VideoStep::Applying : VideoStep::Restoring);
-    }
-    if (!macHandoff && status == QProcess::NormalExit && code == StreamSession::RouteSwitched &&
-        switchState_ == SwitchState::Requested)
-        return finish({SessionEnd::RouteSwitched, code});
     if (status == QProcess::NormalExit && code == StreamSession::TransportLost)
         return playbackFailed({SessionEnd::TransportLost, code});
     if (surface_.attachmentFailed())

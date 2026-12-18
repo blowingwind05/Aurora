@@ -229,6 +229,10 @@ private slots:
         QTest::addColumn<QString>("expected");
         QTest::newRow("newer") << release(" V0.8.0.1 ") << 200 << QStringLiteral("发现新版本 0.8.0.1。");
         QTest::newRow("normalizes-two-parts") << release("v0.8") << 200 << latest;
+        QTest::newRow("unicode-trim") << release("\\u3000V0.8\\u00a0") << 200 << latest;
+        QTest::newRow("empty-tag") << release("") << 200 << QStringLiteral("无法识别 GitHub 的正式版本号。");
+        QTest::newRow("string-false") << QByteArray(R"({"draft":"false","prerelease":false,"tag_name":"9.9"})") << 200 << noStable;
+        QTest::newRow("draft-before-tag") << QByteArray(R"({"draft":true,"prerelease":false,"tag_name":"bad"})") << 200 << noStable;
         QTest::newRow("normalizes-zero-revision") << release("0.8.0.0") << 200 << latest;
         QTest::newRow("numeric-order") << release("0.10") << 200 << QStringLiteral("发现新版本 0.10.0。");
         QTest::newRow("current-ahead") << release("0.7.9.1") << 200 << QStringLiteral("当前版本高于已发布的正式版本 0.7.9.1。");

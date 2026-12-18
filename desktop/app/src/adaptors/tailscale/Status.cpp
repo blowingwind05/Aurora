@@ -98,12 +98,8 @@ bool isPersonalNode(const QJsonObject &node)
 
 BackendState backendState(const QString &state)
 {
-    if (state == QLatin1String("Running")) return BackendState::Connected;
-    if (state == QLatin1String("NeedsLogin")) return BackendState::NeedsLogin;
-    if (state == QLatin1String("NeedsMachineAuth")) return BackendState::NeedsApproval;
-    if (state == QLatin1String("Stopped")) return BackendState::Stopped;
-    if (state == QLatin1String("Starting") || state == QLatin1String("NoState")) return BackendState::Starting;
-    return BackendState::Unknown;
+    const auto name = state.toUtf8();
+    return static_cast<BackendState>(aurora_tailnet_state(name.constData(), name.size()));
 }
 
 QUrl officialLoginUrl(const QString &raw)
@@ -119,26 +115,12 @@ QUrl officialLoginUrl(const QString &raw)
 
 bool isNodeAddress(const QString &literal, const QHostAddress &address)
 {
-    if (literal.contains(QLatin1Char('%')))
-        return false;
-    if (address.protocol() == QAbstractSocket::IPv4Protocol) {
-        static const QHostAddress tailnet(QStringLiteral("100.64.0.0"));
-        if (literal != address.toString() || !address.isInSubnet(tailnet, 10))
-            return false;
-        const auto ip = address.toIPv4Address();
-        // Preserve the legacy discovery exclusions for Tailscale service ranges.
-        const auto second = (ip >> 16) & 0xff;
-        const auto third = (ip >> 8) & 0xff;
-        return !(second == 100 && (third == 0 || third == 100)) &&
-            !(second == 115 && (third == 92 || third == 93)) &&
-            literal != QLatin1String("100.101.102.103");
-    }
-    if (address.protocol() != QAbstractSocket::IPv6Protocol)
-        return false;
-    static const QHostAddress tailnet(QStringLiteral("fd7a:115c:a1e0::"));
-    static const QHostAddress service(QStringLiteral("fd7a:115c:a1e0:b1a::"));
-    static const QHostAddress dns(QStringLiteral("fd7a:115c:a1e0::53"));
-    return address.isInSubnet(tailnet, 48) && !address.isInSubnet(service, 64) && address != dns;
+    if (literal.contains(QLatin1Char('%'))) return false;
+    if (address.protocol() == QAbstractSocket::IPv4Protocol)
+        return literal == address.toString() && aurora_ipv4_kind(address.toIPv4Address()) == AURORA_ADDRESS_TAILNET_NODE;
+    if (address.protocol() != QAbstractSocket::IPv6Protocol) return false;
+    const auto bytes = address.toIPv6Address();
+    return aurora_address_kind(bytes.c, sizeof(bytes.c)) == AURORA_ADDRESS_TAILNET_NODE;
 }
 
 struct Addresses

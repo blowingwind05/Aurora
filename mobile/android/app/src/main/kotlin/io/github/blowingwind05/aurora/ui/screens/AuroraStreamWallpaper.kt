@@ -68,7 +68,7 @@ internal fun StreamWallpaperEditor(
         }
     }
     val enabled = !loading && !state.savingWallpaper
-    val canSave = !session.watchOnly && session.device.supportsCustomScreensaver &&
+    val canSave = session.privacyConfirmed && !session.privacyBusy && !session.watchOnly && session.device.supportsCustomScreensaver &&
         !session.device.certSha256Hex.isNullOrBlank() && session.connectionError == null
     Row(
         Modifier.fillMaxSize().padding(start = 13.dp, end = 13.dp, top = 10.dp, bottom = 12.dp),

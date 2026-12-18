@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import CryptoKit
+import AuroraCoreC
 import Foundation
 import Network
 import Security
@@ -7,16 +8,17 @@ import Security
 /// The digest is of the paired PC's leaf certificate, not its public key or a CA.
 struct AuroraHostPin: Equatable, Sendable {
     let hex: String
+    private let digest: [UInt8]
 
     init?(_ value: String) {
-        guard value.utf8.count == 64, value.utf8.allSatisfy({
-            (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
-        }) else { return nil }
+        var bytes = [UInt8](repeating: 0, count: Int(AURORA_SHA256_SIZE))
+        guard value.withCString({ aurora_certificate_pin($0, value.utf8.count, false, &bytes) }) else { return nil }
+        digest = bytes
         hex = value.lowercased()
     }
 
     func matches(der: Data) -> Bool {
-        SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined() == hex
+        SHA256.hash(data: der).elementsEqual(digest)
     }
 
     func verify(_ trust: SecTrust) -> Bool {
@@ -77,10 +79,10 @@ struct AuroraTLSRoute: Sendable {
     }
 
     static func isTailnet(_ address: String) -> Bool {
-        if let ip = IPv4Address(address) {
-            return ip.rawValue[0] == 100 && ip.rawValue[1] & 0xc0 == 0x40
+        switch MobileAddressKind(address) {
+        case .tailnetNode, .tailnetReserved: return true
+        default: return false
         }
-        return IPv6Address(address)?.rawValue.starts(with: [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0]) == true
     }
 
     private struct Forward: Decodable {

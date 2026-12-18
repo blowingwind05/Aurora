@@ -53,13 +53,21 @@ public struct AuroraMobileRootView: View {
             }
         }
         .preferredColorScheme(.light)
+        .onAppear { store.setCoverForeground(scenePhase == .active) }
+        .onDisappear { store.setCoverForeground(false) }
         .onChange(of: store.browserLoginURL) { url in
             if let url {
                 store.browserLoginURL = nil
                 openURL(url)
             }
         }
+        .task(id: scenePhase == .active && store.currentView == .devices) {
+            if scenePhase == .active && store.currentView == .devices {
+                await store.refreshVisibleRoutes()
+            }
+        }
         .onChange(of: scenePhase) { phase in
+            store.setCoverForeground(phase == .active)
             if phase == .active && !store.accountRefreshing && AuroraNativeBridge.shared.isEmbeddedTailnetLinked {
                 store.refreshAccount()
             }
@@ -92,12 +100,7 @@ public struct AuroraMobileRootView: View {
 
     @ViewBuilder private var content: some View {
         if store.currentView == .stream, let session = store.activeSession {
-            AuroraStreamView(
-                store: store,
-                session: session,
-                onPullClipboard: pullClipboard,
-                onPushClipboard: { store.pushLocalClipboard(readPasteboard()) }
-            )
+            AuroraStreamView(store: store, session: session)
         } else {
             VStack(spacing: 0) {
                 ScrollView {
@@ -152,8 +155,7 @@ public struct AuroraMobileRootView: View {
             } else if let device, store.currentView == .terminal {
                 AuroraTerminalView(store: store, device: device)
             } else if let device {
-                AuroraFileClipboardView(store: store, device: device,
-                    onPullClipboard: pullClipboard, onPushClipboard: { store.pushLocalClipboard(readPasteboard()) })
+                AuroraFileView(store: store, device: device)
             } else {
                 SubpageHeader(title: "设备不可用", onBack: goBack)
             }
@@ -179,13 +181,6 @@ public struct AuroraMobileRootView: View {
         }
     }
 
-    private func pullClipboard() {
-        Task {
-            let remote = await store.pullRemoteClipboard()
-            if !remote.isEmpty { writePasteboard(remote) }
-        }
-    }
-
     private func launchURL(_ raw: String) {
         guard let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(CharacterSet(charactersIn: "#"))),
               let url = URL(string: encoded) else {
@@ -198,27 +193,13 @@ public struct AuroraMobileRootView: View {
     }
 
     private func copyText(_ text: String) {
-        writePasteboard(text)
-        store.showToast("已复制地址")
-    }
-
-    private func writePasteboard(_ text: String) {
         #if canImport(UIKit)
         UIPasteboard.general.string = text
         #elseif canImport(AppKit)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         #endif
-    }
-
-    private func readPasteboard() -> String {
-        #if canImport(UIKit)
-        return UIPasteboard.general.string ?? ""
-        #elseif canImport(AppKit)
-        return NSPasteboard.general.string(forType: .string) ?? ""
-        #else
-        return ""
-        #endif
+        store.showToast("已复制地址")
     }
 }
 
@@ -312,16 +293,14 @@ private struct AuroraPortForwardView: View {
     }
 }
 
-private struct AuroraFileClipboardView: View {
+private struct AuroraFileView: View {
     @ObservedObject var store: AuroraMobileStore
     let device: AuroraDevice
-    let onPullClipboard: () -> Void
-    let onPushClipboard: () -> Void
     @State private var photo: PhotosPickerItem?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SubpageHeader(title: "\(device.name) · 文件与剪贴板") { store.navigate(.devices) }
+            SubpageHeader(title: "\(device.name) · 文件") { store.navigate(.devices) }
             PhotosPicker(selection: $photo, matching: .images) {
                 HStack {
                     HomeIcon.folderSync.image()
@@ -346,17 +325,6 @@ private struct AuroraFileClipboardView: View {
                 let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
                 store.uploadFileData(fileName: "Photo_\(UUID().uuidString).\(ext)", data: data)
             }
-            VStack(alignment: .leading, spacing: 10) {
-                Text("剪贴板同步").font(.system(size: 14, weight: .semibold)).foregroundStyle(AuroraPalette.ink)
-                HStack(spacing: 8) {
-                    SecondaryModalButton(title: "复制电脑剪贴板", action: onPullClipboard)
-                    PrimaryModalButton(title: "发送到电脑剪贴板", disabled: false, action: onPushClipboard)
-                }
-            }
-            .padding(14)
-            .background(AuroraPalette.white, in: RoundedRectangle(cornerRadius: 11))
-            .overlay(RoundedRectangle(cornerRadius: 11).stroke(AuroraPalette.line, lineWidth: 1))
-
             if !store.remoteFiles.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("共享目录文件").font(.system(size: 14, weight: .semibold)).foregroundStyle(AuroraPalette.ink)

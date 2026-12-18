@@ -78,7 +78,8 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
         val profiles: List<AccountProfile>,
         val peers: List<PeerNode>,
     ) {
-        val running get() = backendState == "Running"
+        val nodeState get() = AuroraNative.tailnetState(backendState)
+        val running get() = nodeState == AuroraNative.NODE_CONNECTED
     }
 
     data class StreamRelayLease(
@@ -89,6 +90,7 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
     data class PairBridgeLease(
         val leaseId: String,
         val localPort: Int,
+        val scope: ByteArray,
     )
 
     data class PortForwardStatus(
@@ -335,18 +337,33 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
             StreamRelayLease(lease, port)
         }
 
+    suspend fun streamPath(lease: String): String = withContext(Dispatchers.IO) {
+        val result = rpc("stream-path", buildJsonObject { put("lease", lease) })
+        (result as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull ?: "unknown"
+    }
+
     suspend fun openPairBridge(peerId: String, peerIpv4: String, key32: ByteArray): PairBridgeLease? =
         withContext(Dispatchers.IO) {
             if (!ensureInitialized()) return@withContext null
             val b64 = Base64.getEncoder().encodeToString(key32)
             val obj = rpc("pair-open", buildJsonObject {
+                put("includeScope", true)
                 put("peerId", peerId)
                 put("address", peerIpv4)
                 put("key", b64)
             })?.jsonObject ?: return@withContext null
             val leaseId = obj["leaseId"]?.jsonPrimitive?.content ?: return@withContext null
-            val localPort = obj["localPort"]?.jsonPrimitive?.intOrNull ?: return@withContext null
-            PairBridgeLease(leaseId, localPort)
+            val localPort = obj["localPort"]?.jsonPrimitive?.intOrNull
+            val owner = obj["owner"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+            val scope = if (owner != null && obj["host"]?.jsonPrimitive?.contentOrNull == peerId)
+                AuroraNative.grantScope(owner, obj["tailnet"]?.jsonPrimitive?.contentOrNull.orEmpty().encodeToByteArray(),
+                    peerId.encodeToByteArray(), obj["client"]?.jsonPrimitive?.contentOrNull.orEmpty().encodeToByteArray())
+                else null
+            if (localPort == null || localPort !in 1..65535 || scope == null) {
+                closePairLease(leaseId)
+                return@withContext null
+            }
+            PairBridgeLease(leaseId, localPort, java.security.MessageDigest.getInstance("SHA-256").digest(scope))
         }
 
     suspend fun closeStreamLease(lease: String) = withContext(Dispatchers.IO) {

@@ -2,6 +2,7 @@
 package io.github.blowingwind05.aurora.protocol
 
 import java.security.MessageDigest
+import io.github.blowingwind05.aurora.core.AuroraNative
 import java.security.SecureRandom
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -22,14 +23,8 @@ data class SafetySnapshot(
 )
 
 enum class SafetyOption(val wire: String) {
-    Lock("lock"), Mute("mute"), Restore("restore"), Gain("gain");
-
-    internal fun valid(value: Int) = value in 0..(if (this == Gain) 100 else 1)
-
-    internal fun action(value: Int): String {
-        require(valid(value))
-        return if (this == Gain) "gain-$value" else wire + if (value == 1) "-on" else "-off"
-    }
+    // Wire keys are the existing preference keys. Ordinals follow aurora_safety_switches.
+    Lock("lock"), Mute("mute"), Restore("restore"), Gain("gain")
 }
 
 data class SessionSafetyState(
@@ -43,23 +38,21 @@ data class SessionSafetyState(
     val message: String? = null,
     val gainMessage: String? = null,
 ) {
-    fun available(option: SafetyOption): Boolean = option !in blocked && when (option) {
-        SafetyOption.Mute -> snapshot?.muteAvailable == true
-        SafetyOption.Restore -> snapshot?.keepMutedAvailable == true
-        SafetyOption.Lock -> snapshot?.lockAvailable == true
-        SafetyOption.Gain -> gain != null && !gainUnsupported
+    private fun plan(option: SafetyOption?, target: Int, values: IntArray): String? {
+        val flags = snapshot?.run {
+            booleanArrayOf(muted, restoreAudio, lockOnEnd, muteAvailable, keepMutedAvailable, lockAvailable)
+        }
+        val mask = blocked.fold(if (gainUnsupported) 1 shl SafetyOption.Gain.ordinal else 0) { bits, item ->
+            bits or (1 shl item.ordinal)
+        }
+        return AuroraNative.safetyPlan(flags, gain ?: -1, mask, option?.ordinal ?: -1, target, values)
     }
 
-    internal fun value(option: SafetyOption): Int? {
-        if (option == SafetyOption.Gain) return gain
-        val s = snapshot ?: return null
-        val enabled = when (option) {
-            SafetyOption.Lock -> s.lockOnEnd
-            SafetyOption.Mute -> s.muted
-            else -> s.restoreAudio
-        }
-        return if (enabled) 1 else 0
-    }
+    // One native projection per immutable snapshot, including all UI capabilities.
+    private val projection by lazy { IntArray(8).also { plan(null, -1, it) } }
+    fun available(option: SafetyOption) = projection[4 + option.ordinal] != 0
+    internal fun value(option: SafetyOption) = projection[option.ordinal].takeIf { it >= 0 }
+    internal fun action(option: SafetyOption, target: Int) = plan(option, target, IntArray(8))
 }
 
 /** A transport can change address. It cannot transfer a policy to another paired identity. */
@@ -92,7 +85,6 @@ internal object SafetyWire {
     const val PATH = "aurora-session-safety"
     private val idPattern = Regex("[0-9a-f]{32}")
     private val gain = Regex("0|[1-9][0-9]?|100")
-    private val state = Regex("(ok|starting) [01]( [01]){5}")
 
     fun launchField(id: String): String {
         require(idPattern.matches(id))
@@ -107,28 +99,29 @@ internal object SafetyWire {
         return "session=$id&action=$action"
     }
 
-    // Only called with a response from the authenticated, pinned POST. No trimming or prefix matches.
-    fun parse(action: String, code: Int, body: ByteArray): SafetyReply {
-        if (code == 404) return SafetyReply.Result.Unsupported
-        if (body.size !in 1..64) return SafetyReply.Result.Unknown
-        val text = body.toString(Charsets.US_ASCII)
-        if (code == 202 && text == "pending") return SafetyReply.Result.Pending
-        if (code != 200) return SafetyReply.Result.Unknown
-        when (text) {
-            "pending" -> return SafetyReply.Result.Pending
-            "unsupported" -> return SafetyReply.Result.Unsupported
-            "unavailable" -> return SafetyReply.Result.Unavailable
-            "rejected" -> return SafetyReply.Result.Rejected
-            "failed" -> return SafetyReply.Result.Failed
+    fun parse(action: String, code: Int, body: ByteArray): SafetyReply =
+        response(if (action.startsWith("gain-")) SafetyOption.Gain else null,
+            null, 0, code, body).reply
+
+    data class Decision(val reply: SafetyReply, val waitMs: Int, val matched: Boolean,
+                        val refused: Boolean, val refresh: Boolean)
+
+    // Same order as AURORA_SAFE_* in aurora_session.h. Only pinned POST results enter here.
+    fun response(option: SafetyOption?, target: Int?, attempt: Int, code: Int, body: ByteArray?): Decision {
+        val raw = AuroraNative.safetyResponse(option?.ordinal ?: -1, target ?: -1, target != null, attempt, code, body)
+        fun flag(index: Int) = raw[index] != 0
+        val reply = when (raw[0]) {
+            1 -> SafetyReply.Status(SafetySnapshot(flag(2), flag(3), flag(4), flag(5), flag(6), flag(7)))
+            2 -> SafetyReply.Gain(raw[1])
+            3 -> SafetyReply.Result.Starting
+            4 -> SafetyReply.Result.Pending
+            5 -> SafetyReply.Result.Unavailable
+            6 -> SafetyReply.Result.Unsupported
+            7 -> SafetyReply.Result.Rejected
+            8 -> SafetyReply.Result.Failed
+            else -> SafetyReply.Result.Unknown
         }
-        if (action.startsWith("gain-")) {
-            if (!text.startsWith("gain ") || !gain.matches(text.substring(5))) return SafetyReply.Result.Unknown
-            return SafetyReply.Gain(text.substring(5).toInt())
-        }
-        if (!state.matches(text)) return SafetyReply.Result.Unknown
-        if (text.startsWith("starting ")) return SafetyReply.Result.Starting
-        return SafetyReply.Status(SafetySnapshot(text[3] == '1', text[5] == '1', text[7] == '1',
-            text[9] == '1', text[11] == '1', text[13] == '1'))
+        return Decision(reply, raw[8], flag(9), flag(10), flag(11))
     }
 }
 
@@ -156,7 +149,8 @@ internal class SessionSafetyController(
         publish(next)
     }
 
-    private suspend fun request(action: String): SafetyReply {
+    private suspend fun request(action: String, option: SafetyOption? = null,
+                                target: Int? = null, attempt: Int = 0): SafetyWire.Decision {
         currentCoroutineContext().ensureActive()
         val result = try {
             post(SafetyWire.query(session.id, action))
@@ -166,7 +160,7 @@ internal class SessionSafetyController(
             null
         }
         currentCoroutineContext().ensureActive()
-        return result?.let { SafetyWire.parse(action, it.first, it.second) } ?: SafetyReply.Result.Unknown
+        return SafetyWire.response(option, target, attempt, result?.first ?: 0, result?.second)
     }
 
     fun start() {
@@ -180,27 +174,26 @@ internal class SessionSafetyController(
                 readUntilReady(true)
                 restore(SafetyOption.Gain)
             }
-            for (option in listOf(SafetyOption.Lock, SafetyOption.Mute, SafetyOption.Restore)) restore(option)
+            for (option in SafetyOption.entries) if (option != SafetyOption.Gain) restore(option)
         }
     }
 
     private suspend fun restore(option: SafetyOption) {
         if (!state.available(option)) return
         val target = saved(option) ?: return
-        if (target != state.value(option) && option.valid(target)) {
-            applyChange(option, target, remember = false)
-        }
+        val action = state.action(option, target) ?: return
+        applyChange(option, target, action, remember = false)
     }
 
     fun change(option: SafetyOption, target: Int) {
-        if (retired || !state.available(option) || state.value(option) == target) return
-        if (!option.valid(target)) return
+        if (retired) return
+        val action = state.action(option, target) ?: return
         if (option == SafetyOption.Gain) {
             if (gainJob?.isActive == true) return
-            gainJob = scope.launch { applyChange(option, target, remember = true) }
+            gainJob = scope.launch { applyChange(option, target, action, remember = true) }
         } else {
             if (settingsJob?.isActive == true) return
-            settingsJob = scope.launch { applyChange(option, target, remember = true) }
+            settingsJob = scope.launch { applyChange(option, target, action, remember = true) }
         }
     }
 
@@ -214,36 +207,33 @@ internal class SessionSafetyController(
     }
 
     private suspend fun readUntilReady(gain: Boolean) {
-        var wait = 350L
+        var attempt = 0
         while (!retired) {
-            val reply = request(if (gain) "gain-status" else "status")
-            if (accept(reply)) return
-            if (reply == SafetyReply.Result.Unsupported || reply == SafetyReply.Result.Rejected) {
+            val next = request(if (gain) "gain-status" else "status",
+                if (gain) SafetyOption.Gain else null, attempt = attempt++)
+            if (accept(next.reply)) return
+            if (next.refused) {
                 update(if (gain) state.copy(gainUnsupported = true, gain = null)
                     else state.copy(unsupported = true, gainUnsupported = true, snapshot = null, gain = null))
                 return
             }
-            delay(wait)
-            wait = minOf(4000L, wait * 2)
+            delay(next.waitMs.toLong())
         }
     }
 
-    private suspend fun applyChange(option: SafetyOption, target: Int, remember: Boolean) {
+    private suspend fun applyChange(option: SafetyOption, target: Int, action: String, remember: Boolean) {
         val gain = option == SafetyOption.Gain
         update(if (gain) state.copy(changingGain = true, gainMessage = null)
             else state.copy(changing = option, message = null))
-        var reply = request(option.action(target))
-        // A timeout can mean the write succeeded. Read back, never replay it blindly.
-        var wait = 350L
-        for (attempt in 1..4) {
-            if (reply !in listOf(SafetyReply.Result.Pending, SafetyReply.Result.Starting,
-                    SafetyReply.Result.Unavailable, SafetyReply.Result.Unknown)) break
-            delay(wait)
-            wait *= 2
-            reply = request(if (gain) "gain-status" else "status")
+        var next = request(action, option, target)
+        var attempt = 0
+        while (!retired && next.waitMs > 0) {
+            delay(next.waitMs.toLong())
+            next = request(if (gain) "gain-status" else "status", option, target, ++attempt)
         }
-        val confirmed = accept(reply)
-        val matched = confirmed && state.available(option) && state.value(option) == target
+        val reply = next.reply
+        accept(reply)
+        val matched = next.matched
         if (matched && remember && !retired) persist(option, target)
         val message = when {
             matched -> null
@@ -252,8 +242,8 @@ internal class SessionSafetyController(
             reply == SafetyReply.Result.Failed -> "被控端未能应用设置"
             else -> "被控端未确认设置，未保存偏好"
         }
-        val refused = reply == SafetyReply.Result.Unsupported || reply == SafetyReply.Result.Rejected
-        val recheck = !confirmed && !refused
+        val refused = next.refused
+        val recheck = next.refresh
         update(if (gain) state.copy(changingGain = false, gainMessage = message,
             gainUnsupported = refused, gain = if (recheck || refused) null else state.gain)
         else state.copy(changing = null, message = message, snapshot = if (recheck) null else state.snapshot,
@@ -274,6 +264,6 @@ internal class SessionSafetyController(
         settingsJob?.join()
         gainJob?.join()
         // After detach Sunshine accepts finish throughout its 45-second grace period.
-        return request("finish") is SafetyReply.Status
+        return request("finish").reply is SafetyReply.Status
     }
 }

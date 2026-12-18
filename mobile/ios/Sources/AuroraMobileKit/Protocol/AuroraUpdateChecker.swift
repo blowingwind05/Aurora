@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+import AuroraCoreC
 import CoreFoundation
 import Foundation
 
@@ -35,11 +36,10 @@ public enum AuroraUpdateChecker {
             self.revision = revision
         }
 
+        fileprivate var parts: [Int32] { [major, minor, patch, revision] }
+
         public static func < (lhs: AppVersion, rhs: AppVersion) -> Bool {
-            if lhs.major != rhs.major { return lhs.major < rhs.major }
-            if lhs.minor != rhs.minor { return lhs.minor < rhs.minor }
-            if lhs.patch != rhs.patch { return lhs.patch < rhs.patch }
-            return lhs.revision < rhs.revision
+            aurora_version_compare(lhs.parts, rhs.parts) < 0
         }
 
         public var displayString: String {
@@ -62,13 +62,10 @@ public enum AuroraUpdateChecker {
     }
 
     public static func parseVersion(_ text: String) -> AppVersion? {
-        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count >= 2 && parts.count <= 4 else { return nil }
         var values: [Int32] = [0, 0, 0, 0]
-        for (index, part) in parts.enumerated() {
-            guard let parsed = parseComponent(part) else { return nil }
-            values[index] = parsed
-        }
+        let length = text.utf8.count
+        let valid = text.withCString { aurora_version_parse($0, length, false, &values) }
+        guard valid else { return nil }
         return AppVersion(major: values[0], minor: values[1], patch: values[2], revision: values[3])
     }
 
@@ -80,27 +77,26 @@ public enum AuroraUpdateChecker {
             return invalidJsonError
         }
 
-        guard let object = parsed as? [String: Any],
-              isStrictFalse(object["draft"]),
-              isStrictFalse(object["prerelease"]),
-              let rawTag = object["tag_name"] as? String else {
+        let object = parsed as? [String: Any]
+        let tag = object?["tag_name"] as? String
+        var values: [Int32] = [0, 0, 0, 0]
+        let result = (tag ?? "").withCString { bytes in
+            aurora_update_release(current.parts, flag(object?["draft"]), flag(object?["prerelease"]),
+                                  tag == nil ? nil : bytes, tag?.utf8.count ?? 0, &values)
+        }
+        let latest = AppVersion(major: values[0], minor: values[1], patch: values[2], revision: values[3])
+        switch result {
+        case Int32(AURORA_UPDATE_INVALID_TAG):
+            return unrecognizedVersion
+        case Int32(AURORA_UPDATE_AVAILABLE):
+            return "发现新版本 \(latest.displayString)。"
+        case Int32(AURORA_UPDATE_CURRENT):
+            return upToDate
+        case Int32(AURORA_UPDATE_AHEAD):
+            return "当前版本高于已发布的正式版本 \(latest.displayString)。"
+        default:
             return noStableRelease
         }
-
-        var tag = rawTag.trimmingCharacters(in: .whitespacesAndNewlines)
-        if tag.first == "v" || tag.first == "V" {
-            tag.removeFirst()
-        }
-        guard let latest = parseVersion(tag) else {
-            return unrecognizedVersion
-        }
-        if latest > current {
-            return "发现新版本 \(latest.displayString)。"
-        }
-        if latest == current {
-            return upToDate
-        }
-        return "当前版本高于已发布的正式版本 \(latest.displayString)。"
     }
 
     public static func evaluateHttpResponse(status: Int, body: Data, currentVersion: String) -> String {
@@ -175,52 +171,10 @@ public enum AuroraUpdateChecker {
         }
     }
 
-    private static func isAsciiSpace(_ scalar: UnicodeScalar) -> Bool {
-        let v = scalar.value
-        return (v >= 0x09 && v <= 0x0d) || v == 0x20
-    }
-
-    private static func parseComponent(_ part: Substring) -> Int32? {
-        let scalars = Array(part.unicodeScalars)
-        var i = 0
-        while i < scalars.count && isAsciiSpace(scalars[i]) { i += 1 }
-        guard i < scalars.count else { return nil }
-
-        var sign: Int64 = 1
-        if scalars[i] == "+" {
-            i += 1
-        } else if scalars[i] == "-" {
-            sign = -1
-            i += 1
-        }
-
-        let digitStart = i
-        var acc: Int64 = 0
-        while i < scalars.count {
-            let v = scalars[i].value
-            if v >= 0x30 && v <= 0x39 {
-                acc = acc * 10 + Int64(v - 0x30)
-                if acc > Int64(Int32.max) + 1 { return nil }
-                i += 1
-            } else {
-                break
-            }
-        }
-        guard i > digitStart else { return nil }
-
-        while i < scalars.count && isAsciiSpace(scalars[i]) { i += 1 }
-        while i < scalars.count && scalars[i].value == 0 { i += 1 }
-        guard i == scalars.count else { return nil }
-
-        let signed = sign * acc
-        guard signed >= 0 && signed <= Int64(Int32.max) else { return nil }
-        return Int32(signed)
-    }
-
-    private static func isStrictFalse(_ value: Any?) -> Bool {
-        guard let number = value as? NSNumber else { return false }
-        guard CFGetTypeID(number as CFTypeRef) == CFBooleanGetTypeID() else { return false }
-        return !number.boolValue
+    private static func flag(_ value: Any?) -> Int32 {
+        guard let number = value as? NSNumber,
+              CFGetTypeID(number as CFTypeRef) == CFBooleanGetTypeID() else { return -1 }
+        return number.boolValue ? 1 : 0
     }
 
     private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {

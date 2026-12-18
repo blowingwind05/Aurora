@@ -4,6 +4,26 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
 }
 
+// Use the same C parser in host-side JVM tests and on the Android device.
+val protocolBuild = layout.buildDirectory.dir("protocol-jvm")
+val configureProtocolJvm by tasks.registering(Exec::class) {
+  inputs.files("src/main/cpp/CMakeLists.txt", "../../../shared/CMakeLists.txt", "../../../shared/AuroraShared.cmake")
+  outputs.file(protocolBuild.map { it.file("CMakeCache.txt") })
+  commandLine("cmake", "-S", file("src/main/cpp"), "-B", protocolBuild.get().asFile,
+      "-DCMAKE_BUILD_TYPE=Release", "-DJAVA_HOME=" + System.getProperty("java.home"))
+}
+val buildProtocolJvm by tasks.registering(Exec::class) {
+  dependsOn(configureProtocolJvm)
+  inputs.files(fileTree("../../../shared/protocol"), fileTree("../../../shared/session"),
+      fileTree("../../core/include"), "src/main/cpp/video_protocol_jni.cpp")
+  outputs.file(protocolBuild.map { it.file(System.mapLibraryName("aurora_shared_jni")) })
+  commandLine("cmake", "--build", protocolBuild.get().asFile, "--config", "Release", "--target", "aurora_shared_jni")
+}
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+  dependsOn(buildProtocolJvm)
+  systemProperty("java.library.path", protocolBuild.get().asFile.absolutePath)
+}
+
 android {
   namespace = "io.github.blowingwind05.aurora"
   compileSdk = 37

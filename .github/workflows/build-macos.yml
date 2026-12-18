@@ -7,6 +7,7 @@ on:
       - '.github/workflows/build-macos.yml'
       - '.gitmodules'
       - 'desktop/**'
+      - 'shared/**'
       - 'tests/Check-NativeDesktopPackage.py'
       - 'tests/qt-macos-stream-toolbar/**'
       - 'tests/qt-ui/**'
@@ -129,21 +130,21 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.AURORA_MACOS_COMPONENTS }}/streamer
-          key: aurora-macos-streamer-v2-${{ matrix.architecture }}-${{ env.AURORA_QT_VERSION }}-${{ steps.native-inputs.outputs.qt-archives }}-${{ steps.native-inputs.outputs.toolchain }}-${{ steps.native-inputs.outputs.image }}-${{ steps.native-inputs.outputs.streamer }}-${{ steps.qml-imports.outputs.digest }}-${{ hashFiles('desktop/CMakeLists.txt', 'desktop/app/CMakeLists.txt', 'desktop/app/src/**', 'desktop/Assets/**', 'desktop/runtime/stream/**', 'desktop/protocol/**', 'desktop/app/qml/stream/**', 'desktop/app/qml/common/**', 'desktop/packaging/Build-Mac-Streamer.sh', 'desktop/packaging/Build-NativeDesktop.py', 'desktop/packaging/Info.plist', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', 'tests/qt-macos-stream-toolbar/**', 'tests/qt-native-instance/**', '.gitmodules') }}
+          key: aurora-macos-streamer-v2-${{ matrix.architecture }}-${{ env.AURORA_QT_VERSION }}-${{ steps.native-inputs.outputs.qt-archives }}-${{ steps.native-inputs.outputs.toolchain }}-${{ steps.native-inputs.outputs.image }}-${{ steps.native-inputs.outputs.streamer }}-${{ steps.qml-imports.outputs.digest }}-${{ hashFiles('shared/protocol/**', 'shared/session/**', 'shared/*.cmake', 'shared/CMakeLists.txt', 'desktop/CMakeLists.txt', 'desktop/app/CMakeLists.txt', 'desktop/app/src/**', 'desktop/Assets/**', 'desktop/runtime/stream/**', 'desktop/app/qml/stream/**', 'desktop/app/qml/common/**', 'desktop/packaging/Build-Mac-Streamer.sh', 'desktop/packaging/Build-NativeDesktop.py', 'desktop/packaging/Info.plist', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', 'tests/qt-macos-stream-toolbar/**', 'tests/qt-native-instance/**', '.gitmodules') }}
 
       - name: Restore AuroraHost
         id: host-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.AURORA_MACOS_COMPONENTS }}/host
-          key: aurora-macos-host-v1-${{ matrix.architecture }}-privacy-${{ env.AURORA_MACOS_PRIVACY_PREVIEW }}-${{ steps.native-inputs.outputs.toolchain }}-${{ steps.native-inputs.outputs.image }}-${{ steps.native-inputs.outputs.sunshine }}-${{ hashFiles('desktop/runtime/host/**', 'desktop/protocol/bitrate/HostControl.h', 'desktop/protocol/identity/ClientProof.h', 'desktop/Assets/Aurora-mac-Dock-77.icns', 'desktop/packaging/Build-Mac-Sunshine.sh', 'desktop/packaging/Mac-Privacy-SOURCE.txt', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
+          key: aurora-macos-host-v1-${{ matrix.architecture }}-privacy-${{ env.AURORA_MACOS_PRIVACY_PREVIEW }}-${{ steps.native-inputs.outputs.toolchain }}-${{ steps.native-inputs.outputs.image }}-${{ steps.native-inputs.outputs.sunshine }}-${{ hashFiles('shared/protocol/**', 'desktop/runtime/host/**', 'desktop/Assets/Aurora-mac-Dock-77.icns', 'desktop/packaging/Build-Mac-Sunshine.sh', 'desktop/packaging/Mac-Privacy-SOURCE.txt', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
 
       - name: Restore AuroraTailnet
         id: tailnet-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.AURORA_MACOS_COMPONENTS }}/tailnet
-          key: aurora-macos-tailnet-v1-${{ matrix.architecture }}-${{ env.AURORA_GO_VERSION }}-${{ hashFiles('desktop/tailnet/Build-Tailnet.ps1', 'desktop/tailnet/*.go') }}
+          key: aurora-macos-tailnet-v1-${{ matrix.architecture }}-${{ env.AURORA_GO_VERSION }}-${{ hashFiles('shared/tailnet/**', 'desktop/packaging/Build-Tailnet.ps1', 'desktop/runtime/tailnet/*.go') }}
 
       - name: Verify restored macOS components
         id: components
@@ -192,16 +193,16 @@ jobs:
         uses: actions/cache@v4
         with:
           path: desktop/obj/aurora-tsnet/modules
-          key: aurora-go-modules-macos-${{ matrix.architecture }}-${{ hashFiles('desktop/tailnet/Build-Tailnet.ps1') }}
+          key: aurora-go-modules-macos-${{ matrix.architecture }}-${{ hashFiles('shared/tailnet/Source.ps1', 'desktop/packaging/Build-Tailnet.ps1') }}
 
       - name: Cache Go build results
         if: steps.components.outputs.tailnet != 'true'
         uses: actions/cache@v4
         with:
           path: desktop/obj/aurora-tsnet/cache
-          key: aurora-go-build-macos-${{ matrix.architecture }}-${{ hashFiles('desktop/tailnet/Build-Tailnet.ps1') }}-${{ hashFiles('desktop/tailnet/*.go') }}
+          key: aurora-go-build-macos-${{ matrix.architecture }}-${{ hashFiles('shared/tailnet/Source.ps1', 'desktop/packaging/Build-Tailnet.ps1') }}-${{ hashFiles('shared/tailnet/*.go', 'desktop/runtime/tailnet/*.go') }}
           restore-keys: |
-            aurora-go-build-macos-${{ matrix.architecture }}-${{ hashFiles('desktop/tailnet/Build-Tailnet.ps1') }}-
+            aurora-go-build-macos-${{ matrix.architecture }}-${{ hashFiles('shared/tailnet/Source.ps1', 'desktop/packaging/Build-Tailnet.ps1') }}-
 
       - name: Restore native compiler cache
         id: compiler-cache
@@ -273,7 +274,7 @@ jobs:
       - name: Build and test AuroraTailnet
         if: steps.components.outputs.tailnet != 'true'
         run: |
-          pwsh -NoProfile -File ./desktop/tailnet/Build-Tailnet.ps1 -Runtime "osx-$AURORA_ARCHITECTURE" -OutputDirectory "$AURORA_MACOS_COMPONENTS/tailnet" -RunTests
+          pwsh -NoProfile -File ./desktop/packaging/Build-Tailnet.ps1 -Runtime "osx-$AURORA_ARCHITECTURE" -OutputDirectory "$AURORA_MACOS_COMPONENTS/tailnet" -RunTests
 
       - name: Save tested AuroraTailnet
         if: steps.components.outputs.tailnet != 'true' && steps.tailnet-cache.outputs.cache-hit != 'true'

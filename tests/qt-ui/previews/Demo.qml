@@ -33,10 +33,6 @@ AuroraMainWindow {
     accountName: "林小满"
     accountSubtitle: "Tailscale"
     deviceModel: fixtures
-    enabledDeviceTools: ({
-        study: ["files", "terminal", "ports"],
-        studio: ["files", "terminal", "ports"]
-    })
 
     ListModel {
         id: fixtures

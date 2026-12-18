@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "../../desktop/protocol/bitrate/ClientProtocol.h"
-#include "../../desktop/protocol/bitrate/HostControl.h"
+#include "../../desktop/runtime/stream/qt-session/QtBitrate.h"
+#include "../../desktop/runtime/host/VideoBitrateControl.h"
 
 #include <QtGlobal>
 
@@ -37,6 +37,10 @@ int main()
 
     const ClientBitrate::Request set{QByteArray::fromStdString(token), "6000", 0};
     const auto query = ClientBitrate::query(set).toStdString();
+    const auto snapshot = control.status();
+    char mobileQuery[AURORA_BITRATE_QUERY_BYTES];
+    require(aurora_bitrate_plan(snapshot.data(), snapshot.size(), 6000, mobileQuery, sizeof(mobileQuery)) == 6000 &&
+            query == mobileQuery, "Mobile and desktop submit the same query to the host");
     const auto change = HostBitrate::parse(query, true);
     require(change && change->kbps == 6000, "Host parses the client's requested bitrate");
     require(!HostBitrate::parse(query, false), "Host requires an empty request body");
@@ -45,8 +49,15 @@ int main()
     require(control.submit(*change).empty(), "Host queues a change in the negotiated budget");
     require(control.submit(*change) == "busy", "Host only queues one change at a time");
 
+    for (int i = 0; i < 3; ++i) {
+        control.apply([](int) { return std::optional<int>{}; });
+        require(control.status() == "busy", "Delayed IDR keeps the original request in progress");
+        require(control.submit(*change) == "busy", "A warmup cannot be overtaken");
+    }
     control.apply([](int target) { return target + 1; });
     const auto applied = QByteArray::fromStdString(control.await());
+    require(aurora_bitrate_confirm(snapshot.data(), snapshot.size(), 6000, applied.constData(), applied.size()) == 6000,
+            "Mobile accepts the host's live encoder acknowledgement");
     require(!ClientBitrate::validatedLine(set, applied).isEmpty(), "Client accepts the matching encoder acknowledgement");
     const ClientBitrate::Request anotherTarget{set.session, "8000"};
     require(ClientBitrate::validatedLine(anotherTarget, applied).isEmpty(), "Client rejects an acknowledgement for another target");

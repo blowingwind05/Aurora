@@ -7,6 +7,7 @@
 #include "StreamSurface.h"
 #include "EmbeddedStatusClient.h"
 #include "SessionControlCore.h"
+#include "aurora_video.h"
 #include "../../../runtime/stream/AuroraStreamSessionProtocol.h"
 
 #include <QQueue>
@@ -224,6 +225,7 @@ protected:
 
 private:
     enum class VideoStep { Draining, Applying, Discarding, Restoring, UpdatingBitrate, UpdatingFormat };
+    aurora_playback_stage_t playbackStage() const;
     struct VideoChange
     {
         SessionPlaybackSettings requested;
@@ -325,6 +327,7 @@ private:
     QMetaObject::Connection ownerDestroyed_;
     Qt::WindowState previousWindowState_ = Qt::WindowNoState;
     QVariantMap metrics_;
+    QElapsedTimer networkClock_;
     QSize reportedVideoSize_;
     bool networkPoor_ = false;
     QElapsedTimer networkPoorSince_;

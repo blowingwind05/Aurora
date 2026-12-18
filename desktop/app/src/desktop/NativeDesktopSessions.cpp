@@ -56,6 +56,7 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
 {
     const auto runtime = Aurora::Stream::findStreamRuntime(applicationDirectory);
     sessionSupervisor = std::make_unique<SessionSupervisor>(runtime, tailnet.get());
+    initializePathObservation(applicationDirectory);
     connect(sessionSupervisor.get(), &SessionSupervisor::prepared, this, &NativeDesktop::receivePrepared);
     connect(sessionSupervisor.get(), &SessionSupervisor::phaseChanged, this, &NativeDesktop::schedulePublicIpv6Probe);
     connect(sessionSupervisor.get(), &SessionSupervisor::finished, this, &NativeDesktop::sessionFinished);
@@ -73,6 +74,11 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
             return;
         if (option == QLatin1String("display-mode"))
             return;
+        if (option == QLatin1String("adaptive-bitrate")) {
+            if (value == "on" || value == "off")
+                setAdaptiveBitrateEnabled(value == "on");
+            return;
+        }
         if (option == QLatin1String("fullscreen-top-bar-reveal")) {
             if (value == "on" || value == "off")
                 setFullScreenTopBarReveal(value == "on");
@@ -211,10 +217,11 @@ void NativeDesktop::connectionAccountReady(bool statusUnavailable)
     }
     connection->preferredLan = selected->lan;
     connection->tailnetFallback = selected->tailnet;
-    if (selected->lan)
-        connection->routes.enqueue(*selected->lan);
-    if (selected->tailnet)
-        connection->routes.enqueue(*selected->tailnet);
+    for (unsigned i = 0; i < 2; ++i) {
+        const int kind = aurora_route_initial(bool(selected->lan), bool(selected->tailnet), i);
+        if (kind == AURORA_ROUTE_NONE) break;
+        connection->routes.enqueue(kind == AURORA_ROUTE_LAN ? *selected->lan : *selected->tailnet);
+    }
     prepareNextRoute();
 }
 
@@ -459,6 +466,11 @@ void NativeDesktop::finishVideoSetting(bool applied, const QUuid &attempt)
         return;
 
     connection->playbackPreferences.overrides.insert(change.option, change.value);
+    if (change.option == "resolution") {
+        const auto fps = sessionSupervisor->videoSettings().value("fps").toString();
+        if (!fps.isEmpty())
+            connection->playbackPreferences.overrides.insert("fps", fps);
+    }
     selectSessionBitrate(connection->playbackPreferences, change.option, sessionSupervisor->videoSettings(), false);
     sessionSupervisor->synchronizePlaybackPreferences(playbackSettings(connection->playbackPreferences), change.option);
     const bool video = change.isVideoSetting();

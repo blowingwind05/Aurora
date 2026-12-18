@@ -52,6 +52,21 @@ final class AuroraMobileTests: XCTestCase {
         XCTAssertEqual(decoded?.name, "书房 Mac")
     }
 
+    func testDesktopViewportAndLocalPencilCoordinates() {
+        let bridge = AuroraNativeBridge.shared
+        let vp = bridge.computeViewport(stageSize: CGSize(width: 1001, height: 801),
+                                        remoteWidth: 1920, remoteHeight: 1080)
+        XCTAssertEqual(vp, CGRect(x: 0, y: 118, width: 1001, height: 564))
+        let zoom = bridge.computeViewport(stageSize: CGSize(width: 1001, height: 800),
+                                          remoteWidth: 1920, remoteHeight: 1080, zoomScale: 2,
+                                          panOffset: CGSize(width: 9999, height: -9999))
+        XCTAssertEqual(zoom, CGRect(x: 0, y: -328, width: 2002, height: 1128))
+        let (u, v) = bridge.mapPointer(viewport: CGRect(origin: .zero, size: zoom.size),
+                                       point: CGPoint(x: 500.5, y: 564))
+        XCTAssertEqual(u, 0.25)
+        XCTAssertEqual(v, 0.5)
+    }
+
     func testViewportAndTouchpadBallistics() {
         let bridge = AuroraNativeBridge.shared
         let vp = bridge.computeViewport(stageSize: CGSize(width: 2400, height: 1080), remoteWidth: 1920, remoteHeight: 1080)
@@ -136,6 +151,10 @@ final class AuroraMobileTests: XCTestCase {
         let cases: [(Data, Int, String)] = [
             (release(" V0.8.0.1 "), 200, "发现新版本 0.8.0.1。"),
             (release("v0.8"), 200, AuroraUpdateChecker.upToDate),
+            (release("\u{3000}V0.8\u{00a0}"), 200, AuroraUpdateChecker.upToDate),
+            (release(""), 200, AuroraUpdateChecker.unrecognizedVersion),
+            (Data(#"{"draft":"false","prerelease":false,"tag_name":"9.9"}"#.utf8), 200, AuroraUpdateChecker.noStableRelease),
+            (Data(#"{"draft":true,"prerelease":false,"tag_name":"bad"}"#.utf8), 200, AuroraUpdateChecker.noStableRelease),
             (release("0.8.0.0"), 200, AuroraUpdateChecker.upToDate),
             (release("0.10"), 200, "发现新版本 0.10.0。"),
             (release("0.7.9.1"), 200, "当前版本高于已发布的正式版本 0.7.9.1。"),

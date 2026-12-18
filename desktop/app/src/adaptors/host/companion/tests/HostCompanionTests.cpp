@@ -153,16 +153,16 @@ void run(const QDir &tls)
     };
     check(result("ping")["protocol"] == QStringLiteral("AURORA/AGENT/1"), "authenticated ping");
     check(result("system.capabilities")["features"] == QJsonArray{"clipboard","files","power","lockState"}, "capabilities");
-    check(result("system.lockState") == QJsonObject{{"locked",true},{"supported",true}}, "locked state");
+    check(result("system.lockState") == QJsonObject{{"locked",true},{"supported",true},{"sessionStateKnown",true}}, "locked state");
     for (bool focused : {false, true}) {
         passwordFocus = focused;
-        check(result("system.lockState") == QJsonObject{{"locked",true},{"supported",true},
+        check(result("system.lockState") == QJsonObject{{"locked",true},{"supported",true},{"sessionStateKnown",true},
             {"focusSupported",true},{"passwordFocused",focused}}, "locked state with password focus");
     }
     locked = false;
-    check(result("system.lockState") == QJsonObject{{"locked",false},{"supported",true}}, "unlocked state");
+    check(result("system.lockState") == QJsonObject{{"locked",false},{"supported",true},{"sessionStateKnown",true}}, "unlocked state");
     supported = false;
-    check(result("system.lockState") == QJsonObject{{"locked",false},{"supported",false}}, "unsupported state");
+    check(result("system.lockState") == QJsonObject{{"locked",false},{"supported",false},{"sessionStateKnown",false}}, "unsupported state");
     queryError = "query failed";
     check(call(client,"system.lockState")["error"].toObject()["code"] == -32000, "query failure");
     check(call(client,"system.lockState",{{"unknown",true}})["error"].toObject()["code"] == -32602, "invalid params");

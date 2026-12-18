@@ -61,6 +61,18 @@ Item {
             page.clear()
         }
 
+        function test_liveQualityControls() {
+            startSettings()
+            settings.clear()
+            verify(!findChild(menu, "codecSelect"))
+            verify(!findChild(menu, "hdr"))
+            click(menu, "adaptiveBitrate")
+            compare(Array.from(settings.signalArguments[0]), ["adaptive-bitrate", "off"])
+            menu.controlState = Object.assign({}, menu.controlState, {companion: {adaptiveBitrateEnabled: false}})
+            compare(findChild(menu, "adaptiveBitrate").Accessible.checked, false)
+            finishSettings()
+        }
+
         function test_bitrateReply_data() {
             return [{tag: "confirmed", success: true}, {tag: "rejected", success: false}]
         }
@@ -145,8 +157,6 @@ Item {
             const initial = menu.controlState
             const cases = [
                 ["resolution", "2560x1440", "resolutionSelect", "1440p"],
-                ["video-codec", "hevc", "codecSelect", "HEVC"],
-                ["hdr", "on", "hdr", true],
                 ["audio-config", "5.1", "audioConfigurationSelect", "5.1 环绕声"]
             ]
             for (const [key, value, name, expected] of cases) {
@@ -159,7 +169,7 @@ Item {
                 menu.controlState = Object.assign({}, initial, {pendingPreferences: pending, videoSettingsPending: true})
                 const control = findChild(menu, name)
                 compare(control.enabled, false)
-                compare(key === "hdr" ? control.Accessible.checked : control.displayText, expected)
+                compare(control.displayText, expected)
                 menu.controlState = Object.assign({}, initial, {videoSettingsErrorKey: key, videoSettingsMessage: "应用受限"})
                 compare(findChild(menu, key + "Error").text, "应用受限")
                 verify(control.enabled)

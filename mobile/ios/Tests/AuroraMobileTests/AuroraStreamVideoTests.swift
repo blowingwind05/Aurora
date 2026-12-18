@@ -15,13 +15,18 @@ final class AuroraStreamVideoTests: XCTestCase {
         XCTAssertFalse(AuroraAppleStreamEngine.detectHardwareCodecs().av1)
         for preference in UInt8(0)...3 {
             for hardware in [false, true] {
-                let mask = AuroraVideoCodec.mask(preference: preference, hdr: true, hevc: hardware)
+                let mask = AuroraVideoCodec.plan(preference: preference, server: 0x7F0301, hdr: true, hevc: hardware).formats
                 XCTAssertNotEqual(mask, 0)
                 XCTAssertEqual(mask & ~0x0301, 0)
                 if !hardware || preference == 1 { XCTAssertEqual(mask, 1) }
             }
         }
-        XCTAssertEqual(AuroraVideoCodec.mask(preference: 3, hdr: false, hevc: true), 0x0100)
+        let fallback = AuroraVideoCodec.plan(preference: 3, server: 0x70101, hdr: true, hevc: true)
+        XCTAssertEqual(fallback.formats, 0x0101)
+        XCTAssertFalse(fallback.hdr)
+        XCTAssertFalse(fallback.yuv444)
+        XCTAssertEqual(AuroraVideoCodec.plan(preference: 0, server: 1, hdr: true, hevc: true).formats, 1)
+        XCTAssertEqual(HostResolutionMode.p1080.resolveDimensions(hostWidth: 3440, hostHeight: 1440).width, 2580)
         XCTAssertNil(AuroraVideoCodec(format: 0x1000))
         XCTAssertNil(AuroraVideoCodec(format: 0x0004))
         XCTAssertEqual(AuroraVideoCodec(format: 0x0200), .hevc)

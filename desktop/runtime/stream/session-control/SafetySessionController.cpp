@@ -12,11 +12,31 @@ namespace {
 namespace Control = Stream::Control;
 using Action = Stream::SessionSafetyAction;
 
-Action safetySettingAction(QLatin1String key, bool enabled)
+Action safetySettingAction(int option, bool enabled)
 {
-    if (key == QLatin1String("lock-on-end")) return enabled ? Action::LockOn : Action::LockOff;
-    if (key == QLatin1String("mute")) return enabled ? Action::MuteOn : Action::MuteOff;
-    return enabled ? Action::RestoreOn : Action::RestoreOff;
+    // Adapt the shared switch order to the typed transport.
+    static constexpr Action actions[][2] = {
+        {Action::LockOff, Action::LockOn}, {Action::MuteOff, Action::MuteOn},
+        {Action::RestoreOff, Action::RestoreOn}
+    };
+    return actions[option][enabled];
+}
+
+aurora_safety_decision_t decision(const Control::Result &result, int option, int phase,
+                                  int target, bool previousUnsupported, int attempt)
+{
+    aurora_safety_step_t step{};
+    step.policy = AURORA_SAFE_DESKTOP;
+    step.phase = phase;
+    step.option = option;
+    step.target = target;
+    step.attempt = attempt;
+    step.previous_unsupported = previousUnsupported;
+    step.reply = result.status == Control::Status::CapabilityUnavailable ? AURORA_SAFE_UNSUPPORTED :
+                 result.status == Control::Status::SafetyRejected ? AURORA_SAFE_REJECTED :
+                 result.safety ? AURORA_SAFE_OK : result.audioGain ? AURORA_SAFE_GAIN : AURORA_SAFE_MISSING;
+    const auto state = StreamSession::nativeSafety(result.safety.value_or(Control::SessionSafetyState{}));
+    return aurora_safety_decide(step, result.safety ? &state : nullptr, result.audioGain.value_or(-1));
 }
 
 } // namespace
@@ -145,8 +165,9 @@ void SafetySessionController::requestSafety(const QString &option, bool enabled)
     for (const auto &setting : StreamSession::SafetyOptions) {
         if (option != QLatin1String(setting.name))
             continue;
-        if (!safetyState_ || safetyState_->starting || !((*safetyState_).*setting.capability) ||
-            (*safetyState_).*setting.confirmedValue == enabled)
+        if (!safetyState_) return;
+        const auto state = StreamSession::nativeSafety(*safetyState_);
+        if (!aurora_safety_view(&state, -1, setting.id, enabled, false).change)
             return;
         safetyChanges_.insert(option, {enabled, true});
         safetyMessageTimer_.stop();
@@ -173,7 +194,7 @@ bool SafetySessionController::sendPendingSafetyChange()
             safetyChanges_.erase(change);
             continue;
         }
-        if (startSessionSafety(safetySettingAction(QLatin1String(setting.name), change->enabled))) {
+        if (startSessionSafety(safetySettingAction(setting.id, change->enabled))) {
             ++change->attempts;
             return true;
         }
@@ -220,19 +241,19 @@ void SafetySessionController::completeSafety(const Control::Result &result)
 
     using Control::Status;
     const bool reading = safetyAction_ == Action::Status;
-    const bool unsupported = result.status == Status::CapabilityUnavailable;
-    // A missing reply may follow a successful write. Recheck before sending it again.
-    safetyConfirmed_ = result.safety && !result.safety->starting;
+    const auto next = decision(result, AURORA_SAFETY_STATUS, reading ? AURORA_SAFE_READ : AURORA_SAFE_WRITE,
+                               -1, unsupportedStatusSeen_, safetyReadBackoff_.takeAttempt());
+    safetyConfirmed_ = next.confirmed;
     if (safetyConfirmed_)
         safetyReadBackoff_.reset();
     if (result.safety && (!result.safety->starting || !safetyState_))
         safetyState_ = result.safety;
-    const bool missingStatus = reading && unsupported;
-    if (missingStatus && unsupportedStatusSeen_) {
+    if (next.unsupported) {
         safetyUnsupported_ = true;
         safetyState_.reset();
     }
-    unsupportedStatusSeen_ = missingStatus;
+    unsupportedStatusSeen_ = next.previous_unsupported;
+    const auto snapshot = StreamSession::nativeSafety(result.safety.value_or(Control::SessionSafetyState{}));
     if (!result.safety && result.status != Status::SafetyPending)
         qWarning() << "Session safety state unconfirmed, result:" << static_cast<int>(result.status);
     for (const auto &setting : StreamSession::SafetyOptions) {
@@ -240,23 +261,23 @@ void SafetySessionController::completeSafety(const Control::Result &result)
         auto change = safetyChanges_.find(key);
         if (change == safetyChanges_.end())
             continue;
-        const bool applied = safetyConfirmed_ && (*safetyState_).*setting.confirmedValue == change->enabled;
-        const bool rejected = !reading && safetyAction_ == safetySettingAction(QLatin1String(setting.name), change->enabled) &&
-            (unsupported || result.status == Status::SafetyRejected);
-        const bool failed = safetyUnsupported_ || rejected || change->expired() || (safetyConfirmed_ &&
-            (!((*safetyState_).*setting.capability) || change->attempts >= StreamSession::SafetyChange::MaxAttempts));
-        if (applied && change->userInitiated)
+        const bool refused = next.refused && safetyAction_ == safetySettingAction(setting.id, change->enabled);
+        const auto outcome = aurora_safety_pending(safetyConfirmed_ ? &snapshot : nullptr, setting.id,
+            change->enabled, change->attempts, change->expired(), safetyUnsupported_ || refused);
+        if (outcome == AURORA_SAFE_APPLIED && change->userInitiated)
             emit preferenceChangeRequested(key, change->enabled ? QStringLiteral("on") : QStringLiteral("off"));
-        else if (failed)
+        else if (outcome == AURORA_SAFE_DROP)
             reportSafetyFailure(change->userInitiated);
-        if (applied || failed)
+        if (outcome == AURORA_SAFE_APPLIED || outcome == AURORA_SAFE_DROP)
             safetyChanges_.erase(change);
     }
     if (canUseActiveSafetyControls()) {
         refreshAudioGain();
         restoreAudioGain();
     }
-    if (!safetyUnsupported_ && (!safetyConfirmed_ || (canUseActiveSafetyControls() && !safetyChanges_.isEmpty())))
+    if (next.delay_ms)
+        safetyRefresh_.start(next.delay_ms);
+    else if (!safetyUnsupported_ && canUseActiveSafetyControls() && !safetyChanges_.isEmpty())
         safetyRefresh_.start(safetyReadBackoff_.nextDelayMs());
     else
         safetyReadBackoff_.reset();
@@ -278,13 +299,18 @@ void SafetySessionController::revokeSessionSafety()
         transport_.cancelRequest(Channel::Safety, safetyRequest_);
 }
 
+aurora_safety_view_t SafetySessionController::gainView(int target) const
+{
+    const bool blocked = !canUseActiveSafetyControls() || !safetyState_ || safetyState_->starting ||
+        (!audioGainRequest_.isNull() && !writingAudioGain_);
+    return aurora_safety_view(nullptr, confirmedAudioGain_.value_or(-1), AURORA_SAFETY_GAIN, target, blocked);
+}
+
 QVariantMap SafetySessionController::audioGain() const
 {
     if (!transport_.context().streaming)
         return {};
-    const bool writable = confirmedAudioGain_.has_value() && canUseActiveSafetyControls() &&
-        safetyState_ && !safetyState_->starting &&
-        (audioGainRequest_.isNull() || writingAudioGain_.has_value());
+    const bool writable = gainView().available;
     return {{QStringLiteral("available"), confirmedAudioGain_.has_value()},
             {QStringLiteral("writable"), writable},
             {QStringLiteral("pending"), verifyingAudioGain_.has_value() ||
@@ -302,14 +328,13 @@ void SafetySessionController::refreshAudioGain()
 
 void SafetySessionController::restoreAudioGain()
 {
-    if (!audioGainPreferencePending_ || !confirmedAudioGain_ || !safetyState_ || safetyState_->starting ||
-        !canUseActiveSafetyControls())
+    if (!audioGainPreferencePending_ || !gainView().available)
         return;
     audioGainPreferencePending_ = false;
     if (queuedAudioGain_)
         return;
     const auto gain = transport_.preferences().value(QStringLiteral("capture-audio-gain")).toString().toInt();
-    if (gain != *confirmedAudioGain_) {
+    if (gainView(gain).change) {
         queuedAudioGain_ = gain;
         sendQueuedAudioGain();
     }
@@ -326,8 +351,9 @@ bool SafetySessionController::startAudioGain(std::optional<int> gain)
 
 void SafetySessionController::requestAudioGain(int gain)
 {
-    if (gain < 0 || gain > 100 || !confirmedAudioGain_ || !safetyState_ || safetyState_->starting || !canUseActiveSafetyControls() ||
-        (!audioGainRequest_.isNull() && !writingAudioGain_)) {
+    // A queued reversal can equal the last confirmed value until the in-flight write returns.
+    const auto view = gainView(gain);
+    if (!view.valid || !view.available) {
         return;
     }
     audioGainMessageTimer_.stop();
@@ -360,26 +386,29 @@ void SafetySessionController::completeAudioGain(const Control::Result &result)
         return;
     }
 
-    const bool missingStatus = !written && result.status == Control::Status::CapabilityUnavailable;
-    const bool unsupported = missingStatus && unsupportedGainStatusSeen_;
-    unsupportedGainStatusSeen_ = missingStatus;
+    const auto next = decision(result, AURORA_SAFETY_GAIN,
+        written ? AURORA_SAFE_WRITE : verifyingAudioGain_ ? AURORA_SAFE_VERIFY : AURORA_SAFE_READ,
+        written.value_or(verifyingAudioGain_.value_or(-1)), unsupportedGainStatusSeen_,
+        audioGainReadBackoff_.takeAttempt());
+    unsupportedGainStatusSeen_ = next.previous_unsupported;
 
-    if (result.audioGain && (!written || written == result.audioGain)) {
-        const auto verified = std::exchange(verifyingAudioGain_, std::nullopt);
+    if (next.confirmed) {
+        verifyingAudioGain_.reset();
         audioGainReadBackoff_.reset();
         confirmedAudioGain_ = result.audioGain;
-        if (written || verified == result.audioGain) {
+        if (next.matched) {
             audioGainMessageTimer_.stop();
             audioGainMessage_.clear();
         }
-        if (written || (verified == result.audioGain && !queuedAudioGain_))
+        if (next.matched && (written || !queuedAudioGain_))
             emit preferenceChangeRequested(QStringLiteral("capture-audio-gain"), QString::number(*result.audioGain));
         if (!written)
             restoreAudioGain();
         sendQueuedAudioGain();
-    } else if (written) {
+    } else if (next.verify_now) {
         reportAudioGainFailure(SessionControlText::tr("被控端未确认采集音量调整。"));
         // A lost reply may follow a successful write. Read back before sending any queued value.
+        audioGainReadBackoff_.reset();
         if (!startAudioGain()) {
             confirmedAudioGain_.reset();
             queuedAudioGain_.reset();
@@ -389,9 +418,9 @@ void SafetySessionController::completeAudioGain(const Control::Result &result)
     } else {
         qWarning() << "Session capture audio gain unconfirmed, result:" << static_cast<int>(result.status);
         confirmedAudioGain_.reset();
-        if (!unsupported) {
+        if (next.refresh) {
             audioGainProbed_ = false;
-            audioGainRefresh_.start(audioGainReadBackoff_.nextDelayMs());
+            audioGainRefresh_.start(next.delay_ms);
         } else {
             verifyingAudioGain_.reset();
         }

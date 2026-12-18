@@ -1,6 +1,6 @@
 # 上游引擎
 
-Windows 和 macOS 共用 Aurora 主仓的两个 Git 子模块。主仓里的子模块提交固定引擎版本，[EngineSources.json](EngineSources.json) 记录所基于的上游发行版。第一方的[运行时入口](../runtime/README.md)、[通信协议](../protocol/README.md)和 [AuroraTailnet](../tailnet/README.md)在 Aurora 主仓维护。
+Windows 和 macOS 共用 Aurora 主仓的两个 Git 子模块。主仓里的子模块提交固定引擎版本，[EngineSources.json](EngineSources.json) 记录所基于的上游发行版。第一方的[运行时入口](../runtime/README.md)、[通信协议](../../shared/README.md)和 [AuroraTailnet](../packaging/Tailnet.md)在 Aurora 主仓维护。
 
 | 组件 | 引擎源码 | Aurora 维护的子模块 |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ Get-Content (Join-Path $source 'app/backend/nvhttp.cpp')
 | --- | --- |
 | 目标和已配对证书 | [Moonlight 寻址](https://github.com/blowingwind05/moonlight-aurora/blob/f89e322c4b7de55fc0aaa3ccca11419e4f8a12eb/app/backend/computerseeker.cpp) · [HTTPS](https://github.com/blowingwind05/moonlight-aurora/blob/f89e322c4b7de55fc0aaa3ccca11419e4f8a12eb/app/backend/nvhttp.cpp) |
 | 配对与活动串流身份 | [Moonlight 配对](https://github.com/blowingwind05/moonlight-aurora/blob/f89e322c4b7de55fc0aaa3ccca11419e4f8a12eb/app/backend/nvpairingmanager.cpp) · [Sunshine GameStream](https://github.com/blowingwind05/Sunshine-aurora/blob/1d1e55da5ca5a11b9a36584f6d348f3543bf209c/src/nvhttp.cpp) · [Sunshine RTSP](https://github.com/blowingwind05/Sunshine-aurora/blob/1d1e55da5ca5a11b9a36584f6d348f3543bf209c/src/rtsp.cpp) |
-| 码率更新 | [主控协议](../protocol/bitrate/ClientProtocol.h) · [被控端协议](../protocol/bitrate/HostControl.h) · [Sunshine NVENC](https://github.com/blowingwind05/Sunshine-aurora/blob/1d1e55da5ca5a11b9a36584f6d348f3543bf209c/src/nvenc/nvenc_base.cpp) |
+| 码率更新 | [主控协议](../../shared/protocol/aurora_bitrate.h) · [被控端协议](../runtime/host/VideoBitrateControl.h) · [Sunshine NVENC](https://github.com/blowingwind05/Sunshine-aurora/blob/1d1e55da5ca5a11b9a36584f6d348f3543bf209c/src/nvenc/nvenc_base.cpp) |
 
 协议解析和码率状态机可独立运行测试。
 

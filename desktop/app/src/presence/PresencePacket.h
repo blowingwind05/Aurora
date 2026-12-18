@@ -7,13 +7,14 @@
 #include <QUuid>
 
 #include <optional>
+#include "../../../../shared/protocol/aurora_presence.h"
 
 namespace Aurora::Presence {
 
-inline constexpr quint16 Port = 48988;
-inline constexpr int PacketSize = 192;
-inline constexpr int NonceSize = 16;
-inline constexpr int NameSize = 140;
+inline constexpr quint16 Port = AURORA_PRESENCE_PORT;
+inline constexpr int PacketSize = AURORA_PRESENCE_PACKET_SIZE;
+inline constexpr int NonceSize = AURORA_PRESENCE_NONCE_SIZE;
+inline constexpr int NameSize = AURORA_PRESENCE_NAME_MAX;
 
 enum class Platform : quint8 { Unknown = 0, Windows = 1, MacOS = 2 };
 QString platformName(Platform platform);

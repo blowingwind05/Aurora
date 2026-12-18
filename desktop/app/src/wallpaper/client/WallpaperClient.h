@@ -3,14 +3,15 @@
 
 #include "Discovery.h"
 #include "StreamCommand.h"
+#include "aurora_presence.h"
 
 #include <QObject>
 #include <QPointer>
 
 namespace Aurora::Wallpaper {
 
-inline constexpr int MaxPreviewBytes = 512 * 1024;
-inline constexpr int MaxPreviewEdge = 960;
+inline constexpr int MaxPreviewBytes = AURORA_WALLPAPER_MAX_BYTES;
+inline constexpr int MaxPreviewEdge = AURORA_WALLPAPER_MAX_EDGE;
 
 // dataDirectory is the Aurora application-data directory. For tailnet devices,
 // pass the same authenticated account used to build the merged device catalog.

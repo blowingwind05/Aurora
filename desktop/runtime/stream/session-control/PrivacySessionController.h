@@ -3,7 +3,7 @@
 
 #include "SessionControlTransport.h"
 
-#include <QDeadlineTimer>
+#include "aurora_session.h"
 #include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
@@ -35,7 +35,7 @@ public:
     void cancelAppearance();
     void complete(const Stream::Control::Result &result);
     void revoke();
-    void clearRequest() { privacyRequest_ = {}; }
+    void clearRequest() { privacyRequest_ = {}; privacyTarget_.reset(); appearanceRequest_.reset(); aurora_privacy_revoke(&session_); }
 
 signals:
     void changed();
@@ -52,13 +52,11 @@ private:
     DisplaySessionController &display_;
     std::optional<Stream::Control::PrivacyState> privacyState_;
     QTimer privacyStatusPoll_{this};
-    StreamSession::SafetyReadBackoff privacyStatusBackoff_;
+    aurora_privacy_session_t session_ = aurora_privacy_initial();
     QUuid privacyRequest_;
     std::optional<Stream::Control::PrivacyState> privacyTarget_;
-    std::optional<QDeadlineTimer> screensaverRestore_;
     bool privacyPreferencePending_ = false;
     bool privacyDisplayOffConfirmed_ = false;
-    bool privacyStatusUnsupported_ = false;
     QTimer privacyFeedbackTimer_{this};
     QString privacyFeedback_;
     QTimer appearanceFeedbackTimer_{this};

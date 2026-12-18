@@ -30,7 +30,7 @@ Aurora 设备间的远控统一通过 Tailscale 核验账号、设备节点和�
 
 串流按网络可达性与质量自动选路，优先走已验真的局域网，条件允许时走公网 IPv6 或 Tailscale 中继，并支持会话内评估换路。详见[连接与会话授权](protocol-design/connection.md)。
 
-内置 `AuroraTailnet` 使用独立的 `tsnet` 节点、登录状态与数据目录，可以和系统安装的 Tailscale 并行在线。Windows 可在应用内切换内置节点或系统客户端，互不影响各自登录状态；macOS 使用内置节点，宿主仍可照常运行系统 Tailscale。详见 [AuroraTailnet](../desktop/tailnet/README.md)。
+内置 `AuroraTailnet` 使用独立的 `tsnet` 节点、登录状态与数据目录，可以和系统安装的 Tailscale 并行在线。Windows 可在应用内切换内置节点或系统客户端，互不影响各自登录状态；macOS 使用内置节点，宿主仍可照常运行系统 Tailscale。详见 [AuroraTailnet](../desktop/packaging/Tailnet.md)。
 
 ## 目录结构
 
@@ -38,6 +38,10 @@ Aurora 设备间的远控统一通过 Tailscale 核验账号、设备节点和�
 Aurora/
 ├── .github/workflows/              # Windows / macOS 构建、验收测试与来源证明
 ├── mobile/                         # 移动端代码与文档（尚无桌面同级发布包）
+├── shared/                         # 桌面和移动端共用的第一方实现
+│   ├── protocol/                   # C 接口与实现、Qt/C++ 适配、会话回包与重试规则
+│   ├── session/                    # 自适应码率等无 UI 依赖的会话策略
+│   └── tailnet/                    # 内置 tsnet 节点、路径判断、转发、RPC 和上游版本
 ├── desktop/                        # 桌面端产品、运行时与构建打包
 │   ├── Assets/                     # 正式随包分发的图标与默认壁纸素材
 │   ├── app/
@@ -45,7 +49,7 @@ Aurora/
 │   │   │   ├── common/             # AuroraTheme 主题、图标与公共控件
 │   │   │   ├── pages/              # 设备、账户、被控、设置与更多页面
 │   │   │   ├── shell/              # 主窗口框架、侧栏与导航
-│   │   │   └── stream/             # 串流顶栏、连接页、Mac/Win 控制中心与屏保编辑器
+│   │   │   ├── stream/             # 串流顶栏、连接页、Mac/Win 控制中心与屏保编辑器
 │   │   └── src/                    # Qt / C++ 应用逻辑
 │   │       ├── adaptors/           # 子进程与底层服务适配
 │   │       │   ├── host/           # AuroraHost 配置、启停与本地管理适配
@@ -62,9 +66,8 @@ Aurora/
 │   │       └── wallpaper/          # 壁纸发现、预览与本地缓存
 │   ├── runtime/                    # 第一方运行时入口与跨平台会话控制核心
 │   │   ├── host/                   # AuroraHost 入口与 privacy-overlay (Windows UIAccess 遮罩)
-│   │   └── stream/                 # AuroraStream 入口、qt-session 外壳与 session-control 核心
-│   ├── protocol/                   # 主仓维护的共享协议（bitrate、identity）
-│   ├── tailnet/                    # Go 编写的 AuroraTailnet (tsnet + 转发)
+│   │   ├── stream/                 # AuroraStream 入口、qt-session 外壳与 session-control 核心
+│   │   └── tailnet/                # AuroraTailnet 桌面进程入口、状态目录和测试
 │   ├── upstream/                   # 专用媒体引擎子模块与构建源码准备
 │   │   ├── moonlight-aurora/       # Moonlight fork，静态编入 AuroraStream
 │   │   └── sunshine-aurora/        # Sunshine fork，静态编入 AuroraHost

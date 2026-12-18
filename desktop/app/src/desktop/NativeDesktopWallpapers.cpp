@@ -212,7 +212,7 @@ void NativeDesktop::releaseWallpaperPreview()
 
 void NativeDesktop::finishWallpaperPreview(bool updated)
 {
-    wallpaperChecked.insert(wallpaperAttempt->cachePath, wallpaperClock.elapsed() + 120000);
+    wallpaperChecked.insert(wallpaperAttempt->cachePath, wallpaperClock.elapsed() + AURORA_WALLPAPER_REFRESH_MS);
     releaseWallpaperPreview();
     if (updated) {
         updateDeviceCatalog(tailnetStatus);

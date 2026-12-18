@@ -7,6 +7,19 @@ CONFIG(debug, debug|release) {
 }
 
 aurora_stream_engine {
+    INCLUDEPATH += $$PWD/shared/protocol $$PWD/shared/session
+    # Keep the source list explicit so an incremental build notices new units.
+    SOURCES += $$PWD/shared/protocol/aurora_bitrate.c \
+               $$PWD/shared/protocol/aurora_display_wire.c \
+               $$PWD/shared/protocol/aurora_identity.c \
+               $$PWD/shared/protocol/aurora_presence.c \
+               $$PWD/shared/protocol/aurora_session.c \
+               $$PWD/shared/protocol/aurora_session_wire.c \
+               $$PWD/shared/protocol/aurora_video.c \
+               $$PWD/shared/session/aurora_adaptive.cpp \
+               $$PWD/shared/session/aurora_preferences.cpp \
+               $$PWD/shared/session/aurora_clipboard.cpp \
+               $$PWD/shared/session/aurora_route.c
     TEMPLATE = lib
     TARGET = AuroraMoonlightEngine
     CONFIG += staticlib

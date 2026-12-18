@@ -3,16 +3,97 @@ import CryptoKit
 import Foundation
 import Security
 import XCTest
+import ImageIO
+import UniformTypeIdentifiers
 @testable import AuroraMobileKit
 
 final class CompanionProtocolTests: XCTestCase {
     private let hostID = "f102146d-58ca-421d-9cd5-e8d0bb81a795"
     private let pin = String(repeating: "a6", count: 32)
 
+    func testDeviceCoverCacheAndConditionalFallback() async throws {
+        let account = AccountProfile(id: "alice", name: "", login: "a", network: "net", address: "")
+        let binding = CompanionBinding(peerID: "pc", hostUUID: hostID, pin: pin, name: "PC", platform: "windows")
+        var inventory = CompanionInventory(known: ["pc": binding])
+        let offline = CompanionDiscovery.offline(binding, address: "100.64.0.2")
+        var live = offline
+        live.device.online = true
+        live.device.certSha256Hex = pin
+        live.device.lanAddress = "192.168.1.20"
+        XCTAssertEqual(DeviceCoverTarget(live, account: account, inventory: inventory)?.routes, ["100.64.0.2"])
+        inventory.attach("192.168.1.20", to: binding)
+        let target = try XCTUnwrap(DeviceCoverTarget(live, account: account, inventory: inventory))
+        XCTAssertEqual(target.routes, ["192.168.1.20", "100.64.0.2"])
+        XCTAssertNil(DeviceCoverTarget(live, account: account, inventory: CompanionInventory()))
+        let saved = try XCTUnwrap(DeviceCoverTarget(offline, account: account, inventory: inventory))
+        XCTAssertEqual(saved.key, target.key)
+        XCTAssertTrue(saved.routes.isEmpty)
+        var other = account
+        other.login = "different"
+        let isolated = try XCTUnwrap(DeviceCoverTarget(live, account: other, inventory: inventory))
+        XCTAssertNotEqual(target.key, isolated.key)
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = DeviceCoverCache(directory: directory)
+        let empty = await cache.cached(target)
+        XCTAssertNil(empty)
+        let pixels = try XCTUnwrap(CGContext(data: nil, width: 8, height: 6, bitsPerComponent: 8,
+            bytesPerRow: 32, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let output = NSMutableData()
+        let encoder = try XCTUnwrap(CGImageDestinationCreateWithData(output as CFMutableData,
+            UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(encoder, try XCTUnwrap(pixels.makeImage()), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(encoder))
+        let jpeg = output as Data
+        let revision = SHA256.hash(data: jpeg).map { String(format: "%02X", $0) }.joined()
+        let first = await cache.refresh(target, revision: "") { host, identity, query in
+            XCTAssertEqual(query, "revision=")
+            XCTAssertTrue(binding.matches(identity))
+            return host == "192.168.1.20" ? nil : (200, jpeg)
+        }
+        XCTAssertEqual(first?.revision, revision)
+        _ = await cache.refresh(target, revision: revision) { _, _, _ in
+            XCTFail("cooldown must skip the request")
+            return nil
+        }
+        let leaked = await cache.cached(isolated)
+        XCTAssertNil(leaked)
+        let reopened = DeviceCoverCache(directory: directory)
+        let old = await reopened.cached(saved)
+        XCTAssertEqual(old?.image.width, 8)
+        let unchanged = await reopened.refresh(target, revision: old?.revision ?? "") { host, _, query in
+            XCTAssertEqual(host, "192.168.1.20")
+            XCTAssertEqual(query, "revision=" + revision)
+            return (204, Data())
+        }
+        XCTAssertNil(unchanged)
+        let invalid = await DeviceCoverCache(directory: directory).refresh(target, revision: revision) { _, _, _ in
+            (200, Data([0xff, 0xd8, 0xff, 0xd9]))
+        }
+        XCTAssertNil(invalid)
+        let retained = await reopened.cached(saved)
+        XCTAssertEqual(retained?.revision, revision)
+
+        let cancelled = Task {
+            await cache.refresh(isolated, revision: "") { _, _, _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return (200, jpeg)
+            }
+        }
+        let stale = await cancelled.value
+        let staleFile = await cache.cached(isolated)
+        XCTAssertNil(stale)
+        XCTAssertNil(staleFile)
+    }
+
     func testStrictLeafDigestAndLiteralEndpoint() throws {
         let bytes = Data("host certificate".utf8)
         let digest = SHA256.hash(data: bytes).map { String(format: "%02X", $0) }.joined()
         let expected = try XCTUnwrap(AuroraHostPin(digest))
+        XCTAssertEqual(expected, AuroraHostPin(digest.lowercased()))
+        XCTAssertNil(AuroraHostPin(String(digest.dropLast()) + "\0"))
+        XCTAssertNil(AuroraHostPin(String(digest.dropLast()) + "Ｇ"))
         XCTAssertTrue(expected.matches(der: bytes))
         XCTAssertFalse(expected.matches(der: bytes + Data([0])))
         XCTAssertEqual(expected.hex, digest.lowercased())
@@ -53,11 +134,46 @@ final class CompanionProtocolTests: XCTestCase {
         XCTAssertEqual(frame["jsonrpc"] as? String, "2.0")
         XCTAssertEqual(frame["id"] as? Int, 9)
         let maximum = String(repeating: "é", count: 128 * 1024)
+        XCTAssertTrue(AuroraAgentClient.validClipboard(""))
+        XCTAssertTrue(AuroraAgentClient.validClipboard(String(repeating: "🌐", count: 65536)))
+        XCTAssertFalse(AuroraAgentClient.validClipboard("end\0"))
         XCTAssertTrue(AuroraAgentClient.validClipboard(maximum))
         XCTAssertFalse(AuroraAgentClient.validClipboard(maximum + "!"))
         XCTAssertFalse(AuroraAgentClient.validClipboard("one\0two"))
         XCTAssertThrowsError(try AuroraAgentClient.frame(id: 1, method: "test",
             params: ["payload": String(repeating: "x", count: 4 * 1024 * 1024)]))
+    }
+
+    func testClipboardRequiresStringField() throws {
+        func read(_ result: String) throws -> AuroraAgentClient.ClipboardResult {
+            let frame = #"{"jsonrpc":"2.0","id":7,"result":\#(result)}"#
+            return try AuroraAgentClient.decodeResult(Data(frame.utf8), requestId: 7)
+        }
+        XCTAssertTrue(try read(#"{"text":""}"#).text.isEmpty)
+        for invalid in ["{}", #"{"text":null}"#, #"{"text":1}"#, #"{"text":true}"#, #"{"text":[]}"#] {
+            XCTAssertThrowsError(try read(invalid))
+        }
+    }
+
+    func testAgentResponseRequiresOnlyAnObjectResult() throws {
+        func decode(_ frame: String) throws -> [String: Bool] {
+            try AuroraAgentClient.decodeResult(Data(frame.utf8), requestId: 7)
+        }
+        let good = #"{"jsonrpc":"2.0","id":7,"result":{"ok":true}}"#
+        XCTAssertEqual(try decode(good), ["ok": true])
+        XCTAssertThrowsError(try decode(#"{"jsonrpc":"2.0","id":7,"result":{"ok":"true"}}"#))
+        XCTAssertThrowsError(try decode(#"{"jsonrpc":"2.0","id":7,"result":{"ok":1}}"#))
+        for invalid in [
+            good.replacingOccurrences(of: "2.0", with: "1.0"),
+            good.replacingOccurrences(of: "7", with: "8"),
+            good.replacingOccurrences(of: "7", with: #""7""#),
+            #"{"jsonrpc":"2.0","id":7,"result":{},"error":null}"#,
+            #"{"jsonrpc":"2.0","id":7,"result":{},"error":{}}"#,
+            #"{"jsonrpc":"2.0","id":7,"error":{}}"#,
+            #"{"jsonrpc":"2.0","id":7,"result":null}"#,
+            #"{"jsonrpc":"2.0","id":7,"result":[]}"#,
+            #"{"jsonrpc":"2.0","id":7}"#
+        ] { XCTAssertThrowsError(try decode(invalid)) }
     }
 
     func testReadOnlyLockState() throws {
@@ -67,8 +183,8 @@ final class CompanionProtocolTests: XCTestCase {
         XCTAssertEqual(try state(#"{"locked":true,"supported":false,"sessionStateKnown":true,"lockCurtain":true}"#), true)
         XCTAssertNil(try state(#"{"locked":false,"supported":true,"sessionStateKnown":false}"#))
         XCTAssertNil(try state(#"{"locked":false,"supported":false}"#))
-        XCTAssertEqual(try state(#"{"locked":false,"supported":true,"lockCurtain":true}"#), true)
-        XCTAssertEqual(try state(#"{"locked":false,"supported":true}"#), false)
+        XCTAssertNil(try state(#"{"locked":false,"supported":true,"lockCurtain":true}"#))
+        XCTAssertEqual(try state(#"{"locked":false,"supported":true,"sessionStateKnown":true}"#), false)
         XCTAssertThrowsError(try state(#"{"locked":false,"supported":true,"sessionStateKnown":null}"#))
         XCTAssertThrowsError(try state(#"{"supported":true}"#))
     }
@@ -92,8 +208,11 @@ final class CompanionProtocolTests: XCTestCase {
         func verify(_ xml: String, expected: String?) -> AuroraProtocolService.ServerInfo? {
             AuroraProtocolService.parsePairedServerInfo(Data(xml.utf8), host: "127.0.0.1", expectedUUID: expected, rtt: 1)
         }
-        let reply = "<root status_code=\"200\"><uniqueid>\(hostID)</uniqueid><PairStatus>1</PairStatus></root>"
+        let reply = "<root status_code=\"200\"><uniqueid>\(hostID)</uniqueid><PairStatus>1</PairStatus><hostname> Studio </hostname><appversion>7</appversion></root>"
         XCTAssertEqual(verify(reply, expected: hostID.uppercased())?.uniqueId, hostID)
+        XCTAssertEqual(verify(reply, expected: hostID)?.hostname, "Studio")
+        XCTAssertNil(verify(reply.replacingOccurrences(of: "<appversion>7</appversion>", with: ""), expected: nil))
+        XCTAssertNil(verify(reply.replacingOccurrences(of: "Studio", with: " "), expected: nil))
         XCTAssertNil(verify(reply, expected: UUID().uuidString))
         XCTAssertNil(verify(reply.replacingOccurrences(of: "200", with: "403"), expected: hostID))
         XCTAssertNil(verify(reply.replacingOccurrences(of: ">1<", with: ">0<"), expected: nil))
@@ -102,6 +221,22 @@ final class CompanionProtocolTests: XCTestCase {
         XCTAssertNil(verify(reply.replacingOccurrences(of: "<PairStatus>1</PairStatus>",
             with: "<!-- <PairStatus>1</PairStatus> -->"), expected: nil))
         XCTAssertNil(verify(String(reply.dropLast()), expected: nil))
+    }
+
+    func testCatalogSelectsLiveBindingAndKeepsMeshAddress() {
+        let binding = CompanionBinding(peerID: "desk", hostUUID: hostID, pin: pin, name: "PC", platform: "windows")
+        let alias = CompanionBinding(peerID: "old", hostUUID: hostID, pin: pin, name: "Old", platform: "windows")
+        let stale = CompanionDiscovery.offline(alias, address: "100.64.0.9")
+        let mesh = CompanionDiscovery.offline(binding, address: "100.64.0.1")
+        var lan = CompanionDiscovery.offline(binding, address: "192.168.1.10")
+        lan.device.online = true
+        lan.device.canStream = true
+        let hosts = CompanionInventory.catalog(mesh: [stale, mesh], local: [lan])
+        XCTAssertEqual(hosts.count, 1)
+        XCTAssertEqual(hosts.first?.binding.peerID, "desk")
+        XCTAssertEqual(hosts.first?.device.tailscaleAddress, "100.64.0.1")
+        XCTAssertEqual(hosts.first?.device.lanAddress, "192.168.1.10")
+        XCTAssertEqual(hosts.first?.device.canStream, true)
     }
 
     func testBindingsAreScopedToPeerIdentityAndAccount() throws {
@@ -119,7 +254,88 @@ final class CompanionProtocolTests: XCTestCase {
         XCTAssertFalse(peer.matches(other))
     }
 
+    private var displaySnapshot: Data {
+        let json = """
+        {"status":"ok","activeDisplayId":42,"canCreate":true,"canSelect":true,"displays":[
+          {"id":42,"kind":"physical","name":"Main","ready":true,"removable":false,
+           "selectable":true,"width":1920,"height":1080}]}
+        """
+        return Data(json.utf8)
+    }
+
+    func testDisplayCreateFallsBackOnceOnlyOnPinnedNotFound() async {
+        let v2 = "aurora-session-displays-v2"
+        let legacy = "aurora-session-displays"
+        let snapshot = displaySnapshot
+        for secondStatus in [200, 404] {
+            var calls = [String]()
+            let result = await AuroraProtocolService.displayExchange(.create) { path, parameters in
+                calls.append(path + "?" + parameters)
+                return calls.count == 1 ? (404, Data()) : (secondStatus, snapshot)
+            }
+            XCTAssertEqual(calls.count, 2)
+            XCTAssertTrue(calls.first?.hasPrefix(v2 + "?operation=create&request=") == true)
+            XCTAssertEqual(calls.last, legacy + "?operation=create")
+            XCTAssertEqual(result?.activeDisplayId, secondStatus == 200 ? UInt32(42) : nil)
+        }
+    }
+
+    func testDisplayTransportDoesNotRepeatAmbiguousWrites() async {
+        let v2 = "aurora-session-displays-v2"
+        let snapshot = displaySnapshot
+        // A timeout, TLS failure or wrong endpoint produces no authenticated status.
+        for status: Int? in [nil, 200, 202, 302, 403, 408, 409, 500, 503] {
+            var calls = 0
+            let result = await AuroraProtocolService.displayExchange(.create) { path, query in
+                calls += 1
+                XCTAssertEqual(path, v2)
+                XCTAssertTrue(query.hasPrefix("operation=create&request="))
+                guard let status else { return nil }
+                return (status, snapshot)
+            }
+            XCTAssertEqual(calls, 1)
+            XCTAssertEqual(result != nil, [200, 202, 409, 503].contains(status ?? 0))
+        }
+        for command in [DisplayInventory.Command.list, .select(1), .remove(1), .cadence(1, 1920, 1080, 120)] {
+            var calls = 0
+            let result = await AuroraProtocolService.displayExchange(command) { _, _ in
+                calls += 1
+                return (404, Data())
+            }
+            XCTAssertNil(result)
+            XCTAssertEqual(calls, 1)
+        }
+    }
+
+    func testCancelledDisplayExchangeDiscardsReplyAndCannotFallback() async {
+        let snapshot = displaySnapshot
+        for status in [200, 404] {
+            let task = Task {
+                var calls = 0
+                let reply = await AuroraProtocolService.displayExchange(.create) { _, _ in
+                    calls += 1
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return (status, snapshot)
+                }
+                return (calls, reply)
+            }
+            let (calls, result) = await task.value
+            XCTAssertEqual(calls, 1)
+            XCTAssertNil(result)
+        }
+    }
+
+    func testDisplaySnapshotRejectsInvalidOrExcessData() async {
+        for data in [Data(), Data("404".utf8), displaySnapshot + Data([0]),
+                     displaySnapshot + Data(repeating: 32, count: 32 * 1024)] {
+            let result = await AuroraProtocolService.displayExchange(.list) { _, _ in (200, data) }
+            XCTAssertNil(result)
+        }
+    }
+
     func testBadPinFailsBeforeProvisioningOrDial() async {
+        let display = await AuroraProtocolService.sendDisplayQuery(host: "127.0.0.1", certificate: "", command: .create)
+        XCTAssertNil(display)
         let client = AuroraAgentClient()
         let caps = await client.queryCapabilities(host: "127.0.0.1", certSha256Hex: "invalid")
         let server = await AuroraProtocolService.probeServerInfo(host: "127.0.0.1", certSha256Hex: "")

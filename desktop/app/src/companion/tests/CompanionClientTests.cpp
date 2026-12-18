@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "CompanionClient.h"
+#include "aurora_session.h"
 #include "HostCompanionServer.h"
 #include <QCryptographicHash>
 #include <QFile>
@@ -41,6 +42,33 @@ class CompanionClientTests : public QObject {
         [this]{ return passwordFocus; }
     }};
 private slots:
+    void agentCapabilitiesAndEnvelope() {
+        auto caps = aurora_agent_capabilities("AURORA/AGENT/1", 14);
+        QVERIFY(caps.verified);
+        aurora_agent_feature(&caps, "terminalX", 9);
+        aurora_agent_feature(&caps, "files\0", 6);
+        aurora_agent_feature(&caps, "Power", 5);
+        QVERIFY(!caps.terminal && !caps.files && !caps.power);
+        for (const QByteArray name : {"clipboard", "power", "terminal", "files", "lockState", "files"})
+            aurora_agent_feature(&caps, name.constData(), name.size());
+        QVERIFY(caps.clipboard && caps.power && caps.terminal && caps.files && caps.lock_state);
+        caps = aurora_agent_capabilities("AURORA/AGENT/2", 14);
+        aurora_agent_feature(&caps, "lockState", 9);
+        QVERIFY(!caps.verified && !caps.lock_state);
+        QVERIFY(!aurora_agent_capabilities("AURORA/AGENT/1\0", 15).verified);
+        // 0 missing, 1 explicit null or scalar, 2 object.
+        for (int result = 0; result <= 2; ++result) {
+            for (int error = 0; error <= 2; ++error) {
+                const int expected = result == 2 && !error ? AURORA_RPC_RESULT :
+                    error == 2 && !result ? AURORA_RPC_ERROR : AURORA_RPC_INVALID;
+                QCOMPARE(aurora_agent_response("2.0", 3, true, result != 0, result == 2,
+                                               error != 0, error == 2), expected);
+            }
+        }
+        QVERIFY(aurora_agent_response("2.0", 3, false, true, true, false, false) == AURORA_RPC_INVALID);
+        QVERIFY(aurora_agent_response("2.0\0", 4, true, true, true, false, false) == AURORA_RPC_INVALID);
+    }
+
     void initTestCase() {
         identity = QSslConfiguration::defaultConfiguration();
         pin = QSslCertificate(fixture("pinned-cert.pem")).digest(QCryptographicHash::Sha256);
@@ -88,6 +116,37 @@ private slots:
             ++replies;
         });
         QTRY_COMPARE(replies, 2);
+    }
+    void clipboardPayloadBounds() {
+        CompanionClient client("127.0.0.1", server.serverPort(), pin, identity);
+        client.start();
+        QTRY_VERIFY(client.isReady());
+        const QString limit(128 * 1024, QChar(0xe9));
+        int replies = 0;
+        for (const auto &invalid : {limit + "!", QStringLiteral("a\0b")}) {
+            client.writeClipboard(invalid, [&](bool ok, QString error) {
+                QVERIFY(!ok && error == "Invalid clipboard text");
+                ++replies;
+            });
+        }
+        QCOMPARE(replies, 2); // Rejected locally, before submitting an RPC.
+        client.writeClipboard(limit, [&](bool ok, QString error) {
+            QVERIFY(ok && error.isEmpty());
+            ++replies;
+        });
+        QTRY_COMPARE(replies, 3);
+        client.readClipboard([&](QString value, QString error) {
+            QVERIFY(error.isEmpty() && value == limit);
+            ++replies;
+        });
+        QTRY_COMPARE(replies, 4);
+        clipboard = QStringLiteral("a\0b");
+        client.readClipboard([&](QString value, QString error) {
+            QVERIFY(value.isEmpty() && error == "Invalid clipboard response");
+            ++replies;
+        });
+        QTRY_COMPARE(replies, 5);
+        clipboard.clear();
     }
     void roundTripsAndReconnect() {
         CompanionClient client("127.0.0.1", server.serverPort(), pin, identity);

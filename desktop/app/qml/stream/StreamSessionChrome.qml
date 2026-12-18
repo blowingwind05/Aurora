@@ -100,8 +100,8 @@ Item {
     signal resolutionRequested(string resolution)
     signal frameRateRequested(int fps)
     signal bitrateRequested(int kbps)
-    signal codecRequested(string codec)
-    signal hdrRequested(bool enabled)
+    property bool adaptiveBitrateEnabled: true
+    signal adaptiveBitrateEnabledRequested(bool enabled)
     signal audioConfigurationRequested(string configuration)
     signal audioGainRequested(int gain)
     signal remoteAudioMutedRequested(bool muted)

@@ -60,7 +60,7 @@ import io.github.blowingwind05.aurora.ui.icons.AuroraIcon
 import io.github.blowingwind05.aurora.ui.icons.AuroraIconKind
 import io.github.blowingwind05.aurora.ui.icons.TailscaleDotMark
 import io.github.blowingwind05.aurora.ui.screens.AboutPage
-import io.github.blowingwind05.aurora.ui.screens.AuroraFileClipboardScreen
+import io.github.blowingwind05.aurora.ui.screens.AuroraFileScreen
 import io.github.blowingwind05.aurora.ui.screens.AuroraPortForwardScreen
 import io.github.blowingwind05.aurora.ui.screens.AuroraSheetHost
 import io.github.blowingwind05.aurora.ui.screens.AuroraStreamScreen
@@ -96,7 +96,7 @@ fun AuroraAppRoot(
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
     ) { uri: Uri? ->
-        if (uri != null) {
+        if (MobileView.FileHub.enabled && uri != null) {
             val fileName = queryDisplayName(context, uri) ?: "upload_${System.currentTimeMillis()}.bin"
             vm.uploadFileToHost(uri, fileName)
         }
@@ -139,10 +139,12 @@ fun AuroraAppRoot(
                 state = state,
                 session = activeSession,
                 streamEngine = vm.streamEngine,
-                onSelectDisplay = vm::selectStreamDisplay,
-                onAddDisplay = vm::addStreamDisplay,
-                onRemoveDisplay = vm::removeStreamDisplay,
-                onUpdateHostVideo = vm::updateHostVideoConfig,
+                onSelectDisplay = { vm.selectStreamDisplay(activeSession, it) },
+                onAddDisplay = { vm.addStreamDisplay(activeSession) },
+                onRemoveDisplay = { vm.removeStreamDisplay(activeSession, it) },
+                onUpdateHostVideo = { mode, fps, codec, hdr, yuv, mute ->
+                    vm.updateHostVideoConfig(activeSession, maxScreenPx, minScreenPx, mode, fps, codec, hdr, yuv, mute)
+                },
                 onUpdateHostBitrate = vm::updateHostBitrateKbps,
                 onUpdateHostVolume = vm::updateHostVolume,
                 onSessionSafety = { option, value ->
@@ -155,6 +157,8 @@ fun AuroraAppRoot(
                 onUpdateHostInputMode = vm::updateHostInputMode,
                 onUpdateHostPhoneAudio = vm::updateHostPhoneAudio,
                 onUpdateHostCornerStats = vm::updateHostCornerStats,
+                onClipboardFocus = vm::streamClipboardFocus,
+                onClipboardSync = { vm.setStreamClipboard(activeSession.streamEpoch, it) },
                 onSelectVkPreset = vm::selectVkPreset,
                 onToggleVkEditMode = vm::toggleVkEditMode,
                 onMoveVkControl = vm::moveVkControl,
@@ -166,8 +170,6 @@ fun AuroraAppRoot(
                 onSendCtrlAltDel = vm::sendCtrlAltDel,
                 onSetPrivacyMode = vm::setPrivacyMode,
                 onRequestPower = vm::requestPowerConfirmation,
-                onPullClipboard = { vm.pullRemoteClipboard(context) },
-                onPushClipboard = { vm.pushLocalClipboard(context) },
                 onSendText = vm::sendRemoteText,
                 onTouchpadMove = vm::onTouchpadMove,
                 onTouchpadClick = vm::onTouchpadClick,
@@ -193,12 +195,12 @@ fun AuroraAppRoot(
                             bottom = 16.dp,
                         ),
                 ) {
-                    when (state.currentView) {
+                    when (state.currentView.visibleDestination) {
                         MobileView.Devices -> DevicesPage(
                             state = state,
+                            covers = vm.deviceCovers.collectAsState().value,
                             onRefresh = vm::refreshDevices,
                             onLoginTailscale = vm::signInTailscale,
-                            onAddHost = { vm.openSheet(SheetKind.AddHost) },
                             onConnectDevice = { dev ->
                                 vm.enterStream(
                                     device = dev,
@@ -208,7 +210,6 @@ fun AuroraAppRoot(
                                 )
                             },
                             onOpenDeviceApps = { vm.openSheet(SheetKind.DeviceApps, it.id) },
-                            onWakeDevice = vm::wakeDevice,
                             onDeviceTool = { dev, label ->
                                 if (label == "远控桌面") {
                                     vm.enterStream(
@@ -244,12 +245,10 @@ fun AuroraAppRoot(
                             onCopyText = copyAddress,
                         )
 
-                        MobileView.FileHub -> AuroraFileClipboardScreen(
+                        MobileView.FileHub -> AuroraFileScreen(
                             state = state,
                             device = fallbackDevice,
                             onBack = { vm.navigate(MobileView.Devices) },
-                            onPullRemoteClipboard = { vm.pullRemoteClipboard(context) },
-                            onPushLocalClipboard = { vm.pushLocalClipboard(context) },
                             onPickFileToSend = { filePicker.launch("*/*") },
                             onRefreshRemoteFiles = vm::refreshRemoteFiles,
                         )
@@ -384,8 +383,6 @@ fun AuroraAppRoot(
             onOpenSheet = vm::openSheet,
             onNavigateTool = { dev, view -> vm.navigate(view, dev.id) },
             onCopyAddress = copyAddress,
-            onWakeDevice = vm::wakeDevice,
-            onRemoveDevice = vm::removeSavedDevice,
             onLaunchApp = { dev, app ->
                 vm.enterStream(
                     device = dev,
@@ -397,7 +394,6 @@ fun AuroraAppRoot(
             },
             onRequestPower = vm::requestPowerConfirmation,
             onConfirmPower = vm::confirmPowerAction,
-            onAddDirectHost = vm::addDirectHost,
             onSelectDraftWallpaper = vm::selectDraftWallpaper,
             onImportWallpaperClick = {
                 photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))

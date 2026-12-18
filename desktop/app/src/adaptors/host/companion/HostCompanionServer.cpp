@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "HostCompanionServer.h"
+#include "aurora_session.h"
 #include "CompanionRpc.h"
 #include <QCryptographicHash>
 #include <QDir>
@@ -280,7 +281,7 @@ void HostCompanionServer::incomingConnection(qintptr descriptor)
                 if (line.size() > lineLimit + 1 || !line.endsWith('\n') || !strictTokens(line) ||
                     QString::fromUtf8(line.constData(), line.size()).toUtf8() != line || error.error != QJsonParseError::NoError) {
                     response = rpcError(-32700, "parse error");
-                } else if (!doc.isObject() || request["jsonrpc"] != QStringLiteral("2.0") || method.isEmpty() ||
+                } else if (!doc.isObject() || request["jsonrpc"] != QStringLiteral(AURORA_AGENT_JSONRPC) || method.isEmpty() ||
                            !(rid.isUndefined() || rid.isString() || rid.isDouble() || rid.isNull()) ||
                            !(params.isUndefined() || params.isObject() || params.isArray())) {
                     response = rpcError(-32600, "invalid request");
@@ -293,7 +294,7 @@ void HostCompanionServer::incomingConnection(qintptr descriptor)
             }
             if (!id.isUndefined() || fatal) {
                 response.insert("id", id);
-                response.insert("jsonrpc", "2.0");
+                response.insert("jsonrpc", AURORA_AGENT_JSONRPC);
                 if (socket->bytesToWrite() + socket->encryptedBytesToWrite() > lineLimit ||
                     socket->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n') < 0) {
                     socket->abort();
@@ -313,15 +314,15 @@ void HostCompanionServer::incomingConnection(qintptr descriptor)
 
 QJsonObject HostCompanionServer::dispatch(const QString &method, const QJsonObject &params) const
 {
-    constexpr auto protocol = "AURORA/AGENT/1";
+    constexpr auto protocol = AURORA_AGENT_PROTOCOL;
     if (method == "ping")
         return rpcResult({{"protocol", protocol}});
     if (method == "system.capabilities") {
         QJsonArray features;
-        if (platform_.readClipboard && platform_.writeClipboard) features.append("clipboard");
-        features.append("files");
-        if (platform_.power) features.append("power");
-        if (platform_.lockState) features.append("lockState");
+        if (platform_.readClipboard && platform_.writeClipboard) features.append(AURORA_AGENT_CLIPBOARD);
+        features.append(AURORA_AGENT_FILES);
+        if (platform_.power) features.append(AURORA_AGENT_POWER);
+        if (platform_.lockState) features.append(AURORA_AGENT_LOCK_STATE);
         auto os = QSysInfo::kernelType();
         if (os == "winnt") os = "windows";
         auto arch = QSysInfo::currentCpuArchitecture();
@@ -333,12 +334,12 @@ QJsonObject HostCompanionServer::dispatch(const QString &method, const QJsonObje
         return rpcError(-32601, "terminal feature disabled");
     if (method == "fs.list" || method == "fs.download" || method == "fs.upload")
         return companionFiles(shareRoot_, method, params);
-    if (method == "system.lockState") {
+    if (method == AURORA_AGENT_LOCK_METHOD) {
         if (!params.isEmpty()) return rpcError(-32602, "lockState takes no parameters");
         bool locked = false, supported = false;
         const auto error = platform_.lockState ? platform_.lockState(locked, supported) : QString{};
         if (!error.isEmpty()) return rpcError(-32000, error);
-        QJsonObject result{{"locked", locked}, {"supported", supported}};
+        QJsonObject result{{"locked", locked}, {"supported", supported}, {"sessionStateKnown", supported}};
         if (locked && platform_.passwordFocus) {
             if (const auto focused = platform_.passwordFocus()) {
                 result.insert("focusSupported", true);

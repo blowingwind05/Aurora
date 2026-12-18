@@ -26,6 +26,8 @@ public:
 
     bool fullScreenTopBarReveal() const;
     bool setFullScreenTopBarReveal(bool enabled) const;
+    bool adaptiveBitrateEnabled() const;
+    bool setAdaptiveBitrateEnabled(bool enabled) const;
     bool fullScreenFloatingBall() const;
     bool setFullScreenFloatingBall(bool enabled) const;
 

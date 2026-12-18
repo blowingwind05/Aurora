@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../../../../runtime/stream/session-control/SessionControlTypes.h"
+#include "aurora_route.h"
 
 #include <QHostAddress>
 #include <QJsonObject>
@@ -43,11 +44,7 @@ enum class Probe { Runtime, EmbeddedWindow, GameStreamRelay, BackgroundPair, Hos
 bool validBitrateSession(const QString &session);
 
 // Three HTTPS checks use the same endpoint and pinned host identity.
-struct RouteQuality
-{
-    int successfulChecks;
-    int medianMilliseconds;
-};
+using RouteQuality = aurora_route_quality_t;
 
 std::optional<RouteQuality> parseRouteQuality(const QByteArray &response);
 bool betterRouteQuality(RouteQuality current, RouteQuality candidate);

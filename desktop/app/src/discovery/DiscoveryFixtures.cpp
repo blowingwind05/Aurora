@@ -143,6 +143,14 @@ void catalog()
     CHECK(devices.size() == 4);
     CHECK(devices[0].id == zulu.id && devices[1].id == lower.id && devices[2].id == alphabet.id);
     CHECK(devices[3].id == early.id && !devices[3].online);
+
+    // Two peers can remember the same presence UUID. One LAN reply belongs
+    // to the first matching peer only, even when both mesh peers report online.
+    const TailnetSnapshot aliases{{}, {}, {{lower.id, StudioId}, {alphabet.id, StudioId}}};
+    const LanSnapshot sharedLan{{}, {localHost}, {presence(StudioId, Near)}};
+    devices = merge({lower, alphabet}, &sharedLan, &aliases, English);
+    CHECK(devices.size() == 2 && devices[0].id == lower.id && devices[0].lan);
+    CHECK(devices[1].id == alphabet.id && !devices[1].online && !devices[1].lan);
 }
 
 void trust()

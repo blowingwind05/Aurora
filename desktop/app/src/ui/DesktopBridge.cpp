@@ -80,6 +80,11 @@ void DesktopBridge::send(const QString &action, const QString &deviceId, int dev
     desktop_.handleRequest({{"action", action}, {"deviceId", deviceId}, {"deviceEpoch", deviceEpoch}});
 }
 
+void DesktopBridge::setAdaptiveBitrateEnabled(bool enabled)
+{
+    desktop_.setAdaptiveBitrateEnabled(enabled);
+}
+
 void DesktopBridge::setFullScreenTopBarReveal(bool enabled)
 {
     desktop_.setFullScreenTopBarReveal(enabled);

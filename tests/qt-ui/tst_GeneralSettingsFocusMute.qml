@@ -22,6 +22,7 @@ Item {
     }
     Component { id: sessionWindow; Stream.NativeSessionWindow { session: null } }
     SignalSpy { id: requests; target: page; signalName: "muteOnFocusLossRequested" }
+    SignalSpy { id: pictures; target: page; signalName: "pictureRequested" }
     SignalSpy { id: revealRequests; target: page; signalName: "fullScreenTopBarRevealRequested" }
     SignalSpy { id: floatingBallRequests; target: page; signalName: "fullScreenFloatingBallRequested" }
 
@@ -38,6 +39,23 @@ Item {
             requests.clear()
             revealRequests.clear()
             floatingBallRequests.clear()
+        }
+
+        function test_advancedVideoPreferences() {
+            pictures.clear()
+            const codec = findChild(page, "videoCodecChoice")
+            const decoder = findChild(page, "videoDecoderChoice")
+            compare(codec.selectedIndex, 0)
+            codec.selectionRequested(2)
+            compare(Array.from(pictures.signalArguments[0]), ["video-codec", "HEVC"])
+            page.preferences = Object.assign({}, page.preferences,
+                {videoCodec: "HEVC", videoDecoder: "software", hdrEnabled: true})
+            compare(codec.selectedIndex, 2)
+            compare(decoder.selectedIndex, 0)
+            verify(!decoder.enabled)
+            page.preferences = Object.assign({}, page.preferences, {hdrEnabled: false})
+            compare(decoder.selectedIndex, 2)
+            verify(decoder.enabled)
         }
 
         function test_actionErrorAndStartupNoticeExpire() {
@@ -113,6 +131,9 @@ Item {
         function test_switchWaitsForSavedPreference() {
             const control = findChild(page, "muteOnFocusLossSwitch")
             verify(control && control.enabled)
+            control.forceActiveFocus(Qt.TabFocusReason)
+            page.revealControl(control)
+            waitForRendering(control)
             compare(control.checked, false)
 
             mouseClick(control)

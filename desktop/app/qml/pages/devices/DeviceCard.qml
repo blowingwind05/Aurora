@@ -341,7 +341,8 @@ FocusScope {
                     anchors.fill: parent
                     anchors.leftMargin: 2
                     anchors.rightMargin: 2
-                    enabled: card.ready && !card.connectionPending && card.enabledTools.indexOf(parent.modelData.action) >= 0
+                    // File transfer, terminal and port mapping are temporarily unavailable.
+                    enabled: false
                     leftPadding: 0
                     rightPadding: 0
                     text: parent.modelData.label

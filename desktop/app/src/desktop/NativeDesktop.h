@@ -10,6 +10,7 @@
 #include "platform/HostSleepPrevention.h"
 #include "platform/StartupRegistration.h"
 #include "session/SessionSupervisor.h"
+#include "session/StreamPath.h"
 #include "session/CompanionSession.h"
 #include "adaptors/host/lifecycle/LifecycleController.h"
 #include "adaptors/stream/StreamProcess.h"
@@ -49,6 +50,7 @@ public:
     void clearUnlockPassword(const QString &deviceId, int epoch);
     Q_INVOKABLE void setFullScreenFloatingBall(bool enabled);
     Q_INVOKABLE void setFullScreenTopBarReveal(bool enabled);
+    Q_INVOKABLE void setAdaptiveBitrateEnabled(bool enabled);
     void handleRequest(const QJsonObject &request);
 
 signals:
@@ -141,6 +143,10 @@ private:
     void updateDeviceCatalog(const aurora::tailscale::Status &status);
     void refreshPreferences(const QJsonObject &request);
     void initializeCompanion();
+    void initializePathObservation(const QString &directory);
+    void updatePathObservation();
+    void sampleStreamPath();
+    QString streamPathLabel() const;
     void attachCompanion();
     void refreshCompanionPreferences();
     void publishCompanionState();
@@ -172,7 +178,8 @@ private:
     bool ownsRouteQuality() const;
     void launchRouteProbe(const Aurora::Stream::Route &route);
     void endRouteQuality(bool comparisonFinished = false);
-    bool canMeasureRouteQuality() const;
+    aurora_route_plan_t routePlan(bool recovering = false) const;
+    void queueRouteCandidates(const aurora_route_plan_t &plan);
     void receivePrepared(const Aurora::Session::PreparedSession &session);
     void routeChecked(quint64 request, const Aurora::Discovery::ServerInfo::CheckResult &result);
     void verifyMoonlightTrust();
@@ -184,6 +191,7 @@ private:
     void cancelPublicIpv6Probe();
     void resetPublicIpv6();
     void rememberPublicIpv6(const QString &peerId, const QList<QHostAddress> &addresses);
+    void updatePublicRoutes(const Aurora::Pairing::Client::Result &result);
     bool beginPairing();
     bool beginHostIdentity(Aurora::Pairing::RequestKind kind = Aurora::Pairing::RequestKind::HostRoutes);
     void renewClientGrant();
@@ -348,6 +356,10 @@ private:
     bool refreshAfterRetirement = false;
     std::unique_ptr<Aurora::Session::SessionSupervisor> sessionSupervisor;
     std::optional<Connection> connection;
+    std::unique_ptr<aurora::tailscale::EmbeddedStatusClient> systemPathObserver;
+    Aurora::Session::StreamPath streamPath;
+    QElapsedTimer pathClock;
+    QTimer pathPoll, pathExpiry;
     std::unique_ptr<Aurora::Session::CompanionSession> companion_;
     bool clipboardEnabled_ = true, autoUnlockEnabled_ = false, hasUnlockPassword_ = false;
     int unlockDialogRevision_ = 0;
@@ -366,8 +378,7 @@ private:
         QQueue<Aurora::Discovery::StreamHost> remaining;
         std::optional<Aurora::Discovery::StreamHost> candidate;
         std::optional<Aurora::Discovery::StreamHost> best;
-        std::optional<Aurora::Stream::RouteQuality> bestQuality;
-        std::optional<Aurora::Stream::RouteQuality> current;
+        aurora_route_survey_t survey{};
         quint64 lanProbe = 0;
         quint64 opening = 0;
         std::shared_ptr<aurora::tailscale::StreamLease> lease;
@@ -400,7 +411,11 @@ private:
     std::optional<PublicIpv6Probe> publicIpv6Probe;
     QTimer publicIpv6ProbeTimer;
     QHash<QString, QHostAddress> publicIpv6Addresses;
-    QHash<QString, QHostAddress> checkedPublicIpv6Peers;
+    struct RouteCheck {
+        QHostAddress tailnetAddress;
+        QDeadlineTimer nextCheck{0};
+    };
+    QHash<QString, RouteCheck> checkedPublicIpv6Peers;
     QTimer clientGrantRenewal;
     Aurora::Pairing::Client::ClientGrantCache clientGrantCache;
     QTimer connectionStatusRetry;

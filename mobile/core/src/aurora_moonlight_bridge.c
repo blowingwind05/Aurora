@@ -2,10 +2,133 @@
 #include "aurora_core.h"
 #include "Limelight.h"
 
+_Static_assert(ML_ERROR_TRANSPORT_LOST == AURORA_TRANSPORT_LOST, "Unexpected Moonlight transport error");
+
 #include <ctype.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+static SRWLOCK receive_lock = SRWLOCK_INIT;
+static void lock_stats(void) { AcquireSRWLockExclusive(&receive_lock); }
+static void unlock_stats(void) { ReleaseSRWLockExclusive(&receive_lock); }
+#else
+#include <pthread.h>
+static pthread_mutex_t receive_lock = PTHREAD_MUTEX_INITIALIZER;
+static void lock_stats(void) { pthread_mutex_lock(&receive_lock); }
+static void unlock_stats(void) { pthread_mutex_unlock(&receive_lock); }
+#endif
+
+static aurora_receive_window_t receive_window;
+static bool collecting;
+static bool have_rtt;
+static uint32_t latest_rtt, latest_variance;
+static struct {
+    aurora_adaptive_t *policy;
+    aurora_path_history_t path;
+    uint32_t previous_frame, decoded;
+    uint64_t missing, decode_us;
+    bool poor;
+    uint64_t poor_since;
+    aurora_network_sample_t sample;
+    uint64_t observed_ms, next_query_ms, resume_ms;
+    int expected_kbps;
+} network;
+
+static void reset_stats(bool enabled) {
+    lock_stats();
+    collecting = enabled;
+    have_rtt = false;
+    aurora_adaptive_destroy(network.policy);
+    memset(&network, 0, sizeof(network));
+    if (enabled) network.policy = aurora_adaptive_create();
+    memset(&receive_window, 0, sizeof(receive_window));
+    unlock_stats();
+}
+
+const char *aurora_ml_path_label(const char *value, int64_t requested_ms, int64_t now_ms) {
+    lock_stats();
+    if (collecting && value)
+        aurora_path_observe(&network.path, value, strlen(value), requested_ms, now_ms);
+    aurora_path_expire(&network.path, now_ms);
+    const aurora_path_kind_t current = network.path.current;
+    unlock_stats();
+    switch (current) {
+        case AURORA_PATH_DIRECT: return "P2P";
+        case AURORA_PATH_DERP: return "DERP";
+        case AURORA_PATH_PEER_RELAY: return u8"\u5bf9\u7aef\u4e2d\u7ee7";
+        default: return "Tailscale";
+    }
+}
+
+void aurora_ml_video_decoded(uint32_t decode_us) {
+    lock_stats();
+    if (collecting) {
+        network.decoded++;
+        network.decode_us += decode_us;
+    }
+    unlock_stats();
+}
+
+void aurora_ml_adaptive_reset(void) {
+    lock_stats();
+    aurora_adaptive_reset(network.policy);
+    network.resume_ms = LiGetMillis() + 5000;
+    network.expected_kbps = 0;
+    network.next_query_ms = 0;
+    unlock_stats();
+}
+
+static int adaptive_target(const char *status, size_t size, int ceiling, uint64_t now) {
+    aurora_receive_rates_t rates;
+    if (!network.policy || now < network.resume_ms || !have_rtt ||
+        ceiling < AURORA_BITRATE_MIN_KBPS || ceiling > AURORA_BITRATE_MAX_KBPS ||
+        !aurora_receive_read(&receive_window, now, &rates) ||
+        network.observed_ms == receive_window.start_ms) return 0;
+
+    aurora_bitrate_confirmation_t live;
+    if (!status || aurora_wire_bitrate_reply(false, NULL, 0, 0, status, size, &live)
+                       != AURORA_BITRATE_OK_STATUS) {
+        if (now < network.next_query_ms) return 0;
+        network.next_query_ms = now + 10000;
+        return -1;
+    }
+    network.next_query_ms = 0;
+    network.observed_ms = receive_window.start_ms;
+    // A new status after a write must reflect the temporary target. If it
+    // didn't stick, let the encoder settle before considering another change.
+    if (network.expected_kbps && network.expected_kbps != live.requested_kbps) {
+        aurora_adaptive_reset(network.policy);
+        network.expected_kbps = 0;
+        network.resume_ms = now + 10000;
+        return 0;
+    }
+    if (ceiling > live.maximum_kbps) ceiling = live.maximum_kbps;
+    network.expected_kbps = aurora_adaptive_suggest(network.policy, network.observed_ms, network.sample,
+                                                    live.requested_kbps, live.encoder_kbps, ceiling);
+    return network.expected_kbps;
+}
+
+int aurora_ml_adaptive_target(const char *status, size_t size, int ceiling_kbps) {
+    lock_stats();
+    int target = adaptive_target(status, size, ceiling_kbps, LiGetMillis());
+    unlock_stats();
+    return target;
+}
+
+bool aurora_ml_get_receive_stats(int *fps_hundredths, int *received_kbps) {
+    if (!fps_hundredths || !received_kbps) return false;
+    aurora_receive_rates_t rates;
+    lock_stats();
+    bool valid = collecting && aurora_receive_read(&receive_window, LiGetMillis(), &rates);
+    unlock_stats();
+    if (!valid) return false;
+    *fps_hundredths = rates.fpsHundredths;
+    *received_kbps = rates.receivedKbps;
+    return true;
+}
 
 static aurora_ml_callbacks_t g_callbacks;
 static void*                 g_user_ctx   = NULL;
@@ -23,46 +146,8 @@ int32_t aurora_ml_build_video_format_mask(
     bool                enable_yuv444,
     bool                hw_supports_av1,
     bool                hw_supports_hevc) {
-
-    int32_t mask = 0;
-
-    bool allow_av1  = hw_supports_av1  && (codec_pref == AURORA_CODEC_AUTO || codec_pref == AURORA_CODEC_AV1);
-    bool allow_hevc = hw_supports_hevc && (codec_pref == AURORA_CODEC_AUTO || codec_pref == AURORA_CODEC_HEVC ||
-                                           (codec_pref == AURORA_CODEC_AV1 && !hw_supports_av1));
-    bool allow_h264 = (codec_pref == AURORA_CODEC_AUTO || codec_pref == AURORA_CODEC_H264 ||
-                       (!allow_av1 && !allow_hevc));
-
-    if (allow_h264) {
-        mask |= AURORA_VF_H264_MAIN;
-        if (enable_yuv444) {
-            mask |= AURORA_VF_H264_HIGH8_444;
-        }
-    }
-    if (allow_hevc) {
-        mask |= AURORA_VF_H265_MAIN;
-        if (enable_hdr10) {
-            mask |= AURORA_VF_H265_MAIN10;
-        }
-        if (enable_yuv444) {
-            mask |= AURORA_VF_H265_REXT8_444;
-            if (enable_hdr10) {
-                mask |= AURORA_VF_H265_REXT10_444;
-            }
-        }
-    }
-    if (allow_av1) {
-        mask |= AURORA_VF_AV1_MAIN8;
-        if (enable_hdr10) {
-            mask |= AURORA_VF_AV1_MAIN10;
-        }
-        if (enable_yuv444) {
-            mask |= AURORA_VF_AV1_HIGH8_444;
-            if (enable_hdr10) {
-                mask |= AURORA_VF_AV1_HIGH10_444;
-            }
-        }
-    }
-    return mask != 0 ? mask : AURORA_VF_H264_MAIN;
+    return aurora_video_decoder_formats(codec_pref, enable_hdr10, enable_yuv444,
+                                        hw_supports_av1, hw_supports_hevc);
 }
 
 size_t aurora_ml_build_opus_head(
@@ -103,10 +188,11 @@ static int cb_video_setup(int videoFormat, int width, int height, int redrawRate
     return 0;
 }
 
-static void cb_video_start(void) {}
-static void cb_video_stop(void) {}
+static void cb_video_start(void) { reset_stats(true); }
+static void cb_video_stop(void) { reset_stats(false); }
 
 static void cb_video_cleanup(void) {
+    reset_stats(false);
     free(g_frame_buf);
     g_frame_buf = NULL;
     g_frame_cap = 0;
@@ -115,6 +201,39 @@ static void cb_video_cleanup(void) {
 static int cb_video_submit(PDECODE_UNIT du) {
     if (!du || du->fullLength <= 0) {
         return DR_OK;
+    }
+    const uint64_t now = LiGetMillis();
+    bool read_rtt = false;
+    lock_stats();
+    if (collecting) {
+        const uint32_t frames = receive_window.frames;
+        if (frames) network.missing += aurora_missing_frames(network.previous_frame, du->frameNumber);
+        network.previous_frame = du->frameNumber;
+        const uint64_t start = receive_window.start_ms;
+        aurora_receive_frame(&receive_window, now, (uint32_t)du->fullLength);
+        if (receive_window.start_ms != start) {
+            have_rtt = false;
+            read_rtt = receive_window.latest.fpsHundredths != 0;
+            network.sample = (aurora_network_sample_t){
+                receive_window.latest.fpsHundredths, receive_window.latest.receivedKbps,
+                aurora_frame_loss(network.missing, frames + network.missing),
+                aurora_average_decode_us(network.decode_us, network.decoded), 0, network.poor
+            };
+            network.missing = network.decode_us = network.decoded = 0;
+        }
+    }
+    unlock_stats();
+    // Only the live video callback queries ENet. Never nest the two locks.
+    uint32_t rtt, variance;
+    if (read_rtt && LiGetEstimatedRttInfo(&rtt, &variance)) {
+        lock_stats();
+        if (collecting && receive_window.start_ms == now) {
+            have_rtt = true;
+            latest_rtt = rtt;
+            latest_variance = variance;
+            network.sample.rttMs = (int)rtt;
+        }
+        unlock_stats();
     }
     if ((size_t)du->fullLength > g_frame_cap) {
         size_t new_cap = (size_t)du->fullLength + (256 * 1024);
@@ -201,13 +320,25 @@ static void cb_conn_started(void) {
 }
 
 static void cb_conn_terminated(int errorCode) {
+    reset_stats(false);
     g_session_on = false;
     if (g_callbacks.on_terminated) {
         g_callbacks.on_terminated(g_user_ctx, errorCode);
     }
 }
 
+int64_t aurora_ml_weak_ms(void) {
+    lock_stats();
+    const int64_t duration = collecting && network.poor ? (int64_t)(LiGetMillis() - network.poor_since) : -1;
+    unlock_stats();
+    return duration;
+}
+
 static void cb_conn_status(int connectionStatus) {
+    lock_stats();
+    if (!network.poor && connectionStatus == CONN_STATUS_POOR) network.poor_since = LiGetMillis();
+    network.poor = connectionStatus == CONN_STATUS_POOR;
+    unlock_stats();
     if (g_callbacks.on_conn_status) {
         g_callbacks.on_conn_status(g_user_ctx, connectionStatus);
     }
@@ -449,13 +580,15 @@ int aurora_ml_send_display_barrier(uint32_t generation, uint32_t presented_frame
 }
 
 bool aurora_ml_get_rtt_info(uint32_t* out_rtt_ms, uint32_t* out_variance_ms) {
-    uint32_t rtt = 0, var = 0;
-    if (!LiGetEstimatedRttInfo(&rtt, &var)) {
-        return false;
+    aurora_receive_rates_t rates;
+    lock_stats();
+    bool valid = have_rtt && aurora_receive_read(&receive_window, LiGetMillis(), &rates);
+    if (valid) {
+        if (out_rtt_ms) *out_rtt_ms = latest_rtt;
+        if (out_variance_ms) *out_variance_ms = latest_variance;
     }
-    if (out_rtt_ms)      *out_rtt_ms      = rtt;
-    if (out_variance_ms) *out_variance_ms = var;
-    return true;
+    unlock_stats();
+    return valid;
 }
 
 uint32_t aurora_ml_get_host_features(void) {

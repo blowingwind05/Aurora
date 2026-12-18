@@ -157,6 +157,14 @@ void xmlFixtures()
     }
     parsed = parse(xml("first", "<uniqueid>second</uniqueid>"), endpoint);
     CHECK(parsed && parsed->id == "first");
+    const auto astral = QByteArray::fromHex("f09f9880").repeated(64);
+    CHECK(parse(xml(astral), endpoint));
+    CHECK(!parse(xml(astral + "x"), endpoint));
+    CHECK(!parse(xml("&#x3000;&#xa0;"), endpoint));
+    parsed = parse(xml("&#x3000;Host&#xa0;", "<AuroraSessionPrivacyDisplayOff>unknown</AuroraSessionPrivacyDisplayOff>"
+        "<HttpsPort>1</HttpsPort>"), endpoint);
+    CHECK(parsed && parsed->id == "Host" && !parsed->supportsSessionPrivacyDisplayOff);
+    CHECK(parsed->endpoint.port == endpoint.port);
     CHECK(parse(xml(QByteArray(128, 'x')), endpoint));
     CHECK(!parse(xml(QByteArray(129, 'x')), endpoint));
     CHECK(!parse(xml(" \r\t "), endpoint));

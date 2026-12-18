@@ -44,9 +44,12 @@ revision="$(git -C "$source_dir" rev-parse HEAD)"
 
 entry_sources=("$desktop/runtime/host"/AuroraHost*)
 cp "${entry_sources[@]}" "$source_dir/src/"
-bitrate_source="$desktop/protocol/bitrate/HostControl.h"
+bitrate_source="$desktop/runtime/host/VideoBitrateControl.h"
 cp "$bitrate_source" "$source_dir/src/aurora_video_bitrate.h"
-client_proof_source="$desktop/protocol/identity/ClientProof.h"
+client_proof_source="$desktop/../shared/protocol/ClientProof.h"
+host_wire=("$desktop/../shared/protocol"/aurora_{identity,bitrate,display_wire}.{h,c}
+           "$desktop/../shared/protocol"/aurora_session{.h,_wire.c})
+cp "${host_wire[@]}" "$source_dir/src/"
 cp "$client_proof_source" "$source_dir/src/aurora_client_proof.h"
 
 source_index="$desktop/obj/upstream-sources/sunshine/macos-$architecture"
@@ -54,6 +57,7 @@ python3 "$source_tool" index "$source_index" "$source_dir"
 
 BRANCH="$tag" BUILD_VERSION="$tag" COMMIT="$revision" \
   cmake -S "$source_dir" -B "$build" \
+    "-DCMAKE_PROJECT_Sunshine_INCLUDE:FILEPATH=$source_dir/src/AuroraHostShared.cmake" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_OSX_ARCHITECTURES="$native_arch" \
     -DCMAKE_OSX_DEPLOYMENT_TARGET=14.2 \
@@ -100,6 +104,7 @@ cp "$desktop/Assets/Aurora-mac-Dock-77.icns" "$resources/sunshine.icns"
 licenses="$resources/licenses"
 mkdir -p "$licenses"
 cp "$source_dir/LICENSE" "$source_dir/NOTICE" "${entry_sources[@]}" "$bitrate_source" "$client_proof_source" "$privacy_provenance" "$licenses/"
+cp "${host_wire[@]}" "$licenses/"
 cp "$source_dir/cmake/dependencies/Boost-Locale-1.89-CMake.patch" "$licenses/"
 cp "$source_dir/AURORA-SOURCE.txt" "$licenses/SOURCE.txt"
 

@@ -38,7 +38,7 @@
 
 ### 3. 网络中继、配对与宿主管理离线测试
 
-- **AuroraTailnet（Go）**：[relay_test.go](../../desktop/tailnet/relay_test.go)、[pair_source_test.go](../../desktop/tailnet/pair_source_test.go)、双节点真实 DERP + 本地控制面认证通道集成测试 [node_integration_test.go](../../desktop/tailnet/node_integration_test.go)。
+- **AuroraTailnet（Go）** 的桌面和移动构建共用 [转发测试](../../shared/tailnet/relay_test.go)、[配对来源测试](../../shared/tailnet/pair_source_test.go)和[双节点集成测试](../../shared/tailnet/node_integration_test.go)。
 - **配对与宿主管理**：[PairingClientFixtures.cpp](../../desktop/app/src/pairing/client/PairingClientFixtures.cpp)、[HostAdminClientTest.cpp](../../desktop/app/src/adaptors/host/admin/tests/HostAdminClientTest.cpp)、系统 Tailscale 与配对宿主单测。
 
 ---
@@ -65,15 +65,15 @@
 | --- | --- | --- |
 | **P1** | **寻址与控制目标严格同源**：`list`、播放与控制必须绑定同一 UUID、精确端点与固定证书指纹，禁止直连回退到缓存旧地址。 | 已在直连、公网 IPv6 与中继路径统一强制固定指纹校验（[ControlAdapter.cpp](../../desktop/app/src/adaptors/stream/control/ControlAdapter.cpp) · [Test-PinnedStreamerAccess.py](../../tests/runtime-entry/Test-PinnedStreamerAccess.py)）。 |
 | **P1** | **会话所有权与撤销复核**：控制请求校验客户端证书与唯一活动串流所有权；停流/解绑/禁用立即阻断在途变更。 | 已落地活动串流证书匹配与编码/音频线程执行前复核；将码率令牌改由 `/launch` 响应下发的 v3 提案暂缓，待后续整体升级时同步验证。 |
-| **P1** | **单槽并发与原子 `revision`**：防旧请求乱序覆盖新值、区分驱动超时后的 `pending` 与 `expired`、仅按对应 ACK 保存偏好。 | 已在 [HostControl.h](../../desktop/protocol/bitrate/HostControl.h) 与 [BitrateSessionController.cpp](../../desktop/runtime/stream/session-control/BitrateSessionController.cpp) 实现并覆盖离线回归。 |
+| **P1** | **单槽并发与原子 `revision`**：防旧请求乱序覆盖新值、区分驱动超时后的 `pending` 与 `expired`、仅按对应 ACK 保存偏好。 | 已在 [VideoBitrateControl.h](../../desktop/runtime/host/VideoBitrateControl.h) 与 [BitrateSessionController.cpp](../../desktop/runtime/stream/session-control/BitrateSessionController.cpp) 实现并覆盖离线回归。 |
 | **P1** | **明确缺能力与暂态严格分离**：区分经固定证书验真的旧宿主 404 / `unsupported` 与编码器重建 `unavailable` / 网络超时，未知能力先查再决。 | 已在 `ControlAdapter` 与 `SessionControlCore` 分离处理并加入指数退避重查。 |
-| **P2** | **统一配对 POST 与预算算法**：初始 RTSP 协商与实时调整复用 `adjusted_encoder_kbps`；伴生与会话控制共用标准 mTLS 与长度上限。 | 预算算法已合二为一（[HostControl.h](../../desktop/protocol/bitrate/HostControl.h#L107)），会话控制统一经活动播放通道或受限适配器收发。 |
+| **P2** | **统一配对 POST 与预算算法**：初始 RTSP 协商与实时调整复用 `adjusted_encoder_kbps`；伴生与会话控制共用标准 mTLS 与长度上限。 | 预算算法已合二为一（[VideoBitrateControl.h](../../desktop/runtime/host/VideoBitrateControl.h#L107)），会话控制统一经活动播放通道或受限适配器收发。 |
 
 ---
 
 ## 四、历史审计快照（可追溯基线）
 
-- 初始协议审计基线提交：`ea421b0b4af9eeb51474696aba64c70c36f7d62f`（2026-11-25），后续演进已直接收编至主仓子模块（`desktop/upstream/moonlight-aurora` 与 `desktop/upstream/sunshine-aurora`）及第一方 `desktop/protocol/`、`desktop/runtime/` 目录。
+- 初始协议审计基线提交：`ea421b0b4af9eeb51474696aba64c70c36f7d62f`（2026-11-25），后续演进已直接收编至主仓子模块（`desktop/upstream/moonlight-aurora` 与 `desktop/upstream/sunshine-aurora`）及第一方 `shared/protocol/`、`desktop/runtime/` 目录。
 - 历史参考补丁摘要（归档留痕）：
   - Moonlight `0029-aurora-live-bitrate.patch` SHA-256：`792e41af871ca383d9b97faf72f30e1ec6926e7102ab26668aeb75eea27b6485`
   - Sunshine 主仓 `0015-aurora-windows-live-video-bitrate.patch` SHA-256：`24f5a2ed852d5482a0b5df101886295bccc6b0ed3e0a3db259b279efdf635cdc`

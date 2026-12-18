@@ -26,27 +26,74 @@ public enum AuroraTailnetGrant {
 
     /// Discovery can reuse this authenticated response instead of opening another TLS relay.
     static func authorizeWithServerInfo(peerID: String, address: String, expectedHostCertHex: String?,
-                                        expectedHostUUID: String?) async throws
+                                        expectedHostUUID: String?, existingClient: Data? = nil) async throws
         -> (pin: String, info: AuroraProtocolService.ServerInfo, publicIPv6: String?) {
         try Task.checkCancellation()
         let current = { try currentScope(peerID: peerID, address: address) }
         let scope = try current()
-        let identity = try AuroraClientIdentity.loadOrCreate()
+        let identity: AuroraClientIdentity
+        if let existingClient {
+            guard let saved = try AuroraClientIdentity.existing(),
+                  saved.certificateDER == existingClient else { throw Failure.trustMismatch }
+            identity = saved
+        } else {
+            identity = try AuroraClientIdentity.loadOrCreate()
+        }
         let grant = try await requestGrant(peerID: peerID, address: address, scope: scope,
                                          expectedPin: expectedHostCertHex, identity: identity)
         let info = try await confirm(scope: scope, current: current) {
-            await AuroraProtocolService.probeServerInfo(host: address, certSha256Hex: grant.pin,
-                                                        expectedUUID: expectedHostUUID)
+            try await AuroraProtocolService.verifyGrant(host: address, pin: grant.pin,
+                                                        uuid: expectedHostUUID, client: identity)
         }
         return (grant.pin, info, grant.publicIPv6)
     }
 
+    struct Renewal: Equatable, Sendable {
+        let peerID: String
+        let address: String
+        let pin: String
+        let uuid: String
+
+        init?(device: AuroraDevice, inventory: CompanionInventory) {
+            guard let address = device.tailscaleAddress, MobileAddressKind(address) == .tailnetNode,
+                  let pin = device.certSha256Hex.flatMap({ AuroraHostPin($0)?.hex }),
+                  !device.hostUuid.isEmpty else { return nil }
+            let matches = inventory.known.filter { key, binding in
+                binding.peerID == key && binding.hostUUID == device.hostUuid && binding.pin == pin
+            }
+            guard matches.count == 1, let peer = matches.first?.key else { return nil }
+            peerID = peer
+            self.address = address
+            self.pin = pin
+            uuid = device.hostUuid
+        }
+
+        func renew(client: Data) async throws -> (info: AuroraProtocolService.ServerInfo, publicIPv6: String?) {
+            let grant = try await AuroraTailnetGrant.authorizeWithServerInfo(
+                peerID: peerID, address: address, expectedHostCertHex: pin, expectedHostUUID: uuid,
+                existingClient: client)
+            guard grant.pin == pin else { throw Failure.trustMismatch }
+            return (grant.info, grant.publicIPv6)
+        }
+
+        static func retryDelay(_ error: Error) -> Int? {
+            if error is CancellationError { return nil }
+            if let failure = error as? Failure {
+                switch failure {
+                case .unverifiedPeer, .unavailable, .disconnected: break
+                default: return nil
+                }
+            }
+            return Int(aurora_grant_delay_ms(false, 0))
+        }
+    }
+
     // A grant reply alone does not establish possession of the pinned TLS key.
     static func confirm(scope: Data, current: () throws -> Data,
-                        probe: () async -> AuroraProtocolService.ServerInfo?) async throws -> AuroraProtocolService.ServerInfo {
+                        probe: () async throws -> AuroraProtocolService.ServerInfo?) async throws -> AuroraProtocolService.ServerInfo {
         try Task.checkCancellation()
         guard try current() == scope else { throw Failure.trustMismatch }
-        let info = await probe()
+        let info = try await probe()
         try Task.checkCancellation()
         guard let info else { throw Failure.notPaired }
         guard try current() == scope else { throw Failure.trustMismatch }

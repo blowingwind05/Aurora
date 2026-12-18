@@ -506,6 +506,21 @@ type mobilePeer struct {
 	IP       netip.Addr `json:"ipv4"`
 	Online   bool       `json:"online"`
 	OS       string     `json:"os"`
+	LAN      string     `json:"lan,omitempty"`
+}
+
+// CurAddr is the path currently in use, not a list of advertised endpoints.
+// Clients must verify the host certificate and UUID before saving this hint.
+func mobileLANHint(endpoint string) string {
+	addr, err := netip.ParseAddrPort(endpoint)
+	if err != nil || addr.Port() == 0 {
+		return ""
+	}
+	ip := addr.Addr().Unmap()
+	if !ip.Is4() || !ip.IsPrivate() {
+		return ""
+	}
+	return ip.String()
 }
 
 // The Android relays require IPv4. Advertise only endpoints from the same
@@ -523,7 +538,11 @@ func mobilePeers(st *ipnstate.Status) []mobilePeer {
 		}
 		for _, ip := range p.TailscaleIPs {
 			if snapshot.peers[ip] == p.ID && tsaddr.IsTailscaleIPv4(ip) && ip != tsaddr.TailscaleServiceIP() {
-				peers = append(peers, mobilePeer{string(p.ID), p.HostName, ip, p.Online, p.OS})
+				peer := mobilePeer{ID: string(p.ID), Hostname: p.HostName, IP: ip, Online: p.Online, OS: p.OS}
+				if p.Online {
+					peer.LAN = mobileLANHint(p.CurAddr)
+				}
+				peers = append(peers, peer)
 				break
 			}
 		}

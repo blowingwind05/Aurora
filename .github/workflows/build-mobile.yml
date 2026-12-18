@@ -6,7 +6,7 @@ on:
     paths:
       - '.github/workflows/build-mobile.yml'
       - 'mobile/**'
-      - 'desktop/tailnet/**'
+      - 'shared/**'
       - 'desktop/Assets/Wallpapers/**'
   workflow_dispatch:
     inputs:
@@ -59,7 +59,7 @@ jobs:
           path: |
             desktop/obj/aurora-tsnet/modules
             desktop/obj/aurora-tsnet/cache
-          key: mobile-go-android-1.27.4-${{ hashFiles('mobile/tailnet/Build-MobileTailnet.ps1', 'mobile/tailnet/*.go', 'desktop/tailnet/*.go') }}
+          key: mobile-go-android-1.27.4-${{ hashFiles('mobile/tailnet/Build-MobileTailnet.ps1', 'mobile/tailnet/*.go', 'shared/tailnet/**') }}
           restore-keys: mobile-go-android-1.27.4-
 
       - uses: android-actions/setup-android@v3
@@ -119,7 +119,7 @@ jobs:
           path: |
             desktop/obj/aurora-tsnet/modules
             desktop/obj/aurora-tsnet/cache
-          key: mobile-go-ios-1.27.4-${{ hashFiles('mobile/tailnet/Build-MobileTailnet.ps1', 'mobile/tailnet/*.go', 'desktop/tailnet/*.go') }}
+          key: mobile-go-ios-1.27.4-${{ hashFiles('mobile/tailnet/Build-MobileTailnet.ps1', 'mobile/tailnet/*.go', 'shared/tailnet/**') }}
           restore-keys: mobile-go-ios-1.27.4-
 
       - name: Prepare pinned XcodeGen

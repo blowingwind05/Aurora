@@ -28,17 +28,6 @@ struct DevicesView: View {
             ForEach(store.devices) { device in
                 DeviceCardView(store: store, device: device) { onPorts(device) }
             }
-
-            Button { store.openSheet(.addHost) } label: {
-                HStack(spacing: 4) {
-                    HomeIcon.plus.image(16)
-                    Text("手动添加局域网电脑").font(.system(size: 13, weight: .medium))
-                }
-                .foregroundStyle(AuroraPalette.strongBlue)
-                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .dialogTrigger(store.activeSheet == .addHost)
         }
     }
 }
@@ -64,22 +53,20 @@ private struct DeviceCardView: View {
                         .accessibilityLabel(device.name)
                         .accessibilityValue(device.online ? "在线，串流不可用" : "离线")
                 }
-                if !device.online, let mac = device.macAddress, !mac.isEmpty {
-                    coverAction("远程开机") { store.wakeDevice(device) }
-                } else if connectable, device.apps.count > 1 {
+                if connectable, device.apps.count > 1 {
                     coverAction("应用") { store.openSheet(.deviceApps, deviceId: device.id) }
                         .dialogTrigger(selected && store.activeSheet == .deviceApps)
                 }
             }
 
             HStack(spacing: 2) {
-                tool("文件传输", .folderSync, enabled: device.online && (device.supportsFiles || device.supportsClipboard)) {
+                tool("文件传输", .folderSync, enabled: MobileView.fileHub.isAvailable && device.online && device.supportsFiles) {
                     store.navigate(.fileHub, deviceId: device.id)
                 }
-                tool("终端", .terminal, enabled: device.online && device.supportsTerminal) {
+                tool("终端", .terminal, enabled: MobileView.terminal.isAvailable && device.online && device.supportsTerminal) {
                     store.navigate(.terminal, deviceId: device.id)
                 }
-                tool("端口映射", .panels, enabled: device.online, action: onPorts)
+                tool("端口映射", .panels, enabled: MobileView.portForward.isAvailable && device.online, action: onPorts)
                 tool("更多工具", .apps, enabled: true) {
                     store.openSheet(.deviceMore, deviceId: device.id)
                 }
@@ -94,6 +81,12 @@ private struct DeviceCardView: View {
     private var cover: some View {
         WallpaperBackdropView(wallpaperId: device.wallpaperId)
             .aspectRatio(1.85, contentMode: .fit)
+            .overlay {
+                if let image = store.coverImage(for: device) {
+                    Image(decorative: image, scale: 1).resizable().scaledToFill()
+                }
+            }
+            .clipped()
             .overlay { if !device.online { Color.white.opacity(0.30) } }
             .overlay {
                 LinearGradient(stops: [

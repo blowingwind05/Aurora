@@ -135,12 +135,12 @@ void replyGain(FakeTransport &transport, int gain)
     transport.reply(Channel::AudioGain, result);
 }
 
-void prepareDisplay(FakeTransport &transport)
+void prepareDisplay(FakeTransport &transport, const QJsonObject &snapshot = displaySnapshot())
 {
     transport.core.privacy().refresh();
     transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Off});
     QVERIFY(transport.core.display().requestDisplay("list"));
-    replyDisplay(transport);
+    replyDisplay(transport, snapshot);
 }
 
 } // namespace
@@ -150,6 +150,9 @@ class SessionControlTests final : public QObject
     Q_OBJECT
 
 private slots:
+    void adaptationUsesFreshNetworkSignals();
+    void adaptationRespectsManualCeiling();
+    void adaptationDoesNotReconnectOrPersist();
     void sameDisplayPendingRequiresConfiguration_data();
     void sameDisplayPendingRequiresConfiguration();
     void bitrateRevisionAndRange();
@@ -165,6 +168,12 @@ private slots:
     void displaySelectAndPresentation();
     void displaySwitchAcceptsAlreadyCommittedReply();
     void displayHotFormat();
+    void displaySelectionSupersedesCadence();
+    void displayCadence_data();
+    void displayCadence();
+    void displayPauseRefused();
+    void displayCadenceBarrier_data();
+    void displayCadenceBarrier();
     void resolutionPresetsFollowDisplayAspect();
     void displayReleaseResult_data();
     void displayReleaseResult();
@@ -176,6 +185,7 @@ private slots:
     void privacyDisplayRestorationSettles();
     void privacyTransitionIgnoresInventoryRequestedBeforeConfirmation();
     void privacyAppearanceAndCancellation();
+    void privacyIgnoresLateSave();
     void privacyRetryAndUnsupported();
     void privacyModeFailureDoesNotDisableStatus();
     void virtualDisplayInventoryChangesUseHostCapabilities();
@@ -186,6 +196,7 @@ private slots:
     void safetyPreferencesAndFinish();
     void safetyReadsBackAfterLostWrite();
     void audioGainCoalescesAndReadsBack();
+    void audioGainCanReverseAnOutstandingWrite();
     void audioGainVerifiesLostAcknowledgment();
     void audioGainReadRetryAndRevoke();
 };
@@ -216,6 +227,110 @@ void SessionControlTests::sameDisplayPendingRequiresConfiguration()
     QCOMPARE(parsed.value("switchUnconfirmed").toBool(), !accepted);
     if (accepted)
         QCOMPARE(parsed.value("pendingDisplayId").toString(), QString::number(pending));
+}
+
+void SessionControlTests::adaptationUsesFreshNetworkSignals()
+{
+    AdaptiveBitrate policy;
+    const NetworkSample clean{6000, 14000, 0, 2000, 20, false};
+    const NetworkSample queue{6000, 14000, 0, 2000, 120, false};
+    const NetworkSample idle{200, 300, 0, 3000, 150, false};
+    const NetworkSample slow{3000, 12000, 0, 55000, 140, false};
+    const NetworkSample isolatedLoss{6000, 14000, 400, 2000, 20, false};
+    auto feed = [&](int ms, NetworkSample sample) { return policy.suggest(ms, sample, 18000, 15000, 18000); };
+    QCOMPARE(feed(0, clean), 0);
+    QCOMPARE(feed(1000, idle), 0);
+    QCOMPARE(feed(2000, idle), 0);
+    QCOMPARE(feed(3000, slow), 0);
+    QCOMPARE(feed(4000, slow), 0);
+    QCOMPARE(feed(5000, isolatedLoss), 0);
+    QCOMPARE(feed(6000, isolatedLoss), 0);
+    QCOMPARE(feed(7000, queue), 0);
+    QCOMPARE(feed(7000, queue), 0);
+    QCOMPARE(feed(11000, queue), 0); // Old RTT baseline has expired.
+    QCOMPARE(feed(12000, clean), 0);
+    QCOMPARE(feed(13000, queue), 0);
+    QCOMPARE(feed(14000, queue), 14400);
+    QCOMPARE(feed(15000, queue), 0);
+    QCOMPARE(feed(16000, queue), 0); // A latency step alone cannot cause repeated cuts.
+    const NetworkSample severe{2600, 2000, 2000, 2000, 120, true};
+    QCOMPARE(policy.suggest(17000, severe, 500, 300, 500), 0);
+    QCOMPARE(policy.suggest(18000, severe, 500, 300, 500), 0);
+}
+
+void SessionControlTests::adaptationRespectsManualCeiling()
+{
+    FakeTransport t;
+    auto &b = t.core.bitrate();
+    QSignalSpy manual(&b, &BitrateSessionController::changeFinished);
+    b.refresh();
+    replyBitrate(t, Status::BitrateReported, 16000, 2);
+    const NetworkSample bad{3000, 3000, 2000, 2000, 200, true};
+    const NetworkSample good{6000, 15000, 0, 2000, 20, false};
+    b.observeNetwork(0, good);
+    b.observeNetwork(1000, bad);
+    QVERIFY(!b.busy());
+    b.observeNetwork(2000, bad);
+    QCOMPARE(t.request(Channel::Bitrate).bitrate->kbps, 8000);
+    QCOMPARE(t.request(Channel::Bitrate).bitrate->revision, quint32(2));
+    replyBitrate(t, Status::BitrateApplied, 8000, 3);
+    QVariantMap settings;
+    b.addSettings(settings);
+    QCOMPARE(settings.value("bitrate").toInt(), 16000);
+    QCOMPARE(settings.value("effectiveBitrateKbps").toInt(), 8000);
+    QVERIFY(b.temporaryRate());
+    for (int ms = 3000; ms < 8000; ms += 1000) b.observeNetwork(ms, good);
+    QVERIFY(!b.busy());
+    b.observeNetwork(8000, good);
+    QCOMPARE(t.request(Channel::Bitrate).bitrate->kbps, 9000);
+    replyBitrate(t, Status::BitrateApplied, 9000, 4);
+    b.setAdaptiveEnabled(false);
+    b.observeNetwork(8500, bad);
+    QCOMPARE(t.request(Channel::Bitrate).bitrate->kbps, 16000);
+    replyBitrate(t, Status::BitrateApplied, 16000, 5);
+    b.observeNetwork(8600, bad);
+    b.observeNetwork(8700, bad);
+    QVERIFY(!b.busy());
+    b.setAdaptiveEnabled(true);
+    QCOMPARE(manual.size(), 0);
+    QCOMPARE(b.requestChange(10000, 16000), Change::Started);
+    replyBitrate(t, Status::BitrateApplied, 10000, 6);
+    QVERIFY(!b.temporaryRate());
+    for (int ms = 9000; ms < 30000; ms += 1000) b.observeNetwork(ms, good);
+    QVERIFY(!b.busy());
+    QCOMPARE(manual.size(), 1);
+    QCOMPARE(b.liveBitrate()->requestedKbps, 10000);
+}
+
+void SessionControlTests::adaptationDoesNotReconnectOrPersist()
+{
+    FakeTransport t;
+    auto &b = t.core.bitrate();
+    QSignalSpy fallback(&b, &BitrateSessionController::liveChangeUnsupported);
+    QSignalSpy manual(&b, &BitrateSessionController::changeFinished);
+    const NetworkSample bad{3000, 2000, 2000, 2000, 120, true};
+    b.refresh();
+    replyBitrate(t, Status::BitrateReported, 15000, 5);
+    t.state.videoSettingsPending = true;
+    b.observeNetwork(0, bad);
+    b.observeNetwork(1000, bad);
+    QVERIFY(!b.busy());
+    t.state.videoSettingsPending = false;
+    b.observeNetwork(2000, bad);
+    b.observeNetwork(3000, bad);
+    const auto sent = t.request(Channel::Bitrate);
+    QCOMPARE(sent.operation, Operation::BitrateSet);
+    t.reply(Channel::Bitrate, {Status::CapabilityUnavailable});
+    QCOMPARE(t.request(Channel::Bitrate).operation, Operation::BitrateStatus);
+    replyBitrate(t, Status::BitrateReported, 15000, 5);
+    b.observeNetwork(4000, bad);
+    b.observeNetwork(5000, bad);
+    QVERIFY(!b.busy());
+    QCOMPARE(fallback.size(), 0);
+    QCOMPARE(manual.size(), 0);
+    b.reset();
+    QVERIFY(!b.temporaryRate());
+    QVERIFY(!t.core.complete(Channel::Bitrate, sent.token, {Status::BitrateApplied}));
 }
 
 void SessionControlTests::bitrateRevisionAndRange()
@@ -556,6 +671,199 @@ void SessionControlTests::displaySwitchAcceptsAlreadyCommittedReply()
     QVERIFY(!display.switchActive());
     QCOMPARE(stopped.size(), 0);
     QCOMPARE(display.state().value("activeDisplayId").toString(), QStringLiteral("2"));
+}
+
+void SessionControlTests::displayCadence_data()
+{
+    QTest::addColumn<QString>("status");
+    QTest::addColumn<bool>("refreshing");
+    QTest::newRow("pending-then-confirmed") << QStringLiteral("pending") << false;
+    QTest::newRow("silent-list-in-flight") << QStringLiteral("pending") << true;
+    QTest::newRow("denied-without-inventory") << QStringLiteral("denied") << false;
+    QTest::newRow("busy") << QStringLiteral("busy") << false;
+    QTest::newRow("invalid-request") << QStringLiteral("invalid-request") << false;
+}
+
+void SessionControlTests::displayCadence()
+{
+    QFETCH(QString, status);
+    QFETCH(bool, refreshing);
+    FakeTransport transport;
+    auto snapshot = displaySnapshot();
+    snapshot.insert("canSetFps", true);
+    // Only the refreshed inventory advertises cadence in the in-flight case.
+    prepareDisplay(transport, refreshing ? displaySnapshot() : snapshot);
+    auto &display = transport.core.display();
+    QSignalSpy finished(&display, &DisplaySessionController::formatChangeFinished);
+    QSignalSpy stopped(&display, &DisplaySessionController::stopRequested);
+
+    QUuid inventoryToken;
+    if (refreshing) {
+        display.refresh();
+        QVERIFY(transport.busy(Channel::Display));
+        QCOMPARE(transport.request(Channel::Display).display.operation, QStringLiteral("list"));
+        inventoryToken = transport.request(Channel::Display).token;
+        QVERIFY(!display.state().value("busy").toBool());
+    }
+    QVERIFY(display.beginDisplaySwitch("1", {1920, 1080, 120}));
+    if (refreshing) {
+        QVERIFY(display.switchActive());
+        QVERIFY(transport.busy(Channel::Display));
+        QCOMPARE(transport.request(Channel::Display).token, inventoryToken);
+        QVERIFY(transport.cancelled.isEmpty());
+        QVERIFY(transport.commands.isEmpty());
+        QVERIFY(finished.isEmpty());
+        replyDisplay(transport, snapshot);
+    }
+    QVERIFY(transport.commands.isEmpty());
+    QVERIFY(transport.busy(Channel::Display));
+    const auto cadence = transport.request(Channel::Display).display;
+    QCOMPARE(cadence.operation, QStringLiteral("cadence"));
+    QCOMPARE(cadence.id, quint32(1));
+    QCOMPARE(cadence.createRequest, quint32(0));
+    QCOMPARE(cadence.width, 1920);
+    QCOMPARE(cadence.height, 1080);
+    QCOMPARE(cadence.fps, 120);
+
+    auto response = status == QStringLiteral("denied") ? QJsonObject{} : snapshot;
+    response.insert("status", status);
+    if (status != QStringLiteral("denied"))
+        response.insert("displayId", 1);
+    replyDisplay(transport, response);
+    const bool applied = status == QStringLiteral("pending");
+    if (applied) {
+        QVERIFY(display.switchActive());
+        QVERIFY(finished.isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+        QCOMPARE(transport.request(Channel::Display).display.operation, QStringLiteral("list"));
+        QVERIFY(transport.commands.isEmpty());
+        snapshot.insert("videoFps", 120);
+        replyDisplay(transport, snapshot);
+    }
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.first().at(0).toBool(), applied);
+    QCOMPARE(finished.first().at(1).toBool(), false);
+    QVERIFY(!display.switchActive());
+    if (applied) {
+        QCOMPARE(transport.commands.size(), 1);
+        QCOMPARE(transport.commands.first(), QByteArray("aurora-video-cadence,120\n"));
+    } else {
+        QVERIFY(transport.commands.isEmpty());
+    }
+    QVERIFY(stopped.isEmpty());
+    QCOMPARE(transport.restoreAttempts, 0);
+}
+
+void SessionControlTests::displayPauseRefused()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    transport.releaseNeedsReply = true;
+    auto &display = transport.core.display();
+    QSignalSpy finished(&display, &DisplaySessionController::formatChangeFinished);
+    QSignalSpy stopped(&display, &DisplaySessionController::stopRequested);
+    const int sent = transport.sent(Channel::Display);
+    QVERIFY(display.beginDisplaySwitch("1", {2560, 1440, 120}));
+    display.beginPausedDisplaySwitch(false);
+    QCOMPARE(transport.commands.size(), 1);
+    QCOMPARE(transport.commands.first(), QByteArray(StreamSession::DisplayPause));
+    QCOMPARE(transport.sent(Channel::Display), sent);
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.first().at(0).toBool(), false);
+    QCOMPARE(finished.first().at(1).toBool(), false);
+    QVERIFY(!display.switchActive());
+    QVERIFY(transport.core.allowsPlaybackReplacement());
+    QVERIFY(stopped.isEmpty());
+    QCOMPARE(transport.restoreAttempts, 0);
+}
+
+void SessionControlTests::displayCadenceBarrier_data()
+{
+    QTest::addColumn<bool>("resize");
+    QTest::newRow("legacy-host-fps-only") << false;
+    QTest::newRow("cadence-host-resize") << true;
+}
+
+void SessionControlTests::displayCadenceBarrier()
+{
+    QFETCH(bool, resize);
+    FakeTransport transport;
+    auto snapshot = displaySnapshot();
+    if (resize)
+        snapshot.insert("canSetFps", true);
+    prepareDisplay(transport, snapshot);
+    auto &display = transport.core.display();
+    const int width = resize ? 2560 : 1920;
+    const int height = resize ? 1440 : 1080;
+    QVERIFY(display.beginDisplaySwitch("1", {width, height, 120}));
+    QCOMPARE(transport.commands.size(), 1);
+    QCOMPARE(transport.commands.first(), QByteArray(StreamSession::DisplayPause));
+    QVERIFY(!transport.busy(Channel::Display));
+    display.beginPausedDisplaySwitch(true);
+    QCOMPARE(transport.commands.last(), QByteArray(StreamSession::VideoFormatPrepare) +
+             QByteArray::number(width) + ',' + QByteArray::number(height) + ",120\n");
+    QVERIFY(!transport.busy(Channel::Display));
+    display.beginPreparedVideoFormat(true);
+    QVERIFY(transport.busy(Channel::Display));
+    QCOMPARE(transport.request(Channel::Display).display.operation, QStringLiteral("configure"));
+    auto pending = snapshot;
+    pending.insert("pendingDisplayId", 1);
+    pending.insert("switchGeneration", 12);
+    pending.insert("firstFrame", 7);
+    replyDisplay(transport, pending);
+    QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayPresent) + "12,7\n");
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+    QCOMPARE(transport.request(Channel::Display).display.operation, QStringLiteral("list"));
+    snapshot.insert("switchGeneration", 12);
+    snapshot.insert("videoWidth", width);
+    snapshot.insert("videoHeight", height);
+    snapshot.insert("videoFps", 120);
+    replyDisplay(transport, snapshot);
+    QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayRelease));
+    QVERIFY(!display.switchActive());
+}
+
+void SessionControlTests::displaySelectionSupersedesCadence()
+{
+    for (int actual : {60, 120}) {
+        FakeTransport transport;
+        auto snapshot = displaySnapshot();
+        snapshot.insert("canSetFps", true);
+        prepareDisplay(transport, snapshot);
+        auto &display = transport.core.display();
+        QSignalSpy finished(&display, &DisplaySessionController::formatChangeFinished);
+        QVERIFY(display.beginDisplaySwitch("1", {1920, 1080, 120}));
+        QVERIFY(display.state().value("cadenceOnly").toBool());
+        QVERIFY(!display.requestDisplay("create"));
+        QVERIFY(display.requestDisplay("select", "2"));
+        QCOMPARE(display.state().value("switchTarget").toString(), QStringLiteral("2"));
+        snapshot.insert("videoFps", 120);
+        replyDisplay(transport, snapshot);
+        QVERIFY(finished.isEmpty());
+        display.beginPausedDisplaySwitch(true);
+        snapshot.insert("pendingDisplayId", 2);
+        snapshot.insert("switchGeneration", 42);
+        snapshot.insert("firstFrame", 7);
+        replyDisplay(transport, snapshot);
+        QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+        auto switched = displaySnapshot(2);
+        switched.insert("canSetFps", true);
+        switched.insert("videoHeight", 1200);
+        switched.insert("videoFps", actual);
+        replyDisplay(transport, switched);
+        if (actual != 120) {
+            QVERIFY(finished.isEmpty());
+            const auto retry = transport.request(Channel::Display).display;
+            QCOMPARE(retry.operation, QStringLiteral("cadence"));
+            QCOMPARE(retry.id, quint32(2));
+            QCOMPARE(retry.height, 1200);
+            switched.insert("videoFps", 120);
+            replyDisplay(transport, switched);
+        }
+        QCOMPARE(finished.size(), 1);
+        QVERIFY(finished.first().at(0).toBool());
+        QVERIFY(!transport.busy(Channel::Display));
+    }
 }
 
 void SessionControlTests::displayHotFormat()
@@ -918,6 +1226,27 @@ void SessionControlTests::privacyTransitionIgnoresInventoryRequestedBeforeConfir
     QCOMPARE(display.state().value("activeDisplayId").toString(), QStringLiteral("1"));
 }
 
+void SessionControlTests::privacyIgnoresLateSave()
+{
+    FakeTransport transport;
+    prepareDisplay(transport);
+    auto &privacy = transport.core.privacy();
+    QVERIFY(privacy.requestAppearance("reset", {}));
+    const auto old = transport.request(Channel::Privacy).token;
+    privacy.revoke();
+    QVERIFY(!privacy.busy());
+    QVERIFY(!transport.deliver(Channel::Privacy, {Status::Accepted}));
+    privacy.refresh();
+    QVERIFY(!transport.core.complete(Channel::Privacy, old, {Status::AppearanceRefreshQueued}));
+    QVERIFY(privacy.busy());
+    QVERIFY(privacy.appearance().isEmpty());
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::On});
+    QCOMPARE(privacy.state().toMap().value("mode").toString(), QStringLiteral("screensaver"));
+    QVERIFY(privacy.requestAppearance("reset", {}));
+    transport.reply(Channel::Privacy, {Status::AppearanceReported});
+    QCOMPARE(privacy.appearance().value("state").toString(), QStringLiteral("failed"));
+}
+
 void SessionControlTests::privacyAppearanceAndCancellation()
 {
     FakeTransport transport;
@@ -958,7 +1287,7 @@ void SessionControlTests::privacyAppearanceAndCancellation()
     privacy.revoke();
     const QList<QUuid> cancelled{appearanceToken, token};
     QCOMPARE(transport.cancelled, cancelled);
-    transport.reply(Channel::Privacy, {Status::Cancelled});
+    QVERIFY(!transport.deliver(Channel::Privacy, {Status::Cancelled}));
     QVERIFY(privacy.appearance().isEmpty());
     QVERIFY(!privacy.state().toMap().contains("mode"));
 }
@@ -1272,6 +1601,24 @@ void SessionControlTests::audioGainCoalescesAndReadsBack()
     QVERIFY(!safety.hasPendingAudioGainWrite());
     QCOMPARE(saved.size(), 1);
     QCOMPARE(saved.first().last().toString(), QStringLiteral("100"));
+}
+
+void SessionControlTests::audioGainCanReverseAnOutstandingWrite()
+{
+    FakeTransport transport;
+    auto &safety = transport.core.safety();
+    safety.refresh();
+    Result state{Status::SafetyReported};
+    state.safety = SessionSafetyState{};
+    transport.reply(Channel::Safety, state);
+    replyGain(transport, 25);
+    safety.requestAudioGain(90);
+    safety.requestAudioGain(25);
+    replyGain(transport, 90);
+    QCOMPARE(transport.request(Channel::AudioGain).audioGain.value(), 25);
+    replyGain(transport, 25);
+    QVERIFY(!safety.hasPendingAudioGainWrite());
+    QCOMPARE(safety.audioGain().value("confirmedValue").toInt(), 25);
 }
 
 void SessionControlTests::audioGainVerifiesLostAcknowledgment()

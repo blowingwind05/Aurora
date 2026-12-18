@@ -89,7 +89,9 @@ class EmbeddedStatusClient final : public QObject
     Q_OBJECT
 
 public:
-    EmbeddedStatusClient(QString executable, QString stateDirectory, QObject *parent = nullptr);
+    enum class Mode { Embedded, SystemPathOnly };
+    EmbeddedStatusClient(QString executable, QString stateDirectory, QObject *parent = nullptr,
+                         Mode mode = Mode::Embedded);
     ~EmbeddedStatusClient() override;
 
     // Windows package root or the macOS bundle's Contents/MacOS directory.
@@ -98,6 +100,7 @@ public:
 
     // False or zero means nothing was queued. Accepted requests complete asynchronously.
     bool requestStatus(quint64 generation);
+    quint64 requestPath(const QString &self, const QString &peerId, const QHostAddress &address);
     bool requestLogin(quint64 generation);
     bool requestLogout(quint64 generation);
 
@@ -120,6 +123,7 @@ public:
     bool requestClose(const PairingLease &lease);
 
 signals:
+    void pathFinished(quint64 requestId, const QString &path);
     void statusFinished(quint64 generation, const aurora::tailscale::StatusResult &result);
     void loginFinished(quint64 generation, const aurora::tailscale::LoginResult &result);
     void logoutFinished(quint64 generation, aurora::tailscale::StatusError error);
@@ -138,7 +142,7 @@ signals:
 private:
     friend class StreamLease;
     friend class PairingLease;
-    enum class Operation { Status, Login, Logout, Host, Publish, Presence, Open, Close, PairHost, PairOpen, PairSource, PairClose };
+    enum class Operation { Status, Path, Login, Logout, Host, Publish, Presence, Open, Close, PairHost, PairOpen, PairSource, PairClose };
     struct PairingContext
     {
         AccountIdentity account;
@@ -193,6 +197,7 @@ private:
 
     const QString executable;
     const QString stateDirectory;
+    const Mode mode_;
     QProcess process;
     QTimer dispatch;
     QTimer deadline;

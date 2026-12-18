@@ -13,7 +13,8 @@ add_library(aurora_native_presence STATIC
 set_target_properties(aurora_native_presence PROPERTIES AUTOMOC ON)
 target_compile_features(aurora_native_presence PUBLIC cxx_std_17)
 target_include_directories(aurora_native_presence PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(aurora_native_presence PUBLIC Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Network)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../shared/AuroraShared.cmake")
+target_link_libraries(aurora_native_presence PUBLIC Aurora::Shared Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Network)
 
 if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR))
     add_executable(AuroraPresenceFixtures PresenceFixtures.cpp)

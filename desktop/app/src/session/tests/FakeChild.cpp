@@ -343,7 +343,7 @@ FakePlaybackReply videoFormatReply(const QList<QByteArray> &args)
     const auto gate = qEnvironmentVariable("AURORA_TEST_VIDEO_READY");
     QFile configured(gate + QStringLiteral(".configured"));
     const auto operation = args[3];
-    const QByteArray inventory = R"("activeDisplayId":10,"canCreate":false,"canConfigure":true,"displays":[
+    const QByteArray inventory = R"("activeDisplayId":10,"canCreate":false,"canConfigure":true,"canSetFps":true,"displays":[
         {"id":10,"kind":"physical","name":"Fixture","ready":true,"removable":false,"width":1920,"height":1080}])";
     const QByteArray current = R"("status":"ok","videoWidth":2560,"videoHeight":1440,"videoFps":144)";
     QFile commit(gate);
@@ -353,6 +353,10 @@ FakePlaybackReply videoFormatReply(const QList<QByteArray> &args)
         response.replace('\n', ' ');
         return FakePlaybackReply{0, response};
     };
+    if (operation == "cadence") {
+        if (args.mid(4) != QList<QByteArray>{"10", "1920", "1080", "120"}) return {25, {}};
+        return reportState(R"("status":"ok","videoWidth":1920,"videoHeight":1080,"videoFps":120)");
+    }
     if (operation == "configure") {
         if (args.size() != 8 || args[4] != "10" || args[5] != "2560" || args[6] != "1440" || args[7] != "144" ||
             !configured.open(QIODevice::WriteOnly | QIODevice::NewOnly))
@@ -695,6 +699,8 @@ int main(int argc, char **argv)
                     const auto line = QByteArray(PairedControlResponse) + id + '\t' +
                         QByteArray::number(reply.exitCode) + '\t' + reply.body.toBase64();
                     report(line.constData());
+                } else if (command == QByteArray(VideoCadence) + "120") {
+                    recordVideo("cadence", "120");
                 } else if (command == QByteArray(DisplayPause).trimmed()) {
                     recordVideo("pause", fps);
                     report(DisplayPaused);

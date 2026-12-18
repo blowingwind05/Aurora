@@ -5,6 +5,15 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "../../../shared/protocol/aurora_bitrate.h"
+#include "../../../shared/protocol/aurora_identity.h"
+#include "../../../shared/protocol/aurora_presence.h"
+#include "../../../shared/protocol/aurora_session.h"
+#include "../../../shared/protocol/aurora_video.h"
+#include "../../../shared/session/aurora_adaptive.h"
+#include "../../../shared/session/aurora_preferences.h"
+#include "../../../shared/session/aurora_clipboard.h"
+#include "../../../shared/session/aurora_route.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -14,7 +23,6 @@ extern "C" {
  * 1. Aurora Network & Protocol Constants (100% aligned with desktop/)
  * ========================================================================== */
 
-#define AURORA_PRESENCE_PORT            48988
 #define AURORA_GAMESTREAM_HTTP_PORT     48989
 #define AURORA_GAMESTREAM_HTTPS_PORT    48984
 #define AURORA_GAMESTREAM_RTSP_PORT     49010
@@ -23,214 +31,8 @@ extern "C" {
 #define AURORA_GAMESTREAM_AUDIO_PORT    49000
 #define AURORA_PAIRING_PORT             43826
 
-#define AURORA_PRESENCE_PACKET_SIZE     192
-#define AURORA_PRESENCE_MAGIC_LEN       17
-#define AURORA_PRESENCE_NONCE_SIZE      16
-#define AURORA_PRESENCE_GUID_SIZE       16
-#define AURORA_PRESENCE_NAME_MAX        140
 
-#define AURORA_SHA256_SIZE              32
-#define AURORA_BRIDGE_KEY_SIZE          32
-#define AURORA_PAIR_OFFER_SIZE          37
-#define AURORA_HOST_IDENTITY_FRAME_SIZE 33
-#define AURORA_HOST_ROUTES_LIMIT        4
-#define AURORA_HOST_ROUTES_FRAME_SIZE   98
-#define AURORA_CHALLENGE_SIZE           96
-#define AURORA_GRANT_CHALLENGE_SIZE     195
-#define AURORA_TRANSCRIPT_SIZE          150
-#define AURORA_MAX_CERT_BYTES           4096
-#define AURORA_MAX_SIG_BYTES            1024
-#define AURORA_GRANT_INSTANCE_SIZE      12
-
-#define AURORA_BITRATE_MIN_KBPS         500
-#define AURORA_BITRATE_MAX_KBPS         150000
-#define AURORA_BITRATE_MAX_REPLY_BYTES  96
-
-/* ============================================================================
- * 2. Presence Protocol (AURORA/PRESENCE/1 over UDP 48988)
- * ========================================================================== */
-
-typedef enum aurora_platform_e {
-    AURORA_PLATFORM_UNKNOWN = 0,
-    AURORA_PLATFORM_WINDOWS = 1,
-    AURORA_PLATFORM_MACOS   = 2,
-    AURORA_PLATFORM_ANDROID = 3,
-    AURORA_PLATFORM_IOS     = 4
-} aurora_platform_t;
-
-typedef struct aurora_presence_info_s {
-    uint8_t           uuid_rfc4122[16]; /* Big-endian canonical RFC 4122 UUID */
-    aurora_platform_t platform;
-    bool              hosting;
-    char              name[AURORA_PRESENCE_NAME_MAX + 1];
-} aurora_presence_info_t;
-
-const char* aurora_platform_name(aurora_platform_t platform);
-
-bool aurora_presence_encode_request(
-    const uint8_t nonce[AURORA_PRESENCE_NONCE_SIZE],
-    uint8_t       out_packet[AURORA_PRESENCE_PACKET_SIZE]);
-
-bool aurora_presence_encode_reply(
-    const uint8_t                 request_packet[AURORA_PRESENCE_PACKET_SIZE],
-    const aurora_presence_info_t* local_info,
-    uint8_t                       out_packet[AURORA_PRESENCE_PACKET_SIZE]);
-
-bool aurora_presence_decode_reply(
-    const uint8_t           reply_packet[AURORA_PRESENCE_PACKET_SIZE],
-    size_t                  reply_len,
-    const uint8_t           request_packet[AURORA_PRESENCE_PACKET_SIZE],
-    const uint8_t           local_uuid_rfc4122[16],
-    const char*             fallback_address,
-    aurora_presence_info_t* out_info);
-
-void aurora_uuid_format(const uint8_t uuid_rfc4122[16], char out_str[37]);
-bool aurora_uuid_parse(const char* str, uint8_t out_uuid_rfc4122[16]);
-
-/* ============================================================================
- * 3. Pairing & ClientGrant Wire Protocol (TCP 43826)
- * ========================================================================== */
-
-typedef enum aurora_pair_request_kind_e {
-    AURORA_PAIR_REQ_PAIR          = 0, /* AURORA/PAIR/1\n */
-    AURORA_PAIR_REQ_HOST_IDENTITY = 1, /* AURORA/CERT/1\n */
-    AURORA_PAIR_REQ_HOST_ROUTES   = 2, /* AURORA/CERT/2\n */
-    AURORA_PAIR_REQ_CLIENT_GRANT  = 3  /* AURORA/AUTH/1\n */
-} aurora_pair_request_kind_t;
-
-typedef enum aurora_grant_reply_e {
-    AURORA_GRANT_REPLY_INVALID     = -1,
-    AURORA_GRANT_REPLY_REJECTED    = 0,
-    AURORA_GRANT_REPLY_ACCEPTED    = 1,
-    AURORA_GRANT_REPLY_UNSUPPORTED = 2
-} aurora_grant_reply_t;
-
-typedef struct aurora_pair_offer_s {
-    bool rejected;
-    char marker[33]; /* 32 lowercase hex chars + NUL */
-    char pin[5];     /* 4 ASCII digits + NUL */
-} aurora_pair_offer_t;
-
-typedef struct aurora_host_routes_s {
-    uint8_t cert_sha256[AURORA_SHA256_SIZE];
-    uint8_t ipv6_count;
-    uint8_t public_ipv6[AURORA_HOST_ROUTES_LIMIT][16];
-    bool    supports_client_grant;
-    bool    has_grant_instance;
-    uint8_t grant_instance[AURORA_GRANT_INSTANCE_SIZE];
-} aurora_host_routes_t;
-
-typedef struct aurora_grant_challenge_s {
-    uint8_t              challenge[AURORA_CHALLENGE_SIZE];
-    aurora_host_routes_t routes;
-} aurora_grant_challenge_t;
-
-size_t aurora_pairing_request_frame(
-    aurora_pair_request_kind_t kind,
-    uint8_t*                   out_buf,
-    size_t                     out_cap);
-
-size_t aurora_pairing_dial_proof_message(
-    const uint8_t challenge[AURORA_BRIDGE_KEY_SIZE],
-    uint8_t*      out_buf,
-    size_t        out_cap);
-
-bool aurora_pairing_parse_offer(
-    const uint8_t*       frame,
-    size_t               frame_len,
-    aurora_pair_offer_t* out_offer);
-
-bool aurora_pairing_parse_host_identity(
-    const uint8_t* frame,
-    size_t         frame_len,
-    uint8_t        out_cert_sha256[AURORA_SHA256_SIZE]);
-
-bool aurora_pairing_parse_host_routes(
-    const uint8_t*        frame,
-    size_t                frame_len,
-    aurora_host_routes_t* out_routes);
-
-bool aurora_pairing_parse_grant_challenge(
-    const uint8_t*            frame,
-    size_t                    frame_len,
-    aurora_grant_challenge_t* out_offer);
-
-bool aurora_client_proof_build_transcript(
-    const uint8_t challenge[AURORA_CHALLENGE_SIZE],
-    const uint8_t client_cert_sha256[AURORA_SHA256_SIZE],
-    uint8_t       out_transcript[AURORA_TRANSCRIPT_SIZE]);
-
-size_t aurora_pairing_encode_grant_proof(
-    const uint8_t* cert_pem,
-    size_t         cert_len,
-    const uint8_t* signature,
-    size_t         sig_len,
-    uint8_t*       out_buf,
-    size_t         out_cap);
-
-aurora_grant_reply_t aurora_pairing_parse_grant_reply(
-    const uint8_t* frame,
-    size_t         frame_len);
-
-/* ============================================================================
- * 4. Live Video Bitrate v2 Protocol (aurora-video-bitrate-v2)
- * ========================================================================== */
-
-typedef enum aurora_bitrate_status_e {
-    AURORA_BITRATE_INVALID     = 0,
-    AURORA_BITRATE_OK_STATUS   = 1,
-    AURORA_BITRATE_OK_APPLIED  = 2,
-    AURORA_BITRATE_UNSUPPORTED = 3,
-    AURORA_BITRATE_UNAVAILABLE = 4,
-    AURORA_BITRATE_BUSY        = 5,
-    AURORA_BITRATE_PENDING     = 6,
-    AURORA_BITRATE_EXPIRED     = 7,
-    AURORA_BITRATE_STALE       = 8,
-    AURORA_BITRATE_FAILED      = 9,
-    AURORA_BITRATE_REJECTED    = 10
-} aurora_bitrate_status_t;
-
-typedef struct aurora_bitrate_confirmation_s {
-    aurora_bitrate_status_t status;
-    char                    session[33];
-    int32_t                 requested_kbps;
-    int32_t                 encoder_kbps;
-    int32_t                 maximum_kbps;
-    uint32_t                revision;
-} aurora_bitrate_confirmation_t;
-
-size_t aurora_bitrate_build_query(
-    const char* session_hex32, /* NULL or empty for status query */
-    int32_t     kbps,
-    uint32_t    revision,
-    char*       out_query,
-    size_t      out_cap);
-
-aurora_bitrate_status_t aurora_bitrate_parse_response(
-    bool                           was_set_request,
-    const char*                    expected_session_hex32,
-    int32_t                        expected_kbps,
-    uint32_t                       expected_prev_revision,
-    const char*                    raw_line,
-    size_t                         raw_len,
-    aurora_bitrate_confirmation_t* out_conf);
-
-/* ============================================================================
- * 5. UU-Grade Dual-Mode Touchpad & Viewport Coordinate Engine
- * ========================================================================== */
-
-typedef struct aurora_viewport_s {
-    float x;
-    float y;
-    float width;
-    float height;
-} aurora_viewport_t;
-
-typedef struct aurora_direct_touch_s {
-    bool     inside_video;
-    uint16_t norm_x; /* [0..65535] */
-    uint16_t norm_y; /* [0..65535] */
-} aurora_direct_touch_t;
+/* Mobile touchpad state. Network protocols are declared by the shared headers above. */
 
 typedef struct aurora_touchpad_state_s {
     float sensitivity;   /* Default: 1.35f */
@@ -248,20 +50,6 @@ typedef struct aurora_mouse_delta_s {
     int16_t dy;
 } aurora_mouse_delta_t;
 
-aurora_viewport_t aurora_viewport_compute(
-    float stage_w,
-    float stage_h,
-    int   remote_w,
-    int   remote_h,
-    float zoom_scale,
-    float pan_x,
-    float pan_y);
-
-aurora_direct_touch_t aurora_touch_map_direct(
-    const aurora_viewport_t* viewport,
-    float                    touch_x,
-    float                    touch_y);
-
 void aurora_touchpad_init(aurora_touchpad_state_t* state, float sensitivity);
 void aurora_touchpad_reset_Gesture(aurora_touchpad_state_t* state);
 
@@ -278,60 +66,11 @@ int16_t aurora_touchpad_scroll(
     float                    delta_dp_y,
     bool                     natural_scroll);
 
-/* ============================================================================
- * 6. Smart Multi-Path Route Scoring & Weak-Network Hysteresis
- * ========================================================================== */
-
-typedef enum aurora_route_kind_e {
-    AURORA_ROUTE_NONE       = 0,
-    AURORA_ROUTE_LAN        = 1,
-    AURORA_ROUTE_TAILNET    = 2,
-    AURORA_ROUTE_PUBLIC_V6  = 3
-} aurora_route_kind_t;
-
-typedef struct aurora_route_candidate_s {
-    aurora_route_kind_t kind;
-    bool                reachable;
-    bool                cert_verified;
-    uint32_t            median_rtt_ms;
-    uint32_t            jitter_ms;
-    uint8_t             loss_percent; /* 0..100 */
-    uint8_t             probe_successes;
-} aurora_route_candidate_t;
-
-/* Returns index of best candidate, or -1 if none is usable. */
-int aurora_route_select_best(
-    const aurora_route_candidate_t* candidates,
-    size_t                          count);
-
-bool aurora_route_should_migrate(
-    const aurora_route_candidate_t* active_route,
-    uint32_t                        degraded_duration_ms,
-    const aurora_route_candidate_t* challenger,
-    bool                            privacy_allows_replacement);
+/* Route selection and recovery live in the shared session core. */
 
 /* ============================================================================
  * 7. Upstream moonlight-common-c-aurora + Sunshine Pro Streaming Bridge
  * ========================================================================== */
-
-typedef enum aurora_codec_pref_e {
-    AURORA_CODEC_AUTO = 0,
-    AURORA_CODEC_H264 = 1,
-    AURORA_CODEC_HEVC = 2,
-    AURORA_CODEC_AV1  = 3
-} aurora_codec_pref_t;
-
-/* Sunshine YUV 4:4:4 & 10-bit video format bitmasks aligned with Limelight.h / Sunshine */
-#define AURORA_VF_H264_MAIN       0x0001
-#define AURORA_VF_H264_HIGH8_444  0x0004
-#define AURORA_VF_H265_MAIN       0x0100
-#define AURORA_VF_H265_MAIN10     0x0200
-#define AURORA_VF_H265_REXT8_444  0x0400
-#define AURORA_VF_H265_REXT10_444 0x0800
-#define AURORA_VF_AV1_MAIN8       0x1000
-#define AURORA_VF_AV1_MAIN10      0x2000
-#define AURORA_VF_AV1_HIGH8_444   0x4000
-#define AURORA_VF_AV1_HIGH10_444  0x8000
 
 /* Touch & Pen constants aligned with Limelight.h */
 #define AURORA_TOUCH_HOVER        0x00
@@ -482,6 +221,15 @@ int aurora_ml_send_gamepad_motion(
 
 int      aurora_ml_send_display_barrier(uint32_t generation, uint32_t presented_frame);
 bool     aurora_ml_get_rtt_info(uint32_t* out_rtt_ms, uint32_t* out_variance_ms);
+bool     aurora_ml_get_receive_stats(int *fps_hundredths, int *received_kbps);
+// Poll once per receive window. -1 requests a fresh status, 0 holds, a
+// positive result is temporary and must use the supplied status revision.
+int      aurora_ml_adaptive_target(const char *status, size_t size, int ceiling_kbps);
+void     aurora_ml_adaptive_reset(void); // Manual settings take precedence.
+void     aurora_ml_video_decoded(uint32_t decode_us);
+// UTF-8 static label for an embedded Tailscale route. NULL only checks expiry.
+const char *aurora_ml_path_label(const char *value, int64_t requested_ms, int64_t now_ms);
+int64_t aurora_ml_weak_ms(void);
 uint32_t aurora_ml_get_host_features(void);
 
 /* ============================================================================

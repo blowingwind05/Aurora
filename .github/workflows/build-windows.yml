@@ -59,21 +59,21 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/aurora-windows-runtimes/Moonlight
-          key: windows-2025-x64-streamer-v1-qt-${{ env.AURORA_QT_VERSION }}-${{ steps.runtime-keys.outputs.moonlight }}-${{ steps.runtime-keys.outputs.qml-imports }}-${{ hashFiles('desktop/runtime/stream/**', 'desktop/app/qml/stream/ConnectionStage.qml', 'desktop/protocol/bitrate/ClientProtocol.h', 'desktop/protocol/identity/ClientProof.h', 'desktop/Assets/Aurora.ico', 'desktop/packaging/Build-Windows-Streamer.ps1', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
+          key: windows-2025-x64-streamer-v1-qt-${{ env.AURORA_QT_VERSION }}-${{ steps.runtime-keys.outputs.moonlight }}-${{ steps.runtime-keys.outputs.qml-imports }}-${{ hashFiles('shared/protocol/**', 'shared/session/**', 'shared/*.cmake', 'shared/CMakeLists.txt', 'desktop/runtime/stream/**', 'desktop/app/qml/stream/ConnectionStage.qml', 'desktop/Assets/Aurora.ico', 'desktop/packaging/Build-Windows-Streamer.ps1', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
 
       - name: Restore AuroraHost runtime
         id: host-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/aurora-windows-runtimes/Sunshine
-          key: windows-2025-x64-host-ucrt-v1-${{ steps.runtime-keys.outputs.sunshine }}-${{ hashFiles('desktop/runtime/host/**', 'desktop/protocol/bitrate/HostControl.h', 'desktop/protocol/identity/ClientProof.h', 'desktop/Assets/Aurora.ico', 'desktop/packaging/Build-Windows-Sunshine.ps1', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
+          key: windows-2025-x64-host-ucrt-v1-${{ steps.runtime-keys.outputs.sunshine }}-${{ hashFiles('shared/protocol/**', 'desktop/runtime/host/**', 'desktop/Assets/Aurora.ico', 'desktop/packaging/Build-Windows-Sunshine.ps1', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
 
       - name: Restore AuroraTailnet runtime
         id: tailnet-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/aurora-windows-runtimes/Tailscale
-          key: windows-2025-x64-tailnet-v1-go-${{ env.AURORA_GO_VERSION }}-${{ hashFiles('desktop/tailnet/**', 'desktop/Assets/Aurora.ico') }}
+          key: windows-2025-x64-tailnet-v1-go-${{ env.AURORA_GO_VERSION }}-${{ hashFiles('shared/tailnet/**', 'desktop/runtime/tailnet/**', 'desktop/packaging/Build-Tailnet.ps1', 'desktop/Assets/Aurora.ico') }}
 
       - name: Verify restored Windows runtimes
         id: runtime-ready
@@ -173,7 +173,7 @@ jobs:
             RunTests = $true
             Windres = Join-Path $env:MSYS2_ROOT 'ucrt64/bin/windres.exe'
           }
-          ./desktop/tailnet/Build-Tailnet.ps1 @arguments
+          ./desktop/packaging/Build-Tailnet.ps1 @arguments
           "AURORA_TAILNET_REBUILT=$tailnet" >> $env:GITHUB_ENV
 
       - name: Build and package Aurora for Windows

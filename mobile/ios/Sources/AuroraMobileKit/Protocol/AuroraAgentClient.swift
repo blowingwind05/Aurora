@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import Darwin
+import AuroraCoreC
 import Security
 import Foundation
 import Network
@@ -9,10 +9,10 @@ public struct AuroraAgentDisplayInfo: Decodable, Sendable {
     public let name: String
     public let width: Int
     public let height: Int
-    public let refreshRate: Int
+    public let refreshRate: Double
     public let virtual: Bool
 
-    public init(id: String, name: String, width: Int, height: Int, refreshRate: Int, virtual: Bool) {
+    public init(id: String, name: String, width: Int, height: Int, refreshRate: Double, virtual: Bool) {
         self.id = id
         self.name = name
         self.width = width
@@ -23,7 +23,7 @@ public struct AuroraAgentDisplayInfo: Decodable, Sendable {
 }
 
 public struct AuroraAgentCapabilities: Decodable, Sendable {
-    public static let wireProtocol = "AURORA/AGENT/1"
+    public static let wireProtocol = AURORA_AGENT_PROTOCOL
     public let `protocol`: String
     public let hostname: String
     public let os: String
@@ -31,6 +31,20 @@ public struct AuroraAgentCapabilities: Decodable, Sendable {
     public let agentVersion: String
     public let features: [String]
     public let displays: [AuroraAgentDisplayInfo]
+
+    fileprivate var protocolState: aurora_agent_capabilities_t {
+        let wire = self.`protocol`
+        return wire.withCString { aurora_agent_capabilities($0, wire.utf8.count) }
+    }
+
+    var declaration: aurora_agent_capabilities_t {
+        var caps = protocolState
+        guard caps.verified else { return caps }
+        for name in features {
+            name.withCString { aurora_agent_feature(&caps, $0, name.utf8.count) }
+        }
+        return caps
+    }
 
     public init(hostname: String, os: String, arch: String, agentVersion: String, features: [String], displays: [AuroraAgentDisplayInfo]) {
         self.`protocol` = Self.wireProtocol
@@ -47,17 +61,16 @@ public struct AuroraAgentLockState: Decodable, Sendable, Equatable {
     /// nil means the host could not determine the session state.
     public let locked: Bool?
 
-    private enum CodingKeys: CodingKey { case locked, supported, sessionStateKnown, lockCurtain }
+    private enum CodingKeys: CodingKey { case locked, sessionStateKnown }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let observed = try values.decode(Bool.self, forKey: .locked)
-        let supported = try values.decode(Bool.self, forKey: .supported)
-        if values.contains(.sessionStateKnown) {
-            locked = try values.decode(Bool.self, forKey: .sessionStateKnown) ? observed : nil
-        } else {
-            let curtain = try values.decodeIfPresent(Bool.self, forKey: .lockCurtain) ?? false
-            locked = supported ? (observed || curtain) : nil
+        let known = values.contains(.sessionStateKnown) ? try values.decode(Bool.self, forKey: .sessionStateKnown) : false
+        switch aurora_agent_lock_state(known, observed) {
+        case Int32(AURORA_LOCK_LOCKED): locked = true
+        case Int32(AURORA_LOCK_OPEN): locked = false
+        default: locked = nil
         }
     }
 }
@@ -143,7 +156,7 @@ public actor AuroraAgentClient {
 
     public func queryCapabilities(host: String, port: UInt16 = DEFAULT_PORT, certSha256Hex: String) async -> AuroraAgentCapabilities? {
         let result: AuroraAgentCapabilities? = try? await rpc(host: host, port: port, certSha256Hex: certSha256Hex, method: "system.capabilities")
-        guard result?.`protocol` == AuroraAgentCapabilities.wireProtocol else { return nil }
+        guard result?.protocolState.verified == true else { return nil }
         return result
     }
 
@@ -164,7 +177,9 @@ public actor AuroraAgentClient {
     }
 
     static func validClipboard(_ text: String) -> Bool {
-        text.utf8.count <= 256 * 1024 && !text.utf8.contains(0)
+        let count = text.utf8.count
+        guard count <= Int(ACB_MAX_BYTES) else { return false }
+        return text.withCString { aurora_clipboard_valid_text($0, count) }
     }
 
     public func setClipboard(host: String, port: UInt16 = DEFAULT_PORT, text: String, certSha256Hex: String) async -> Bool {
@@ -246,46 +261,8 @@ public actor AuroraAgentClient {
 
     @discardableResult
     public static func sendWakeOnLan(macAddress: String, host: String = "255.255.255.255", port: UInt16 = 9) -> Bool {
-        let clean = macAddress.replacingOccurrences(of: ":", with: "").replacingOccurrences(of: "-", with: "").replacingOccurrences(of: " ", with: "")
-        guard clean.utf8.count == 12, clean.allSatisfy({ $0.isASCII && $0.isHexDigit }), port > 0 else { return false }
-        var mac = [UInt8]()
-        var index = clean.startIndex
-        for _ in 0..<6 {
-            let end = clean.index(index, offsetBy: 2)
-            guard let byte = UInt8(clean[index..<end], radix: 16) else { return false }
-            mac.append(byte)
-            index = end
-        }
-        guard mac.contains(where: { $0 != 0 }) else { return false }
-        let descriptor = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
-        guard descriptor >= 0 else { return false }
-        defer { Darwin.close(descriptor) }
-        var broadcast: Int32 = 1
-        guard setsockopt(descriptor, SOL_SOCKET, SO_BROADCAST, &broadcast, socklen_t(MemoryLayout<Int32>.size)) == 0 else { return false }
-        var hints = addrinfo()
-        hints.ai_family = AF_INET
-        hints.ai_socktype = SOCK_DGRAM
-        hints.ai_protocol = IPPROTO_UDP
-        var addresses: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(host, nil, &hints, &addresses) == 0, let addresses else { return false }
-        defer { freeaddrinfo(addresses) }
-        guard let rawAddress = addresses.pointee.ai_addr else { return false }
-        var address = rawAddress.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
-        var packet = Data(repeating: 0xff, count: 6)
-        for _ in 0..<16 { packet.append(contentsOf: mac) }
-        var sent = false
-        for destination in Set([port, 9, 7]) {
-            address.sin_port = destination.bigEndian
-            let count = withUnsafePointer(to: &address) { pointer in
-                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { socketAddress in
-                    packet.withUnsafeBytes { buffer in
-                        Darwin.sendto(descriptor, buffer.baseAddress, buffer.count, 0, socketAddress, socklen_t(MemoryLayout<sockaddr_in>.size))
-                    }
-                }
-            }
-            sent = sent || count == packet.count
-        }
-        return sent
+        // WOL remains disabled for callers of the public API too.
+        return false
     }
 
     public static func querySunshineAppList(host: String, httpsPort: Int = 48984, expectedCertSha256Hex: String) async -> [AuroraSunshineApp]? {
@@ -300,7 +277,7 @@ public actor AuroraAgentClient {
     }
 
     static func frame(id: Int64, method: String, params: [String: Any]) throws -> Data {
-        let envelope: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method, "params": params]
+        let envelope: [String: Any] = ["jsonrpc": AURORA_AGENT_JSONRPC, "id": id, "method": method, "params": params]
         var data = try JSONSerialization.data(withJSONObject: envelope)
         guard data.count <= AuroraAgentExchange.maxFrameBytes else { throw AuroraAgentTransportError.frameTooLarge }
         data.append(10)
@@ -323,22 +300,44 @@ public actor AuroraAgentClient {
         let exchange = try AuroraAgentExchange(route: route, pin: pin, identity: identity, request: request)
         let response = try await exchange.run()
         try Task.checkCancellation()
+        return try Self.decodeResult(response, requestId: requestId)
+    }
+
+    static func decodeResult<Value: Decodable>(_ response: Data, requestId: Int64) throws -> Value {
         let decoded = try JSONDecoder().decode(RPCResponse<Value>.self, from: response)
-        guard decoded.jsonrpc == "2.0", decoded.id == requestId, decoded.error == nil, let result = decoded.result else {
+        let kind = decoded.version.withCString {
+            aurora_agent_response($0, decoded.version.utf8.count, decoded.id == requestId,
+                                  decoded.hasResult, decoded.result != nil, decoded.hasError, decoded.errorObject)
+        }
+        guard kind == Int32(AURORA_RPC_RESULT), let result = decoded.result else {
             throw AuroraAgentTransportError.invalidResponse
         }
         return result
     }
 
     private struct RPCResponse<Value: Decodable>: Decodable {
-        let jsonrpc: String
+        enum Key: String, CodingKey { case jsonrpc, id, result, error }
+        let version: String
         let id: Int64
+        let hasResult, hasError, errorObject: Bool
         let result: Value?
-        let error: RPCError?
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: Key.self)
+            version = try fields.decode(String.self, forKey: .jsonrpc)
+            id = try fields.decode(Int64.self, forKey: .id)
+            hasResult = fields.contains(.result)
+            hasError = fields.contains(.error)
+            errorObject = (try? fields.nestedContainer(keyedBy: Key.self, forKey: .error)) != nil
+            if (try? fields.nestedContainer(keyedBy: Key.self, forKey: .result)) != nil {
+                result = try fields.decode(Value.self, forKey: .result)
+            } else {
+                result = nil
+            }
+        }
     }
-    private struct RPCError: Decodable { let code: Int; let message: String }
     private struct PowerResult: Decodable { let accepted: Bool; let action: String }
-    private struct ClipboardResult: Decodable { let text: String }
+    struct ClipboardResult: Decodable { let text: String }
     private struct OKResult: Decodable { let ok: Bool }
     private struct WrittenResult: Decodable { let written: Int }
     private struct ClosedResult: Decodable { let closed: Bool }
@@ -360,6 +359,8 @@ private enum AuroraAgentTransportError: Error {
 
 private final class AuroraAgentExchange: @unchecked Sendable {
     static let maxFrameBytes = 4 * 1024 * 1024
+    private let sendLock = NSLock()
+    private var cancelled = false
     private let handshake = CompanionHandshake()
     private var sent = false
     private let queue = DispatchQueue(label: "io.github.blowingwind05.aurora.agent.rpc")
@@ -383,6 +384,9 @@ private final class AuroraAgentExchange: @unchecked Sendable {
                 queue.async { self.start(continuation) }
             }
         } onCancel: {
+            // A ready callback may already be queued. Retire its permission
+            // synchronously before dispatching cleanup to the network queue.
+            self.sendLock.withLock { self.cancelled = true }
             self.queue.async { self.finish(.failure(CancellationError())) }
         }
     }
@@ -404,11 +408,14 @@ private final class AuroraAgentExchange: @unchecked Sendable {
                     self.finish(.failure(AuroraAgentTransportError.unauthenticated))
                     return
                 }
-                self.sent = true
-                self.connection.send(content: self.request, completion: .contentProcessed { [weak self] error in
-                    guard let self, !self.finished else { return }
-                    if let error { self.finish(.failure(error)) } else { self.receive() }
-                })
+                self.sendLock.withLock {
+                    guard !self.cancelled else { return }
+                    self.sent = true
+                    self.connection.send(content: self.request, completion: .contentProcessed { [weak self] error in
+                        guard let self, !self.finished else { return }
+                        if let error { self.finish(.failure(error)) } else { self.receive() }
+                    })
+                }
             case .failed(let error): self.finish(.failure(error))
             case .cancelled: self.finish(.failure(AuroraAgentTransportError.disconnected))
             default: break

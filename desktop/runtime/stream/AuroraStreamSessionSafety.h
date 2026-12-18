@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <algorithm>
-#include <array>
-#include <charconv>
+#include "aurora_session.h"
 #include <chrono>
 #include <optional>
 #include <string_view>
@@ -22,93 +20,58 @@ struct SafetyState
     bool starting = false;
 };
 
-struct SafetyOption
-{
-    const char* name;
-    const char* value;
-    const char* available;
-    const char* enable;
-    const char* disable;
-    bool SafetyState::* confirmedValue;
-    bool SafetyState::* capability;
-};
+inline constexpr auto& SafetyOptions = aurora_safety_switches;
 
-inline constexpr std::array<SafetyOption, 3> SafetyOptions{{
-    {"lock-on-end", "lockOnEnd", "lockAvailable", "lock-on", "lock-off", &SafetyState::lockOnEnd, &SafetyState::lockAvailable},
-    {"mute", "muted", "muteAvailable", "mute-on", "mute-off", &SafetyState::muted, &SafetyState::muteAvailable},
-    {"restore-audio", "restoreAudio", "keepMutedAvailable", "restore-on", "restore-off", &SafetyState::restoreAudio, &SafetyState::keepMutedAvailable},
-}};
+inline aurora_safety_state_t nativeSafety(const SafetyState& state)
+{
+    return {state.muted, state.restoreAudio, state.lockOnEnd, state.muteAvailable,
+            state.keepMutedAvailable, state.lockAvailable, state.starting};
+}
 
 struct SafetyChange
 {
-    static constexpr unsigned MaxAttempts = 3;
     bool enabled;
     bool userInitiated;
     unsigned attempts = 0;
     std::chrono::steady_clock::time_point deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        std::chrono::steady_clock::now() + std::chrono::seconds(AURORA_SAFE_CHANGE_TIMEOUT_SECONDS);
 
     bool expired() const { return std::chrono::steady_clock::now() >= deadline; }
 };
 
 inline std::optional<SafetyState> parseSafetyState(std::string_view reply)
 {
-    constexpr std::string_view startingPrefix = "starting ";
-    constexpr std::string_view confirmedPrefix = "ok ";
-    const bool starting = reply.substr(0, startingPrefix.size()) == startingPrefix;
-    const auto prefix = starting ? startingPrefix : confirmedPrefix;
-    if (reply.size() != prefix.size() + 11 || reply.substr(0, prefix.size()) != prefix)
-        return {};
-    reply.remove_prefix(prefix.size());
-    for (std::size_t offset = 0; offset < reply.size(); offset += 2) {
-        if ((reply[offset] != '0' && reply[offset] != '1') ||
-            (offset + 1 < reply.size() && reply[offset + 1] != ' '))
-            return {};
-    }
-    return SafetyState{reply[0] == '1', reply[2] == '1', reply[4] == '1',
-                       reply[6] == '1', reply[8] == '1', reply[10] == '1', starting};
+    aurora_safety_state_t state{};
+    if (!aurora_safety_parse(reply.data(), reply.size(), &state)) return {};
+    return SafetyState{state.muted, state.restore_audio, state.lock_on_end, state.mute_available,
+                       state.keep_muted_available, state.lock_available, state.starting};
 }
 
 inline std::optional<int> parseCaptureGain(std::string_view reply)
 {
-    if (reply.substr(0, 5) != "gain ")
-        return {};
-    const auto number = reply.substr(5);
-    if (number.empty() || (number.size() > 1 && number.front() == '0') || number.front() == '-')
-        return {};
-    int gain = 0;
-    const auto end = number.data() + number.size();
-    const auto parsed = std::from_chars(number.data(), end, gain);
-    if (parsed.ec != std::errc{} || parsed.ptr != end || gain < 0 || gain > 100)
-        return {};
+    const int gain = aurora_gain_parse(reply.data(), reply.size());
+    if (gain < 0) return {};
     return gain;
 }
 
 class SafetyReadBackoff
 {
 public:
-    int nextDelayMs()
-    {
-        return std::exchange(delayMs_, std::min(delayMs_ * 2, 4000));
-    }
+    int takeAttempt() { return attempt_++; }
+    int nextDelayMs() { return aurora_retry_delay_ms(takeAttempt(), false); }
 
     std::optional<int> nextRetryMs()
     {
-        if (retries_ == 4)
-            return {};
-        ++retries_;
-        return nextDelayMs();
+        const int delay = aurora_retry_delay_ms(attempt_, true);
+        if (!delay) return {};
+        ++attempt_;
+        return delay;
     }
 
-    void reset()
-    {
-        delayMs_ = 350;
-        retries_ = 0;
-    }
+    void reset() { attempt_ = 0; }
 
 private:
-    int delayMs_ = 350;
-    unsigned retries_ = 0;
+    int attempt_ = 0;
 };
 
 } // namespace Aurora::StreamSession

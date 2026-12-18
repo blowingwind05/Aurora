@@ -52,7 +52,10 @@ std::optional<PendingPairing> singlePending(const QList<PendingPairing> &rows,
 
 inline QByteArray frame(const QByteArray &marker, const QByteArray &pin)
 {
-    return QByteArray(1, '\1') + marker + pin;
+    uint8_t bytes[AURORA_PAIR_OFFER_SIZE];
+    if (!aurora_pairing_encode_offer(marker.constData(), marker.size(), pin.constData(), pin.size(), bytes))
+        return {};
+    return QByteArray(reinterpret_cast<const char *>(bytes), sizeof bytes);
 }
 
 inline bool samePending(const PendingPairing &a, const PendingPairing &b)

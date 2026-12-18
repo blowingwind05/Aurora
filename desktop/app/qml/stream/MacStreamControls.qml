@@ -63,7 +63,9 @@ StreamPanel {
         readonly property var displays: []
         readonly property bool compact: false
         readonly property bool windowsOverlays: false
-        readonly property var connectionMetrics: menu.connectionMetrics
+        readonly property var connectionMetrics: Object.assign({}, menu.connectionMetrics, {
+            networkPath: companion.networkPath, adaptiveKbps: menu.controlState.adaptiveKbps || 0
+        })
         readonly property string statusText: menu.networkPoor ? qsTr("网络较差") : qsTr("良好")
         readonly property color statusColor: menu.networkPoor ? AuroraTheme.warning : AuroraTheme.statusBlue
         property alias safetyEntryToFocus: menu.safetyEntryToFocus
@@ -99,8 +101,8 @@ StreamPanel {
         function resolutionRequested(value) { menu.settingRequested("resolution", value) }
         function frameRateRequested(value) { menu.settingRequested("fps", String(value)) }
         function bitrateRequested(value) { menu.bitrateRequested(value) }
-        function codecRequested(value) { menu.settingRequested("video-codec", value) }
-        function hdrRequested(enabled) { menu.settingRequested("hdr", enabled ? "on" : "off") }
+        readonly property bool adaptiveBitrateEnabled: companion.adaptiveBitrateEnabled !== false
+        function adaptiveBitrateEnabledRequested(enabled) { menu.settingRequested("adaptive-bitrate", enabled ? "on" : "off") }
         function audioConfigurationRequested(value) { menu.settingRequested("audio-config", value) }
         function audioGainRequested(gain) { menu.audioGainRequested(gain) }
         function remoteAudioMutedRequested(muted) { menu.settingRequested("audio-on-host", muted ? "off" : "on") }

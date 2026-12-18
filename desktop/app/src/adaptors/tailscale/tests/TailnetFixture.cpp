@@ -43,7 +43,7 @@ int runRpcFixture(const QString &scenario)
         const auto method = request.value("method").toString();
         const auto params = request.value("params").toObject();
         if (id.isEmpty() || ids.contains(id) || request.size() != 3 || !request.value("params").isObject()
-            || (ids.isEmpty() && method != "status")) {
+            || (ids.isEmpty() && method != "status" && scenario != "rpc-system-path")) {
             return 10;
         }
         ids.insert(id);
@@ -58,6 +58,11 @@ int runRpcFixture(const QString &scenario)
             if (statuses > 2 && scenario == "rpc-pair-host-account-change")
                 state.replace("9223372036854775807", "9223372036854775806");
             write("{\"id\":\"" + id.toLatin1() + "\",\"ok\":true,\"result\":" + state + ",\"error\":null}\n");
+        } else if (method == "path") {
+            if (params.size() != 3 || params.value("self") != QJsonValue("self")
+                || params.value("peerId") != QJsonValue("peer") || params.value("address") != QJsonValue("100.76.1.20"))
+                return 13;
+            write(reply(id, QStringLiteral("derp")));
         } else if (method == "presence") {
             const auto address = params.value("address").toString();
             auto packet = QByteArray::fromBase64(params.value("packet").toString().toLatin1());
@@ -189,6 +194,8 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     const auto args = app.arguments();
+    if (args.size() == 2 && args.at(1) == "--system-path")
+        return runRpcFixture("rpc-system-path");
     if (args.size() != 3 || args.at(1) != "--state-dir" || !QDir::isAbsolutePath(args.at(2)))
         return 1;
 

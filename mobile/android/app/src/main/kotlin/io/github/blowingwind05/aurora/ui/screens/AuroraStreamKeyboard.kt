@@ -183,21 +183,7 @@ private fun KeyRow(keys: List<ExtendedKeySpec>, sticky: Int, combos: Boolean, pr
 }
 
 @Composable
-internal fun StreamClipboard(pull: () -> Unit, push: () -> Unit, send: (String) -> Unit) {
-    Column {
-        listOf("拉取电脑剪贴板" to pull, "粘贴手机剪贴板" to push).forEach { (label, action) ->
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = action),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AuroraIcon(AuroraIconKind.Copy, AuroraColors.Muted, size = 17.dp)
-                Text(label, color = AuroraColors.Ink, fontSize = 13.sp)
-            }
-        }
-    }
-    StreamTextEntry(false, send)
-}
-
-@Composable
-private fun StreamTextEntry(ime: Boolean, send: (String) -> Unit) {
+internal fun StreamTextEntry(ime: Boolean, send: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
     fun submit() {
         if (text.isNotEmpty()) {

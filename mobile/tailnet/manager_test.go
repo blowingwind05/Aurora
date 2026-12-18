@@ -210,6 +210,19 @@ func TestAndroidDiscoveryUsesRelayPolicy(t *testing.T) {
 	}
 }
 
+func TestMobileLANHint(t *testing.T) {
+	for input, want := range map[string]string{
+		"192.168.2.7:41641":       "192.168.2.7",
+		"[::ffff:10.5.2.9]:41641": "10.5.2.9",
+		"100.89.12.9:41641":       "", "127.0.0.1:41641": "", "198.51.100.8:41641": "",
+		"[fd7a:115c:a1e0::1]:41641": "", "192.168.2.7:0": "", "": "",
+	} {
+		if got := mobileLANHint(input); got != want {
+			t.Errorf("hint for %q = %q, want %q", input, got, want)
+		}
+	}
+}
+
 func TestAccountStatusThroughBrowserLogin(t *testing.T) {
 	ready := make(chan struct{})
 	close(ready)
