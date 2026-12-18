@@ -47,13 +47,11 @@ merge takes place in memory.
 
 ```cpp
 const auto playback = streamPreferences.read().withHostOverrides(hostOverrides);
-view.preferenceArguments = [playback](auto defaults) {
-    return playback.arguments(defaults.useViewerDefault, defaults.useBundledDefaults);
-};
+view.launchOptions = playback.launchOptions();
 view.sessionPreferences = playback.sessionControlSnapshot();
 ```
 
-`arguments()` applies the legacy viewer and bundled default selectors.
+AuroraStream applies viewer and bundled defaults when starting the engine.
 Following the host leaves resolution negotiation to Moonlight. The V-Sync
 and HDR compatibility rules affect only the launch arguments. The session
 JSON is the original control subset with string-valued preferences and the

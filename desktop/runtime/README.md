@@ -8,4 +8,6 @@
 
 两条发布构建沿用各引擎的依赖、编译与打包配置。Moonlight 编译为 `AuroraMoonlightEngine` 静态库，Sunshine 编译为 `aurora_sunshine_engine` 静态库，分别链接到第一方入口。上游 `main()` 不进入内置目标，Qt 资源和平台包元数据继续由可执行文件携带。构建后对两个二进制执行 `--aurora-runtime-info`，发布包携带本目录用到的源码和对应上游许可。
 
+本目录按执行位置划分。子程序入口、引擎调用和子程序使用的协议留在这里。桌面主程序负责的启动、配置和通信分别归入[被控](../app/src/host)和[串流会话](../app/src/session)。
+
 设备身份、路由、会话选择和子进程生命周期由 Aurora 桌面程序协调。现有设备配对仍使用 Moonlight 和 Sunshine 的 GameStream 证书交换。串流走局域网、系统 Tailscale 或内置 relay 时，共用同一入口与信任策略。

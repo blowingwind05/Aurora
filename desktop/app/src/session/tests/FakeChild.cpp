@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "AuroraStreamEntry.h"
+#include "AuroraStreamOptions.h"
 #include "AuroraStreamSessionProtocol.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSize>
 #include <QTimer>
 
@@ -56,7 +59,10 @@ int fakeMacFloatingBall()
 int fakeMacReconfigure(QCoreApplication &app, const QByteArray &mode)
 {
     using namespace Aurora::StreamSession;
-    const auto args = app.arguments();
+    auto args = app.arguments();
+    const auto options = QJsonDocument::fromJson(qgetenv(Aurora::Stream::OptionsKey));
+    if (!options.isObject() || !Aurora::Stream::validLaunchOptions(options.object())) return 72;
+    args.append(Aurora::Stream::engineArguments(options.object(), true, true));
     const auto value = [&](const QString &name) {
         const auto index = args.indexOf(name);
         return index >= 0 ? args.value(index + 1) : QString();
@@ -512,11 +518,11 @@ int main(int argc, char **argv)
     const bool recordPlayback = mode == "video" || mode == "video-ignore-stop" || formatPlayback;
     QByteArray fps;
     if (recordPlayback) {
-        const auto args = app.arguments();
-        fps = args.value(args.indexOf("--fps") + 1).toLatin1();
-        if (formatPlayback && fps == "144" && args.contains("--bitrate")) {
+        const auto options = QJsonDocument::fromJson(qgetenv("AURORA_STREAM_OPTIONS")).object();
+        fps = options.value("fps").toString().toLatin1();
+        if (formatPlayback && fps == "144" && options.contains("bitrate")) {
             QFile resumed(qEnvironmentVariable("AURORA_TEST_VIDEO_LOG") + ".resumed-bitrate");
-            const auto kbps = args.value(args.indexOf("--bitrate") + 1).toLatin1();
+            const auto kbps = options.value("bitrate").toString().toLatin1();
             if (!resumed.open(QIODevice::WriteOnly) || resumed.write(kbps) != kbps.size())
                 return 76;
         }
@@ -530,7 +536,7 @@ int main(int argc, char **argv)
         }
         if (!recordVideo("start", fps))
             return 76;
-        if (fps == "55") {
+        if (!formatPlayback && fps == "144") {
             recordVideo("failed", fps);
             return 74;
         }
@@ -585,7 +591,7 @@ int main(int argc, char **argv)
             recordVideo("ready", fps);
         SetEvent(ready);
     };
-    const bool deferReady = recordPlayback && fps == "50";
+    const bool deferReady = recordPlayback && !formatPlayback && fps == "120";
     if (supervisor) {
         if (!deferReady)
             QTimer::singleShot(40, &app, showVideo);

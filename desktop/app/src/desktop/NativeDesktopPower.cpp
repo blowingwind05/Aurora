@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NativeDesktop.h"
-#include "adaptors/stream/control/ControlAdapter.h"
+#include "ControlAdapter.h"
 
 #include <algorithm>
 #include <utility>

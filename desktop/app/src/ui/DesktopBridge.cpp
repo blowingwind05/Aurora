@@ -106,9 +106,9 @@ void DesktopBridge::sendTailscale(const QString &action, const QString &target, 
     desktop_.handleRequest({{"action", action}, {"accountTarget", target}, {"accountRevision", revision}});
 }
 
-void DesktopBridge::sendSunshine(const QString &action, const QVariantMap &data)
+void DesktopBridge::sendHostSettings(const QString &action, const QVariantMap &data)
 {
-    desktop_.handleRequest({{"action", action}, {"sunshine", QJsonObject::fromVariantMap(data)}});
+    desktop_.handleRequest({{"action", action}, {"settings", QJsonObject::fromVariantMap(data)}});
 }
 
 void DesktopBridge::saveAutoUnlock(const QString &deviceId, int epoch, bool enabled, const QString &password)

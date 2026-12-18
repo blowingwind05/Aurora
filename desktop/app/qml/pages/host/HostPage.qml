@@ -11,20 +11,20 @@ Item {
     property bool narrow: false
     property bool reduceMotion: false
     signal actionRequested(string action)
-    signal sunshineRequested(string action, var data)
-    readonly property bool hasUnfinishedSettings: sunshineEditor.dirty || sunshineEditor.inFlight !== null
+    signal hostSettingsRequested(string action, var data)
+    readonly property bool hasUnfinishedSettings: settingsEditor.dirty || settingsEditor.inFlight !== null
 
-    function finishSettings(callback) { sunshineEditor.finish(callback, true) }
+    function finishSettings(callback) { settingsEditor.finish(callback, true) }
 
     function confirmServiceRestart() {
-        sunshineEditor.finish(function() { restartDialog.open() }, false)
+        settingsEditor.finish(function() { restartDialog.open() }, false)
     }
 
-    SunshineEditor {
-        id: sunshineEditor
-        state: page.hostState.sunshine || ({})
+    HostSettingsEditor {
+        id: settingsEditor
+        state: page.hostState.settings || ({})
         onStateChanged: loadIfNeeded(page.visible)
-        onRequest: function(action, data) { page.sunshineRequested(action, data) }
+        onRequest: function(action, data) { page.hostSettingsRequested(action, data) }
         onConfirmDiscard: discardDialog.open()
     }
 
@@ -36,7 +36,7 @@ Item {
     readonly property bool serviceMode: hostState.serviceMode === true
     readonly property bool serviceInstalled: hostState.serviceInstalled !== undefined ? hostState.serviceInstalled === true : serviceMode
     readonly property bool canRestartService: hostState.serviceRestartAvailable === true
-    readonly property bool restartInCommonSettings: running && sunshineEditor.ready && (!serviceMode || canRestartService)
+    readonly property bool restartInCommonSettings: running && settingsEditor.ready && (!serviceMode || canRestartService)
     readonly property bool showPermissionGuide: hostState.permissionsAvailable === true && hostState.permissionsGranted !== true
     readonly property int grantedPermissionCount: (hostState.screenRecordingGranted === true ? 1 : 0)
         + (hostState.accessibilityGranted === true ? 1 : 0)
@@ -52,7 +52,7 @@ Item {
     }
     AuroraTransientNotice {
         id: pairingNotice
-        message: sunshineEditor.state.pairingFeedback || ""
+        message: settingsEditor.state.pairingFeedback || ""
     }
     AuroraTransientNotice {
         id: permissionsNotice
@@ -82,7 +82,7 @@ Item {
             stopDialog.close()
     }
     onVisibleChanged: {
-        sunshineEditor.loadIfNeeded(visible)
+        settingsEditor.loadIfNeeded(visible)
         if (!visible && stopDialog.visible)
             stopDialog.close()
     }
@@ -533,15 +533,15 @@ Item {
                     }
                     HostText {
                         width: parent.width
-                        visible: page.serviceMode && !sunshineEditor.state.status && text.length > 0
+                        visible: page.serviceMode && !settingsEditor.state.status && text.length > 0
                         text: pairingNotice.text
                         color: AuroraTheme.muted
                         wrapMode: Text.Wrap
                     }
                     Flow {
                         id: serviceActions
-                        readonly property bool showReauthorize: page.serviceMode && !sunshineEditor.state.status
-                            && sunshineEditor.state.reauthorizeAvailable === true
+                        readonly property bool showReauthorize: page.serviceMode && !settingsEditor.state.status
+                            && settingsEditor.state.reauthorizeAvailable === true
                         readonly property bool retrySetup: !page.serviceInstalled && page.hostState.provisionRetryAvailable === true
                         readonly property bool upgrade: page.hostState.serviceUpgradeNeeded === true
                         readonly property bool showProvision: (!page.serviceInstalled || upgrade)
@@ -554,11 +554,11 @@ Item {
 
                         AuroraButton {
                             visible: serviceActions.showReauthorize
-                            enabled: !page.busy && !sunshineEditor.state.busy
+                            enabled: !page.busy && !settingsEditor.state.busy
                             quiet: true
                             text: qsTr("允许当前账号的设备连接")
-                            onClicked: sunshineEditor.command("sunshineReauthorize", {
-                                pairingConfirmation: sunshineEditor.state.pairingConfirmation || ""
+                            onClicked: settingsEditor.command("hostSettingsReauthorize", {
+                                pairingConfirmation: settingsEditor.state.pairingConfirmation || ""
                             })
                         }
                         AuroraButton {
@@ -568,7 +568,7 @@ Item {
                             primary: true
                             text: serviceActions.upgrade ? qsTr("升级被控服务") : serviceActions.retrySetup ? qsTr("重试安装被控服务") : qsTr("安装被控服务")
                             onClicked: {
-                                sunshineEditor.finish(function() {
+                                settingsEditor.finish(function() {
                                     if (serviceActions.retrySetup) {
                                         page.actionRequested("hostProvisionRetry")
                                         return
@@ -839,7 +839,7 @@ Item {
                             visible: !page.restartInCommonSettings
                             primary: true
                             enabled: page.hostState.refreshAvailable === true && !page.busy
-                                && !page.hostState.refreshing && !page.hostState.permissionsRetrying && !sunshineEditor.continuation
+                                && !page.hostState.refreshing && !page.hostState.permissionsRetrying && !settingsEditor.continuation
                             text: page.hostState.permissionsRetrying ? qsTr("正在重新启动…")
                                 : page.hostState.status === "running" ? qsTr("重启被控服务")
                                 : page.grantedPermissionCount === 2 ? qsTr("启动被控服务") : qsTr("授权后重试启动")
@@ -847,7 +847,7 @@ Item {
                                 if (page.running)
                                     page.confirmServiceRestart()
                                 else
-                                    sunshineEditor.finish(function() { page.actionRequested("hostContinuePermissions") }, false)
+                                    settingsEditor.finish(function() { page.actionRequested("hostContinuePermissions") }, false)
                             }
                         }
                     }
@@ -865,13 +865,13 @@ Item {
                 }
             }
 
-            SunshineSettings {
+            HostSettings {
                 width: parent.width
                 pairingFeedback: pairingNotice.text
-                visible: !!sunshineEditor.state.status
+                visible: !!settingsEditor.state.status
                 active: page.visible
                 inset: page.panelInset
-                editor: sunshineEditor
+                editor: settingsEditor
                 showRestart: page.restartInCommonSettings
                 onRestartRequested: page.confirmServiceRestart()
             }
@@ -887,9 +887,9 @@ Item {
         }
     }
 
-    SunshineConfirm {
+    HostSettingsConfirm {
         id: restartDialog
-        objectName: "sunshineRestartDialog"
+        objectName: "hostSettingsRestartDialog"
         heading: qsTr("要重启被控服务吗？")
         message: qsTr("重启被控服务会断开正在进行的远控会话。")
         action: qsTr("确认重启")
@@ -904,11 +904,11 @@ Item {
             } else if (page.hostState.permissionsAvailable === true)
                 page.actionRequested("hostContinuePermissions")
             else
-                sunshineEditor.command("sunshineRestart")
+                settingsEditor.command("hostSettingsRestart")
         }
     }
 
-    SunshineConfirm {
+    HostSettingsConfirm {
         id: provisionDialog
         objectName: "hostProvisionDialog"
         property bool removeService: false
@@ -931,14 +931,14 @@ Item {
         }
     }
 
-    SunshineConfirm {
+    HostSettingsConfirm {
         id: discardDialog
-        objectName: "sunshineDiscardDialog"
+        objectName: "hostSettingsDiscardDialog"
         heading: qsTr("要放弃未保存的设置吗？")
-        message: qsTr("有 Sunshine 设置未能保存。取消后可继续编辑或重试。")
+        message: qsTr("有被控设置未能保存。取消后可继续编辑或重试。")
         action: qsTr("放弃改动")
-        onAccepted: sunshineEditor.discard()
-        onCanceled: sunshineEditor.continuation = null
+        onAccepted: settingsEditor.discard()
+        onCanceled: settingsEditor.continuation = null
     }
 
     Popup {
@@ -1013,7 +1013,7 @@ Item {
                     onClicked: {
                         stopDialog.close()
                         if (page.canToggle && page.allowed)
-                            sunshineEditor.finish(function() { page.actionRequested("hostDisable") }, true)
+                            settingsEditor.finish(function() { page.actionRequested("hostDisable") }, true)
                     }
                 }
             }

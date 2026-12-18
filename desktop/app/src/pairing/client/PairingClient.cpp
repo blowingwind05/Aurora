@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "PairingClient.h"
 #include "../PairingWire.h"
-#include "../../adaptors/stream/StreamIdentity.h"
-#include "../../adaptors/stream/StreamProcess.h"
+#include "StreamIdentity.h"
+#include "StreamProcess.h"
 
 #include <QDeadlineTimer>
 #include <QCryptographicHash>
@@ -429,14 +429,7 @@ struct Coordinator::Attempt : QObject
             closeControl();
             if (!alive || phase == Phase::Stopping)
                 return;
-            const auto list = moonlightRequest(request, Stream::Operation::List);
-            const auto built = Stream::makeCommand(request.streamProgram, list, Stream::currentPlatform(),
-                                                    request.environment);
-            if (!built.command) {
-                stop(Status::TrustFailed);
-                return;
-            }
-            pin = Stream::readPin(*built.command, request.verifiedHost.id);
+            pin = Stream::readPin(request.streamProgram, request.verifiedHost.id);
             if (timedOut())
                 return;
             if (pin.size() != 32) {
@@ -444,7 +437,7 @@ struct Coordinator::Attempt : QObject
                 return;
             }
             phase = Phase::Trust;
-            launch(list);
+            launch(moonlightRequest(request, Stream::Operation::List));
             return;
         }
         stop(Status::Paired);

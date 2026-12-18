@@ -8,7 +8,7 @@
 
 - **路由与转发租约**：macOS 的 Tailscale 路径走内置节点；Windows 可选内置节点或系统客户端。局域网直连复用已保存的设备信任和 Sunshine 证书校验。使用内置节点时，配对检查与后续串流共享同一条转发租约，由 [SessionSupervisor.cpp](../desktop/app/src/session/SessionSupervisor.cpp) 统一管理生命周期；账号变化或换路时立刻释放旧租约。
 - **单进程核验与启动**：已配对主机在同一个 Moonlight 进程内完成证书核对、目标应用解析与串流启动，通过退出状态区分未配对、证书变更、网络不可达与启动失败，未配对时转入首次授权。
-- **子进程诊断日志**：[StreamProcess.cpp](../desktop/app/src/adaptors/stream/StreamProcess.cpp) 持续排空子进程 `stderr`，在内存中维护一段**有界、脱敏的 64 KiB 尾部缓存**（自动脱敏私钥等敏感片段）。这套机制既不干扰 Windows 播放日志，又能在异常退出或建连失败时保留现场诊断信息。
+- **子进程诊断日志**：[StreamProcess.cpp](../desktop/app/src/session/StreamProcess.cpp) 持续排空子进程 `stderr`，在内存中维护一段**有界、脱敏的 64 KiB 尾部缓存**（自动脱敏私钥等敏感片段）。这套机制既不干扰 Windows 播放日志，又能在异常退出或建连失败时保留现场诊断信息。
 - **分辨率与画幅**：「跟随被控端」使用宿主上报的采集尺寸。Windows 被控服务在配对连接的普通桌面上报所选输出的尺寸，自动选择时使用主显示器。720p、1080p、1440p 和 2160p 以档位高度为目标，按当前远端输出的比例计算宽度，并以编码器支持的偶数尺寸协商。会话内只改帧率时沿用当前视频尺寸。 [分辨率计算](../desktop/runtime/stream/qt-session/AuroraDisplayControls.h) · [宿主上报](../desktop/upstream/sunshine-aurora/src/nvhttp.cpp)
 
 ## 统一会话控制核心与控制通道
@@ -30,7 +30,7 @@ Windows 和 macOS 现已共用 [`desktop/runtime/stream/session-control/`](../de
 
 已连接状态下，会话内控制命令**直接复用当前活动播放进程的私有控制通道**，不再为每次 RPC 单独拉起子进程：
 
-- **Windows**：主程序通过 [ControlAdapter.cpp](../desktop/app/src/adaptors/stream/control/ControlAdapter.cpp) 和 [AuroraStreamSessionProtocol.h](../desktop/runtime/stream/AuroraStreamSessionProtocol.h) 定义的控制通道，把显示器、隐私模式、视频码率、会话安全与采集音量请求直接派发给正在运行的播放子进程，并按请求令牌匹配回包。
+- **Windows**：主程序通过 [ControlAdapter.cpp](../desktop/app/src/session/control/ControlAdapter.cpp) 和 [AuroraStreamSessionProtocol.h](../desktop/runtime/stream/AuroraStreamSessionProtocol.h) 定义的控制通道，把显示器、隐私模式、视频码率、会话安全与采集音量请求直接派发给正在运行的播放子进程，并按请求令牌匹配回包。
 - **macOS**：直接在同一 `AuroraStream` 进程的后台线程执行已配对 HTTPS 控制请求。
 - **回退与素材传输**：仅针对离线场景（如设备电源控制、未连接时的壁纸/素材操作）或旧版运行时，才回退为独立短生命周期子进程。Windows 读取隐私屏保图片优先接收**原始二进制 PNG**，同时向后兼容旧运行时的 Base64 文本格式。
 
@@ -86,9 +86,9 @@ Windows 和 macOS 现已共用 [`desktop/runtime/stream/session-control/`](../de
 | --- | --- |
 | 跨平台状态机 | [SessionControlCore.h](../desktop/runtime/stream/session-control/SessionControlCore.h) |
 | Windows 会话桥接 | [SessionBitrate.cpp](../desktop/app/src/session/SessionBitrate.cpp) · [SessionVideo.cpp](../desktop/app/src/session/SessionVideo.cpp) · [SessionDisplays.cpp](../desktop/app/src/session/SessionDisplays.cpp) |
-| 控制通道与子进程管理 | [ControlAdapter.cpp](../desktop/app/src/adaptors/stream/control/ControlAdapter.cpp) · [StreamProcess.cpp](../desktop/app/src/adaptors/stream/StreamProcess.cpp) |
+| 控制通道与子进程管理 | [ControlAdapter.cpp](../desktop/app/src/session/control/ControlAdapter.cpp) · [StreamProcess.cpp](../desktop/app/src/session/StreamProcess.cpp) |
 | macOS Qt 控制中心 | [MacStreamControls.qml](../desktop/app/qml/stream/MacStreamControls.qml) |
-| 单元测试 | [SupervisorTests.cpp](../desktop/app/src/session/tests/SupervisorTests.cpp) · [ControlTest.cpp](../desktop/app/src/adaptors/stream/control/tests/ControlTest.cpp) · [session-control/tests](../desktop/runtime/stream/session-control/tests/SessionControlTests.cpp) |
+| 单元测试 | [SupervisorTests.cpp](../desktop/app/src/session/tests/SupervisorTests.cpp) · [ControlTest.cpp](../desktop/app/src/session/control/tests/ControlTest.cpp) · [session-control/tests](../desktop/runtime/stream/session-control/tests/SessionControlTests.cpp) |
 
 ## Windows UIAccess 隐私遮罩策略
 

@@ -1,7 +1,7 @@
 # Native stream session
 
-Link `aurora_native_session` from `add_subdirectory(native/session)`. Include
-`src/adaptors/stream/control` after the stream, server-info, and Tailscale targets
+Link `aurora_native_session` from `add_subdirectory(src/session)`. Include
+`src/session/control` after the stream, server-info, and Tailscale targets
 so the session target can link `Aurora::StreamControl`.
 `SessionSupervisor` embeds the bundled worker on Windows and launches the
 bundled native Moonlight window on macOS.
@@ -36,8 +36,8 @@ bundled native Moonlight window on macOS.
    previous normal or maximized state afterward.
 5. On macOS, omit the owner window. `Phase::Standalone` means the native
    worker started. Its own UI owns video readiness and window controls.
-   Pass the existing preference argument provider and macOS session
-   snapshot in `SessionView`. Handle `preferenceChangeRequested` in the
+   Pass `launchOptions` and `sessionPreferences` from the same snapshot
+   in `SessionView`. Handle `preferenceChangeRequested` in the
    preference layer, which validates values and persists them.
 
 Stop keeps the relay leased until the worker exits. Windows signals the
@@ -145,6 +145,69 @@ The existing child HWND stays attached and returns when the panel closes.
 A live overlay over the HWND would need a separate native popup or a
 shared-frame contract.
 
+## Stream process client
+
+The desktop launches and monitors the player. The [AuroraStream entry point](../../../runtime/stream/AuroraStreamMain.cpp)
+dispatches requests inside the child process.
+
+Use `include(src/session/Stream.cmake)` and link `aurora_native_stream`. The
+target uses C++17 and Qt 5.15 or Qt 6 Core and Network. Its route type uses
+`QHostAddress` for numeric formatting and validation.
+
+### Build the command
+
+1. Call `Aurora::Stream::findStreamRuntime(QCoreApplication::applicationDirPath())`.
+   An empty result means the runtime is missing. The search retains the current
+   Windows `Components/Stream` layout, legacy integrated and separate
+   directories, and the installed Moonlight fallback. The native Windows shell
+   can pass its own directory from inside `Components/Stream`. On macOS,
+   the integrated runtime is the `AuroraStream` executable in `Contents/MacOS`,
+   with its existing sibling `Frameworks`, `PlugIns`, and `Resources` layout.
+   A standalone Moonlight app remains a fallback. The working directory is
+   the selected executable's directory for every command.
+2. Fill a `Request` with an `Operation` and the endpoint selected by the
+   coordinator. The coordinator owns access approval, host identity and
+   certificate trust, pairing exchanges, and relay leases. For embedded
+   Tailnet, pass the leased `127.0.0.1` endpoint with its base port, the
+   selected host ID and `viaEmbeddedTailnet = true`. Retain the lease until
+   the child finishes. Direct routes use numeric IPv4 or unscoped IPv6.
+3. Call `makeCommand(program, request)` and handle the returned
+   `CommandError` if there is no command. For playback, supply the validated
+   `launchOptions` and `sessionPreferences` snapshots. The bundled worker
+   reads `AURORA_STREAM_OPTIONS` and translates launch values inside AuroraStream.
+   Only the standalone fallback needs engine flags on the command line.
+   For a Windows embedded session, supply the coordinator's existing
+   `HWND:PID:session-id` invitation and request connection details.
+4. For capability checks, use `makeProbeCommand(program, probe)` and
+   `probeSucceeded(probe, exitCode, stdout)`. The three version probes are
+   standalone options. The background-pair probe sends the existing
+   background help command. Embedded-window support is a Windows probe.
+
+The builder passes fields as individual arguments. The bundled runtime gets
+`--aurora-runtime` before commands, including background pairing, list,
+wallpaper, power, and privacy. Standalone Moonlight gets its upstream
+playback, pairing, and list arguments. For wallpaper, an empty
+`wallpaperRevision` represents the existing `-` argument. The builder
+replaces any inherited session invitation, connection-details, macOS
+session-control and relay fields with the data for this launch.
+
+### Own the child
+
+Create one `StreamProcess` per launch on the coordinator's Qt event-loop
+thread. Connect the inherited `QProcess` signals before calling
+`launch(*result.command, &error)`. A successful submission can still emit
+`errorOccurred(QProcess::FailedToStart)`. For capture commands, consume
+`readyReadStandardOutput` and read the final bytes at `finished`.
+Stdout carries the existing protocol and exit codes pass through QProcess.
+Forwarded commands retain the parent's standard channels.
+
+Set command deadlines in the coordinator and call `cancel()` on timeout
+or cancellation. A Windows embedded session can first signal its existing
+stop event and use `cancel()` after the grace period. Keep the process
+owner alive until completion. Destruction cleans up a running child. On
+Windows 10 and later, a kill-on-close job binds the child at creation and
+also handles abrupt parent exit.
+
 ## Offline verification
 
 Configure `cmake -S desktop/app/src/session/tests -B <build-dir>`,
@@ -158,3 +221,5 @@ reaping on stop, relay loss, and playback exit. The Windows surface fixture
 loads the existing stream chrome in a `QQuickView` and exercises the original
 invitation, window validation and events. Both fixtures use local child
 processes and pipes.
+
+The launcher and identity tests use AuroraFakeMoonlight to verify process arguments, the child environment and identity handling.

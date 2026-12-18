@@ -11,7 +11,7 @@ Windows 和 macOS 共用的 Qt Quick 界面和 C++ 桌面应用。发布入口�
 | [qml/pages](qml/pages) | 通用设置、更多页面，以及设备、本机被控和 Tailscale 账户各自的页面与专用控件 |
 | [qml/stream](qml/stream) | 串流会话窗口、连接阶段和控制中心 |
 | [src/ui](src/ui) | QML 状态桥接、串流窗口适配和界面资源 |
-| [src/adaptors](src/adaptors) | Moonlight、Sunshine 和 Tailscale 的进程、接口与平台接入 |
+| [本机被控](src/host) · [伴生服务](src/companion/host) · [Tailscale](src/tailscale) | 被控生命周期、伴生请求与网络状态 |
 | [src/desktop](src/desktop) | 应用状态、设备连接、配对、宿主和壁纸协调 |
 | [src/platform](src/platform) | 窗体、单实例、托盘、开机启动和操作系统适配 |
 | [src](src) | 业务模块与可独立运行的测试 |

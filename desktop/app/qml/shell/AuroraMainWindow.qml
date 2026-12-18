@@ -48,7 +48,7 @@ Window {
     signal navigationRequested(string destination)
     signal moreRequested(string action)
     signal hostActionRequested(string action)
-    signal sunshineRequested(string action, var data)
+    signal hostSettingsRequested(string action, var data)
     signal managedCloseRequested()
     property bool managedClose: false
 
@@ -378,7 +378,7 @@ Window {
             reduceMotion: window.reduceMotion
             hostState: window.hostState
             onActionRequested: function(action) { window.hostActionRequested(action) }
-            onSunshineRequested: function(action, data) { window.sunshineRequested(action, data) }
+            onHostSettingsRequested: function(action, data) { window.hostSettingsRequested(action, data) }
         }
 
         Loader {

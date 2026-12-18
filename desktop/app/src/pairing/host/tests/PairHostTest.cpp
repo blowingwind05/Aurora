@@ -2,7 +2,7 @@
 #include "EmbeddedPairingHost.h"
 #include "LifecycleController.h"
 #include "PairingWire.h"
-#include "../../../adaptors/host/lifecycle/tests/LoopbackFixture.h"
+#include "../../../host/tests/LoopbackFixture.h"
 
 #include <QCoreApplication>
 #include <QDir>

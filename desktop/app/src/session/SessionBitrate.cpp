@@ -59,7 +59,7 @@ void SessionSupervisor::finishVideoBitrateChange(bool applied, const QString &me
         return;
     }
     if (commit == AURORA_VIDEO_COMMIT_ALL) {
-        view_.preferenceArguments = std::move(videoChange_->requested.preferenceArguments);
+        view_.launchOptions = std::move(videoChange_->requested.launchOptions);
         view_.sessionPreferences = std::move(videoChange_->requested.sessionPreferences);
         confirmedVideoSettings_ = view_.sessionPreferences;
     }

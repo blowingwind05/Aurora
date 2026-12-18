@@ -55,7 +55,7 @@ struct StreamPreferenceSnapshot
     QString value(const QString &option) const;
     // Overlay validated host values on this snapshot without changing the store.
     StreamPreferenceSnapshot withHostOverrides(const QMap<QString, QString> &hostOverrides) const;
-    QStringList arguments(bool useViewerDefault = false, bool useBundledDefaults = false) const;
+    QJsonObject launchOptions() const;
     QJsonObject sessionControlSnapshot() const;
 };
 

@@ -67,7 +67,7 @@ GitHub Actions 在 `main` 上读取同名仓库变量，并通过 `AURORA_MAC_SI
 | [desktop/app/src/ui](desktop/app/src/ui) | QML 状态桥接与串流窗口适配 |
 | [shared/](shared/README.md) | 跨端协议与业务规则。新增桌面和手机都需要的逻辑时，优先在这里实现一次并补跨端测试 |
 | [desktop/app/src/desktop](desktop/app/src/desktop) | 账号、设备、会话与被控流程编排 |
-| [desktop/app/src/adaptors](desktop/app/src/adaptors) | `host/`、`stream/`、`tailscale/` 子进程与协议适配层 |
+| [桌面被控](desktop/app/src/host) · [Tailscale](desktop/app/src/tailscale) | 被控生命周期、内置节点与系统 Tailscale 接入 |
 | [desktop/app/src/platform](desktop/app/src/platform) | 单实例、系统托盘、开机自启与平台窗口适配 |
 | [desktop/app/src](desktop/app/src) | 会话管理、配对、设备发现、偏好设置与壁纸缓存 |
 | [desktop/runtime/stream/session-control](desktop/runtime/stream/session-control) | Windows 与 macOS 共用的 `SessionControlCore` 会话控制状态机 |
@@ -102,7 +102,7 @@ python ./tests/Check-NativeDesktopPackage.py ./dist/Aurora-0.8-source-integrated
 
 按模块细测时，可直接跑对应子目录的 CTest：
 - 跨平台会话控制核心：`desktop/runtime/stream/session-control`
-- 会话编排与控制通道：`desktop/app/src/session`、`desktop/app/src/adaptors/stream`、`desktop/app/src/adaptors/stream/control`
+- 会话编排与控制通道：`desktop/app/src/session`、`desktop/app/src/session/control`
 - Windows 隐私素材与宽限策略：`tests/windows-privacy-image`、`desktop/runtime/host/privacy-overlay`
 - macOS 原生 Cocoa 窗口与控制栏：`tests/qt-macos-stream-toolbar`（CI 自动执行 6 项原生测试）
 - 打包后冒烟探针：运行 `Aurora --check-native` 验证 QML 加载、进程内请求和退出路径

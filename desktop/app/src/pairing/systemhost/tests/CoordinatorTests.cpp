@@ -5,7 +5,7 @@
 #include "PairingWire.h"
 #include "SystemPairingCoordinator.h"
 #include "WindowsTransport.h"
-#include "../../../adaptors/host/lifecycle/tests/LoopbackFixture.h"
+#include "../../../host/tests/LoopbackFixture.h"
 
 #include <QCoreApplication>
 #include <QDir>

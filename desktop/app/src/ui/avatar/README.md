@@ -1,6 +1,6 @@
 # Native account avatar
 
-The desktop supplies an opaque account key and an allowlisted HTTPS URL for the signed-in account. The [Tailscale adaptor](../../adaptors/tailscale/README.md) verifies the account and canonicalizes the URL.
+The desktop supplies an opaque account key and an allowlisted HTTPS URL for the signed-in account. The [Tailscale adaptor](../../tailscale/README.md) verifies the account and canonicalizes the URL.
 
 Add this directory with add_subdirectory and link AuroraAvatarLoader. Own an AvatarLoader on the coordinator's event-loop thread. Call setContext(generation, source, visible) when the account, URL, generation or visibility changes. Read dataUri() on dataUriChanged and publish the local PNG data URI to the view.
 

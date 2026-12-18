@@ -3,7 +3,7 @@
 
 #include "../PairingWire.h"
 #include "../../discovery/Discovery.h"
-#include "../../adaptors/stream/StreamCommand.h"
+#include "StreamCommand.h"
 
 #include <QObject>
 #include <QPointer>

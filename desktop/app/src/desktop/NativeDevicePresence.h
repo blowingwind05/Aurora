@@ -4,7 +4,7 @@
 #include "discovery/Discovery.h"
 #include "discovery/serverinfo/ServerInfoClient.h"
 #include "presence/UdpPresenceTransport.h"
-#include "adaptors/tailscale/EmbeddedStatusClient.h"
+#include "tailscale/EmbeddedStatusClient.h"
 
 #include <QObject>
 #include <QPointer>

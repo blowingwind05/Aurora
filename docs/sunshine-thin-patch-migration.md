@@ -65,7 +65,7 @@
 ## 3. 原独立 `agent/` Go 包已退役
 
 早期在仓库根目录试验过的独立 Go 伴生守护进程 `agent/` 已整体移除，原因很简单：
-- **桌面端不再打包或维护独立的 `AuroraAgent.exe` 常驻进程**，所有非媒体宿主能力统一收拢到桌面宿主生命周期内的 mTLS [`HostCompanionServer`](../desktop/app/src/adaptors/host/companion/HostCompanionServer.cpp)。
+- **桌面端不再打包或维护独立的 `AuroraAgent.exe` 常驻进程**，所有非媒体宿主能力统一收拢到桌面宿主生命周期内的 mTLS [`HostCompanionServer`](../desktop/app/src/companion/host/HostCompanionServer.cpp)。
 - `AURORA/AGENT/1` 线协议契约已迁至 [docs/protocol-design/companion.md](protocol-design/companion.md)，供桌面端与后续移动端统一对接。
 
 ## 4. 引擎分叉的长期维护原则

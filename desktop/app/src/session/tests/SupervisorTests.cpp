@@ -135,19 +135,14 @@ SessionView makeView(QWindow &owner)
 #ifdef Q_OS_WIN
 SessionPlaybackSettings picture(QString fps, bool quit = false)
 {
-    return {[fps, quit](Aurora::Stream::PreferenceDefaults) {
-                QStringList arguments{"--fps", fps};
-                if (quit)
-                    arguments.append("--quit-after");
-                return arguments;
-            }, QJsonObject{{"fps", fps}}};
+    return {{{"fps", fps}, {"quit-after", quit ? "on" : "off"}}, {{"fps", fps}}};
 }
 
 SessionView pictureView(QWindow &owner, bool quit = false)
 {
     auto view = makeView(owner);
     const auto settings = picture("30", quit);
-    view.preferenceArguments = settings.preferenceArguments;
+    view.launchOptions = settings.launchOptions;
     view.sessionPreferences = settings.sessionPreferences;
     return view;
 }
@@ -588,9 +583,7 @@ void SupervisorTests::macPlaybackReconfiguration()
     StreamPreferenceSnapshot current;
     current.overrides = {{"audio-config", "stereo"}, {"bitrate", "20000"}};
     const auto playback = [](const StreamPreferenceSnapshot &selection) -> SessionPlaybackSettings {
-        return {[selection](Aurora::Stream::PreferenceDefaults defaults) {
-                    return selection.arguments(defaults.useViewerDefault, defaults.useBundledDefaults);
-                }, selection.sessionControlSnapshot()};
+        return {selection.launchOptions(), selection.sessionControlSnapshot()};
     };
     int savedInChild = 0;
     connect(&session, &SessionSupervisor::preferenceChangeRequested, this,
@@ -613,7 +606,7 @@ void SupervisorTests::macPlaybackReconfiguration()
         next.overrides.insert(change->option, change->value);
         auto requested = playback(next);
         if (mode == "mac-reconfigure-parent-denial")
-            requested.preferenceArguments = [](Aurora::Stream::PreferenceDefaults) { return QStringList{QString(QChar::Null)}; };
+            requested.launchOptions.insert("fps", QString(QChar::Null));
         if (session.reconfigureVideo(std::move(requested)))
             ++accepted;
         else
@@ -621,7 +614,7 @@ void SupervisorTests::macPlaybackReconfiguration()
     });
 
     SessionView view;
-    view.preferenceArguments = playback(current).preferenceArguments;
+    view.launchOptions = playback(current).launchOptions;
     view.sessionPreferences = current.sessionControlSnapshot();
     const QByteArray pin(32, 'f');
     const QString sessionId(32, 'a');
@@ -1014,9 +1007,7 @@ void SupervisorTests::videoFormatWaitsForCommit()
     // The fixture's live ceiling is 25 Mbps. Reject a combined change above it.
     replacement.sessionPreferences.insert("bitrate", changeBitrate ? "45000" : "20000");
     if (changeBitrate) {
-        replacement.preferenceArguments = [](Aurora::Stream::PreferenceDefaults) {
-            return QStringList{"--fps", "144", "--bitrate", "45000"};
-        };
+        replacement.launchOptions = QJsonObject{{"fps", "144"}, {"bitrate", "45000"}};
     }
     QFile gate(fixture.videoReadyGate);
     const auto deliverHostReply = [&] {
@@ -1107,9 +1098,7 @@ void SupervisorTests::combinedVideoChange()
     QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, false), 4000);
 
     SessionPlaybackSettings replacement{
-        [](Aurora::Stream::PreferenceDefaults) {
-            return QStringList{"--fps", "144", "--resolution", "2560x1440", "--bitrate", "15000"};
-        },
+        {{"fps", "144"}, {"resolution", "2560x1440"}, {"bitrate", "15000"}},
         {{"fps", "144"}, {"resolution", "2560x1440"}, {"bitrate", "15000"}}};
     QVERIFY(session.reconfigureVideo(replacement, "resolution"));
     QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("present 30"), 4000);
@@ -1169,7 +1158,7 @@ void SupervisorTests::videoRestartsInSameWindowAndLease()
     QSignalSpy finished(&session, &SessionSupervisor::finished);
     QSignalSpy applied(&session, &SessionSupervisor::videoSettingsApplied);
     QSignalSpy requested(&session, &SessionSupervisor::videoSettingRequested);
-    session.requestVideoSetting("fps", "50");
+    session.requestVideoSetting("fps", "120");
     QVERIFY(requested.isEmpty());
     const auto attempt = session.prepare(embeddedCandidate());
     QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 5000);
@@ -1179,24 +1168,24 @@ void SupervisorTests::videoRestartsInSameWindowAndLease()
     session.setFullScreen(true);
     QTRY_VERIFY(session.fullScreen());
     QCOMPARE(session.videoSettings().value("fps").toString(), QString("30"));
-    session.requestVideoSetting("fps", "50");
+    session.requestVideoSetting("fps", "120");
     QCOMPARE(requested.size(), 1);
-    QCOMPARE(requested.first(), QVariantList({QString("fps"), QString("50")}));
+    QCOMPARE(requested.first(), QVariantList({QString("fps"), QString("120")}));
 
-    QVERIFY(session.reconfigureVideo(picture("50")));
+    QVERIFY(session.reconfigureVideo(picture("120")));
     QVERIFY(session.videoSettingsPending());
     QVERIFY(!session.videoReady());
     QVERIFY(!session.reconfigureVideo(picture("60")));
-    QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("start 50"), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("start 120"), 3000);
     QCOMPARE(session.videoSettings().value("fps").toString(), QString("30"));
     QVERIFY(applied.isEmpty());
-    QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30", "exit 30", "start 50"}));
+    QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30", "exit 30", "start 120"}));
     QFile releaseReady(fixture.videoReadyGate);
     QVERIFY(releaseReady.open(QIODevice::WriteOnly));
     releaseReady.close();
     QTRY_COMPARE_WITH_TIMEOUT(applied.size(), 1, 3000);
     QCOMPARE(applied.first().first().toBool(), true);
-    QCOMPARE(session.videoSettings().value("fps").toString(), QString("50"));
+    QCOMPARE(session.videoSettings().value("fps").toString(), QString("120"));
     QVERIFY(session.videoReady());
     QVERIFY(!session.videoSettingsPending());
     QCOMPARE(owner.winId(), window);
@@ -1223,11 +1212,11 @@ void SupervisorTests::videoRestoresPreviousSettings()
     QVERIFY(session.start({attempt, generation}, pictureView(owner)));
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Streaming, 3000);
     const auto window = owner.winId();
-    QVERIFY(session.reconfigureVideo(picture("55")));
+    QVERIFY(session.reconfigureVideo(picture("144")));
     QTRY_COMPARE_WITH_TIMEOUT(applied.size(), 1, 4000);
     QCOMPARE(applied.first().first().toBool(), false);
     QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30", "exit 30",
-        "start 55", "failed 55", "start 30", "ready 30"}));
+        "start 144", "failed 144", "start 30", "ready 30"}));
     QCOMPARE(session.videoSettings().value("fps").toString(), QString("30"));
     QVERIFY(session.videoReady());
     QVERIFY(!session.videoSettingsPending());
@@ -1267,6 +1256,8 @@ void SupervisorTests::videoRespectsSafetyGuards()
         session.setPrivacyScreen(true);
         QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, true), 3000);
     }
+    // Editing the next launch must not change the running worker's quit policy.
+    session.synchronizePlaybackPreferences(picture("30", guard != "quit-current"), "quit-after");
     QCOMPARE(session.canChangeRoute(), guard != "quit-current");
     if (privacy) {
         auto replacement = picture("60");
@@ -1278,7 +1269,7 @@ void SupervisorTests::videoRespectsSafetyGuards()
         QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30", "exit 30", "start 60", "ready 60"}));
         QVERIFY(fixture.privacyRequests().last().startsWith("on "));
     } else {
-        QVERIFY(!session.reconfigureVideo(picture("50", guard == "quit-replacement")));
+        QVERIFY(!session.reconfigureVideo(picture("120", guard == "quit-replacement")));
         QVERIFY(!session.videoSettingsPending());
         QVERIFY(!session.videoSettingsMessage().isEmpty());
         QVERIFY(applied.isEmpty());
@@ -1301,12 +1292,12 @@ void SupervisorTests::videoCancelDuringTeardown()
     QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
     QVERIFY(session.start({attempt, generation}, pictureView(owner)));
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Streaming, 3000);
-    QVERIFY(!session.reconfigureVideo(picture("50"), "fps"));
+    QVERIFY(!session.reconfigureVideo(picture("120"), "fps"));
     QVERIFY(!session.videoSettingsMessage().isEmpty());
     QVERIFY(session.videoReady());
     QVERIFY(applied.isEmpty());
     QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30"}));
-    QVERIFY(session.reconfigureVideo(picture("50")));
+    QVERIFY(session.reconfigureVideo(picture("120")));
     QVERIFY(session.cancel(attempt));
     QVERIFY(!session.videoSettingsPending());
     QVERIFY(session.controlState().value("pendingPreferences").toMap().isEmpty());
@@ -1331,7 +1322,7 @@ void SupervisorTests::videoForcedOldWorkerCannotRestart()
     QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
     QVERIFY(session.start({attempt, generation}, pictureView(owner)));
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Streaming, 3000);
-    QVERIFY(session.reconfigureVideo(picture("50")));
+    QVERIFY(session.reconfigureVideo(picture("120")));
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 9000);
     QCOMPARE(outcome(finished).reason, SessionEnd::WorkerStartFailed);
     QVERIFY(outcome(finished).forced);
@@ -1364,8 +1355,8 @@ void SupervisorTests::videoLeaseRevokedBeforeReadiness()
     QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
     QVERIFY(session.start({attempt, generation}, pictureView(owner)));
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Streaming, 3000);
-    QVERIFY(session.reconfigureVideo(picture("50")));
-    QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("start 50"), 3000);
+    QVERIFY(session.reconfigureVideo(picture("120")));
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("start 120"), 3000);
     QVERIFY(other->close());
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 4000);
     QCOMPARE(outcome(finished).reason, SessionEnd::RelayLost);
@@ -1544,7 +1535,7 @@ void SupervisorTests::audioGainCoalescesAndReconciles()
     session.requestAudioGain(101);
     QCOMPARE(session.audioGain().value("value").toInt(), 0);
     QVERIFY(!session.requestRouteSwitch(attempt));
-    QVERIFY(!session.reconfigureVideo(picture("48")));
+    QVERIFY(!session.reconfigureVideo(picture("60")));
     QVERIFY(!session.videoSettingsPending());
     QCOMPARE(session.phase(), SessionSupervisor::Phase::Streaming);
     QTRY_VERIFY_WITH_TIMEOUT(session.canChangeRoute(), 3000);
@@ -1575,7 +1566,7 @@ void SupervisorTests::audioGainCoalescesAndReconciles()
     QCOMPARE(requests().count("gain-41" + suffix), 1);
     QTRY_VERIFY_WITH_TIMEOUT(session.canChangeRoute(), 3000);
     QSignalSpy videoApplied(&session, &SessionSupervisor::videoSettingsApplied);
-    QVERIFY(session.reconfigureVideo(picture("48")));
+    QVERIFY(session.reconfigureVideo(picture("60")));
     QTRY_COMPARE_WITH_TIMEOUT(videoApplied.size(), 1, 4000);
     QVERIFY(videoApplied.first().first().toBool());
     QTRY_VERIFY_WITH_TIMEOUT(session.audioGain().value("available").toBool(), 3000);
@@ -1601,7 +1592,7 @@ void SupervisorTests::sessionSafetyFollowsLogicalConnection()
     QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
     QVERIFY(session.start({startAttempt, generation, privacyRoute(preparedAt(prepared)), pin, false, id}, pictureView(owner)));
     QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, false), 3000);
-    QVERIFY(session.reconfigureVideo(picture("48")));
+    QVERIFY(session.reconfigureVideo(picture("60")));
     QTRY_VERIFY_WITH_TIMEOUT(session.videoReady() && !session.videoSettingsPending(), 4000);
     QCOMPARE(Fixture::records(fixture.safetyLog).count(launch), 2);
     QVERIFY(!Fixture::records(fixture.safetyLog).contains(finish));
@@ -1837,8 +1828,8 @@ void SupervisorTests::publicIpv6SessionControls()
     if (scenario == "wrong-port")
         ++selected.endpoint.port;
     auto view = pictureView(owner);
-    const auto settings = picture("50");
-    view.preferenceArguments = settings.preferenceArguments;
+    const auto settings = picture("120");
+    view.launchOptions = settings.launchOptions;
     view.sessionPreferences = settings.sessionPreferences;
     QVERIFY(session.start({attempt, generation, SessionControlRoute{selected, {}, {}}, pin}, std::move(view)));
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Connecting, 3000);

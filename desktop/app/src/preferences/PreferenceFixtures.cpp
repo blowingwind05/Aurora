@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "DesktopPreferences.h"
+#include "../../../runtime/stream/AuroraStreamOptions.h"
 #include "ProviderSelection.h"
 
 #include <QCoreApplication>
@@ -257,13 +258,16 @@ void failures(const QString &directory)
 
 void arguments(const QString &directory)
 {
+    const auto args = [](const StreamPreferenceSnapshot &snapshot, bool viewer = false, bool bundled = false) {
+        return Aurora::Stream::engineArguments(snapshot.launchOptions(), viewer, bundled);
+    };
     const StreamPreferences stream(directory);
     const auto fresh = stream.read();
-    CHECK(fresh.arguments().join('|') == "--absolute-mouse");
-    CHECK(fresh.arguments(true, false).join('|') == "--absolute-mouse|--display-mode|windowed");
-    CHECK(fresh.arguments(false, true).join('|') == "--absolute-mouse|--no-frame-pacing|--keep-awake|--vsync");
-    CHECK(fresh.arguments(true, true).join('|') ==
-          "--absolute-mouse|--display-mode|windowed|--no-frame-pacing|--keep-awake|--vsync");
+    CHECK(args(fresh).join('|') == "--absolute-mouse|--no-quit-after");
+    CHECK(args(fresh, true, false).join('|') == "--absolute-mouse|--display-mode|windowed|--no-quit-after");
+    CHECK(args(fresh, false, true).join('|') == "--absolute-mouse|--no-frame-pacing|--keep-awake|--no-quit-after|--vsync");
+    CHECK(args(fresh, true, true).join('|') ==
+          "--absolute-mouse|--display-mode|windowed|--no-frame-pacing|--keep-awake|--no-quit-after|--vsync");
     CHECK(!QFileInfo::exists(directory));
 
     CHECK(QDir().mkpath(directory));
@@ -273,24 +277,24 @@ void arguments(const QString &directory)
         "bitrate":"040000","unknown":"on","audio-on-host":true,"video-codec":"HEVC","keep-awake":"off"})";
     writeFile(path, saved);
     const auto base = stream.read();
-    const auto baseArgs = base.arguments(true, true).join('|');
+    const auto baseArgs = args(base, true, true).join('|');
     CHECK(baseArgs == "--absolute-mouse|--display-mode|borderless|--fps|30|--no-frame-pacing|--hdr|"
-                       "--no-keep-awake|--resolution|3840x2160|--video-codec|HEVC|--video-decoder|auto|--no-vsync");
+                       "--no-keep-awake|--no-quit-after|--resolution|3840x2160|--video-codec|HEVC|--video-decoder|auto|--no-vsync");
     CHECK(base.value("bitrate") == "40000");
     CHECK(base.value("video-decoder") == "software" && base.value("frame-pacing") == "on");
-    CHECK(base.arguments().contains("--no-frame-pacing"));
+    CHECK(args(base).contains("--no-frame-pacing"));
 
     const auto host = base.withHostOverrides({{"resolution", "host"}, {"vsync", "on"}, {"hdr", "off"},
         {"fps", "060"}, {"bitrate", "+500"}, {"video-codec", "--untrusted"}, {"unknown", "off"}});
-    const auto hostArgs = host.arguments(true, false).join('|');
+    const auto hostArgs = args(host, true, false).join('|');
     CHECK(hostArgs == "--absolute-mouse|--display-mode|borderless|--fps|30|--frame-pacing|--no-hdr|"
-                      "--no-keep-awake|--video-codec|HEVC|--video-decoder|software|--vsync");
+                      "--no-keep-awake|--no-quit-after|--video-codec|HEVC|--video-decoder|software|--vsync");
     CHECK(host.value("bitrate") == "5000");
     CHECK(base.value("resolution") == "3840x2160" && base.value("vsync") == "off");
-    CHECK(base.arguments(true, true).join('|') == baseArgs);
+    CHECK(args(base, true, true).join('|') == baseArgs);
 
     const auto negotiated = host.withHostOverrides({{"resolution", "2560x1440"}, {"fps", "60"}, {"bitrate", "150000"}});
-    const auto negotiatedArgs = negotiated.arguments().join('|');
+    const auto negotiatedArgs = args(negotiated).join('|');
     CHECK(negotiatedArgs.contains("--resolution|2560x1440"));
     CHECK(negotiatedArgs.contains("--bitrate|150000"));
     CHECK(negotiatedArgs.contains("--fps|60"));
@@ -300,7 +304,7 @@ void arguments(const QString &directory)
     const StreamPreferenceSnapshot unvalidated{{{"--aurora-runtime", "on"}, {"fps", " 30"}}};
     CHECK(unvalidated.value("--aurora-runtime").isEmpty());
     CHECK(unvalidated.value("fps") == "60");
-    CHECK(unvalidated.arguments().join('|') == "--absolute-mouse");
+    CHECK(args(unvalidated).join('|') == "--absolute-mouse|--no-quit-after");
 }
 
 void sessionControl(const QString &directory)
@@ -366,7 +370,7 @@ void sessionControl(const QString &directory)
         CHECK(stream.applySessionControlChange({"fps", fps}) == SessionControlSaveResult::Saved);
         const auto snapshot = stream.read();
         CHECK(snapshot.sessionControlSnapshot().value("fps").toString() == fps);
-        CHECK(snapshot.arguments().join('|').contains(QStringLiteral("--fps|") + fps));
+        CHECK(snapshot.launchOptions().value("fps").toString() == fps);
         const int defaultBitrate = snapshot.value("bitrate").toInt();
         CHECK(defaultBitrate > lastDefaultBitrate && defaultBitrate <= 150000 && defaultBitrate % 500 == 0);
         lastDefaultBitrate = defaultBitrate;
@@ -404,8 +408,8 @@ void deviceVideoSettings(const QString &directory)
     CHECK(first.applySessionControlChange({"capture-audio-gain", "075"}) == SessionControlSaveResult::Ignored);
     CHECK(first.applySessionControlChange({"capture-audio-gain", "101"}) == SessionControlSaveResult::Ignored);
     CHECK(first.applySessionControlChange({"privacy-mode", "disabled"}) == SessionControlSaveResult::Ignored);
-    const auto args = sameDevice.read().arguments();
-    for (const auto &flag : {"--lock-on-end", "--no-mute", "--no-restore-audio", "--capture-audio-gain", "--privacy-mode"})
+    const auto args = sameDevice.read().launchOptions();
+    for (const auto &flag : {"lock-on-end", "mute", "restore-audio", "capture-audio-gain", "privacy-mode"})
         CHECK(!args.contains(QString::fromLatin1(flag)));
     CHECK(sameDevice.read().value("bitrate") == "16000");
     CHECK(second.read().overrides.isEmpty() && anotherOwner.read().overrides.isEmpty());
@@ -448,7 +452,7 @@ void deviceToggles(const QString &directory)
             const auto key = option == "clipboard-sync" ? "clipboardSync" : "autoUnlock";
             const QJsonObject expected{{"value", value == "on"}, {"writable", true}};
             CHECK(saved.sessionControlSnapshot().value(key).toObject() == expected);
-            CHECK(saved.arguments(true, true) == other.read().arguments(true, true));
+            CHECK(saved.launchOptions() == other.read().launchOptions());
         }
     }
     CHECK(other.read().overrides.isEmpty());

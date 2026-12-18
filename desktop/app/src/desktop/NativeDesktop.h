@@ -12,16 +12,16 @@
 #include "session/SessionSupervisor.h"
 #include "session/StreamPath.h"
 #include "session/CompanionSession.h"
-#include "adaptors/host/lifecycle/LifecycleController.h"
-#include "adaptors/stream/StreamProcess.h"
-#include "adaptors/tailscale/EmbeddedStatusClient.h"
+#include "host/LifecycleController.h"
+#include "StreamProcess.h"
+#include "tailscale/EmbeddedStatusClient.h"
 #include "ui/avatar/AvatarLoader.h"
 #include "wallpaper/host/HostWallpaper.h"
 #include "wallpaper/client/WallpaperClient.h"
 #ifdef Q_OS_WIN
-#include "adaptors/host/lifecycle/HostServiceProvisioner.h"
+#include "host/HostServiceProvisioner.h"
 #include "pairing/systemhost/SystemPairingCoordinator.h"
-#include "adaptors/tailscale/system/SystemTailscaleClient.h"
+#include "tailscale/system/SystemTailscaleClient.h"
 #endif
 
 #include <QObject>
@@ -87,7 +87,7 @@ private:
     void readManualPairings();
     void approveManualPairing(const QJsonObject &request);
     bool handleHostAction(const QString &action);
-    bool handleSunshineAction(const QString &action, const QJsonObject &request);
+    bool handleHostSettingsAction(const QString &action, const QJsonObject &request);
     bool readHostSettings(bool reportRefresh = false);
     void publishHostState();
     enum class HostRefresh { Idle, Starting, Reading, CheckingService, ApplyingPermissions };
@@ -182,8 +182,8 @@ private:
     void queueRouteCandidates(const aurora_route_plan_t &plan);
     void receivePrepared(const Aurora::Session::PreparedSession &session);
     void routeChecked(quint64 request, const Aurora::Discovery::ServerInfo::CheckResult &result);
-    void verifyMoonlightTrust();
-    void trustCheckFinished(bool trusted);
+    void verifyStreamTrust();
+    void cancelTrustCheck();
     void initializePairingClient();
     bool canProbePublicIpv6() const;
     void schedulePublicIpv6Probe();

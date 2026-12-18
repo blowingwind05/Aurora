@@ -15,13 +15,13 @@ if(NOT TARGET aurora_native_discovery)
     add_subdirectory("../../discovery" "${CMAKE_CURRENT_BINARY_DIR}/discovery")
 endif()
 if(NOT TARGET aurora_native_stream)
-    add_subdirectory("../../adaptors/stream" "${CMAKE_CURRENT_BINARY_DIR}/stream")
+    include(../../session/Stream.cmake)
 endif()
 if(NOT TARGET AuroraNativeTailscale)
-    add_subdirectory("../../adaptors/tailscale" "${CMAKE_CURRENT_BINARY_DIR}/tailscale")
+    add_subdirectory("../../tailscale" "${CMAKE_CURRENT_BINARY_DIR}/tailscale")
 endif()
 if(WIN32 AND NOT TARGET AuroraSystemTailscale)
-    add_subdirectory("../../adaptors/tailscale/system" "${CMAKE_CURRENT_BINARY_DIR}/system-tailscale")
+    add_subdirectory("../../tailscale/system" "${CMAKE_CURRENT_BINARY_DIR}/system-tailscale")
 endif()
 
 add_library(aurora_native_pairing_client STATIC PairingClient.cpp PairingClient.h TailnetExchange.cpp TailnetExchange.h
@@ -44,7 +44,7 @@ if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STR
     foreach(fixture embedded host-identity client-grant cached-client-grant direct-stdio rejected trust deadlines cancellation exchange-cancellation startup-grant)
         add_test(NAME pairing-client-${fixture} COMMAND AuroraPairingClientFixtures
             ${fixture} $<TARGET_FILE:PairingFakeMoonlight>
-            "${CMAKE_CURRENT_SOURCE_DIR}/../../adaptors/host/admin/tests/tls/pinned-cert.pem")
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../host/tests/tls/pinned-cert.pem")
         set_tests_properties(pairing-client-${fixture} PROPERTIES TIMEOUT 24)
     endforeach()
 endif()
