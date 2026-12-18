@@ -436,7 +436,7 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     const QRect frame(440, 200, 1040, 640);
-    const QSize viewport(1030, 591);
+    const QSize viewport(1040, 596);
     const QSize minimum(400, 280);
     const QRect work(0, 0, 1920, 1040);
     for (const QSize video : {QSize(1920, 1080), QSize(2940, 1912), QSize(1920, 1200),

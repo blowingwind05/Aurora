@@ -48,7 +48,7 @@ QString StreamSessionWindow::prepare(const QUuid &attempt, const QString &device
         return QCoreApplication::translate("NativeDesktop", "无法创建串流窗口。");
 
 #ifdef Q_OS_WIN
-    if (nativeFrame && !installWindowsWindowFrame(*window, QColor(0x15, 0x1d, 0x2a))) {
+    if (nativeFrame && !installWindowsWindowFrame(*window, QColor(0x15, 0x1d, 0x2a), false)) {
         qWarning("Aurora could not install the native Windows stream frame.");
         window->setProperty("nativeWindowsFrame", false);
     }

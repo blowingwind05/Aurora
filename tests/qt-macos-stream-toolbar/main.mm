@@ -994,6 +994,8 @@ bool testConnectionTitleDrag()
         const bool installed = installAuroraSessionToolbar(sdl, QStringLiteral("Fixture"), false, {}, 800, 450, true);
         QCoreApplication::processEvents();
         const bool reused = attachedBefore && frameReady && installed && stage.window == window && window.visible &&
+            !(window.styleMask & NSWindowStyleMaskResizable) && !(SDL_GetWindowFlags(sdl) & SDL_WINDOW_RESIZABLE) &&
+            (window.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary) &&
             SDL_GetWindowID(sdl) == windowId && videoView.window == window && !view.superview &&
             std::abs(NSWidth(window.contentView.bounds) * 450.0 / 800.0 - NSHeight(window.contentView.bounds)) <= 1 &&
             NSContainsRect(window.screen.visibleFrame, window.frame);

@@ -5,4 +5,4 @@
 
 class QWindow;
 
-bool installWindowsWindowFrame(QWindow &window, QColor resizeBackground = Qt::white);
+bool installWindowsWindowFrame(QWindow &window, QColor resizeBackground = Qt::white, bool edgeResize = true);

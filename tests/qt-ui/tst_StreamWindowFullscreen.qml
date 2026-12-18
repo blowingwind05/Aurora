@@ -452,7 +452,7 @@ Item {
             viewer.hide()
         }
 
-        function test_nativeSessionWindowResizesFreelyWithoutAspectLock() {
+        function test_nativeSessionVideoFillsWindowWithoutResizeHandles() {
             const viewer = createTemporaryObject(nativeSessionFixture, null)
             verify(viewer !== null)
             viewer.showNormal()
@@ -460,12 +460,7 @@ Item {
             tryCompare(viewer, "visibility", Window.Windowed)
             tryCompare(viewer, "visible", true)
 
-            const inset = viewer.windowsChrome ? 5 : 0
-            compare(viewer.resizeInset, inset)
-            compare(viewer.videoViewport.x, inset)
-            compare(viewer.videoViewport.y, viewer.videoTop)
-            compare(viewer.videoViewport.width, viewer.width - inset * 2)
-            compare(viewer.videoViewport.height, viewer.height - viewer.videoTop - inset)
+            compare(viewer.videoViewport, Qt.rect(0, viewer.videoTop, viewer.width, viewer.height - viewer.videoTop))
             tryCompare(viewer.session, "lastViewport", viewer.videoViewport)
 
             const edges = [
@@ -475,23 +470,18 @@ Item {
             ]
             for (let i = 0; i < edges.length; ++i) {
                 const handle = findChild(viewer.contentItem, "streamResizeHandle-" + edges[i])
-                if (viewer.windowsChrome)
-                    verify(handle !== null && handle.visible)
-                else
-                    compare(handle, null)
+                compare(handle, null)
             }
 
-            // Resize to a non-16:9 tall shape to confirm no aspect ratio lock.
+            // The initial video aspect can still resize the window programmatically.
             viewer.width = 520
             viewer.height = 610
             tryCompare(viewer, "width", 520)
             tryCompare(viewer, "height", 610)
-            tryCompare(viewer.session, "lastViewport", Qt.rect(inset, viewer.videoTop, 520 - inset * 2, 610 - viewer.videoTop - inset))
+            tryCompare(viewer.session, "lastViewport", Qt.rect(0, viewer.videoTop, 520, 610 - viewer.videoTop))
 
-            // Maximized and fullscreen remove the resize border so video fills edge-to-edge.
             viewer.showMaximized()
             tryCompare(viewer, "visibility", Window.Maximized)
-            tryCompare(viewer, "resizeInset", 0)
             compare(viewer.videoViewport.x, 0)
             tryVerify(() => viewer.videoViewport.width === viewer.width
                       && viewer.videoViewport.height === viewer.height - viewer.videoTop)
@@ -501,7 +491,6 @@ Item {
             viewer.session.fullScreen = true
             viewer.showFullScreen()
             tryCompare(viewer, "visibility", Window.FullScreen)
-            tryCompare(viewer, "resizeInset", 0)
             tryVerify(() => viewer.videoViewport.width === viewer.width && viewer.videoViewport.height === viewer.height)
             compare(viewer.videoViewport, Qt.rect(0, 0, viewer.width, viewer.height))
             tryCompare(viewer.session, "lastViewport", viewer.videoViewport)
@@ -509,7 +498,7 @@ Item {
             viewer.session.fullScreen = false
             viewer.showNormal()
             tryCompare(viewer, "visibility", Window.Windowed)
-            tryCompare(viewer, "resizeInset", inset)
+            tryCompare(viewer.session, "lastViewport", Qt.rect(0, viewer.videoTop, viewer.width, viewer.height - viewer.videoTop))
             viewer.hide()
         }
     }
