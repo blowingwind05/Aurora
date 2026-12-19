@@ -22,7 +22,9 @@ Window {
     property bool nativeWindowsFrame: false
     readonly property int videoTop: chrome.contentTop
     readonly property bool windowsChrome: Aurora.AuroraTheme.windows
-    readonly property int resizeInset: windowsChrome && !chrome.fullScreen && visibility !== Window.Maximized ? 5 : 0
+    // Native resize borders are outside the client area. Reserve space only
+    // when using the frameless fallback.
+    readonly property int resizeInset: windowsChrome && !nativeWindowsFrame && !chrome.fullScreen && visibility !== Window.Maximized ? 5 : 0
     readonly property rect videoViewport: Qt.rect(resizeInset, videoTop,
         Math.max(0, width - resizeInset * 2), Math.max(0, height - videoTop - resizeInset))
 
@@ -333,7 +335,6 @@ Window {
                 session.setPrivacyMode(mode)
         }
     }
-
     Repeater {
         model: window.resizeInset > 0 ? [
             Qt.LeftEdge, Qt.RightEdge, Qt.TopEdge, Qt.BottomEdge,

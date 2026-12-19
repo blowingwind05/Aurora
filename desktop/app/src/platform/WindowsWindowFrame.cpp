@@ -41,8 +41,8 @@ using NativeEventResult = long;
 class WindowsFrameFilter final : public QObject, public QAbstractNativeEventFilter
 {
 public:
-    WindowsFrameFilter(QWindow &window, HWND handle, QColor background)
-        : QObject(&window), handle_(handle),
+    WindowsFrameFilter(QWindow &window, HWND handle, QColor background, bool nativeResizeBorder)
+        : QObject(&window), handle_(handle), nativeResizeBorder_(nativeResizeBorder),
           brush_(CreateSolidBrush(RGB(background.red(), background.green(), background.blue())))
     {
         QCoreApplication::instance()->installNativeEventFilter(this);
@@ -69,6 +69,18 @@ public:
         if (event.hwnd != handle_)
             return false;
 
+        // Keep the resize border outside the stream client area so the embedded
+        // video HWND cannot intercept edge drags.
+        const auto style = GetWindowLongPtrW(handle_, GWL_STYLE);
+        const bool resizeBorder = nativeResizeBorder_ && !IsZoomed(handle_) &&
+            (style & (WS_CAPTION | WS_THICKFRAME)) == (WS_CAPTION | WS_THICKFRAME);
+        if (resizeBorder && event.message == WM_NCHITTEST) {
+            const auto hit = DefWindowProcW(handle_, event.message, event.wParam, event.lParam);
+            if (hit >= HTLEFT && hit <= HTBOTTOMRIGHT) {
+                *result = hit;
+                return true;
+            }
+        }
         if (event.message == WM_ERASEBKGND && brush_) {
             RECT client{};
             if (GetClientRect(handle_, &client) && FillRect(reinterpret_cast<HDC>(event.wParam), &client, brush_)) {
@@ -80,6 +92,12 @@ public:
             // Let Qt observe the adjusted rectangle so its stored margins match the Win32 client.
             auto &client = event.wParam ? reinterpret_cast<NCCALCSIZE_PARAMS *>(event.lParam)->rgrc[0]
                                         : *reinterpret_cast<RECT *>(event.lParam);
+            if (resizeBorder) {
+                const RECT outer = client;
+                DefWindowProcW(handle_, event.message, event.wParam, event.lParam);
+                // Use the system's resize margins, removing only the caption.
+                client.top = outer.top + qMax<LONG>(0, outer.bottom - client.bottom);
+            }
             fitMaximizedClient(handle_, client);
             *result = 0;
             return true;
@@ -103,13 +121,14 @@ private:
     }
 
     const HWND handle_;
+    const bool nativeResizeBorder_;
     const HBRUSH brush_;
     bool fullscreenMarked_ = false;
 };
 
 } // namespace
 
-bool installWindowsWindowFrame(QWindow &window, QColor resizeBackground)
+bool installWindowsWindowFrame(QWindow &window, QColor resizeBackground, bool nativeResizeBorder)
 {
     const auto handle = reinterpret_cast<HWND>(window.winId());
     constexpr LONG_PTR requiredStyles = WS_CAPTION | WS_THICKFRAME;
@@ -119,7 +138,7 @@ bool installWindowsWindowFrame(QWindow &window, QColor resizeBackground)
         return false;
     }
 
-    auto *filter = new WindowsFrameFilter(window, handle, resizeBackground);
+    auto *filter = new WindowsFrameFilter(window, handle, resizeBackground, nativeResizeBorder);
     // Keep the requested client size when removing the original title bar.
     constexpr UINT flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
     if (SUCCEEDED(extendFrame(handle)) && SetWindowPos(handle, nullptr, 0, 0, client.right, client.bottom, flags))

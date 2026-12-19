@@ -42,6 +42,8 @@ configure_file("${desktop}/runtime/stream/qt-session/QtBitrate.h" "${engine}/bac
 configure_file("${desktop}/runtime/stream/AuroraStreamSessionProtocol.h" "${engine}/AuroraStreamSessionProtocol.h" COPYONLY)
 configure_file("${desktop}/runtime/stream/AuroraStreamSessionSafety.h" "${engine}/AuroraStreamSessionSafety.h" COPYONLY)
 
+configure_file("${desktop}/runtime/stream/AuroraStreamWindow.h" "${engine}/AuroraStreamWindow.h" COPYONLY)
+
 set(session_control "${desktop}/runtime/stream/session-control")
 file(GLOB control_sources CONFIGURE_DEPENDS RELATIVE "${session_control}"
     "${session_control}/*.h" "${session_control}/*.cpp")
