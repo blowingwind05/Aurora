@@ -9,13 +9,22 @@ FocusScope {
     property alias controlsButton: controls
     property alias addButton: add
     readonly property int foot: 11
-    readonly property real tabWidth: Math.max(106, Math.min(152,
+    readonly property real tabWidth: Math.max(106, Math.min(200,
         (tabBudget - 2 * foot - tabGap * (session.displays.length - 1)) / Math.max(1, session.displays.length)))
-    readonly property real tabBudget: Math.max(0, Math.min(context.width - context.fixedSpace - device.width,
-        Math.max(132, Math.min(434, width - 536)) - addSlot.width - displayGroup.spacing))
+    readonly property real tabBudget: Math.max(0, context.width - context.fixedSpace - device.width)
     readonly property int tabGap: 2
     readonly property real tabStripWidth: session.displays.length === 0 ? 0
         : 2 * foot + (tabWidth + tabGap) * session.displays.length - tabGap
+
+    component CenteredTitleText: StreamText {
+        id: label
+        FontMetrics { id: metrics; font: label.font }
+        readonly property rect inkBounds: metrics.tightBoundingRect(text)
+        readonly property real inkCenter: baselineOffset + inkBounds.y + inkBounds.height / 2
+        anchors.alignWhenCentered: false
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: text.length ? height / 2 - inkCenter : 0
+    }
 
     function revealTab(index) {
         if (index < 0 || !tabs.visible)
@@ -206,10 +215,9 @@ FocusScope {
         readonly property int displaySpace: bar.session.compact ? compactDisplays.width
             : (bar.session.displays.length > 0 ? bar.foot * 2 + 106 : 0)
 
-        StreamText {
+        CenteredTitleText {
             id: device
             objectName: "streamDeviceName"
-            anchors.verticalCenter: parent.verticalCenter
             width: Math.max(0, Math.min(implicitWidth, context.width - context.fixedSpace - context.displaySpace,
                                        bar.session.compact ? context.width : Math.max(58, Math.min(140, bar.width - 680))))
             text: bar.session.deviceName
@@ -247,6 +255,7 @@ FocusScope {
                     leftPadding: bar.session.tight ? (width - 10) / 2 : 6
 
                     Item {
+                        objectName: "connectionStatusDot"
                         width: bar.session.phase === StreamSessionChrome.Connecting || bar.session.tight ? 10 : 6
                         height: 10
                         anchors.verticalCenter: parent.verticalCenter
@@ -265,9 +274,9 @@ FocusScope {
                             color: bar.session.statusColor
                         }
                     }
-                    StreamText {
+                    CenteredTitleText {
+                        objectName: "connectionStatusLabel"
                         visible: !bar.session.tight
-                        anchors.verticalCenter: parent.verticalCenter
                         font.pixelSize: 12
                         color: bar.session.phase === StreamSessionChrome.Failed
                             || bar.session.networkQuality !== StreamSessionChrome.Normal && bar.session.connected

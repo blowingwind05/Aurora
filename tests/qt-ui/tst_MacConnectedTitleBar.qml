@@ -48,6 +48,24 @@ Item {
             compare(shape.mapToItem(toolbar, 0, shape.height).y, toolbar.height)
         }
 
+        function test_connectionTitleAlignsVisibleText() {
+            const originalName = chrome.deviceName
+            chrome.deviceName = "chengjinlaptop"
+            const toolbar = findChild(chrome, "streamTitleBar")
+            const name = findChild(chrome, "streamDeviceName")
+            const status = findChild(chrome, "connectionStatusLabel")
+            const dot = findChild(chrome, "connectionStatusDot")
+            const arrow = findChild(chrome, "connectionDetailsChevron")
+            const center = toolbar.height / 2
+            tryVerify(function() {
+                return Math.abs(name.mapToItem(toolbar, 0, 0).y + name.inkCenter - center) <= 0.5 &&
+                    Math.abs(status.mapToItem(toolbar, 0, 0).y + status.inkCenter - center) <= 0.5 &&
+                    Math.abs(dot.mapToItem(toolbar, 0, dot.height / 2).y - center) <= 0.5 &&
+                    Math.abs(arrow.mapToItem(toolbar, 0, arrow.height / 2).y - center) <= 0.5
+            })
+            chrome.deviceName = originalName
+        }
+
         function test_displayInventoryRespectsHostCapability() {
             var physical = {id: "10", name: "主显示器", kind: "physical", ready: true}
             var virtual = {id: "20", name: "Aurora 虚拟显示器", kind: "virtual", ready: true, removable: true}
