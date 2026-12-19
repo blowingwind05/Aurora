@@ -427,6 +427,26 @@ Item {
             compare(chrome.panelOpen, false)
         }
 
+        function test_displayTabsExpandWithAvailableSpace() {
+            chrome.displays = chrome.displays.concat([
+                { id: "extra", name: "Aurora 虚拟显示器 2", ready: true, removable: true }
+            ])
+            const strip = lookup("displayStrip")
+            chrome.width = 900
+            const narrowWidth = strip.width
+            chrome.width = 1460
+            tryVerify(function() { return strip.width > 434 && strip.width > narrowWidth })
+            compare(strip.contentWidth, strip.width)
+            const toolbar = lookup("streamTitleBar")
+            const add = lookup("addDisplay")
+            const controls = lookup("controlCenter")
+            verify(add.mapToItem(toolbar, add.width, 0).x <= controls.mapToItem(toolbar, 0, 0).x)
+            chrome.width = 760
+            tryVerify(function() { return strip.contentWidth > strip.width })
+            chrome.activeDisplayId = "extra"
+            tryVerify(function() { return strip.contentX > 0 })
+        }
+
         function test_wideTabOverflow() {
             var toolbar = lookup("streamTitleBar")
             chrome.width = 760

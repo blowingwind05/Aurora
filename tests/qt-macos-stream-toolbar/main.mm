@@ -663,6 +663,12 @@ bool testFullscreenTransitions(bool revealOnly)
         }) && clickQuickControl(button);
     };
     for (int trial = 0; trial < (revealOnly ? 1 : 3); ++trial) {
+        if (trial > 0) {
+            [viewer.window setContentSize:trial == 1 ? NSMakeSize(960, 540) : NSMakeSize(800, 410)];
+            QCoreApplication::processEvents();
+        }
+        const auto windowedFrame = viewer.window.frame;
+        const auto windowedVideo = [viewer.video convertRectToBacking:viewer.video.bounds].size;
         const auto entry = viewer.fullscreenEvents;
         if (trial == 1) {
             auto* titleView = reinterpret_cast<NSView*>(title->winId());
@@ -738,6 +744,22 @@ bool testFullscreenTransitions(bool revealOnly)
         if (!check(viewer.wait([&] { return viewer.fullscreenEvents == entry + 2; }),
                    "exiting fullscreen dispatches exactly one playback request") ||
             !check(changeMode(false), "exit fullscreen directly to the windowed title bar")) return false;
+        if (!check(viewer.wait([&] {
+            const auto frame = viewer.window.frame;
+            const auto video = [viewer.video convertRectToBacking:viewer.video.bounds].size;
+            auto* green = [viewer.window standardWindowButton:NSWindowZoomButton];
+            return std::abs(NSWidth(frame) - NSWidth(windowedFrame)) <= 0.5 &&
+                std::abs(NSHeight(frame) - NSHeight(windowedFrame)) <= 0.5 &&
+                std::abs(video.width - windowedVideo.width) <= 1 &&
+                std::abs(video.height - windowedVideo.height) <= 1 && green.enabled;
+        }), "restore the original window and video size and enable the green button")) {
+            NSLog(@"Fullscreen restore: frame %@ → %@, video %@ → %@, green=%d",
+                  NSStringFromRect(windowedFrame), NSStringFromRect(viewer.window.frame),
+                  NSStringFromSize(windowedVideo),
+                  NSStringFromSize([viewer.video convertRectToBacking:viewer.video.bounds].size),
+                  [viewer.window standardWindowButton:NSWindowZoomButton].enabled);
+            return false;
+        }
     }
     return check(viewer.window.contentView == viewer.video &&
                  reinterpret_cast<NSView*>(viewer.metal).superview == viewer.video,
