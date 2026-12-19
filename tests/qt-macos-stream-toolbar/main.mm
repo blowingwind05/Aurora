@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #define SDL_MAIN_HANDLED
 #include "streaming/aurora-session-toolbar.h"
+#include "aurora_video.h"
 #include "streaming/aurora-session-privacy.h"
 #include "backend/aurora-bitrate.h"
 #include "qt-session/AuroraConnectionView.h"
@@ -680,19 +681,28 @@ bool testFullscreenTransitions(bool revealOnly)
             auto controller = (id<AuroraFullscreenTitleFixture>)viewer.window.toolbar.delegate;
             const auto frame = viewer.window.frame;
             const NSPoint edge = NSMakePoint(NSMidX(frame), NSMaxY(viewer.window.screen.frame) - 1);
+            const auto video = [viewer.window convertRectToScreen:[viewer.video convertRect:viewer.video.bounds toView:nil]];
+            const auto viewport = aurora_viewport_compute(NSWidth(video), NSHeight(video), 850, 440, 1, 0, 0);
+            const NSPoint innerEdge = NSMakePoint(edge.x, NSMaxY(video) - viewport.y - 16);
+            const NSPoint outside = NSMakePoint(edge.x, innerEdge.y - 1);
+            const NSPoint gap = NSMakePoint(edge.x, (NSMaxY(video) + NSMaxY(viewer.window.screen.frame)) / 2);
             const NSPoint away = NSMakePoint(NSMidX(frame), NSMidY(frame));
             const auto now = CACurrentMediaTime();
             auto* view = reinterpret_cast<NSView*>(title->winId());
             [controller updateFullscreenTitleAt:away time:now];
-            [controller updateFullscreenTitleAt:edge time:now + 0.1];
+            [controller updateFullscreenTitleAt:outside time:now + 0.01];
+            [controller updateFullscreenTitleAt:outside time:now + 0.25];
+            if (!check(!title->isVisible(), "the video below the reveal band stays interactive")) return false;
+            [controller updateFullscreenTitleAt:edge time:now + 0.26];
+            [controller updateFullscreenTitleAt:gap time:now + 0.35];
             if (!check(!title->isVisible(), "brief edge contact leaves the bar hidden")) return false;
-            [controller updateFullscreenTitleAt:edge time:now + 0.4];
+            [controller updateFullscreenTitleAt:innerEdge time:now + 0.46];
             if (!check(title->isVisible() && view.window.parentWindow == viewer.window &&
                        NSHeight(view.window.frame) == 44 && NSEqualRects(frame, viewer.window.frame) &&
                        !viewer.window.toolbar.visible, "hover reveals a separate full-width title panel")) return false;
-            [controller updateFullscreenTitleAt:edge time:now + 0.45];
-            [controller updateFullscreenTitleAt:edge time:now + 0.9];
-            if (!check(title->isVisible(), "the physical screen edge keeps the panel open")) return false;
+            [controller updateFullscreenTitleAt:innerEdge time:now + 0.5];
+            [controller updateFullscreenTitleAt:innerEdge time:now + 0.9];
+            if (!check(title->isVisible(), "the letterbox and image edge keep the panel open")) return false;
             [controller updateFullscreenTitleAt:away time:now + 0.95];
             [controller updateFullscreenTitleAt:away time:now + 1.4];
             if (!check(!title->isVisible(), "leaving the top edge hides the overlay")) return false;
@@ -988,21 +998,38 @@ bool testConnectionTitleDrag()
             }
             frameReady = drawable && command.status == MTLCommandBufferStatusCompleted;
         }
-        [window setFrameOrigin:NSMakePoint(NSMinX(window.frame) + 32, NSMinY(window.frame) + 12)];
+        // Reproduce a 16:9 connection window whose video region will be two
+        // points too short after the 44-point playback titlebar is attached.
+        const auto usable = window.screen.visibleFrame;
+        [window setFrame:NSMakeRect(NSMinX(usable) + 32, NSMaxY(usable) - 24 - 492, 800, 492)
+                   display:NO];
         const auto frame = window.frame;
         [stage showPlayback];
         const bool installed = installAuroraSessionToolbar(sdl, QStringLiteral("Fixture"), false, {}, 800, 450, true);
         QCoreApplication::processEvents();
+        const auto size = [window.contentView convertRectToBacking:window.contentView.bounds].size;
+        const bool aligned = std::abs(size.height - size.width * 450 / 800) <= 1 &&
+            NSWidth(window.frame) == NSWidth(frame) &&
+            std::abs(NSHeight(window.frame) - NSHeight(frame) - 2) <= 0.5 &&
+            std::abs(NSMaxY(window.frame) - NSMaxY(frame)) <= 0.5 &&
+            NSMinX(window.frame) == NSMinX(frame);
         const bool reused = attachedBefore && frameReady && installed && stage.window == window && window.visible &&
             SDL_GetWindowID(sdl) == windowId && videoView.window == window && !view.superview &&
-            NSEqualRects(window.frame, frame);
+            aligned;
         if (!reused) {
             NSLog(@"Playback handoff: attached=%d rendered=%d toolbar=%d sameWindow=%d sameId=%d videoAttached=%d stageDetached=%d before=%@ after=%@",
                 attachedBefore, frameReady, installed, stage.window == window, SDL_GetWindowID(sdl) == windowId,
                 videoView.window == window, !view.superview, NSStringFromRect(frame), NSStringFromRect(window.frame));
         }
+        // Later toolbar refreshes must respect a freely resized window.
+        [window setContentSize:NSMakeSize(800, 390)];
+        const auto resizedFrame = window.frame;
+        installAuroraSessionToolbar(sdl, QStringLiteral("Fixture"), false, {}, 800, 450);
+        QCoreApplication::processEvents();
+        const bool freeResize = NSEqualRects(window.frame, resizedFrame);
         SDL_Metal_DestroyView(metal);
-        return check(reused, "playback reuses the native window, renderer view, and window position");
+        return check(reused, "playback reuses the window and renderer, and aligns the initial video height") &&
+            check(freeResize, "later toolbar updates preserve a freely resized window");
     }();
     method_setImplementation(method, original);
     imp_removeBlock(implementation);
