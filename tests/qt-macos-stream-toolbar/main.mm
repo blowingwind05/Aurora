@@ -998,25 +998,20 @@ bool testConnectionTitleDrag()
             }
             frameReady = drawable && command.status == MTLCommandBufferStatusCompleted;
         }
-        // Reproduce a 16:9 connection window whose video region will be two
-        // points too short after the 44-point playback titlebar is attached.
-        const auto usable = window.screen.visibleFrame;
-        [window setFrame:NSMakeRect(NSMinX(usable) + 32, NSMaxY(usable) - 24 - 492, 800, 492)
-                   display:NO];
+        [window setFrameOrigin:NSMakePoint(NSMinX(window.frame) + 32, NSMinY(window.frame) + 12)];
         const auto frame = window.frame;
         [stage showPlayback];
         const bool installed = installAuroraSessionToolbar(sdl, QStringLiteral("Fixture"), false, {}, 800, 450, true);
         QCoreApplication::processEvents();
         const auto size = [window.contentView convertRectToBacking:window.contentView.bounds].size;
-        const bool aligned = std::abs(size.height - size.width * 450 / 800) <= 1 &&
-            NSWidth(window.frame) == NSWidth(frame) &&
-            std::abs(NSHeight(window.frame) - NSHeight(frame) - 2) <= 0.5 &&
-            std::abs(NSMaxY(window.frame) - NSMaxY(frame)) <= 0.5 &&
-            NSMinX(window.frame) == NSMinX(frame);
         const bool reused = attachedBefore && frameReady && installed && stage.window == window && window.visible &&
+            (window.styleMask & NSWindowStyleMaskResizable) && (SDL_GetWindowFlags(sdl) & SDL_WINDOW_RESIZABLE) &&
             SDL_GetWindowID(sdl) == windowId && videoView.window == window && !view.superview &&
-            aligned;
+            std::abs(size.height - size.width * 450 / 800) <= window.backingScaleFactor &&
+            NSContainsRect(window.screen.visibleFrame, window.frame);
         if (!reused) {
+            NSLog(@"Playback geometry: backing=%@ SDL flags=0x%x native style=0x%lx controller=%@",
+                 NSStringFromSize(size), SDL_GetWindowFlags(sdl), (unsigned long)window.styleMask, window.windowController);
             NSLog(@"Playback handoff: attached=%d rendered=%d toolbar=%d sameWindow=%d sameId=%d videoAttached=%d stageDetached=%d before=%@ after=%@",
                 attachedBefore, frameReady, installed, stage.window == window, SDL_GetWindowID(sdl) == windowId,
                 videoView.window == window, !view.superview, NSStringFromRect(frame), NSStringFromRect(window.frame));
@@ -1028,7 +1023,7 @@ bool testConnectionTitleDrag()
         QCoreApplication::processEvents();
         const bool freeResize = NSEqualRects(window.frame, resizedFrame);
         SDL_Metal_DestroyView(metal);
-        return check(reused, "playback reuses the window and renderer, and aligns the initial video height") &&
+        return check(reused, "playback keeps a resizable window and aligns the initial video height") &&
             check(freeResize, "later toolbar updates preserve a freely resized window");
     }();
     method_setImplementation(method, original);

@@ -452,20 +452,20 @@ Item {
             viewer.hide()
         }
 
-        function test_nativeSessionWindowResizesFreelyWithoutAspectLock() {
-            const viewer = createTemporaryObject(nativeSessionFixture, null)
+        function test_nativeSessionVideoFillsWindowWithoutResizeHandles_data() {
+            return [{tag: "native-frame", nativeFrame: true}, {tag: "fallback-frame", nativeFrame: false}]
+        }
+
+        function test_nativeSessionVideoFillsWindowWithoutResizeHandles(data) {
+            const viewer = createTemporaryObject(nativeSessionFixture, null, {nativeWindowsFrame: data.nativeFrame})
             verify(viewer !== null)
             viewer.showNormal()
             viewer.transientParent = null
             tryCompare(viewer, "visibility", Window.Windowed)
             tryCompare(viewer, "visible", true)
 
-            const inset = viewer.windowsChrome ? 5 : 0
-            compare(viewer.resizeInset, inset)
-            compare(viewer.videoViewport.x, inset)
-            compare(viewer.videoViewport.y, viewer.videoTop)
-            compare(viewer.videoViewport.width, viewer.width - inset * 2)
-            compare(viewer.videoViewport.height, viewer.height - viewer.videoTop - inset)
+            const inset = viewer.windowsChrome && !data.nativeFrame ? 5 : 0
+            compare(viewer.videoViewport, Qt.rect(inset, viewer.videoTop, viewer.width - 2 * inset, viewer.height - viewer.videoTop - inset))
             tryCompare(viewer.session, "lastViewport", viewer.videoViewport)
 
             const edges = [
@@ -475,23 +475,21 @@ Item {
             ]
             for (let i = 0; i < edges.length; ++i) {
                 const handle = findChild(viewer.contentItem, "streamResizeHandle-" + edges[i])
-                if (viewer.windowsChrome)
+                if (inset)
                     verify(handle !== null && handle.visible)
                 else
                     compare(handle, null)
             }
 
-            // Resize to a non-16:9 tall shape to confirm no aspect ratio lock.
+            // Windowed playback can still be resized after the initial fit.
             viewer.width = 520
             viewer.height = 610
             tryCompare(viewer, "width", 520)
             tryCompare(viewer, "height", 610)
-            tryCompare(viewer.session, "lastViewport", Qt.rect(inset, viewer.videoTop, 520 - inset * 2, 610 - viewer.videoTop - inset))
+            tryCompare(viewer.session, "lastViewport", Qt.rect(inset, viewer.videoTop, 520 - 2 * inset, 610 - viewer.videoTop - inset))
 
-            // Maximized and fullscreen remove the resize border so video fills edge-to-edge.
             viewer.showMaximized()
             tryCompare(viewer, "visibility", Window.Maximized)
-            tryCompare(viewer, "resizeInset", 0)
             compare(viewer.videoViewport.x, 0)
             tryVerify(() => viewer.videoViewport.width === viewer.width
                       && viewer.videoViewport.height === viewer.height - viewer.videoTop)
@@ -501,7 +499,6 @@ Item {
             viewer.session.fullScreen = true
             viewer.showFullScreen()
             tryCompare(viewer, "visibility", Window.FullScreen)
-            tryCompare(viewer, "resizeInset", 0)
             tryVerify(() => viewer.videoViewport.width === viewer.width && viewer.videoViewport.height === viewer.height)
             compare(viewer.videoViewport, Qt.rect(0, 0, viewer.width, viewer.height))
             tryCompare(viewer.session, "lastViewport", viewer.videoViewport)
@@ -509,7 +506,7 @@ Item {
             viewer.session.fullScreen = false
             viewer.showNormal()
             tryCompare(viewer, "visibility", Window.Windowed)
-            tryCompare(viewer, "resizeInset", inset)
+            tryCompare(viewer.session, "lastViewport", Qt.rect(inset, viewer.videoTop, viewer.width - 2 * inset, viewer.height - viewer.videoTop - inset))
             viewer.hide()
         }
     }

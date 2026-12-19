@@ -199,6 +199,7 @@ signals:
     void routeSwitchDenied(const QUuid &attempt);
     void phaseChanged();
     void videoReadyChanged();
+    void initialVideoSize(const QSize &size);
     void unlockInputAcknowledged(bool delivered);
     void unlockWakeAcknowledged(bool delivered);
     void companionUiReady();
