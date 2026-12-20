@@ -83,7 +83,7 @@ Item {
         Accessible.name: tab.display.name
         Accessible.selected: tab.selected
         background: Rectangle {
-            color: "transparent"
+            color: Aurora.AuroraTheme.clear
             radius: 6
             border.width: activate.visualFocus ? 2 : 0
             border.color: Aurora.AuroraTheme.blue

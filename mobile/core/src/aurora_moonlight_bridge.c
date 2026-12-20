@@ -31,7 +31,6 @@ static struct {
     uint32_t previous_frame, decoded;
     uint64_t missing, decode_us;
     bool poor;
-    uint64_t poor_since;
     aurora_network_sample_t sample;
     uint64_t observed_ms, next_query_ms, resume_ms;
     int expected_kbps;
@@ -327,16 +326,8 @@ static void cb_conn_terminated(int errorCode) {
     }
 }
 
-int64_t aurora_ml_weak_ms(void) {
-    lock_stats();
-    const int64_t duration = collecting && network.poor ? (int64_t)(LiGetMillis() - network.poor_since) : -1;
-    unlock_stats();
-    return duration;
-}
-
 static void cb_conn_status(int connectionStatus) {
     lock_stats();
-    if (!network.poor && connectionStatus == CONN_STATUS_POOR) network.poor_since = LiGetMillis();
     network.poor = connectionStatus == CONN_STATUS_POOR;
     unlock_stats();
     if (g_callbacks.on_conn_status) {

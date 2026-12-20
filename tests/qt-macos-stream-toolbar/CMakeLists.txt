@@ -34,7 +34,7 @@ endforeach()
 foreach(name aurora-mac-window.h aurora-mac-window.mm)
     configure_file("${moonlight}/app/cli/${name}" "${engine}/cli/${name}" COPYONLY)
 endforeach()
-foreach(name AuroraConnectionView.h AuroraMacConnectionDrag.h AuroraMacTitleBarView.h AuroraMacControlsView.h AuroraMacPrivacyAppearanceView.h
+foreach(name AuroraNativePalette.h AuroraConnectionView.h AuroraMacConnectionDrag.h AuroraMacTitleBarView.h AuroraMacControlsView.h AuroraMacPrivacyAppearanceView.h
              AuroraPrivacyArtwork.h AuroraDisplayControls.h)
     configure_file("${desktop}/runtime/stream/qt-session/${name}" "${engine}/qt-session/${name}" COPYONLY)
 endforeach()

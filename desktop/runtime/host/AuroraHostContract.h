@@ -11,6 +11,7 @@ inline constexpr char HostCertificateFile[] = "credentials/cacert.pem";
 struct ManagedOption { const char *key; const char *value; };
 inline constexpr ManagedOption ManagedProfile[] = {
     {"port", "48989"},
+    {"address_family", "both"},
     {"origin_web_ui_allowed", "pc"},
     {"lan_encryption_mode", "2"},
     {"wan_encryption_mode", "2"},

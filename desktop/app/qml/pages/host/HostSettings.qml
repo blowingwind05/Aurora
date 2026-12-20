@@ -174,7 +174,7 @@ Column {
             visible: settings.editor.state.status === "unavailable"
             enabled: !settings.editor.state.busy
             quiet: true
-            hoverFill: "transparent"
+            hoverFill: AuroraTheme.clear
             text: qsTr("重新读取被控设置")
             implicitWidth: implicitContentWidth + 16
             onClicked: settings.editor.command("hostSettingsLoad")
@@ -190,7 +190,7 @@ Column {
         visible: settings.editor.state.reauthorizeAvailable === true
         enabled: !settings.editor.state.busy
         quiet: true
-        hoverFill: "transparent"
+        hoverFill: AuroraTheme.clear
         text: qsTr("允许当前账号的设备连接")
         implicitWidth: implicitContentWidth + 16
         onClicked: settings.editor.command("hostSettingsReauthorize", {

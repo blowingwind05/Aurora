@@ -38,4 +38,26 @@ TestCase {
         if (data.tag === "wrapped")
             tryVerify(() => label.height > logo.height)
     }
+
+    function test_feedbackInsets_data() { return test_centered_data() }
+
+    function test_feedbackInsets(data) {
+        page.width = data.width
+        page.compact = data.compact
+        page.feedbackAddress = "feedback@example.com"
+        page.section = "feedback"
+        const viewport = findChild(page, "moreScroll")
+        verify(viewport)
+        const mail = findChild(page, "moreMail")
+        tryVerify(() => Math.abs(mail.mapToItem(viewport, 0, 0).x - page.inset) <= 0.5)
+        verify(viewport.width === page.width)
+        for (const id of ["moreMail", "moreIssues"]) {
+            const card = findChild(page, id)
+            verify(card)
+            const inset = data.compact ? 10 : 14
+            tryCompare(card.contentItem, "x", inset)
+            tryCompare(card.contentItem, "width", card.width - 2 * inset)
+        }
+        page.section = "about"
+    }
 }

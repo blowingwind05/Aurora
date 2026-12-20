@@ -173,7 +173,7 @@
       <div class="stream-stage" data-stream-stage aria-label="远端桌面预览">
         <img src="assets/wallpapers/default/mountain-valley.webp" alt="书房主机桌面预览">
         <div class="remote-cursor" data-remote-cursor aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M5 3l13.5 10.2-5.7.9 3.1 6.2-2.4 1.2-3.1-6.2-4.4 4.2z" fill="#ffffff" stroke="#111a26" stroke-width="1.6" stroke-linejoin="round"/></svg>
+          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M5 3l13.5 10.2-5.7.9 3.1 6.2-2.4 1.2-3.1-6.2-4.4 4.2z" fill="var(--white)" stroke="var(--stream-stage)" stroke-width="1.6" stroke-linejoin="round"/></svg>
         </div>
         <span class="privacy-badge" data-privacy-badge hidden><i class="icon eye-off" aria-hidden="true"></i><span data-privacy-badge-text>隐私屏保</span></span>
         <span class="performance" data-performance hidden>1080p · 59.9 FPS · 19.2 Mbps · P2P</span>
@@ -491,7 +491,8 @@
     </section>
 
     <!-- ===== PORTRAIT CENTERED SHEET (Home / Account / More) ===== -->
-    <dialog class="mobile-sheet" aria-labelledby="sheet-title">
+    <dialog class="sheet-frame" aria-labelledby="sheet-title">
+      <div class="mobile-sheet">
       <header class="sheet-header">
         <div class="sheet-handle" aria-hidden="true"></div>
         <button class="icon-button sheet-back" type="button" data-sheet-back hidden aria-label="返回"><i class="icon next" aria-hidden="true"></i></button>
@@ -570,6 +571,7 @@
           <p class="sheet-note">退出后，需要重新登录才能连接设备。</p>
           <div class="sheet-actions"><button class="secondary" type="button" data-cancel>取消</button><button class="danger" type="button" data-logout>退出登录</button></div>
         </section>
+      </div>
       </div>
     </dialog>
     <p class="toast" role="status" hidden></p>

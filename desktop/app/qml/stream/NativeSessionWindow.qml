@@ -126,7 +126,7 @@ Window {
         transientParent: window
         modality: Qt.WindowModal
         flags: Qt.Dialog | Qt.FramelessWindowHint
-        color: "transparent"
+        color: Aurora.AuroraTheme.clear
         title: qsTr("设置隐私屏保")
         width: Math.min(686, window.width - 24)
         height: Math.min(520, window.height - 24)
@@ -278,7 +278,6 @@ Window {
         preferences: controlPreferences.values.resolution ? controlPreferences.settings : ({})
         inputSettingsApplyDuringSession: window.controlState.inputSettingsApplyDuringSession === true
         videoSettingsApplyDuringSession: !!preferences.resolution
-        audioSettingsApplyDuringSession: !!preferences.audioConfiguration
         pendingPreferences: window.controlState.pendingPreferences || ({})
         videoSettingsPending: window.switchingPicture
         bitratePending: window.controlState.bitratePending === true
@@ -326,7 +325,6 @@ Window {
         onBitrateRequested: function(value) { window.requestPictureSetting("bitrate", value) }
         adaptiveBitrateEnabled: window.generalSettings.adaptiveBitrateEnabled !== false
         onAdaptiveBitrateEnabledRequested: enabled => window.bridge.setAdaptiveBitrateEnabled(enabled)
-        onAudioConfigurationRequested: function(value) { window.requestPictureSetting("audio-config", value) }
         onRemoteAudioMutedRequested: function(muted) { if (session && !window.finished) session.rememberHostAudio(muted) }
         onSwapMouseButtonsRequested: function(enabled) { session.rememberInputPreference("mouse-buttons-swap", enabled) }
         onReverseScrollRequested: function(enabled) { session.rememberInputPreference("reverse-scroll-direction", enabled) }

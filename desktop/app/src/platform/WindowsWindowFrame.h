@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QColor>
+#include "WindowsPalette.h"
 
 class QWindow;
 
-bool installWindowsWindowFrame(QWindow &window, QColor resizeBackground = Qt::white, bool nativeResizeBorder = false);
+bool installWindowsWindowFrame(QWindow &window, QColor resizeBackground = Aurora::WindowsPalette::surface, bool nativeResizeBorder = false);

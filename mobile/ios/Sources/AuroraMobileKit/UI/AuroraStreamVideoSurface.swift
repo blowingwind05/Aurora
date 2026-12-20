@@ -38,15 +38,15 @@ struct StreamVideoSurface: View {
             UIKitVideoLayerBridge(engine: store.streamEngine, enabled: enabled, direct: mode == .directTouch)
                 .frame(width: video.width, height: video.height)
             #else
-            Color.clear
+            AuroraPalette.clear
             #endif
             if !session.watchOnly && mode == .touchpad {
                 StreamCursor()
-                    .fill(.white)
+                    .fill(AuroraPalette.white)
                     .overlay(StreamCursor().stroke(AuroraPalette.streamStageBg,
                                                    style: StrokeStyle(lineWidth: 1.3, lineJoin: .round)))
                     .frame(width: 13, height: 17)
-                    .shadow(color: .black.opacity(0.45), radius: 2, y: 2)
+                    .shadow(color: AuroraPalette.cursorShadow, radius: 2, y: 2)
                     .offset(x: (session.cursorX - 0.5) * video.width + 6,
                             y: (session.cursorY - 0.5) * video.height + 8)
                     .allowsHitTesting(false)

@@ -23,6 +23,10 @@ QtObject {
     readonly property color disabled: "#7A8494"
 
     // Common surfaces and foregrounds.
+    readonly property color clear: "transparent"
+    readonly property real disabledPrimaryOpacity: 0.45
+    readonly property real disabledControlOpacity: 0.55
+    readonly property real disabledStreamToggleOpacity: 0.6
     readonly property color surface: "#FFFFFF"
     readonly property color onAccent: "#FFFFFF"
 
@@ -51,6 +55,7 @@ QtObject {
     readonly property color streamSwitchOffTrack: "#C6CFDC"
     readonly property color offlineIndicator: "#68788D"
     readonly property color floatingControlSurface: "#F7F9FD"
+    readonly property color streamDetailsHeader: "#F3F6FB"
     readonly property color streamSurface: "#151D2A"
     readonly property color tooltipSurface: "#202631"
     readonly property color tooltipInk: "#F8FAFC"
@@ -71,6 +76,16 @@ QtObject {
     readonly property color wallpaperTitle: "#FFFFFF"
     readonly property color wallpaperAddress: "#F3F6FF"
     readonly property color wallpaperDivider: "#70F3F6FF"
+
+    // Align the page columns in window coordinates at fractional display scales.
+    function panelEdge(page, offset, scale) {
+        if (scale <= 0 || scale === Math.floor(scale))
+            return offset
+        let origin = 0
+        for (let item = page; item; item = item.parent)
+            origin += item.x
+        return Math.round((origin + offset) * scale) / scale - origin
+    }
 
     function icon(name) {
         return iconAsset("lucide/" + name + ".svg")

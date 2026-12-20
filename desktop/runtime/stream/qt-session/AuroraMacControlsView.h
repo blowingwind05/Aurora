@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "AuroraNativePalette.h"
 
 #include "../AuroraStreamSessionProtocol.h"
 #include "../streaming/aurora-connection-details.h"
@@ -175,7 +176,7 @@ inline AuroraMacControlsView::AuroraMacControlsView(const QUrl& source)
         };
     };
     setFlags(Qt::SubWindow);
-    setColor(Qt::transparent);
+    setColor(Aurora::NativePalette::clear);
     setSource(source);
     if (auto* menu = rootObject()) {
         // Size the native panel before the first Qt scene graph frame.

@@ -106,7 +106,7 @@ protected:
 };
 
 #ifdef Q_OS_WIN
-bool checkResizeBackground(QWindow &window, COLORREF expected)
+bool checkResizeBackground(QWindow &window, const QColor &expected)
 {
     const HDC dc = CreateCompatibleDC(nullptr);
     if (!dc) return false;
@@ -117,7 +117,7 @@ bool checkResizeBackground(QWindow &window, COLORREF expected)
         SetPixel(dc, 0, 0, RGB(0, 0, 0));
         const auto erased = SendMessageW(reinterpret_cast<HWND>(window.winId()), WM_ERASEBKGND,
                                          reinterpret_cast<WPARAM>(dc), 0);
-        matches = erased == 1 && GetPixel(dc, 0, 0) == expected;
+        matches = erased == 1 && GetPixel(dc, 0, 0) == RGB(expected.red(), expected.green(), expected.blue());
         SelectObject(dc, previous);
     }
     if (pixel) DeleteObject(pixel);
@@ -137,8 +137,8 @@ bool verifyNativeUi(QWindow &window, StreamSessionWindow &sessionWindow, Desktop
     const auto error = sessionWindow.prepare(attempt, QStringLiteral("Aurora"), session, view);
     const bool ready = error.isEmpty() && view.owner && !view.owner->isVisible() && view.viewport.y() > 0;
     const bool colorsMatch = !window.property("nativeWindowsFrame").toBool() ||
-        (ready && checkResizeBackground(window, RGB(255, 255, 255)) &&
-         checkResizeBackground(*view.owner, RGB(0x15, 0x1d, 0x2a)));
+        (ready && checkResizeBackground(window, Aurora::WindowsPalette::surface) &&
+         checkResizeBackground(*view.owner, Aurora::WindowsPalette::streamSurface));
     sessionWindow.close(attempt);
     if (!ready || !colorsMatch)
         return false;
@@ -227,7 +227,7 @@ int main(int argc, char *argv[])
     if (!window)
         return 1;
 #ifdef Q_OS_WIN
-    if (window->property("nativeWindowsFrame").toBool() && !installWindowsWindowFrame(*window, Qt::white)) {
+    if (window->property("nativeWindowsFrame").toBool() && !installWindowsWindowFrame(*window)) {
         qWarning("Aurora could not install the native Windows window frame.");
         if (checkNative)
             return 1;

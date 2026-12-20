@@ -16,6 +16,9 @@ add_library(aurora_shared STATIC
     protocol/aurora_session_wire.c
     protocol/aurora_video.c)
 add_library(Aurora::Shared ALIAS aurora_shared)
+if(WIN32)
+    target_link_libraries(aurora_shared PUBLIC ws2_32)
+endif()
 target_compile_features(aurora_shared PRIVATE c_std_11 cxx_std_17)
 target_include_directories(aurora_shared PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/protocol" "${CMAKE_CURRENT_SOURCE_DIR}/session")
 set_target_properties(aurora_shared PROPERTIES OUTPUT_NAME AuroraCore POSITION_INDEPENDENT_CODE ON)

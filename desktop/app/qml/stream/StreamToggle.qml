@@ -35,7 +35,7 @@ StreamButton {
             radius: 9
             visible: toggle.setting !== null && typeof toggle.setting.value === "boolean"
             color: toggle.setting && toggle.setting.value === true ? Aurora.AuroraTheme.blue : Aurora.AuroraTheme.streamSwitchOffTrack
-            opacity: toggle.enabled ? 1 : 0.6
+            opacity: toggle.enabled ? 1 : Aurora.AuroraTheme.disabledStreamToggleOpacity
 
             Rectangle {
                 x: toggle.setting && toggle.setting.value === true ? 17 : 3

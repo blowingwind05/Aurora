@@ -353,6 +353,7 @@ fun AuroraAppRoot(
                                     if (state.signedIn && acct != null) {
                                         AuroraAvatar(
                                             initial = acct.initial,
+                                            avatarUrl = acct.avatarUrl,
                                             size = 20.dp,
                                             fontSize = 12.sp,
                                         )

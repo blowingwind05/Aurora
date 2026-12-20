@@ -1,6 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "aurora_route.h"
 #include <string.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+bool aurora_route_ipv6_egress(const char *literal) {
+    if (!literal || !*literal) return false;
+    char address[INET6_ADDRSTRLEN];
+    size_t n = strlen(literal);
+    if (n >= 2 && literal[0] == '[' && literal[n-1] == ']') { ++literal; n -= 2; }
+    if (!n || n >= sizeof(address)) return false;
+    memcpy(address, literal, n);
+    address[n] = 0;
+    struct sockaddr_in6 remote = {0}, local = {0};
+    remote.sin6_family = AF_INET6;
+#ifdef __APPLE__
+    remote.sin6_len = sizeof(remote);
+#endif
+    remote.sin6_port = htons(48984);
+    if (inet_pton(AF_INET6, address, &remote.sin6_addr) != 1 ||
+        (remote.sin6_addr.s6_addr[0] & 0xe0) != 0x20) return false;
+#ifdef _WIN32
+    SOCKET fd = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+    if (fd == INVALID_SOCKET) return false;
+    int size = sizeof(local);
+#else
+    int fd = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+    if (fd < 0) return false;
+    socklen_t size = sizeof(local);
+#endif
+    const bool usable = connect(fd, (const struct sockaddr *)&remote, sizeof(remote)) == 0 &&
+        getsockname(fd, (struct sockaddr *)&local, &size) == 0 &&
+        (local.sin6_addr.s6_addr[0] & 0xe0) == 0x20;
+#ifdef _WIN32
+    closesocket(fd);
+#else
+    close(fd);
+#endif
+    return usable;
+}
 
 bool aurora_route_transport_lost(int termination_code) {
     return termination_code == AURORA_TRANSPORT_LOST;
@@ -92,23 +136,17 @@ aurora_route_decision_t aurora_route_compare(aurora_route_quality_t current, aur
         (healthy && !aurora_route_better(candidate, current)) || ((!lan || recovering) && better), healthy};
 }
 
-int aurora_route_delay(bool weak, int64_t elapsed_ms, int cooldown_ms) {
-    const int delay = !weak ? AURORA_ROUTE_RECHECK_MS : elapsed_ms >= AURORA_ROUTE_WEAK_MS ? 0 :
-        AURORA_ROUTE_WEAK_MS - (elapsed_ms > 0 ? (int)elapsed_ms : 0);
-    return cooldown_ms > delay ? cooldown_ms : delay;
-}
-
 aurora_route_plan_t aurora_route_plan_build(aurora_route_kind_t active,
-    bool has_tailnet, bool has_public, bool public_compared, bool weak,
-    int64_t weak_ms, int cooldown_ms, bool recovery) {
+    bool has_tailnet, bool has_public, int cooldown_ms, bool recovery) {
     aurora_route_plan_t plan = {0};
     if (active < AURORA_ROUTE_LAN || active > AURORA_ROUTE_PUBLIC_V6) return plan;
-    plan.weak = weak && !recovery;
     plan.discover_lan = recovery || active != AURORA_ROUTE_LAN;
-    plan.try_tailnet = has_tailnet && (recovery || (weak && active != AURORA_ROUTE_TAILNET));
-    plan.try_public = has_public && (recovery || weak || (active == AURORA_ROUTE_TAILNET && !public_compared));
+    // Schedule regular surveys even after adaptive bitrate has cleared the loss signal.
+    // The current/nearby LAN is measured first and ends the survey when healthy.
+    plan.try_tailnet = has_tailnet && active != AURORA_ROUTE_TAILNET;
+    plan.try_public = has_public;
     plan.enabled = plan.discover_lan || plan.try_tailnet || plan.try_public;
-    if (plan.enabled && !recovery) plan.delay_ms = aurora_route_delay(weak, weak_ms, cooldown_ms);
+    if (plan.enabled && !recovery) plan.delay_ms = cooldown_ms > AURORA_ROUTE_RECHECK_MS ? cooldown_ms : AURORA_ROUTE_RECHECK_MS;
     return plan;
 }
 
@@ -138,16 +176,15 @@ aurora_route_quality_t aurora_route_measure(const int32_t times[3]) {
     return (aurora_route_quality_t){n, median};
 }
 
-int aurora_route_check_flags(int active, bool has_tailnet, bool has_public, bool public_compared,
-    int64_t weak_ms, int64_t since_last_ms, bool recovery, bool first) {
+int aurora_route_check_flags(int active, bool has_tailnet, bool has_public,
+    bool network_changed, int64_t since_last_ms, bool recovery, bool cooling) {
     if (since_last_ms < 0) return 0;
-    const int cooldown = first || since_last_ms >= AURORA_ROUTE_COOLDOWN_MS ? 0 :
-        AURORA_ROUTE_COOLDOWN_MS - (int)since_last_ms;
+    if (!recovery && ((cooling && since_last_ms < AURORA_ROUTE_COOLDOWN_MS) ||
+        (!network_changed && since_last_ms < AURORA_ROUTE_RECHECK_MS))) return 0;
     const aurora_route_plan_t plan = aurora_route_plan_build((aurora_route_kind_t)active,
-        has_tailnet, has_public, public_compared, weak_ms >= 0, weak_ms, cooldown, recovery);
-    if (!plan.enabled || (plan.weak ? plan.delay_ms > 0 : since_last_ms < plan.delay_ms)) return 0;
+        has_tailnet, has_public, 0, recovery);
     return (plan.discover_lan ? AURORA_CHECK_LAN : 0) | (plan.try_tailnet ? AURORA_CHECK_TAILNET : 0) |
-           (plan.try_public ? AURORA_CHECK_PUBLIC : 0) | (plan.weak ? AURORA_CHECK_WEAK : 0);
+           (plan.try_public ? AURORA_CHECK_PUBLIC : 0);
 }
 
 int aurora_route_pick(const int32_t *samples, size_t count, bool recovering) {
@@ -197,13 +234,13 @@ int aurora_route_select_best(const aurora_route_candidate_t *candidates, size_t 
     return best;
 }
 
-bool aurora_route_should_migrate(const aurora_route_candidate_t *active, uint32_t degraded_ms,
+bool aurora_route_should_migrate(const aurora_route_candidate_t *active,
     const aurora_route_candidate_t *challenger, bool allows_replacement) {
     aurora_route_quality_t current = {0}, candidate;
     if (!allows_replacement || !route_sample(challenger, &candidate)) return false;
     if (!active || !active->reachable) return true;
     route_sample(active, &current);
     const bool returning = active->kind != AURORA_ROUTE_LAN && challenger->kind == AURORA_ROUTE_LAN;
-    if (!returning && degraded_ms < AURORA_ROUTE_WEAK_MS) return false;
+    if (active->kind == AURORA_ROUTE_LAN && aurora_route_healthy_lan(current)) return false;
     return aurora_route_compare(current, candidate, NULL, returning, false).prefer;
 }

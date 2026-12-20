@@ -60,7 +60,7 @@ FocusScope {
 
         background: Rectangle {
             radius: 6
-            color: row.enabled && (row.hovered || row.down) ? AuroraTheme.hover : "transparent"
+            color: row.enabled && (row.hovered || row.down) ? AuroraTheme.hover : AuroraTheme.clear
             border.width: row.visualFocus ? 2 : 0
             border.color: AuroraTheme.blue
         }
@@ -230,7 +230,7 @@ FocusScope {
                 anchors.fill: parent
                 anchors.margins: 4
                 visible: connectButton.visualFocus
-                color: "transparent"
+                color: AuroraTheme.clear
                 border.color: AuroraTheme.blue
                 border.width: 2
                 radius: 10
@@ -257,7 +257,7 @@ FocusScope {
                     width: 8
                     height: 8
                     radius: 4
-                    color: card.ready ? AuroraTheme.statusBlue : "transparent"
+                    color: card.ready ? AuroraTheme.statusBlue : AuroraTheme.clear
                     border.width: card.ready ? 0 : 1.5
                     border.color: card.online ? AuroraTheme.warning : AuroraTheme.offlineIndicator
                 }
@@ -637,7 +637,7 @@ FocusScope {
     Rectangle {
         anchors.fill: parent
         radius: card.cardRadius
-        color: "transparent"
+        color: AuroraTheme.clear
         border.color: AuroraTheme.panelLine
     }
 }

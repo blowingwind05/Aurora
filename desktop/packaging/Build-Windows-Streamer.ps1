@@ -49,7 +49,8 @@ $entrySources = Get-ChildItem -LiteralPath (Join-Path $desktop 'runtime/stream')
 Copy-Item -LiteralPath @($entrySources.FullName) -Destination (Join-Path $source 'app')
 $connectionViews = Join-Path $desktop 'runtime/stream/qt-session'
 Copy-Item -LiteralPath $connectionViews -Destination (Join-Path $source 'app') -Recurse
-$connectionStage = Join-Path $desktop 'app/qml/stream/ConnectionStage.qml'
+$connectionStage = @((Join-Path $desktop 'app/qml/stream/ConnectionStage.qml'),
+                     (Join-Path $desktop 'app/qml/common/AuroraTheme.qml'))
 Copy-Item -LiteralPath $connectionStage -Destination (Join-Path $source 'app/qt-session')
 $bitrateSource = Join-Path $desktop 'runtime/stream/qt-session/QtBitrate.h'
 $shared = @((Join-Path $desktop '../shared/protocol'), (Join-Path $desktop '../shared/session'))

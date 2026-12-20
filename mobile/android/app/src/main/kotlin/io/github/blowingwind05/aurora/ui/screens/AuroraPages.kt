@@ -3,6 +3,8 @@ package io.github.blowingwind05.aurora.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import io.github.blowingwind05.aurora.R
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.blowingwind05.aurora.viewmodel.AuroraMobileViewModel.DeviceCover
 import androidx.compose.foundation.border
@@ -24,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -47,7 +48,6 @@ import io.github.blowingwind05.aurora.ui.components.*
 import io.github.blowingwind05.aurora.ui.icons.AuroraIcon
 import io.github.blowingwind05.aurora.ui.icons.AuroraIconKind
 import io.github.blowingwind05.aurora.ui.icons.TailscaleDotMark
-import io.github.blowingwind05.aurora.ui.icons.iconLicenseNotices
 import io.github.blowingwind05.aurora.ui.theme.AuroraColors
 
 @Composable
@@ -153,7 +153,7 @@ private fun AuroraDeviceCard(
             )
             if (!device.online) Box(Modifier.fillMaxSize().background(AuroraColors.OfflineMist))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                0.34f to Color.Transparent, 1f to AuroraColors.WallpaperGradientBottom,
+                0.34f to AuroraColors.WallpaperGradientStart, 1f to AuroraColors.WallpaperGradientBottom,
             )))
             Row(
                 Modifier.padding(start = 10.dp, top = 10.dp)
@@ -180,19 +180,19 @@ private fun AuroraDeviceCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(
-                        Modifier.padding(horizontal = 6.dp).background(Color(0xB80F172A), RoundedCornerShape(7.dp))
+                        Modifier.padding(horizontal = 6.dp).background(AuroraColors.WallpaperAppBadge, RoundedCornerShape(7.dp))
                             .padding(horizontal = 9.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AuroraIcon(AuroraIconKind.AppsDiamond, Color.White, size = 14.dp)
-                        Text("应用", color = Color.White, fontSize = 12.sp, lineHeight = 16.sp)
+                        AuroraIcon(AuroraIconKind.AppsDiamond, AuroraColors.WallpaperTitle, size = 14.dp)
+                        Text("应用", color = AuroraColors.WallpaperTitle, fontSize = 12.sp, lineHeight = 16.sp)
                     }
                 }
             }
             Text(
                 device.name, Modifier.align(Alignment.BottomStart).padding(horizontal = 13.dp, vertical = 10.dp),
-                color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                color = AuroraColors.WallpaperTitle, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
@@ -254,6 +254,7 @@ private fun LoginCard(state: AuroraUiState, onLogin: () -> Unit, fromDevices: Bo
             else -> "登录 Tailscale"
         },
         actionEnabled = !state.signingInTailscale,
+        login = true,
         onAction = onLogin,
     )
 }
@@ -265,6 +266,7 @@ private fun AuroraEmptyStateCard(
     subtitle: String,
     actionText: String? = null,
     actionEnabled: Boolean = true,
+    login: Boolean = false,
     onAction: (() -> Unit)? = null,
 ) {
     AuroraCard(
@@ -293,7 +295,7 @@ private fun AuroraEmptyStateCard(
             )
             if (actionText != null && onAction != null) {
                 Spacer(modifier = Modifier.height(2.dp))
-                AuroraPrimaryButton(text = actionText, enabled = actionEnabled, onClick = onAction)
+                AuroraPrimaryButton(text = actionText, enabled = actionEnabled, onClick = onAction, login = login)
             }
         }
     }
@@ -329,7 +331,7 @@ fun TailscaleAccountPage(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            AuroraAvatar(account.initial, 60.dp, 22.sp)
+            AuroraAvatar(account.initial, 60.dp, 22.sp, avatarUrl = account.avatarUrl)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(account.name, color = AuroraColors.Ink, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold)
@@ -416,7 +418,7 @@ fun SwitchAccountPage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        AuroraAvatar(profile.initial, 38.dp, 15.sp)
+                        AuroraAvatar(profile.initial, 38.dp, 15.sp, avatarUrl = profile.avatarUrl)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(profile.name, color = AuroraColors.Ink, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold)
                             val detail = listOf(profile.login, profile.network).filter { it.isNotBlank() }.joinToString(" · ")
@@ -564,12 +566,11 @@ private fun PreferenceSwitch(label: String, checked: Boolean, onToggle: (Boolean
 
 @Composable
 fun AboutPage(onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
-    var showNotices by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         PageHeader("关于", onBack)
         AuroraCard(contentPadding = PaddingValues(15.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                AuroraWallpaperImage("brand/aurora_logo.png", contentScale = ContentScale.Fit, modifier = Modifier.size(46.dp))
+                Image(painterResource(R.drawable.aurora_logo), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(46.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Aurora 远程桌面", color = AuroraColors.Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     Text("版本 ${BuildConfig.VERSION_NAME}", color = AuroraColors.Muted, fontSize = 12.sp, lineHeight = 17.sp)
@@ -591,12 +592,6 @@ fun AboutPage(onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
             AboutLink("Moonlight", "播放远程桌面并传送输入。") { onOpenUrl("https://github.com/moonlight-stream/moonlight-common-c") }
             AboutLink("Sunshine", "在被控端采集并发送桌面画面。") { onOpenUrl("https://github.com/LizardByte/Sunshine") }
             AboutLink("Tailscale", "发现同账号设备并建立跨网连接。") { onOpenUrl("https://github.com/tailscale/tailscale") }
-        }
-        AuroraSettingRow("图标许可", showChevron = true) { showNotices = true }
-    }
-    if (showNotices) {
-        AuroraModalSheet("图标许可", onDismiss = { showNotices = false }) {
-            Text(iconLicenseNotices, Modifier.padding(8.dp), color = AuroraColors.Muted, fontSize = 12.sp, lineHeight = 18.sp)
         }
     }
 }

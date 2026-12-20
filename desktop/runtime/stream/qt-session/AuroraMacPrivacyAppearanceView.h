@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "AuroraNativePalette.h"
 
 #include <QJSValue>
 #include <QQuickItem>
@@ -17,7 +18,7 @@ public:
     {
         setFlags(Qt::SubWindow);
         setResizeMode(SizeRootObjectToView);
-        setColor(Qt::transparent);
+        setColor(Aurora::NativePalette::clear);
         setSource(source);
         if (auto* editor = rootObject()) {
             connect(editor, SIGNAL(importRequested(int)), this, SLOT(importImage(int)));

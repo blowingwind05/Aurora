@@ -11,7 +11,7 @@ private let fingerprint = String(repeating: "ab", count: 32)
 private final class RouteFixture: @unchecked Sendable {
     // All request and clock access is serialized by the survey. Tests mutate only between polls.
     var ms: Int64 = 0
-    var poor: Int64 = -1
+    var ipv6 = true
     var hosts = [String]()
     var checks = 0
     var game = 7
@@ -22,7 +22,7 @@ private final class RouteFixture: @unchecked Sendable {
     func make(first: Bool = true, lan: String? = localIP, active: String = tail) -> PlaybackRoutes {
         PlaybackRoutes(active: active, lan: lan, tailnet: tail, publicIPv6: [publicIP, "127.0.0.1"],
             hostUUID: uuid, certSha256Hex: fingerprint, appID: 7, first: first,
-            now: { self.ms }, weak: { self.poor }, fetch: { host, pin in
+            now: { self.ms }, hasIPv6Route: { _ in self.ipv6 }, fetch: { host, pin in
                 XCTAssertEqual(pin, fingerprint)
                 self.hosts.append(host)
                 self.ms += host == tail ? 90 : self.delay
@@ -75,15 +75,13 @@ final class PlaybackRoutesTests: XCTestCase {
         XCTAssertEqual(f.hosts, [tail, tail, tail, localIP, localIP, localIP])
     }
 
-    func testWeakFirstRoundAndCooldownFromCompletion() async {
+    func testNetworkChangeAndPeriodicRecheckFromCompletion() async {
         let f = RouteFixture()
         let routes = f.make(lan: nil)
         f.ms = 8000
-        f.poor = 7999
         let early = await routes.survey(isCurrent: { true })
         XCTAssertNil(early)
-        f.poor = 8000
-        let winner = await routes.survey(lanHint: { "192.168.1.1:443" }, isCurrent: { true })
+        let winner = await routes.survey(networkChanged: true, lanHint: { "192.168.1.1:443" }, isCurrent: { true })
         XCTAssertEqual(winner, .init(address: publicIP, kind: 3))
         XCTAssertEqual(f.hosts, [tail, tail, tail, publicIP, publicIP, publicIP])
         f.ms += 29_999
@@ -95,10 +93,23 @@ final class PlaybackRoutesTests: XCTestCase {
         XCTAssertEqual(next, winner)
     }
 
+    func testIPv6ExitReturnsWithoutRecreatingSession() async {
+        let f = RouteFixture()
+        f.ipv6 = false
+        let routes = f.make(lan: nil)
+        f.ms = 30_000
+        let absent = await routes.survey(isCurrent: { true })
+        XCTAssertNil(absent)
+        XCTAssertFalse(f.hosts.contains(publicIP))
+        f.ipv6 = true
+        f.ms += 30_000
+        let available = await routes.survey(isCurrent: { true })
+        XCTAssertEqual(available, .init(address: publicIP, kind: 3))
+    }
+
     func testHandoffCooldownAndRecoveryPlaceholder() async {
         let f = RouteFixture()
         let routes = f.make(first: false, lan: nil, active: publicIP)
-        f.poor = 9000
         f.ms = 9000
         let cooling = await routes.survey(isCurrent: { true })
         XCTAssertNil(cooling)
@@ -134,11 +145,10 @@ final class PlaybackRoutesTests: XCTestCase {
         XCTAssertEqual(f.hosts, [tail, tail, tail, localIP, localIP, localIP])
     }
 
-    func testHealthyActiveLANStopsWeakRound() async {
+    func testHealthyActiveLANStopsPeriodicRound() async {
         let f = RouteFixture()
         let routes = f.make(active: localIP)
-        f.ms = 8000
-        f.poor = 8000
+        f.ms = 30000
         let winner = await routes.survey(isCurrent: { true })
         XCTAssertNil(winner)
         XCTAssertEqual(f.hosts, [localIP, localIP, localIP])

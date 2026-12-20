@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "AuroraNativePalette.h"
 
 #include <QEvent>
 #include <QQuickItem>
@@ -18,7 +19,7 @@ public:
     explicit AuroraConnectionView(const QUrl& source = {})
     {
         setResizeMode(SizeRootObjectToView);
-        setColor(Qt::white);
+        setColor(Aurora::NativePalette::surface);
         setSource(source.isEmpty() ? QUrl(QStringLiteral("qrc:/aurora/session/ConnectionStage.qml")) : source);
         if (auto* stage = rootObject()) {
             connect(stage, SIGNAL(retryRequested()), this, SLOT(retry()));

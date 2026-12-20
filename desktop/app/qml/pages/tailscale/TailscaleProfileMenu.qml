@@ -106,7 +106,7 @@ Popup {
             background: Rectangle {
                 radius: 5
                 color: option.modelData.current ? AuroraTheme.selected
-                    : option.highlighted || option.hovered ? AuroraTheme.hover : "transparent"
+                    : option.highlighted || option.hovered ? AuroraTheme.hover : AuroraTheme.clear
             }
         }
 

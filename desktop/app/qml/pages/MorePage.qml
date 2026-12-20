@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import QtQuick 2.15
+import QtQuick.Window 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import "../common"
@@ -56,7 +57,8 @@ Item {
         readonly property bool stacked: !card && availableWidth < 330
 
         implicitHeight: Math.max(card ? 82 : 33, body.implicitHeight + topPadding + bottomPadding)
-        padding: card ? (page.compact ? 10 : 14) : 8
+        leftPadding: card ? (page.compact ? 10 : 14) : 8
+        rightPadding: leftPadding
         topPadding: card ? 13 : 5
         bottomPadding: topPadding
         Accessible.name: detail ? text + "，" + detail : text
@@ -65,7 +67,7 @@ Item {
 
         background: Rectangle {
             radius: link.card ? 11 : 6
-            color: link.hovered || link.down ? AuroraTheme.hover : link.card ? AuroraTheme.surface : "transparent"
+            color: link.hovered || link.down ? AuroraTheme.hover : link.card ? AuroraTheme.surface : AuroraTheme.clear
             border.width: link.visualFocus ? 2 : link.card ? 1 : 0
             border.color: link.visualFocus ? AuroraTheme.blue : AuroraTheme.panelLine
         }
@@ -180,8 +182,6 @@ Item {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.leftMargin: page.inset
-        anchors.rightMargin: page.inset
         contentWidth: width
         contentHeight: bodyLoader.height + 12
         boundsBehavior: Flickable.StopAtBounds
@@ -190,7 +190,8 @@ Item {
 
         Loader {
             id: bodyLoader
-            width: scroll.width
+            x: AuroraTheme.panelEdge(page, page.inset, Screen.devicePixelRatio)
+            width: AuroraTheme.panelEdge(page, page.width - page.inset, Screen.devicePixelRatio) - x
             sourceComponent: page.section === "feedback" ? feedbackPage : aboutPage
         }
     }

@@ -24,7 +24,8 @@ class PlaybackRoutesTest {
     private val closed = mutableListOf<String>()
     private var live = true
     private var clock = 0L
-    private var weak = -1L
+    private var revision = 0L
+    private var ipv6 = true
     private val ok = AuroraProtocolClient.ServerInfoSnapshot("Host", "", paired = true,
         encoderProbing = false, supportsPower = false, supportsSessionPrivacy = false,
         supportsSessionDisplays = false, displayWidth = 0, displayHeight = 0, rttMs = 10, currentGame = 42)
@@ -36,21 +37,19 @@ class PlaybackRoutesTest {
     ) = PlaybackRoutes("host", 42, local, mesh.address, listOf("::1", "fd00::1", public.address),
         48984, probe = { host, port -> calls += "$host/$port"; reply(host) },
         open = { assertEquals(mesh.address, it); acquire(); StreamRelayLease("owned", 50000) },
-        close = { closed += it }, weakMs = { weak }, now = { clock },
+        close = { closed += it }, networkRevision = { revision }, hasIpv6Route = { ipv6 }, now = { clock },
         waitTick = { clock += 500; check(clock <= 95000) })
 
     @Test fun portableTimingAndBounds() {
-        fun flags(elapsed: Long, weak: Long, first: Boolean) =
-            RoutePolicy.checkFlags(2, true, true, false, weak, elapsed, false, first)
-        assertEquals(-1L, RoutePolicy.weakMs())
+        fun flags(elapsed: Long, changed: Boolean, cooling: Boolean) =
+            RoutePolicy.checkFlags(2, true, true, changed, elapsed, false, cooling)
         assertTrue(RoutePolicy.transportLost(-105))
         for (code in listOf(0, -100, -101, -102, -103, -104)) assertFalse(RoutePolicy.transportLost(code))
-        assertEquals(0, flags(29999, -1, true))
-        assertEquals(5, flags(30000, -1, true))
-        assertEquals(0, flags(7999, 7999, true))
-        assertEquals(13, flags(8000, 8000, true))
-        assertEquals(0, flags(29999, 40000, false))
-        assertEquals(13, flags(30000, 40000, false))
+        assertEquals(0, flags(29999, false, false))
+        assertEquals(5, flags(30000, false, false))
+        assertEquals(5, flags(0, true, false))
+        assertEquals(0, flags(29999, true, true))
+        assertEquals(5, flags(30000, false, true))
         assertEquals(0, RoutePolicy.pick(IntArray(44), true))
         assertEquals(0, RoutePolicy.pick(IntArray(9), true))
     }
@@ -66,15 +65,40 @@ class PlaybackRoutesTest {
         assertTrue(closed.isEmpty())
     }
 
-    @Test fun publicComparedOnlyOnceAndCooldownStartsAtEnd() = runBlocking {
-        val routes = routes(null) {
-            if (it == public.address) clock += 100
-            if (clock >= 60000 && it == "127.0.0.1") live = false
-            ok
+    @Test fun healthyTailnetRechecksPublicAfterCooldown() = runBlocking {
+        val routes = routes(null) { host ->
+            if (host == public.address) clock += 100
+            if (clock >= 60000 && host != public.address) ok.copy(rttMs = 120) else ok
         }
-        assertNull(routes.awaitBetter(mesh, 52000, true, { live }))
-        assertEquals(60300L, clock)
+        assertEquals(public, routes.awaitBetter(mesh, 52000, true, { live }))
+        assertEquals(60600L, clock)
+        assertEquals(6, calls.count { it.startsWith(public.address) })
+    }
+
+    @Test fun ipv6CanDisappearAndComeBackInTheSameSession() = runBlocking {
+        val routes = routes(null) { if (it == public.address) ok else ok.copy(rttMs = 120) }
+        ipv6 = false
+        assertNull(routes.survey(mesh, 52000, { live }, recovery = false, sinceLastMs = 30000))
+        assertEquals(0, calls.count { it.startsWith(public.address) })
+        assertEquals(mesh, routes.survey(public, 0, { live }, recovery = false, sinceLastMs = 30000))
+        assertEquals(0, calls.count { it.startsWith(public.address) })
+        ipv6 = true
+        assertEquals(public, routes.survey(mesh, 52000, { live }, recovery = false, sinceLastMs = 30000))
+    }
+
+    @Test fun unreachablePublicIsTemporarilySkipped() = runBlocking {
+        val routes = routes(null) { if (it == public.address && clock < 60000) null else if (it == public.address) ok else ok.copy(rttMs = 100) }
+        assertNull(routes.survey(mesh, 52000, { live }, recovery = false, sinceLastMs = 30000))
+        clock = 30000
+        assertNull(routes.survey(mesh, 52000, { live }, recovery = false, sinceLastMs = 30000))
         assertEquals(3, calls.count { it.startsWith(public.address) })
+        clock = 60000
+        assertEquals(public, routes.survey(mesh, 52000, { live }, recovery = false, sinceLastMs = 30000))
+    }
+
+    @Test fun healthyPublicRechecksTailnet() = runBlocking {
+        val routes = routes(null) { if (it == public.address) ok.copy(rttMs = 120) else ok }
+        assertEquals(mesh, routes.survey(public, 0, { live }, recovery = false, sinceLastMs = 30000))
     }
 
     @Test fun renewedCandidatesReachAnAlreadyRunningComparison() = runBlocking {
@@ -111,10 +135,9 @@ class PlaybackRoutesTest {
         assertEquals(2, closed.size)
     }
 
-    @Test fun healthyCurrentLanStopsDespiteWeakSignal() = runBlocking {
-        weak = 8000
+    @Test fun healthyCurrentLanStopsBeforePublic() = runBlocking {
         val routes = routes { ok }
-        assertNull(routes.survey(lan, 0, { live }, recovery = false, sinceLastMs = 8000))
+        assertNull(routes.survey(lan, 0, { live }, recovery = false, sinceLastMs = 30000))
         assertEquals(List(3) { lan.address + "/48984" }, calls)
     }
 
@@ -138,15 +161,15 @@ class PlaybackRoutesTest {
         assertEquals(lan, inTime.survey(mesh, 0, { live }))
     }
 
-    @Test fun accountRetiredOrWeaknessClearedDuringSample() = runBlocking {
+    @Test fun accountRetirementCancelsAndNetworkChangeWakesSurvey() = runBlocking {
         val retired = routes { if (calls.size == 3) live = false; ok }
         assertNull(retired.survey(mesh, 0, { live }))
         assertEquals(3, calls.size)
         live = true
-        weak = 8500
-        val recovered = routes { weak = -1; ok }
-        assertNull(recovered.survey(public, 0, { live }, recovery = false, sinceLastMs = 8500))
-        assertEquals(4, calls.size)
+        val recovered = routes { ok }
+        revision++
+        assertEquals(lan, recovered.awaitBetter(public, 0, true, { live }))
+        assertEquals(9, calls.size)
     }
 
     @Test fun cancellationDuringOpenStillReleasesOwnedLease() = runBlocking {

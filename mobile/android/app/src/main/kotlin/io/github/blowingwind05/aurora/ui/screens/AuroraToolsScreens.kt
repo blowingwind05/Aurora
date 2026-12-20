@@ -34,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -207,16 +206,16 @@ fun AuroraTerminalScreen(
                 .fillMaxWidth()
                 .height(310.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF0D131D))
-                .border(1.dp, Color(0xFF233044), RoundedCornerShape(14.dp))
+                .background(AuroraColors.TerminalSurface)
+                .border(1.dp, AuroraColors.TerminalLine, RoundedCornerShape(14.dp))
                 .verticalScroll(scrollState)
                 .padding(14.dp),
         ) {
             state.terminalLines.forEach { line ->
                 val textColor = when {
-                    line.isSystem -> Color(0xFF60A5FA)
-                    line.isCommand -> Color(0xFF34D399)
-                    else -> Color(0xFFE2E8F0)
+                    line.isSystem -> AuroraColors.TerminalSystem
+                    line.isCommand -> AuroraColors.TerminalCommand
+                    else -> AuroraColors.TerminalOutput
                 }
                 Text(
                     text = line.text,
@@ -242,7 +241,7 @@ fun AuroraTerminalScreen(
                     modifier = Modifier
                         .heightIn(min = 44.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF1D293A))
+                        .background(AuroraColors.TerminalInput)
                         .clickable(enabled = connected || (keyLabel.length == 1 && keyLabel in "|~/-"), role = Role.Button) {
                             if (keyLabel.length == 1 && keyLabel in "|~/-") {
                                 commandDraft += keyLabel
@@ -254,7 +253,7 @@ fun AuroraTerminalScreen(
                 ) {
                     Text(
                         text = keyLabel,
-                        color = Color(0xFFF8FAFC),
+                        color = AuroraColors.TerminalInputText,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Medium,
@@ -372,7 +371,7 @@ fun AuroraPortForwardScreen(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(AuroraColors.PresetSelectedFill)
-                .border(1.dp, Color(0xFFC7DDFB), RoundedCornerShape(12.dp))
+                .border(1.dp, AuroraColors.TransferLine, RoundedCornerShape(12.dp))
                 .padding(12.dp),
         ) {
             Text(
@@ -512,7 +511,7 @@ private fun ActiveTunnelCard(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF10B981)))
+                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(AuroraColors.ForwardingActive))
                     Text(rule.label, color = AuroraColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Text(

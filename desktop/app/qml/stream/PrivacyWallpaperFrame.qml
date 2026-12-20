@@ -74,7 +74,7 @@ Item {
         anchors.fill: parent
         visible: frame.showBorder
         radius: frame.radius
-        color: "transparent"
+        color: Aurora.AuroraTheme.clear
         border.color: Aurora.AuroraTheme.panelLine
     }
 }

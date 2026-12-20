@@ -122,7 +122,7 @@ Popup {
                 height: 18
                 radius: height / 2
                 y: (toggle.height - height) / 2
-                opacity: toggle.enabled ? 1 : 0.55
+                opacity: toggle.enabled ? 1 : AuroraTheme.disabledControlOpacity
                 color: toggle.checked ? AuroraTheme.blue : AuroraTheme.subtleSurface
                 border.color: toggle.checked ? AuroraTheme.blue : AuroraTheme.switchOffLine
 
@@ -148,7 +148,7 @@ Popup {
                 anchors.fill: toggle.indicator
                 anchors.margins: -4
                 radius: height / 2
-                color: "transparent"
+                color: AuroraTheme.clear
                 border.width: 2
                 border.color: AuroraTheme.blue
                 visible: toggle.visualFocus
@@ -193,7 +193,7 @@ Popup {
                 width: 28
                 height: 28
                 quiet: true
-                hoverFill: "transparent"
+                hoverFill: AuroraTheme.clear
                 icon.source: AuroraTheme.icon(dialog.showPassword ? "eye-off" : "eye")
                 icon.width: 16
                 icon.height: 16

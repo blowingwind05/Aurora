@@ -117,6 +117,26 @@ private slots:
         });
         QTRY_COMPARE(replies, 2);
     }
+    void pairedIpv6Loopback() {
+        QTcpServer probe;
+        if (!probe.listen(QHostAddress::LocalHostIPv6, 0))
+            QSKIP("IPv6 loopback unavailable");
+        probe.close();
+        HostCompanionServer local(layout, dir.path(), {});
+        QString error;
+        QVERIFY2(local.start(error, QHostAddress::LocalHostIPv6, 0, pin), qPrintable(error));
+        bool replied = false;
+        CompanionClient client("::1", local.serverPort(), pin, identity);
+        client.start();
+        QTRY_VERIFY(client.isReady());
+        client.ping([&](QString protocol, QString failure) {
+            QVERIFY(failure.isEmpty());
+            QCOMPARE(protocol, QStringLiteral("AURORA/AGENT/1"));
+            replied = true;
+        });
+        QTRY_VERIFY(replied);
+    }
+
     void confirmedPowerUsesPairedConnection() {
         QStringList calls;
         CompanionPlatform platform{};

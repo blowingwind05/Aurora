@@ -18,7 +18,7 @@ Button {
         : danger ? (quiet && !(hovered || down || visualFocus) ? AuroraTheme.muted : AuroraTheme.danger)
         : selected || (quiet && (hovered || visualFocus)) ? AuroraTheme.blue
         : quiet ? AuroraTheme.muted : hovered ? AuroraTheme.hoverInk : AuroraTheme.ink
-    opacity: primary && !enabled ? 0.45 : 1
+    opacity: primary && !enabled ? AuroraTheme.disabledPrimaryOpacity : 1
 
     flat: false
     hoverEnabled: true
@@ -60,7 +60,7 @@ Button {
         color: control.primary && control.danger ? AuroraTheme.danger
             : control.primary ? (control.enabled && (control.hovered || control.down) ? AuroraTheme.blueHover : AuroraTheme.blue)
             : control.selected ? AuroraTheme.selected
-            : control.enabled && (control.hovered || control.down) ? control.hoverFill : "transparent"
+            : control.enabled && (control.hovered || control.down) ? control.hoverFill : AuroraTheme.clear
         border.width: control.visualFocus && control.focusOffset === 0 ? 2 : 0
         border.color: AuroraTheme.blue
 
@@ -69,7 +69,7 @@ Button {
             anchors.margins: -control.focusOffset - border.width
             visible: control.visualFocus && control.focusOffset > 0
             radius: parent.radius + control.focusOffset + border.width
-            color: "transparent"
+            color: AuroraTheme.clear
             border.width: 2
             border.color: AuroraTheme.blue
         }

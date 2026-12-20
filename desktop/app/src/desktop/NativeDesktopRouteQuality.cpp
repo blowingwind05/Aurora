@@ -97,8 +97,7 @@ aurora_route_plan_t NativeDesktop::routePlan(bool recovering) const
         std::any_of(connection->publicRoutes.cbegin(), connection->publicRoutes.cend(), [&selected](const auto &route) {
             return route.endpoint.address != selected.endpoint.address;
         });
-    return aurora_route_plan_build(active, mesh, publicRoute, connection->comparedPublicRoutes,
-        sessionSupervisor->networkPoor(), sessionSupervisor->networkPoorDurationMs(),
+    return aurora_route_plan_build(active, mesh, publicRoute,
         int(connection->routeSwitchCooldown.remainingTime()), recovering);
 }
 
@@ -106,6 +105,8 @@ void NativeDesktop::queueRouteCandidates(const aurora_route_plan_t &plan)
 {
     const auto &selected = *connection->selected;
     const auto add = [&](const StreamHost &route) {
+        if (route.publicIpv6 && (!connection->publicRetryAfter.value(route.endpoint.address).hasExpired() ||
+            !aurora_route_ipv6_egress(route.endpoint.address.toString().toLatin1().constData()))) return;
         if ((route.endpoint.address != selected.endpoint.address || route.endpoint.port != selected.endpoint.port ||
              route.viaEmbeddedTailnet != selected.viaEmbeddedTailnet) &&
             Aurora::Discovery::sameHostIdentity(route.id, selected.id))
@@ -124,7 +125,7 @@ bool NativeDesktop::ownsRouteQuality() const
         return false;
     switch (routeQuality->mode) {
     case RouteCheckMode::Playing:
-        return routePlan().enabled && (!routeQuality->comparingWeakRoute || sessionSupervisor->networkPoor());
+        return routePlan().enabled;
     case RouteCheckMode::Recovery:
         return connection->recoveringRoute && sessionSupervisor->phase() == Supervisor::Phase::Idle;
     }
@@ -150,7 +151,7 @@ void NativeDesktop::updateRouteQuality()
         routeQualityDelay.stop();
         return;
     }
-    if (!routeQualityDelay.isActive() || (plan.weak && plan.delay_ms < routeQualityDelay.remainingTime()))
+    if (!routeQualityDelay.isActive())
         routeQualityDelay.start(plan.delay_ms);
 }
 
@@ -198,14 +199,9 @@ void NativeDesktop::beginRouteQuality()
     if (routeQuality) return;
     const auto plan = routePlan();
     if (!plan.enabled) return;
-    if (plan.weak && plan.delay_ms > 0) {
-        updateRouteQuality();
-        return;
-    }
     auto &check = routeQuality.emplace();
     check.attempt = connection->attempt;
     check.generation = tailnetGeneration;
-    check.comparingWeakRoute = plan.weak;
     queueRouteCandidates(plan);
     routeQualityBudget.start(comparisonBudgetMs);
     if (!plan.discover_lan || !probeSessionLanForRouteQuality())
@@ -259,6 +255,11 @@ void NativeDesktop::startRouteComparison()
     }
     auto current = connection->prepared->route;
     current.certificateSha256 = connection->certificateSha256;
+    if (connection->selected->publicIpv6 &&
+        !aurora_route_ipv6_egress(current.address.toString().toLatin1().constData())) {
+        routeProbeFinished(Stream::RouteQuality{});
+        return;
+    }
     launchRouteProbe(current);
 }
 
@@ -320,7 +321,11 @@ void NativeDesktop::routeProbeFinished(std::optional<Stream::RouteQuality> sampl
     if (auto lease = std::exchange(check.lease, {}))
         lease->close();
 
+    if (check.candidate && check.candidate->publicIpv6 && (!sample || !sample->successfulChecks))
+        connection->publicRetryAfter.insert(check.candidate->endpoint.address, QDeadlineTimer(60000));
     if (!check.candidate) {
+        if (!sample && connection->selected->publicIpv6 && check.mode == RouteCheckMode::Playing)
+            sample = Stream::RouteQuality{};
         if (!sample) {
             const bool recovering = check.mode == RouteCheckMode::Recovery;
             endRouteQuality(true);
@@ -352,7 +357,6 @@ void NativeDesktop::probeNextRoute()
         if (!Aurora::Discovery::sameHostIdentity(candidate.id, connection->selected->id))
             continue;
         check.testingLan = !candidate.publicIpv6 && !canPairOverRoute(candidate);
-        check.testedPublicRoute = check.testedPublicRoute || candidate.publicIpv6;
 
         check.candidate = std::move(candidate);
         if (!check.candidate->viaEmbeddedTailnet) {
@@ -371,8 +375,6 @@ void NativeDesktop::probeNextRoute()
     const auto candidate = check.best;
     const auto attempt = check.attempt;
     const auto mode = check.mode;
-    if (mode == RouteCheckMode::Playing && check.testedPublicRoute && canPairOverRoute(*connection->selected))
-        connection->comparedPublicRoutes = true;
     if (candidate && !candidate->publicIpv6 && !canPairOverRoute(*candidate))
         connection->preferredLan = candidate;
     endRouteQuality(true);

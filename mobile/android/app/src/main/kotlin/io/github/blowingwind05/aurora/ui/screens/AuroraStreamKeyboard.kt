@@ -12,7 +12,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -80,7 +79,7 @@ internal fun StreamKeyboard(
         val maxDock = (maxHeight - 60.dp).coerceAtLeast(50.dp)
         Column(
             Modifier.fillMaxWidth().heightIn(max = maxDock)
-                .shadow(8.dp, shape).background(AuroraColors.Paper.copy(alpha = .96f))
+                .shadow(8.dp, shape).background(AuroraColors.KeyboardSurface)
                 .border(1.dp, AuroraColors.InputBorder, shape)
                 .onPreviewKeyEvent {
                     if (it.key != Key.Escape) false else {
@@ -145,7 +144,7 @@ internal fun StreamKeyboard(
 private fun KeyboardTab(title: String, active: Boolean, ime: Boolean = false, click: () -> Unit) {
     val tint = if (active) AuroraColors.Blue else AuroraColors.Muted
     Row(Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(6.dp))
-        .background(if (active) Color.White else AuroraColors.Frame).semantics { selected = active }
+        .background(if (active) AuroraColors.White else AuroraColors.Frame).semantics { selected = active }
         .clickable(role = Role.Tab, onClick = click).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (ime) AuroraIcon(AuroraIconKind.Keyboard, tint, size = 14.dp)
@@ -167,15 +166,15 @@ private fun KeyRow(keys: List<ExtendedKeySpec>, sticky: Int, combos: Boolean, pr
                     Modifier.size(unit * spec.weight, 42.dp).clip(shape)
                         .background(when {
                             active -> AuroraColors.Blue
-                            combos -> Color(0xFFF2F6FC)
-                            else -> Color.White
-                        }).border(1.dp, if (combos) Color(0xFFC8DDFB) else AuroraColors.Line, shape)
+                            combos -> AuroraColors.ComboKeyFill
+                            else -> AuroraColors.White
+                        }).border(1.dp, if (combos) AuroraColors.ComboKeyLine else AuroraColors.Line, shape)
                         .semantics { if (spec.sticky) selected = active }
                         .clickable(role = Role.Button) { press(spec) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(spec.label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                        color = if (active) Color.White else if (combos) AuroraColors.StrongBlue else AuroraColors.Ink)
+                        color = if (active) AuroraColors.White else if (combos) AuroraColors.StrongBlue else AuroraColors.Ink)
                 }
             }
         }
@@ -197,7 +196,7 @@ internal fun StreamTextEntry(ime: Boolean, send: (String) -> Unit) {
         BasicTextField(
             value = text, onValueChange = { text = it },
             modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = "发送文字到电脑" }
-                .background(Color.White, RoundedCornerShape(7.dp)).border(1.dp, AuroraColors.Line, RoundedCornerShape(7.dp))
+                .background(AuroraColors.White, RoundedCornerShape(7.dp)).border(1.dp, AuroraColors.Line, RoundedCornerShape(7.dp))
                 .heightIn(min = 44.dp).padding(10.dp),
             textStyle = TextStyle(color = AuroraColors.Ink, fontSize = 14.sp),
             singleLine = ime, maxLines = if (ime) 1 else 5,
@@ -208,10 +207,10 @@ internal fun StreamTextEntry(ime: Boolean, send: (String) -> Unit) {
                 field()
             },
         )
-        Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).alpha(if (text.isEmpty()) .45f else 1f)
+        Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).alpha(if (text.isEmpty()) AuroraColors.DisabledActionOpacity else 1f)
             .background(AuroraColors.PrimarySolid).clickable(text.isNotEmpty(), role = Role.Button, onClick = ::submit)
             .padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-            Text("发送", color = Color.White, fontSize = 13.sp)
+            Text("发送", color = AuroraColors.White, fontSize = 13.sp)
         }
     }
     LaunchedEffect(ime) { if (ime) focus.requestFocus() }

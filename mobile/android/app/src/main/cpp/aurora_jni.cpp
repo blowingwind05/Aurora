@@ -646,8 +646,3 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeResolveVkWheel(
 }
 
 } // extern "C"
-
-extern "C" JNIEXPORT jlong JNICALL
-Java_io_github_blowingwind05_aurora_core_RoutePolicy_nativeWeakMs(JNIEnv *, jobject) {
-    return aurora_ml_weak_ms();
-}

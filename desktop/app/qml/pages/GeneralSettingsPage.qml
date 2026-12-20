@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import QtQuick 2.15
+import QtQuick.Window 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import QtQuick.Templates 2.15 as T
@@ -108,7 +109,7 @@ Item {
             height: 18
             radius: height / 2
             y: (control.height - height) / 2
-            opacity: control.enabled ? 1 : 0.55
+            opacity: control.enabled ? 1 : AuroraTheme.disabledControlOpacity
             color: control.checked ? AuroraTheme.blue : AuroraTheme.subtleSurface
             border.color: control.checked ? AuroraTheme.blue : AuroraTheme.switchOffLine
 
@@ -126,7 +127,7 @@ Item {
             anchors.fill: control.indicator
             anchors.margins: -4
             radius: height / 2
-            color: "transparent"
+            color: AuroraTheme.clear
             border.width: 2
             border.color: AuroraTheme.blue
             visible: control.visualFocus
@@ -204,7 +205,7 @@ Item {
         objectName: "settingsScroll"
         anchors.top: heading.bottom
         anchors.topMargin: 11
-        anchors.left: heading.left
+        anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.bottomMargin: page.blockInset
@@ -224,7 +225,8 @@ Item {
 
         Column {
             id: cards
-            width: parent.width - page.inset
+            x: AuroraTheme.panelEdge(page, page.inset, Screen.devicePixelRatio)
+            width: AuroraTheme.panelEdge(page, page.width - page.inset, Screen.devicePixelRatio) - x
             spacing: 12
 
             SettingsCard {

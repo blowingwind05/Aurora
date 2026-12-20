@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import QtQuick 2.15
+import QtQuick.Window 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import "../../common"
@@ -125,7 +126,7 @@ Item {
 
         background: Rectangle {
             radius: 8
-            color: permission.hovered || permission.down ? AuroraTheme.hover : "transparent"
+            color: permission.hovered || permission.down ? AuroraTheme.hover : AuroraTheme.clear
             border.width: permission.visualFocus ? 2 : 0
             border.color: AuroraTheme.blue
         }
@@ -349,8 +350,8 @@ Item {
 
         Column {
             id: panels
-            x: page.inset
-            width: parent.width - 2 * page.inset
+            x: AuroraTheme.panelEdge(page, page.inset, Screen.devicePixelRatio)
+            width: AuroraTheme.panelEdge(page, page.width - page.inset, Screen.devicePixelRatio) - x
             spacing: 12
 
             Panel {
@@ -389,7 +390,7 @@ Item {
                                 Layout.preferredWidth: 7
                                 Layout.preferredHeight: 7
                                 radius: width / 2
-                                color: page.running ? AuroraTheme.statusBlue : "transparent"
+                                color: page.running ? AuroraTheme.statusBlue : AuroraTheme.clear
                                 border.color: page.running ? AuroraTheme.statusBlue : AuroraTheme.muted
                             }
                             HostText {
@@ -430,7 +431,7 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 color: page.allowed ? AuroraTheme.blue : AuroraTheme.subtleSurface
                                 border.color: page.allowed ? AuroraTheme.blue : AuroraTheme.switchOffLine
-                                opacity: allowSwitch.enabled ? 1 : 0.55
+                                opacity: allowSwitch.enabled ? 1 : AuroraTheme.disabledControlOpacity
 
                                 Rectangle {
                                     width: 12
@@ -444,7 +445,7 @@ Item {
                                     anchors.fill: parent
                                     anchors.margins: -3
                                     visible: allowSwitch.visualFocus
-                                    color: "transparent"
+                                    color: AuroraTheme.clear
                                     border.color: AuroraTheme.blue
                                     border.width: 2
                                     radius: 12

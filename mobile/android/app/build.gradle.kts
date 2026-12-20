@@ -58,6 +58,13 @@ android {
     }
   }
 
+  // CI may restore the same test identity as a local build without changing release signing.
+  providers.environmentVariable("AURORA_ANDROID_DEBUG_STORE").orNull?.let { path ->
+    signingConfigs.getByName("debug").storeFile = file(path).also {
+      require(it.isFile) { "Missing Aurora debug keystore" }
+    }
+  }
+
   buildTypes {
     release {
       isMinifyEnabled = false

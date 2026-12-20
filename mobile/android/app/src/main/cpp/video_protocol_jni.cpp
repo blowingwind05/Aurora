@@ -23,6 +23,16 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_addressKind(JNIEnv *env, j
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_blowingwind05_aurora_core_RoutePolicy_hasIpv6Route(JNIEnv *env, jobject, jstring literal) {
+    if (!literal || env->GetStringLength(literal) > INET6_ADDRSTRLEN + 2) return false;
+    const char *text = env->GetStringUTFChars(literal, nullptr);
+    if (!text) return false;
+    const bool usable = aurora_route_ipv6_egress(text);
+    env->ReleaseStringUTFChars(literal, text);
+    return usable;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
 Java_io_github_blowingwind05_aurora_core_AuroraNative_isPublicIpv6(JNIEnv *env, jobject, jstring literal) {
     if (!literal || env->GetStringLength(literal) >= INET6_ADDRSTRLEN) return false;
     const char *text = env->GetStringUTFChars(literal, nullptr);
@@ -1046,9 +1056,9 @@ Java_io_github_blowingwind05_aurora_core_RoutePolicy_transportLost(JNIEnv *, job
 
 extern "C" JNIEXPORT jint JNICALL
 Java_io_github_blowingwind05_aurora_core_RoutePolicy_checkFlags(
-    JNIEnv *, jobject, jint active, jboolean tailnet, jboolean publicV6, jboolean compared,
-    jlong weakMs, jlong elapsedMs, jboolean recovery, jboolean first) {
-    return aurora_route_check_flags(active, tailnet, publicV6, compared, weakMs, elapsedMs, recovery, first);
+    JNIEnv *, jobject, jint active, jboolean tailnet, jboolean publicV6,
+    jboolean networkChanged, jlong elapsedMs, jboolean recovery, jboolean cooling) {
+    return aurora_route_check_flags(active, tailnet, publicV6, networkChanged, elapsedMs, recovery, cooling);
 }
 
 extern "C" JNIEXPORT jint JNICALL

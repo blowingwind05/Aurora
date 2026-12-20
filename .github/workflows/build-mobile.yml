@@ -83,11 +83,29 @@ jobs:
           pwsh -NoProfile -File ./mobile/tailnet/Build-MobileTailnet.ps1 -Runtime android-arm64 -OutputDirectory ./mobile/android/app/src/main/jniLibs -NdkDirectory "$ANDROID_SDK_ROOT/ndk/27.3.13750724"
           pwsh -NoProfile -File ./mobile/tailnet/Build-MobileTailnet.ps1 -Runtime android-x64 -OutputDirectory ./mobile/android/app/src/main/jniLibs -NdkDirectory "$ANDROID_SDK_ROOT/ndk/27.3.13750724"
 
+      - name: Restore Android test signing identity
+        if: github.ref == 'refs/heads/main'
+        env:
+          TEST_STORE: ${{ secrets.AURORA_ANDROID_DEBUG_STORE_BASE64 }}
+        run: |
+          if [[ -z "$TEST_STORE" ]]; then
+            echo "::warning::Temporary Android signing key. This APK cannot update a differently signed build."
+            exit 0
+          fi
+          umask 077
+          store="$RUNNER_TEMP/aurora-debug.keystore"
+          printf '%s' "$TEST_STORE" | base64 --decode > "$store"
+          echo "AURORA_ANDROID_DEBUG_STORE=$store" >> "$GITHUB_ENV"
+
       - name: Test, Lint & Assemble Android APK
         working-directory: mobile/android
         run: |
           chmod +x ./gradlew
           ./gradlew testDebugUnitTest lintVitalRelease assembleDebug assembleDebugAndroidTest --no-daemon
+
+      - name: Remove temporary signing file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/aurora-debug.keystore"
 
       - uses: actions/upload-artifact@v4
         with:

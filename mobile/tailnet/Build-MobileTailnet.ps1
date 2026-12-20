@@ -71,16 +71,17 @@ if ($Runtime -eq 'host-test') {
     }
     $hostTag = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'windows-x86_64' } elseif ($IsMacOS) { 'darwin-x86_64' } else { 'linux-x86_64' }
     $llvmBin = Join-Path $NdkDirectory "toolchains/llvm/prebuilt/$hostTag/bin"
-    $ext = if ($IsWindows -or $env:OS -eq 'Windows_NT') { '.cmd' } else { '' }
+    # Go splits CC on whitespace. Keep the NDK path out of the command string.
+    $envOverrides['PATH'] = "$llvmBin$([IO.Path]::PathSeparator)$env:PATH"
     $envOverrides['CGO_ENABLED'] = '1'
     $envOverrides['GOOS'] = 'android'
     if ($Runtime -eq 'android-arm64') {
         $envOverrides['GOARCH'] = 'arm64'
-        $envOverrides['CC'] = Join-Path $llvmBin "aarch64-linux-android26-clang$ext"
+        $envOverrides['CC'] = 'clang --target=aarch64-linux-android26'
         $abiDir = 'arm64-v8a'
     } else {
         $envOverrides['GOARCH'] = 'amd64'
-        $envOverrides['CC'] = Join-Path $llvmBin "x86_64-linux-android26-clang$ext"
+        $envOverrides['CC'] = 'clang --target=x86_64-linux-android26'
         $abiDir = 'x86_64'
     }
     $envOverrides['CGO_LDFLAGS'] = '-Wl,-z,max-page-size=16384'

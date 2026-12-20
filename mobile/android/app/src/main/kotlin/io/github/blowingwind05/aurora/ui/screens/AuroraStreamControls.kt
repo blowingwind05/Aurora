@@ -76,9 +76,9 @@ internal fun StreamPrivacyBadge(mode: PrivacyProtectionMode, modifier: Modifier)
     Row(modifier.background(AuroraColors.StreamHudBg, RoundedCornerShape(6.dp))
         .padding(horizontal = 8.dp, vertical = 3.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Glyph(Symbol.Privacy, Color(0xFF38BDF8), 13)
+        Glyph(Symbol.Privacy, AuroraColors.StreamHighlight, 13)
         Text(if (mode == PrivacyProtectionMode.DisplayOff) "已关闭本地显示器" else "隐私屏保运行中",
-            color = Color(0xFFE2E8F0), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            color = AuroraColors.StreamSecondaryText, fontSize = 11.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -136,7 +136,7 @@ internal fun ColumnScope.StreamMenu(
                 Text(page.title, color = AuroraColors.Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Text(summary, Modifier.weight(1f), color = AuroraColors.Muted, fontSize = 12.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
-                AuroraIcon(AuroraIconKind.ChevronRight, Color(0xFF8C99AC), size = 14.dp)
+                AuroraIcon(AuroraIconKind.ChevronRight, AuroraColors.StreamChevron, size = 14.dp)
             }
         }
     }
@@ -147,8 +147,8 @@ internal fun ColumnScope.StreamMenu(
             val color = if (exit) AuroraColors.DestructiveRowText else AuroraColors.Ink
             Row(
                 Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp))
-                    .background(if (exit) Color(0xFFFCF1F2) else AuroraColors.Frame)
-                    .alpha(if (enabled) 1f else .45f)
+                    .background(if (exit) AuroraColors.StreamExitFill else AuroraColors.Frame)
+                    .alpha(if (enabled) 1f else AuroraColors.DisabledActionOpacity)
                     .clickable(enabled, role = Role.Button, onClick = if (exit) disconnect else keyboard),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -183,11 +183,11 @@ private fun RowScope.Choice(
     label: String, active: Boolean, enabled: Boolean = true, icon: Symbol? = null,
     weight: Float = 1f, select: () -> Unit,
 ) {
-    val color = if (active) Color(0xFF173D83) else AuroraColors.Ink
+    val color = if (active) AuroraColors.SelectedChoiceInk else AuroraColors.Ink
     Row(
         Modifier.weight(weight).heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp))
             .background(if (active) AuroraColors.Selected else AuroraColors.Paper)
-            .alpha(if (enabled) 1f else .48f).semantics { selected = active }
+            .alpha(if (enabled) 1f else AuroraColors.DisabledChoiceOpacity).semantics { selected = active }
             .clickable(enabled, role = Role.RadioButton, onClick = select).padding(horizontal = 3.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
@@ -206,7 +206,7 @@ private fun Setting(
     val action = if (checked == null) Modifier.clickable(enabled, role = Role.Button, onClick = click)
         else Modifier.toggleable(checked, enabled, Role.Switch) { click() }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).alpha(if (enabled) 1f else .5f).then(action),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).alpha(if (enabled) 1f else AuroraColors.DisabledControlOpacity).then(action),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Glyph(symbol)
@@ -219,7 +219,7 @@ private fun Setting(
             Box(Modifier.size(38.dp, 22.dp)
                 .background(if (checked) AuroraColors.Blue else AuroraColors.SwitchOffTrack, CircleShape).padding(3.dp),
                 contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart) {
-                Box(Modifier.size(16.dp).background(Color.White, CircleShape))
+                Box(Modifier.size(16.dp).background(AuroraColors.White, CircleShape))
             }
         }
     }
@@ -241,7 +241,7 @@ private fun StreamSlider(
     val current = (preview ?: value).coerceIn(range.first, range.last)
     val readout = format(current)
     val blue = if (enabled) AuroraColors.Blue else AuroraColors.Muted
-    Column(Modifier.alpha(if (enabled) 1f else .55f)) {
+    Column(Modifier.alpha(if (enabled) 1f else AuroraColors.DisabledSliderOpacity)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AuroraColors.Ink)
             Text(readout, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AuroraColors.Muted)
@@ -261,7 +261,7 @@ private fun StreamSlider(
                 preview = null
             },
             thumb = { Box(Modifier.size(20.dp).shadow(2.dp, CircleShape)
-                .background(blue).border(1.dp, Color.White, CircleShape)) },
+                .background(blue).border(1.dp, AuroraColors.White, CircleShape)) },
             track = {
                 val fraction = (current - range.first).toFloat() / (range.last - range.first)
                 Box(Modifier.fillMaxWidth().height(5.dp).background(AuroraColors.Selected, CircleShape)) {

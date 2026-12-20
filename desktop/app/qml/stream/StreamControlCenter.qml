@@ -64,18 +64,13 @@ Column {
         if (value === undefined && submitted && submitted.key === key) value = submitted.value
         if (value === undefined) value = base.value
         if (key === "fps" || key === "bitrate") value = Number(value)
-        else if (key === "audio-config") {
-            const normalize = v => String(v).toLowerCase().replace("-surround", "").replace(".", "")
-            const option = base.options.find(o => normalize(o.value) === normalize(value))
-            if (option) value = option.value
-        }
         return Object.assign({}, base, {value: value})
     }
 
     function errorFor(key) {
         if (adjustmentPending) return ""
         if (key === "bitrate" && session.bitrateError) return notices.bitrate.text
-        const owner = session.videoSettingsErrorKey || lastSetting || (page === "audio" ? "audio-config" : "resolution")
+        const owner = session.videoSettingsErrorKey || lastSetting || "resolution"
         return owner === key ? notices.video.text : ""
     }
 
@@ -91,7 +86,7 @@ Column {
                 .filter(Boolean).join(" · ")
         if (category === "audio")
             return session.audioGain && session.audioGain.available === true && typeof session.audioGain.value === "number"
-                ? session.audioGain.value + "%" : labelFor(setting("audio-config", prefs.audioConfiguration))
+                ? session.audioGain.value + "%" : ""
         if (category !== "safety") return ""
         const mode = session.privacyScreen && session.privacyScreen.mode
         return mode === "off" ? qsTr("隐私保护已关闭") : mode === "screensaver" ? qsTr("隐私屏保已开启")
@@ -360,8 +355,9 @@ Column {
 
             Column {
                 width: parent.width
-                spacing: 3
-                visible: audio.gain.available === true
+                topPadding: 3
+                spacing: 0
+                enabled: audio.gain.available === true
 
                 Item {
                     width: parent.width
@@ -372,7 +368,8 @@ Column {
                     }
                     StreamText {
                         anchors.right: parent.right
-                        text: qsTr("%1%").arg(gainSlider.value)
+                        anchors.baseline: gainLabel.baseline
+                        text: audio.gain.available === true ? qsTr("%1%").arg(gainSlider.value) : qsTr("暂不可用")
                         color: Aurora.AuroraTheme.muted
                         font.pixelSize: 12
                     }
@@ -401,20 +398,6 @@ Column {
                 color: audio.gain.pending === true ? Aurora.AuroraTheme.muted : Aurora.AuroraTheme.danger
             }
 
-            StreamChoices {
-                width: parent.width
-                objectName: "audioConfiguration"
-                busy: center.adjustmentPending
-                dropdown: true
-                label: qsTr("音频配置")
-                setting: center.setting("audio-config", center.session.preferences.audioConfiguration)
-                onRequested: value => center.submit("audio-config", value, v => center.session.audioConfigurationRequested(v))
-            }
-            SettingError { key: "audio-config" }
-            SafetyNote {
-                objectName: "nextConnectionNote"
-                reminder: !center.session.audioSettingsApplyDuringSession ? qsTr("音频配置下次连接生效") : ""
-            }
             StreamToggle {
                 width: parent.width
                 objectName: "remoteAudioMuted"

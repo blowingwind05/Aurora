@@ -453,21 +453,51 @@ bool Server::start()
     if (SSL_CTX_use_certificate_chain_file(ctx, std::string(cert.begin(), cert.end()).c_str()) != 1 ||
         SSL_CTX_use_PrivateKey_file(ctx, std::string(key.begin(), key.end()).c_str(), SSL_FILETYPE_PEM) != 1 ||
         SSL_CTX_check_private_key(ctx) != 1 || !s.clipboard.start()) return false;
-    s.listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    BOOL exclusive = TRUE;
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
+    const auto listenOn = [&](int family) {
+        const auto listener = socket(family, SOCK_STREAM, IPPROTO_TCP);
+        if (listener == INVALID_SOCKET) return false;
+        sockaddr_storage endpoint{};
+        int size;
+        if (family == AF_INET6) {
+            DWORD v6Only = 0;
+            if (setsockopt(listener, IPPROTO_IPV6, IPV6_V6ONLY,
+                           reinterpret_cast<const char*>(&v6Only), sizeof(v6Only))) {
+                closesocket(listener);
+                return false;
+            }
+            auto &address = reinterpret_cast<sockaddr_in6 &>(endpoint);
+            address.sin6_family = AF_INET6;
+            address.sin6_port = htons(s.options.port);
+            size = sizeof(address);
+        } else {
+            auto &address = reinterpret_cast<sockaddr_in &>(endpoint);
+            address.sin_family = AF_INET;
 #ifdef AURORA_COMPANION_TEST
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 #endif
-    address.sin_port = htons(s.options.port);
-    int size = sizeof(address);
-    u_long nonblocking = 1;
-    if (s.listener == INVALID_SOCKET || setsockopt(s.listener, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
-        reinterpret_cast<const char*>(&exclusive), sizeof(exclusive)) || ioctlsocket(s.listener, FIONBIO, &nonblocking) ||
-        bind(s.listener, reinterpret_cast<sockaddr*>(&address), size) || listen(s.listener, 32) ||
-        getsockname(s.listener, reinterpret_cast<sockaddr*>(&address), &size)) return false;
-    s.port = ntohs(address.sin_port);
+            address.sin_port = htons(s.options.port);
+            size = sizeof(address);
+        }
+        BOOL exclusive = TRUE;
+        u_long nonblocking = 1;
+        if (setsockopt(listener, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+                       reinterpret_cast<const char*>(&exclusive), sizeof(exclusive)) ||
+            ioctlsocket(listener, FIONBIO, &nonblocking) ||
+            bind(listener, reinterpret_cast<sockaddr*>(&endpoint), size) || listen(listener, 32) ||
+            getsockname(listener, reinterpret_cast<sockaddr*>(&endpoint), &size)) {
+            closesocket(listener);
+            return false;
+        }
+        s.listener = listener;
+        s.port = ntohs(family == AF_INET6 ? reinterpret_cast<sockaddr_in6 &>(endpoint).sin6_port
+                                        : reinterpret_cast<sockaddr_in &>(endpoint).sin_port);
+        return true;
+    };
+#ifdef AURORA_COMPANION_TEST
+    if (!listenOn(AF_INET)) return false;
+#else
+    if (!listenOn(AF_INET6) && !listenOn(AF_INET)) return false;
+#endif
     s.acceptor = std::thread(&State::acceptLoop, &s);
     return true;
 }

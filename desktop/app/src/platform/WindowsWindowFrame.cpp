@@ -75,7 +75,20 @@ public:
         const bool resizeBorder = nativeResizeBorder_ && !IsZoomed(handle_) &&
             (style & (WS_CAPTION | WS_THICKFRAME)) == (WS_CAPTION | WS_THICKFRAME);
         if (resizeBorder && event.message == WM_NCHITTEST) {
-            const auto hit = DefWindowProcW(handle_, event.message, event.wParam, event.lParam);
+            auto hit = DefWindowProcW(handle_, event.message, event.wParam, event.lParam);
+            RECT bounds{};
+            RECT content{};
+            POINT origin{};
+            if (GetWindowRect(handle_, &bounds) && GetClientRect(handle_, &content) &&
+                ClientToScreen(handle_, &origin)) {
+                const LONG grip = bounds.bottom - origin.y - content.bottom;
+                const LONG y = static_cast<short>(HIWORD(event.lParam)) - bounds.top;
+                if (y >= 0 && y < grip) {
+                    const LONG x = static_cast<short>(LOWORD(event.lParam));
+                    hit = x < bounds.left + grip ? HTTOPLEFT :
+                          x >= bounds.right - grip ? HTTOPRIGHT : HTTOP;
+                }
+            }
             if (hit >= HTLEFT && hit <= HTBOTTOMRIGHT) {
                 *result = hit;
                 return true;
@@ -95,8 +108,10 @@ public:
             if (resizeBorder) {
                 const RECT outer = client;
                 DefWindowProcW(handle_, event.message, event.wParam, event.lParam);
-                // Use the system's resize margins, removing only the caption.
-                client.top = outer.top + qMax<LONG>(0, outer.bottom - client.bottom);
+                // The title bar is Qt content. A non-client strip here paints
+                // the active Windows caption color above it. Keep the native
+                // sides and bottom around the embedded video child only.
+                client.top = outer.top;
             }
             fitMaximizedClient(handle_, client);
             *result = 0;

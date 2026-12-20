@@ -69,8 +69,8 @@ session_control="$desktop/runtime/stream/session-control"
 session_control_sources=("$session_control"/*.cpp "$session_control"/*.h)
 mkdir -p "$source/app/session-control"
 cp "${session_control_sources[@]}" "$source/app/session-control/"
-connection_stage="$desktop/app/qml/stream/ConnectionStage.qml"
-cp "$connection_stage" "$source/app/qt-session/"
+connection_stage=("$desktop/app/qml/stream/ConnectionStage.qml" "$desktop/app/qml/common/AuroraTheme.qml")
+cp "${connection_stage[@]}" "$source/app/qt-session/"
 bitrate_source="$desktop/runtime/stream/qt-session/QtBitrate.h"
 shared=("$desktop/../shared/protocol" "$desktop/../shared/session")
 mkdir -p "$source/app/shared"
@@ -160,7 +160,7 @@ cp -R "${shared[@]}" "$notices/shared/"
 cp -R "$connection_views" "$notices/"
 mkdir -p "$notices/session-control"
 cp "${session_control_sources[@]}" "$notices/session-control/"
-cp "$connection_stage" "$notices/qt-session/"
+cp "${connection_stage[@]}" "$notices/qt-session/"
 cp "$source/AURORA-SOURCE.txt" "$notices/SOURCE.txt"
 (
   cd "$source"

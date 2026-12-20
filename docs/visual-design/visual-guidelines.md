@@ -2,7 +2,19 @@
 
 ## 色彩
 
-本版为浅色方案。按用途复用原型中的颜色。新增界面色先在视觉原型和本节确定用途，再在 [AuroraTheme.qml](../../desktop/app/qml/common/AuroraTheme.qml) 定义颜色 token 后供 QML 引用。见 [QML 色板约定](../../CONTRIBUTING.md#qml-色板约定)。
+本版为浅色方案。**桌面、Android、iOS 和交互原型都必须从各自的色板取色。** 同一用途可以有平台差异，每个差异都应在色板中按用途命名并注明适用状态。下表为桌面基准，移动端差异见[手机端色板](mobile.md#手机端色板)。
+
+| 平台 | 色板入口 |
+| --- | --- |
+| Windows / macOS | [AuroraTheme.qml](../../desktop/app/qml/common/AuroraTheme.qml)，独立连接页遵守 [QML 色板约定](../../CONTRIBUTING.md#qml-色板约定) |
+| Android | [AuroraColors](../../mobile/android/app/src/main/kotlin/io/github/blowingwind05/aurora/ui/theme/AuroraPalette.kt) |
+| iOS | [AuroraPalette](../../mobile/ios/Sources/AuroraMobileKit/UI/AuroraPalette.swift) |
+| 手机交互原型 | [aurora-mobile.css](source/aurora-mobile.css) 的 `:root` |
+
+- 页面、组件、内联图标和脚本只引用色板。禁止临时写入十六进制、RGB、系统预置色或从截图采色。黑白、阴影、遮罩、渐变各色标、禁用态与按下态同样适用。
+- 先按用途查找已有颜色。确需新增时，先在规范和原型记录用途与状态，再补齐对应平台色板，最后由组件引用。不同用途目前同色时可定义别名。固定透明度、混色和明暗变化也由色板定义。
+- 纯透明、继承前景色与显隐动画可直接使用。品牌图稿、壁纸和远端画面的原始像素不属于界面配色。覆盖其上的界面元素仍须遵守色板。
+- 验收时同时检查实际用色和引用来源。即使字面色值与色板相同，直接在组件里写该值也不通过。
 
 | 用途 | 色值 | 使用场景 |
 | --- | --- | --- |

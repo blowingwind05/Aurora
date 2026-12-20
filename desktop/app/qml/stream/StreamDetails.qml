@@ -102,7 +102,7 @@ Column {
         width: parent.width
         implicitHeight: Math.max(latency.implicitHeight, health.implicitHeight) + 20
         radius: 7
-        color: "#F3F6FB"
+        color: Aurora.AuroraTheme.streamDetailsHeader
 
         Column {
             id: latency

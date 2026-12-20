@@ -154,6 +154,6 @@ POST /aurora-session-displays?operation=cadence&id=10&width=1920&height=1080&fps
 
 - **明确拒绝**：如果播放组件回复 `aurora-video-format-prepare-denied`，或宿主明确不支持该组合，且原画面和输入映射仍然有效，控制器释放输入，保留原配置并提示原因，不自动重连。
 - **呈现状态未知时的恢复**：整个切换窗口总超时约 **18 秒**，每次本地控制握手（pause / prepare / release）超时 **2.2 秒**。一旦新画面或鼠标坐标映射处于不确定状态，或 `aurora-display/1,release` 未收到播放进程的 `released` 确认（收到 `release-denied` 或超时），主控记录脱敏后的 `stderr` 诊断尾部，必要时可按原配置重连以恢复播放；无法安全恢复时直接终止串流，绝不把失步的鼠标输入留给用户。
-- **音频声道**：声道变更仍走同窗口安全重协商（停流 → 沿原路径 `/resume` → 出画确认；失败自动尝试恢复原参数）。
+- **音频声道**：Aurora 固定请求立体声。Windows 和 macOS 在解析启动参数后覆盖旧声道偏好，控制中心不再触发声道重协商。采集音量和被控端静音独立控制。
 
 核心实现：[SessionBitrate.cpp](../../desktop/app/src/session/SessionBitrate.cpp) · [SessionVideo.cpp](../../desktop/app/src/session/SessionVideo.cpp) · [DisplaySessionController.cpp](../../desktop/runtime/stream/session-control/DisplaySessionController.cpp) · [NativeDesktopSessions.cpp](../../desktop/app/src/desktop/NativeDesktopSessions.cpp)

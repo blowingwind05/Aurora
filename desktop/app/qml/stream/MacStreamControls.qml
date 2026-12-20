@@ -80,7 +80,6 @@ StreamPanel {
         readonly property bool canDisconnect: true
         readonly property var preferences: controlPreferences.settings
         readonly property bool videoSettingsApplyDuringSession: menu.controlState.canReconfigure === true
-        readonly property bool audioSettingsApplyDuringSession: videoSettingsApplyDuringSession
         readonly property bool inputSettingsApplyDuringSession: menu.controlState.inputSettingsApplyDuringSession !== false
         readonly property var pendingPreferences: menu.controlState.pendingPreferences || ({})
         readonly property bool videoSettingsPending: menu.controlState.videoSettingsPending === true
@@ -103,7 +102,6 @@ StreamPanel {
         function bitrateRequested(value) { menu.bitrateRequested(value) }
         readonly property bool adaptiveBitrateEnabled: companion.adaptiveBitrateEnabled !== false
         function adaptiveBitrateEnabledRequested(enabled) { menu.settingRequested("adaptive-bitrate", enabled ? "on" : "off") }
-        function audioConfigurationRequested(value) { menu.settingRequested("audio-config", value) }
         function audioGainRequested(gain) { menu.audioGainRequested(gain) }
         function remoteAudioMutedRequested(muted) { menu.settingRequested("audio-on-host", muted ? "off" : "on") }
         function swapMouseButtonsRequested(enabled) { menu.settingRequested("mouse-buttons-swap", enabled ? "on" : "off") }

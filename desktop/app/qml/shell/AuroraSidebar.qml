@@ -119,7 +119,7 @@ Item {
             font.weight: sidebar.accountName ? AuroraTheme.headingWeight : Font.DemiBold
             initialAvatar: sidebar.accountName.length > 0 || sidebar.accountAvatar.toString().length > 0
             icon.source: AuroraTheme.tailscale
-            icon.color: "transparent"
+            icon.color: AuroraTheme.clear
             icon.width: 16
             focusOffset: 2
             z: visualFocus ? 1 : 0
@@ -216,7 +216,7 @@ Item {
                     background: Rectangle {
                         radius: 5
                         color: updateEntry.enabled && (updateEntry.hovered || updateEntry.down)
-                               ? AuroraTheme.hover : "transparent"
+                               ? AuroraTheme.hover : AuroraTheme.clear
                         border.width: updateEntry.visualFocus ? 2 : 0
                         border.color: AuroraTheme.blue
                     }

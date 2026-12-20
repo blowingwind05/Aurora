@@ -178,6 +178,22 @@ enum CompanionDiscovery {
                                           localUuid: "", fallbackAddress: peer.ipv4)
     }
 
+    static func announcements(_ peers: [CompanionPeer]) async -> [String: DecodedPresencePacket] {
+        let online = peers.filter { $0.online && $0.isNode && ["windows", "macos", "darwin"].contains($0.os.lowercased()) }
+        return await withTaskGroup(of: (String, DecodedPresencePacket?).self) { group in
+            var result: [String: DecodedPresencePacket] = [:]
+            var remaining = online.makeIterator()
+            for _ in 0..<min(online.count, 4) {
+                if let peer = remaining.next() { group.addTask { (peer.id, presence(peer)) } }
+            }
+            while let (id, packet) = await group.next() {
+                result[id] = packet
+                if !Task.isCancelled, let peer = remaining.next() { group.addTask { (peer.id, presence(peer)) } }
+            }
+            return result
+        }
+    }
+
     static func discover(_ peers: [CompanionPeer], known: [String: CompanionBinding],
                          client: AuroraAgentClient) async -> [CompanionHost] {
         let candidates = peers.filter { peer in

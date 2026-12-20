@@ -17,7 +17,7 @@ struct TailnetSignIn: View {
             } else if store.signedIn {
                 Text("暂未读取到账户信息，请刷新状态。").font(.footnote)
             } else {
-                PrimaryModalButton(title: "登录 Tailscale", disabled: false, action: store.signIn)
+                PrimaryModalButton(title: "登录 Tailscale", disabled: false, login: true, action: store.signIn)
             }
         }
         .multilineTextAlignment(.center)
@@ -176,7 +176,7 @@ struct SwitchAccountView: View {
             }
             .multilineTextAlignment(.leading)
             .padding(.horizontal, 8).padding(.vertical, 7).frame(minHeight: 60)
-            .background(current ? AuroraPalette.selected : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+            .background(current ? AuroraPalette.selected : AuroraPalette.clear, in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

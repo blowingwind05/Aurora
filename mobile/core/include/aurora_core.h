@@ -230,7 +230,6 @@ void     aurora_ml_adaptive_reset(void); // Manual settings take precedence.
 void     aurora_ml_video_decoded(uint32_t decode_us);
 // UTF-8 static label for an embedded Tailscale route. NULL only checks expiry.
 const char *aurora_ml_path_label(const char *value, int64_t requested_ms, int64_t now_ms);
-int64_t aurora_ml_weak_ms(void);
 uint32_t aurora_ml_get_host_features(void);
 
 /* ============================================================================
