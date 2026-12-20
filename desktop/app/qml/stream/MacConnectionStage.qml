@@ -12,6 +12,7 @@ Item {
     property alias reduceMotion: body.reduceMotion
     property string deviceName
     property int trafficLightsInset: 80
+    readonly property int titleBarHeight: chrome.barHeight
 
     signal cancelRequested()
     signal retryRequested()

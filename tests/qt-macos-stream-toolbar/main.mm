@@ -955,6 +955,25 @@ bool testConnectionTitleDrag()
     method_setImplementation(method, implementation);
     int dismissed = 0;
     const bool passed = [&] {
+        const auto buttonsMatchDeviceName = [&] {
+            auto* device = visibleItemNamed(connection->rootObject(), QStringLiteral("streamDeviceName"));
+            if (!device) return false;
+            const qreal deviceCenter = device->mapToScene(QPointF(0, device->property("inkCenter").toReal())).y();
+            const auto stageBounds = [view convertRect:view.bounds toView:nil];
+            for (const auto type : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
+                auto* button = [window standardWindowButton:type];
+                if (!button) return false;
+                const auto bounds = [button convertRect:button.bounds toView:nil];
+                if (std::abs(NSMaxY(stageBounds) - NSMidY(bounds) - deviceCenter) > 1.0) return false;
+            }
+            return true;
+        };
+        if (!check(buttonsMatchDeviceName(), "the connecting traffic lights align with the device name")) return false;
+        auto resized = window.frame;
+        resized.size.width -= 40;
+        [window setFrame:resized display:YES];
+        QCoreApplication::processEvents();
+        if (!check(buttonsMatchDeviceName(), "keep the connecting traffic lights aligned after resizing")) return false;
         const auto click = [&](const QRectF& bounds) {
             postClick(view, bounds);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
@@ -977,7 +996,7 @@ bool testConnectionTitleDrag()
         if (!check(dragCount == 2, "failure stage retains the draggable title bar")) return false;
 
         [stage showTitle:@"Connecting again" detail:@"" progress:YES failure:NO offerQuit:NO];
-        if (!check(view.window == window && SDL_GetWindowID(sdl) == windowId,
+        if (!check(view.window == window && SDL_GetWindowID(sdl) == windowId && buttonsMatchDeviceName(),
                    "retry uses the existing window")) return false;
 
         auto metal = SDL_Metal_CreateView(sdl);
