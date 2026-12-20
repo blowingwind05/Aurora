@@ -609,6 +609,19 @@ bool testNativeToolbarWithQtControls()
     }), "the native toolbar opens the shared Qt control center even with Qt chrome disabled");
 }
 
+bool testPlaybackTeardownHidesWindow()
+{
+    qputenv("AURORA_QT_SESSION", "1");
+    Viewer viewer;
+    if (!check(viewer.install() && viewer.wait([&] { return viewer.window.visible; }),
+               "show the playback window before teardown")) return false;
+    hideAuroraSessionForTeardown(viewer.sdl);
+    if (!check(viewer.wait([&] { return !viewer.window.visible && (SDL_GetWindowFlags(viewer.sdl) & SDL_WINDOW_HIDDEN); }),
+               "hide the playback window before releasing video")) return false;
+    clearAuroraSessionToolbar(viewer.sdl);
+    return check(!viewer.window.visible, "removing the toolbar keeps the window hidden");
+}
+
 bool testFullscreenTransitions(bool revealOnly)
 {
     SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "1");
@@ -1082,7 +1095,7 @@ int main(int argc, char** argv)
             unconfirmedSafetyOnly ? testUnconfirmedSafety() :
             rememberedSettingsOnly ? testRememberedDeviceSettings() :
             connectionDragOnly ? testConnectionTitleDrag() :
-            mainTitleBarOnly ? testMainWindowTitleBar() : testQtToolbar() && testNativeToolbarWithQtControls();
+            mainTitleBarOnly ? testMainWindowTitleBar() : testQtToolbar() && testNativeToolbarWithQtControls() && testPlaybackTeardownHidesWindow();
         if (passed) {
             std::puts(fullscreenOnly ? "PASS native fullscreen round trips reuse the SDL and Metal views"
                                      : "PASS windowed Qt titlebar, Cocoa delivery, local focus, and shared controls from the native toolbar");
