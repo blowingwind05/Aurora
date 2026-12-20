@@ -969,11 +969,16 @@ bool testConnectionTitleDrag()
             return true;
         };
         if (!check(buttonsMatchDeviceName(), "the connecting traffic lights align with the device name")) return false;
-        auto resized = window.frame;
+        const auto initialConnectionFrame = window.frame;
+        auto resized = initialConnectionFrame;
         resized.size.width -= 40;
         [window setFrame:resized display:YES];
         QCoreApplication::processEvents();
         if (!check(buttonsMatchDeviceName(), "keep the connecting traffic lights aligned after resizing")) return false;
+        // The rest of the fixture verifies the automatic initial video aspect
+        // fit, which is intentionally skipped if the user has resized the window.
+        [window setFrame:initialConnectionFrame display:YES];
+        QCoreApplication::processEvents();
         const auto click = [&](const QRectF& bounds) {
             postClick(view, bounds);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
