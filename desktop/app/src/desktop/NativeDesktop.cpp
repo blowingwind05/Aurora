@@ -208,7 +208,7 @@ void NativeDesktop::start(bool packaged)
         connect(&deviceRefreshPoll, &QTimer::timeout, this, &NativeDesktop::checkDeviceRefresh);
         connect(&tailnetPoll, &QTimer::timeout, this, [this] {
             // An idle status poll would retire the probe's generation.
-            if (tailnetSwitch || manualRefresh || publicIpv6Probe || (connection && !connection->launched))
+            if (tailnetSwitch || manualRefresh || publicIpv6Probe || devicePower || (connection && !connection->launched))
                 return;
             if (localPresence && localPresence->scanning())
                 return;

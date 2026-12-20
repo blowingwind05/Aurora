@@ -56,7 +56,7 @@ Windows CI 另从便携树运行 `Aurora.exe --check-native`，限制 PATH 并�
 
 ### Windows 虚拟显示器
 
-Windows x64 安装包提供可选的虚拟显示驱动任务。首次安装时默认不勾选；检测到 Aurora 安装的设备时，会自动勾选以升级到 SignPath Foundation 签名的 MttVDD 26.12.3。取消勾选会移除 Aurora 安装的驱动，手动移除后再次运行安装包仍默认不勾选。 [MttVDD 26.12.3](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/26.12.3)
+Windows x64 正式安装器自动安装或升级 Aurora 管理的 [MttVDD 26.12.3](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/26.12.3)，卸载时只移除 Aurora 管理的虚拟显示器。
 
 如果检测到 UU 远程的 GameViewer 等其他虚拟显示适配器，安装确认页会提示同类 UMDF 驱动将短暂重启，远程画面可能中断。手动运行安装工具时会列出检测到的适配器，确认后才继续。安装工具会检查待命输出，恢复显示布局，并回读、尝试恢复物理屏原有的 HDR 开关状态。安装、升级、重新加载和移除驱动时都保留物理屏的 HDR 设置。
 

@@ -15,6 +15,7 @@ Item {
             online: true
             canConnect: true
             supportsPower: false
+            canQueryPower: false
             lanAddress: "192.0.2.10"
             tailscaleAddress: ""
             ipv6Address: ""
@@ -73,6 +74,10 @@ Item {
             catalog.setProperty(0, "online", false)
             tryCompare(reason, "text", "设备离线。")
             catalog.set(0, { online: true, canConnect: true, supportsPower: true })
+            tryCompare(restart, "enabled", true)
+            catalog.setProperty(0, "supportsPower", false)
+            tryCompare(restart, "enabled", false)
+            catalog.setProperty(0, "canQueryPower", true)
             tryCompare(restart, "enabled", true)
             compare(shutdown.enabled, true)
             compare(reason.visible, false)

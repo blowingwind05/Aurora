@@ -28,6 +28,7 @@ public:
     bool isReady() const;
     void ping(Reply<QString> reply);
     void capabilities(Reply<QJsonObject> reply);
+    void requestPower(bool restart, std::function<bool()> stillCurrent, Reply<bool> reply);
     void lockState(Reply<LockState> reply);
     void readClipboard(Reply<QString> reply);
     void writeClipboard(const QString &text, Reply<bool> reply);

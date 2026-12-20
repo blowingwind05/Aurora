@@ -4,7 +4,7 @@
 
 ## Windows 实现与本机开关
 
-Windows 安装器提供可选的「高级隐私屏保」。使用便携版时，可在被控 Windows 上单独运行同一构建中的 `AuroraPrivacySetup.exe`。确认管理员提示后，安装器在本机签署组件，将它部署到 `%ProgramFiles%\Aurora Privacy Add-on`。运行新版便携 Aurora 后，从控制中心开启隐私屏保即可使用高级模式。更新组件时运行新版独立安装器。卸载时，可从 Windows「已安装的应用」移除 Aurora Enhanced Privacy。 [独立安装器](../../packaging/AuroraPrivacySetup.iss) · [签名说明](../../../docs/signing.md)
+Windows 正式安装器自动配置高级隐私屏保。使用便携版时，可在被控 Windows 上单独运行同一构建中的 `AuroraPrivacySetup.exe`。确认管理员提示后，安装器在本机签署组件，将它部署到 `%ProgramFiles%\Aurora Privacy Add-on`。运行新版便携 Aurora 后，从控制中心开启隐私屏保即可使用高级模式。更新组件时运行新版独立安装器。卸载时，可从 Windows「已安装的应用」移除 Aurora Enhanced Privacy。 [独立安装器](../../packaging/AuroraPrivacySetup.iss) · [签名说明](../../../docs/signing.md)
 
 完整安装器将自己的组件部署到 `%ProgramFiles%\Aurora Privacy`。两种组件均存在时，宿主优先使用完整安装器的组件。各自卸载时只清理本安装器部署的组件与证书。没有已安装的高级组件时使用标准遮罩。 [Windows 安装器](../../packaging/AuroraSetup.iss)
 

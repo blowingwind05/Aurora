@@ -28,6 +28,7 @@ AppName=Aurora
 AppVersion={#AuroraVersion}
 VersionInfoVersion={#AuroraVersion}
 DefaultDirName={autopf}\Aurora
+UsePreviousAppDir=yes
 DisableDirPage=no
 DisableProgramGroupPage=yes
 UninstallFilesDir={code:UninstallDirectory}
@@ -63,16 +64,6 @@ Type: files; Name: "{app}\Components\Host\portable-host-setup"
 [Dirs]
 Name: "{commonpf64}\Aurora Installer"; Check: HasProtectedUninstaller; Flags: uninsalwaysuninstall
 
-[Tasks]
-#ifdef AuroraVirtualDisplay
-Name: virtualdisplay; Description: "Install virtual display driver (MttVDD 26.12.3, required for blank-screen privacy and extra virtual displays)"; Flags: unchecked
-#endif
-Name: privacyoverlay; Description: "Enable enhanced privacy (UIAccess, installs a local signing certificate)"; Flags: unchecked
-#ifdef AuroraHostServicePayload
-Name: hostservice; Description: "Enable hosting while Windows is locked"
-Name: hostservice\migratepairs; Description: "Authorize copying this Windows user's paired controllers and host certificate and key into the protected service"; Flags: unchecked
-#endif
-
 [Icons]
 Name: "{autoprograms}\Aurora"; Filename: "{app}\Aurora.exe"; WorkingDir: "{app}"
 #endif
@@ -84,8 +75,6 @@ Source: "{#AuroraHostServicePayload}"; Flags: dontcopy
 
 [Code]
 const
-  HostServiceTask = 'hostservice';
-  HostMigrationTask = 'hostservice\migratepairs';
   HostServiceKey = 'SYSTEM\CurrentControlSet\Services\AuroraHostService';
   HostServiceDirectory = '{commonpf64}\Aurora Host Service';
   HostProfileDirectory = '{commonappdata}\Aurora Host Service';
@@ -205,25 +194,24 @@ const
   ServiceNotFound = 1060;
   RestartRequired = 3010;
 #ifdef AuroraVirtualDisplay
-  VirtualDisplayTask = 'virtualdisplay';
   VirtualDisplayHelper = 'Install Virtual Display.exe';
   VirtualDisplayHash = '{#GetSHA256OfFile(AuroraSourceDir + "\Install Virtual Display.exe")}';
 #endif
-  PrivacyTask = 'privacyoverlay';
   PrivacyHelper = 'AuroraPrivacyOverlay.exe';
   PrivacyDirectory = '{commonpf64}\Aurora Privacy';
   PrivacyAddOnDirectory = '{commonpf64}\Aurora Privacy Add-on';
   ProtectedInstallerDirectory = '{commonpf64}\Aurora Installer';
-  ProtectedUninstallerSetting = 'ProtectedPrivacyUninstaller';
+  { Pinned ViGEmBus 1.22.0 bootstrapper DefaultProdCode. }
+  GamepadProduct = '{966606F3-2745-49E9-BF15-5C3EAA4E9077}';
+  DriverOwnerKey = 'SOFTWARE\Aurora\InstalledDrivers';
 
 var
   GamepadRestartPending: Boolean;
   PrivacyWarning: String;
   ProtectedUninstaller: Boolean;
-  FoundInstalledPrivacyOverlay: Boolean;
   HostServiceDeferred: Boolean;
 #ifdef AuroraVirtualDisplay
-  FoundInstalledVirtualDisplay, FoundOtherVirtualDisplay: Boolean;
+  FoundOtherVirtualDisplay: Boolean;
   VirtualDisplayHelperPath: String;
   DisplayDriverRestartPending: Boolean;
   DisplayDriverError: String;
@@ -242,28 +230,7 @@ begin
     Result := ExpandConstant('{app}');
 end;
 
-procedure RegisterPreviousData(PreviousDataKey: Integer);
-begin
-  if ProtectedUninstaller then
-    SetPreviousData(PreviousDataKey, ProtectedUninstallerSetting, '1');
-end;
-
 #include "PrivacyOverlaySetup.issinc"
-
-function HasExplicitTaskOptions: Boolean;
-var
-  I: Integer;
-  Argument: String;
-begin
-  Result := True;
-  for I := 1 to ParamCount do
-  begin
-    Argument := Lowercase(ParamStr(I));
-    if (Pos('/tasks=', Argument) = 1) or (Pos('/mergetasks=', Argument) = 1) or
-       (Pos('/loadinf=', Argument) = 1) then Exit;
-  end;
-  Result := False;
-end;
 
 #ifdef AuroraVirtualDisplay
 function ExtractVirtualDisplayHelper: String;
@@ -292,29 +259,9 @@ procedure InitializeWizard;
 begin
 #ifdef AuroraVirtualDisplay
   try
-    FoundInstalledVirtualDisplay := ProbeVirtualDisplay(ExtractVirtualDisplayHelper, '/probe-owned');
     FoundOtherVirtualDisplay := ProbeVirtualDisplay(ExtractVirtualDisplayHelper, '/probe-conflicts');
   except
-    FoundInstalledVirtualDisplay := False;
-    FoundOtherVirtualDisplay := False;
-    Log('Virtual display probe skipped during wizard initialization: ' + GetExceptionMessage);
-  end;
-  if not HasExplicitTaskOptions then
-  begin
-    if FoundInstalledVirtualDisplay then WizardSelectTasks(VirtualDisplayTask)
-    else WizardSelectTasks('!' + VirtualDisplayTask);
-  end;
-#endif
-  { Inno restores remembered tasks. Also resume an already provisioned overlay. }
-  FoundInstalledPrivacyOverlay := FileExists(ExpandConstant(PrivacyDirectory + '\' + PrivacyHelper)) and
-    RunPrivacyProvisioning('Probe', '');
-  if FoundInstalledPrivacyOverlay and not HasExplicitTaskOptions and not WizardIsTaskSelected(PrivacyTask) then
-    WizardSelectTasks(PrivacyTask);
-#ifdef AuroraHostServicePayload
-  if not HasExplicitTaskOptions then
-  begin
-    if RegKeyExists(HKLM, HostServiceKey) then WizardSelectTasks(HostServiceTask);
-    WizardSelectTasks('!' + HostMigrationTask);
+    Log('Virtual display probe skipped: ' + GetExceptionMessage);
   end;
 #endif
 end;
@@ -323,33 +270,10 @@ function UpdateReadyMemo(const Space, NewLine, MemoUserInfoInfo, MemoDirInfo,
   MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 begin
   Result := MemoDirInfo + NewLine + NewLine +
-    'ViGEmBus virtual gamepad driver will be installed if it is missing.';
+    'Aurora will configure remote hosting, drivers and enhanced privacy (including a local signing certificate).';
 #ifdef AuroraVirtualDisplay
-  if WizardIsTaskSelected(VirtualDisplayTask) then
-  begin
-    Result := Result + NewLine + NewLine + 'Virtual display driver (MttVDD 26.12.3)' + NewLine +
-      Space + 'Setup will install or upgrade the driver and restore your display layout and HDR settings.';
-    if FoundOtherVirtualDisplay then
-      Result := Result + NewLine + Space + 'Another virtual display driver was detected. ' +
-        'Sibling UMDF display drivers will briefly restart and remote sessions may be interrupted.';
-  end
-  else if FoundInstalledVirtualDisplay then
-    Result := Result + NewLine + 'Setup will remove the Aurora virtual display driver.';
-#endif
-  if WizardIsTaskSelected(PrivacyTask) then
-    Result := Result + NewLine + NewLine + 'Enhanced privacy overlay (UIAccess)' + NewLine +
-      Space + 'Setup will install a local, public code-signing certificate for this Windows PC.';
-#ifdef AuroraHostServicePayload
-  if WizardIsTaskSelected(HostServiceTask) then
-  begin
-    Result := Result + NewLine + NewLine + 'Aurora host service' + NewLine +
-      Space + 'Setup will register the service for manual startup and leave it stopped.';
-    if WizardIsTaskSelected(HostMigrationTask) then
-      Result := Result + NewLine + Space +
-        'During first setup, copy this Windows user''s paired controllers and host certificate and key.';
-  end
-  else if RegKeyExists(HKLM, HostServiceKey) then
-    Result := Result + NewLine + NewLine + 'Setup will remove the lock-screen service and its separate profile.';
+  if FoundOtherVirtualDisplay then
+    Result := Result + NewLine + 'Display drivers may briefly restart and interrupt remote sessions.';
 #endif
 end;
 
@@ -369,12 +293,57 @@ begin
     SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
+function MsiQueryProductState(Product: String): Integer;
+  external 'MsiQueryProductStateW@msi.dll stdcall';
+function MsiGetProductInfo(Product, PropertyName, Buffer: String; var Count: Cardinal): Integer;
+  external 'MsiGetProductInfoW@msi.dll stdcall';
+
+function GamepadStamp: String;
+var
+  Cached: String;
+  Count: Cardinal;
+begin
+  Result := '';
+  if MsiQueryProductState(GamepadProduct) <> 5 then Exit;
+  Count := 1024;
+  SetLength(Cached, Count);
+  if MsiGetProductInfo(GamepadProduct, 'LocalPackage', Cached, Count) <> 0 then Exit;
+  SetLength(Cached, Count);
+  if not FileExists(Cached) then Exit;
+  try
+    Result := Cached + '|' + GetSHA256OfFile(Cached);
+  except
+    Log('Could not verify the cached ViGEmBus package.');
+  end;
+end;
+
+procedure RemoveOwnedGamepad;
+var
+  Stamp: String;
+  Code: Integer;
+begin
+  if not RegQueryStringValue(HKLM64, DriverOwnerKey, 'ViGEmBus', Stamp) then Exit;
+  if (Stamp <> '') and (CompareText(Stamp, GamepadStamp) = 0) then
+  begin
+    { Never execute a command or use a product code supplied by the registry marker. }
+    if not Exec(ExpandConstant('{sys}\msiexec.exe'), '/x ' + GamepadProduct + ' /qn /norestart',
+        ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code) then
+      RaiseException('Could not start ViGEmBus removal: ' + SysErrorMessage(Code));
+    if (Code <> 0) and (Code <> 1605) and (Code <> RestartRequired) then
+      RaiseException(Format('Could not remove ViGEmBus (error %d). Retry uninstalling Aurora.', [Code]));
+    GamepadRestartPending := Code = RestartRequired;
+  end
+  else Log('ViGEmBus ownership changed or cannot be verified. Leaving the driver installed.');
+  RegDeleteValue(HKLM64, DriverOwnerKey, 'ViGEmBus');
+  RegDeleteKeyIfEmpty(HKLM64, DriverOwnerKey);
+  RegDeleteKeyIfEmpty(HKLM64, 'SOFTWARE\Aurora');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
-  Installer: String;
-  ExistingProtectedInstall: Boolean;
-  ServiceNeedsProtectedUninstaller: Boolean;
+  Installer, Stamp: String;
+  AlreadyRegistered: Boolean;
   AppPath: String;
 begin
   Result := '';
@@ -395,30 +364,15 @@ begin
     Result := 'Choose an application folder outside the protected Aurora installer and privacy overlay directories.';
     Exit;
   end;
-  ExistingProtectedInstall := FoundInstalledPrivacyOverlay or (GetPreviousData(ProtectedUninstallerSetting, '') = '1');
-  ServiceNeedsProtectedUninstaller := RegKeyExists(HKLM, HostServiceKey);
 #ifdef AuroraHostServicePayload
-  { The installed app includes the same opt-in entry point for users who defer Setup. }
-  ServiceNeedsProtectedUninstaller := True;
-  if WizardIsTaskSelected(HostServiceTask) then
-  begin
-    HostServiceDeferred := not VerifyHostSetupUser;
-    if HostServiceDeferred then
-      Log('The original and elevated Windows identities could not be matched. Continuing with the standard Aurora installation.');
-  end;
+  HostServiceDeferred := not VerifyHostSetupUser;
+  if HostServiceDeferred then Log('Could not verify the console user. Host setup deferred.');
 #endif
-  if ExistingProtectedInstall or ServiceNeedsProtectedUninstaller or WizardIsTaskSelected(PrivacyTask) then
+  ProtectedUninstaller := RunPrivacyProvisioning('Prepare', '');
+  if not ProtectedUninstaller then
   begin
-    ProtectedUninstaller := RunPrivacyProvisioning('Prepare', '');
-    if not ProtectedUninstaller then
-    begin
-      if ExistingProtectedInstall or ServiceNeedsProtectedUninstaller then
-      begin
-        Result := 'Could not verify the protected Aurora uninstaller for this upgrade. See the setup log.';
-        Exit;
-      end;
-      PrivacyWarning := 'Setup could not enable the enhanced privacy overlay. Standard privacy mode is available.';
-    end;
+    Result := 'Could not prepare the protected Aurora uninstaller. See the setup log.';
+    Exit;
   end;
   if not QueryGamepadDriver(Code) then
   begin
@@ -449,6 +403,7 @@ begin
     Exit;
   end;
 
+  AlreadyRegistered := MsiQueryProductState(GamepadProduct) <> -1;
   Log('Installing the bundled ViGEmBus driver.');
   if not Exec(Installer, '/exenoui /qn /norestart', ExpandConstant('{tmp}'),
     SW_HIDE, ewWaitUntilTerminated, Code) then
@@ -462,6 +417,13 @@ begin
     Result := Format('ViGEmBus installation failed (exit code %d).', [Code])
   else if not QueryGamepadDriver(Code) or (Code <> 0) then
     Result := Format('The ViGEmBus installer finished, but Windows could not confirm the driver (error %d).', [Code]);
+
+  if (Result = '') and not AlreadyRegistered then
+  begin
+    Stamp := GamepadStamp;
+    if (Stamp = '') or not RegWriteStringValue(HKLM64, DriverOwnerKey, 'ViGEmBus', Stamp) then
+      Log('ViGEmBus ownership could not be recorded. Uninstall will preserve it.');
+  end;
 end;
 
 #ifdef AuroraVirtualDisplay
@@ -471,8 +433,7 @@ var
   Arguments: String;
 begin
   try
-    Arguments := Command;
-    if WizardSilent then Arguments := Arguments + '-silent';
+    Arguments := Command + '-silent';
     if not Exec(ExtractVirtualDisplayHelper, Arguments, ExpandConstant('{tmp}'),
       SW_HIDE, ewWaitUntilTerminated, Code) then
       DisplayDriverError := 'Could not start virtual display driver ' + Operation + ': ' + SysErrorMessage(Code)
@@ -501,43 +462,23 @@ begin
   end;
 end;
 
-procedure RemoveVirtualDisplay;
-begin
-  ConfigureVirtualDisplay('/remove', 'removal');
-end;
 #endif
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssPostInstall then Exit;
 #ifdef AuroraVirtualDisplay
-  if WizardIsTaskSelected(VirtualDisplayTask) then InstallVirtualDisplay
-  else if FoundInstalledVirtualDisplay then RemoveVirtualDisplay;
+  InstallVirtualDisplay;
 #endif
-  if PrivacyWarning <> '' then Log(PrivacyWarning);
-  if not ProtectedUninstaller then Exit;
-  if WizardIsTaskSelected(PrivacyTask) then
+  if not InstallPrivacyOverlay then
   begin
-    if not InstallPrivacyOverlay then
-      PrivacyWarning := 'Setup could not enable the enhanced privacy overlay. Standard privacy mode is available.';
-  end
-  else if DirExists(ExpandConstant(PrivacyDirectory)) then
-  begin
-    if not RunPrivacyProvisioning('Remove', '') then
-      PrivacyWarning := 'Setup could not remove the previous enhanced privacy overlay. See the setup log.';
+    PrivacyWarning := 'Setup could not enable enhanced privacy. Standard privacy mode is available.';
+    Log(PrivacyWarning);
   end;
-
-  if PrivacyWarning <> '' then Log(PrivacyWarning);
 #ifdef AuroraHostServicePayload
-  if WizardIsTaskSelected(HostServiceTask) then
-  begin
-    if not HostServiceDeferred then
-      HostServiceError := not RunHostSetup('Install', WizardIsTaskSelected(HostMigrationTask));
-  end
-  else if RegKeyExists(HKLM, HostServiceKey) or DirExists(ExpandConstant(HostProfileDirectory)) or
-     DirExists(ExpandConstant(HostServiceDirectory)) or DirExists(ExpandConstant(HostControlDirectory)) or
-     DirExists(ExpandConstant(HostServiceDirectory + '.previous')) then
-    ApplyHostSetup('Remove', False);
+  { Never import a user's pairing keys implicitly during a new service install. }
+  if not HostServiceDeferred then
+    HostServiceError := not RunHostSetup('Install', False);
 #endif
 end;
 
@@ -582,13 +523,13 @@ begin
     RaiseException('Could not verify the installed virtual display helper. Repair Aurora and retry uninstalling.');
   if not ProbeVirtualDisplay(Helper, '/probe-owned') then Exit;
   if not Exec(Helper, '/remove-silent', ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code) then
-    Log('Could not start virtual display removal: ' + SysErrorMessage(Code))
+    RaiseException('Could not start virtual display removal: ' + SysErrorMessage(Code))
   else if Code = 170 then
     RaiseException('End active virtual display sessions, then retry uninstalling Aurora.')
   else if Code = RestartRequired then
-    Log('Virtual display removal requires a Windows restart to complete cleanup.')
+    DisplayDriverRestartPending := True
   else if Code <> 0 then
-    Log(Format('Virtual display removal returned Windows error %d: %s', [Code, SysErrorMessage(Code)]));
+    RaiseException(Format('Virtual display removal returned Windows error %d: %s', [Code, SysErrorMessage(Code)]));
 end;
 #endif
 
@@ -608,6 +549,15 @@ begin
   if DirExists(ExpandConstant(PrivacyDirectory)) then
     if not RunPrivacyProvisioning('Remove', '') then
       RaiseException('Could not remove the enhanced privacy overlay. Close any active Aurora host session and retry uninstalling.');
+  RemoveOwnedGamepad;
+end;
+
+function UninstallNeedRestart: Boolean;
+begin
+  Result := GamepadRestartPending;
+#ifdef AuroraVirtualDisplay
+  Result := Result or DisplayDriverRestartPending;
+#endif
 end;
 
 function GetCustomSetupExitCode: Integer;
@@ -621,6 +571,6 @@ begin
   if (DisplayDriverError <> '') and WizardSilent then
     Result := 1;
 #endif
-  { Service provisioning failures do not prevent use of the desktop app. }
+  if WizardSilent and (HostServiceError or HostServiceDeferred or (PrivacyWarning <> '')) then Result := 1;
 end;
 #endif

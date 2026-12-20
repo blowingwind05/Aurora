@@ -135,6 +135,7 @@ AuroraMainWindow {
             // Write the role every time. ListModel.set retains roles omitted by a row.
             const row = Object.assign({}, rows[i], {
                 supportsPower: rows[i].supportsPower === true,
+                canQueryPower: rows[i].canQueryPower === true,
                 ipv6Address: rows[i].ipv6Address || ""
             })
             let existing = i
@@ -203,7 +204,8 @@ AuroraMainWindow {
         if (snapshot.deviceAccess !== "ready" || snapshot.deviceEpoch !== epoch || !deviceId)
             return
         const matching = (snapshot.devices || []).filter(function(row) { return row.deviceId === deviceId })
-        if (matching.length === 1 && matching[0].online === true && matching[0].supportsPower === true)
+        if (matching.length === 1 && matching[0].online === true &&
+                (matching[0].supportsPower === true || matching[0].canQueryPower === true))
             auroraBridge.send(restart ? "device-power-restart" : "device-power-shutdown", deviceId, epoch)
     }
     onNavigationRequested: function(destination) {

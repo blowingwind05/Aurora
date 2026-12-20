@@ -15,7 +15,7 @@ Aurora 是面向自有设备的开源远程桌面与串流应用，覆盖 Window
 ## 开始使用
 
 1. **启动 Aurora**
-   - **Windows**：便携包直接运行目录中的 `Aurora.exe`（移动时保留整个目录）；如果此前装过旧版安装器，先在「Windows 设置 → 已安装的应用」卸载旧版再安装新版。
+   - **Windows**：便携包直接运行目录中的 `Aurora.exe`（移动时保留整个目录）；正式安装版可直接运行新版安装器升级，默认沿用上次的安装路径。
    - **macOS**：解压后直接从访达打开 **Aurora**。
 2. **登录账号并开启本机被控**
    - 在「Tailscale 账户」登录同一账号。
@@ -28,7 +28,8 @@ Aurora 是面向自有设备的开源远程桌面与串流应用，覆盖 Window
 
 - **Tailscale 网络来源**：macOS 使用内置节点；Windows 可在「Tailscale 账户」切换内置节点或系统客户端。内置节点首次登录跳转 Tailscale 官方网页，后续账号切换与状态均在 Aurora 内管理，不会干扰本机已有的系统 Tailscale。
 - **关闭行为与开机自启**：关闭主窗口时，Windows 默认收进系统托盘，macOS 默认隐藏到菜单栏。可在「设置 → 通用」调整关闭方式和登录自启动。偏好设置保存在当前用户配置目录。
-- **Windows 远程手柄**：依赖 ViGEmBus 驱动。安装器会在驱动缺失时自动安装；便携版可直接运行随包附带的 `Components/ViGEmBus` 安装程序。
+- **Windows 安装版**：安装器自动配置被控服务、虚拟显示器、高级隐私屏保和缺失的 ViGEmBus 手柄驱动。高级屏保使用[本机签名证书](docs/signing.md)。请先结束远控再升级。首次安装服务不会自动复制用户目录中的旧配对私钥。已部署服务原地升级时保留配对。
+- **手柄驱动归属**：安装器仅记录由本次安装新增的 ViGEmBus 产品及其 Windows Installer 缓存路径和摘要。卸载时只移除记录仍匹配的驱动。已有、已被替换或归属不明的驱动会保留。其他软件后来开始共用同一份驱动时无法自动识别。便携版可手动运行 `Components/ViGEmBus` 中的安装程序。
 - **Windows 便携版高级隐私屏保**：在被控 Windows 上运行同构建产物中的 `AuroraPrivacySetup.exe` 并确认管理员提示，之后在控制中心开启隐私屏保即自动走 UIAccess 高级遮罩。详见 [高级隐私屏保](desktop/runtime/host/PrivacyScreensaver.md)。
 
 ## 项目导航

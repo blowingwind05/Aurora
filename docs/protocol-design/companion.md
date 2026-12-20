@@ -70,6 +70,9 @@
 - **约束**：UTF-8 文本不超过 256 KiB、不含空字符（`\0`）；读取时自动跳过密码管理器等标记的隐私/敏感剪贴板格式（Windows `ExcludeClipboardContentFromMonitorProcessing` 等，macOS `org.nspasteboard.ConcealedType` 等）。
 
 ### 3.5 `system.power`
+
+Windows 和 macOS 设备卡片保留已声明 `AuroraPower` 的 HTTPS 操作。缺少该字段时，已识别的在线 Tailnet 被控设备可以进入确认弹窗。确认后通过当前账号和节点取得短期授权与宿主指纹，使用双向 TLS 查询 `system.capabilities`。内置节点走租约提供的伴生端口，系统节点走 43827。仅在协议匹配、声明 `power` 且节点仍有效时发送一次。应答必须确认同一动作，超时或断开均不重发。
+
 - **Params**：`{ "action": "lock" | "sleep" | "restart" | "shutdown", "dryRun": false }`
 - **Result**：`{ "accepted": true, "action": "restart" }`
 

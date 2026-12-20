@@ -117,6 +117,43 @@ private slots:
         });
         QTRY_COMPARE(replies, 2);
     }
+    void confirmedPowerUsesPairedConnection() {
+        QStringList calls;
+        CompanionPlatform platform{};
+        platform.power = [&](const QString &action) {
+            calls.append(action);
+            return action == "shutdown" ? QStringLiteral("denied") : QString{};
+        };
+        HostCompanionServer mock(layout, dir.path(), platform);
+        QString error;
+        QVERIFY2(mock.start(error, QHostAddress::LocalHost, 0, pin), qPrintable(error));
+        CompanionClient client("127.0.0.1", mock.serverPort(), pin, identity);
+        client.start();
+        QTRY_VERIFY(client.isReady());
+        QList<bool> replies;
+        auto done = [&](bool accepted, QString) { replies.append(accepted); };
+        client.requestPower(true, [] { return true; }, done);
+        QTRY_COMPARE(replies.size(), 1);
+        QVERIFY(replies.last());
+        client.requestPower(false, [] { return false; }, done);
+        QTRY_COMPARE(replies.size(), 2);
+        QVERIFY(!replies.last());
+        QCOMPARE(calls.size(), 1);
+        client.requestPower(false, [] { return true; }, done);
+        QTRY_COMPARE(replies.size(), 3);
+        QVERIFY(!replies.last());
+        QCOMPARE(calls, (QStringList{"restart", "shutdown"}));
+
+        CompanionClient unsupported("127.0.0.1", server.serverPort(), pin, identity);
+        unsupported.start();
+        QTRY_VERIFY(unsupported.isReady());
+        unsupported.requestPower(true, [] { return true; }, [&](bool ok, QString reason) {
+            QCOMPARE(reason, QStringLiteral("unsupported"));
+            replies.append(ok);
+        });
+        QTRY_COMPARE(replies.size(), 4);
+        QVERIFY(!replies.last());
+    }
     void clipboardPayloadBounds() {
         CompanionClient client("127.0.0.1", server.serverPort(), pin, identity);
         client.start();

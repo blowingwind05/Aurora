@@ -60,6 +60,7 @@ struct Device
 
     bool canConnect() const;
     bool supportsPower() const;
+    bool canQueryPower() const { return online && tailnetVisible && canConnect() && !address.isNull(); }
 };
 
 struct NetworkSnapshot

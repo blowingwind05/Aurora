@@ -130,7 +130,7 @@ Item {
                     required property int index
                     required property var model
                     deviceEpoch: page.deviceEpoch
-                    supportsPower: model.supportsPower === true
+                    supportsPower: model.supportsPower === true || model.canQueryPower === true
                     ipv6Address: model.ipv6Address || ""
                     autoUnlockEnabled: model.autoUnlockEnabled === true
                     hasSavedPassword: model.hasSavedPassword === true

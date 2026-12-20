@@ -157,6 +157,8 @@ private:
     void initializeStreamSessions(const QString &applicationDirectory);
     void initializeDevicePower(const QString &runtime);
     bool handleDevicePower(const QString &action, const QJsonObject &request);
+    void beginCompanionPower(const Aurora::Discovery::Device &device);
+    void sendCompanionPower();
     void tryPowerRoute();
     void checkPowerRoute();
     void settleDevicePower(const QString &message = {}, bool failed = false);
@@ -433,7 +435,13 @@ private:
         quint64 relayRequest = 0;
         quint64 check = 0;
         std::shared_ptr<aurora::tailscale::StreamLease> relay;
+        quint64 exchange = 0;
+        quint64 generation = 0;
+        QHostAddress peerAddress;
+        QByteArray pin;
+        QPointer<Aurora::CompanionClient> client;
     };
+    std::unique_ptr<Aurora::Pairing::Client::TailnetExchange> powerExchange;
     std::unique_ptr<Aurora::Stream::Control::Adapter> powerAdapter;
     QString powerRuntime;
     std::optional<DevicePowerAttempt> devicePower;

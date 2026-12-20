@@ -490,8 +490,7 @@ Item {
 
             viewer.showMaximized()
             tryCompare(viewer, "visibility", Window.Maximized)
-            compare(viewer.videoViewport.x, 0)
-            tryVerify(() => viewer.videoViewport.width === viewer.width
+            tryVerify(() => viewer.videoViewport.x === 0 && viewer.videoViewport.width === viewer.width
                       && viewer.videoViewport.height === viewer.height - viewer.videoTop)
             tryCompare(viewer.session, "lastViewport", viewer.videoViewport)
             compare(findChild(viewer.contentItem, "streamResizeHandle-" + Qt.RightEdge), null)

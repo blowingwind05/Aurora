@@ -296,7 +296,9 @@ void consumer()
     CHECK(visible.size() == 2);
     CHECK(visible[0].id == desk.id && visible[1].id == lap.id);
     const auto row = qtDeviceRow(visible[0], "file:///fixture.webp");
-    CHECK(row.size() == 9);
+    CHECK(row.size() == 10);
+    CHECK(row.value("canQueryPower").toBool());
+    CHECK(!visible[1].canQueryPower());
     CHECK(row.value("deviceId").toString() == desk.id && row.value("displayName").toString() == "studio");
     CHECK(row.value("online").toBool() && row.value("canConnect").toBool());
     CHECK(row.value("supportsPower").isBool() && !row.value("supportsPower").toBool());

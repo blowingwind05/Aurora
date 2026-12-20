@@ -4,6 +4,7 @@
 #include "aurora_session.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QNetworkProxy>
 #include <QPointer>
 #include <QSslKey>
@@ -166,6 +167,29 @@ void CompanionClient::readReplies()
     }
     if (self && source == socket_ && ready_ && socket_->bytesAvailable() > frameLimit)
         dropSocket("Oversized companion response");
+}
+
+void CompanionClient::requestPower(bool restart, std::function<bool()> stillCurrent, Reply<bool> reply)
+{
+    capabilities([this, restart, stillCurrent, reply](QJsonObject caps, QString error) {
+        if (!error.isEmpty()) return reply(false, error);
+        const auto protocol = caps.value("protocol").toString().toUtf8();
+        auto supported = aurora_agent_capabilities(protocol.constData(), protocol.size());
+        for (const auto &value : caps.value("features").toArray()) {
+            const auto feature = value.toString().toUtf8();
+            aurora_agent_feature(&supported, feature.constData(), feature.size());
+        }
+        if (!supported.verified || !supported.power)
+            return reply(false, QStringLiteral("unsupported"));
+        if (!stillCurrent || !stillCurrent())
+            return reply(false, QStringLiteral("cancelled"));
+        const auto action = restart ? QStringLiteral("restart") : QStringLiteral("shutdown");
+        request("system.power", {{"action", action}}, [reply, action](QJsonObject result, QString error) {
+            const bool accepted = error.isEmpty() && result.value("accepted").toBool() &&
+                                  result.value("action").toString() == action;
+            reply(accepted, error);
+        });
+    });
 }
 
 void CompanionClient::capabilities(Reply<QJsonObject> reply)
