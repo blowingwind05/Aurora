@@ -42,7 +42,7 @@ class AuroraMobileProtocolAndTouchTest {
     @Test
     fun launchUsesOneHostFilteredPlan() {
         val auto = AuroraNative.videoPlan(0, 0x30301, true, true, true, true)
-        assertEquals(AuroraNative.VideoPlan(0x301, 2, true, false), auto)
+        assertEquals(AuroraNative.VideoPlan(0x3301, 3, true, false), auto)
         val fallback = AuroraNative.videoPlan(3, 0xC0101, true, true, true, true)
         assertEquals(AuroraNative.VideoPlan(0x101, 2, false, true), fallback)
         val fields = requireNotNull(AuroraNative.launchFields(2580, 1080, 120, fallback.hdr, fallback.yuv444, true, false))

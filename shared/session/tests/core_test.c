@@ -641,7 +641,13 @@ static void test_live_rate_confirmation(void) {
 static void test_video_negotiation(void) {
     const uint32_t all = 0x7f0301;
     aurora_video_plan_t p = aurora_video_plan_build(AURORA_CODEC_AUTO, all, true, true, true, true);
-    assert(p.codec == AURORA_CODEC_HEVC && p.formats == 0x301 && p.hdr && p.yuv444);
+    assert(p.codec == AURORA_CODEC_AV1 && p.formats == 0x3301 && p.hdr && p.yuv444);
+    p = aurora_video_plan_build(AURORA_CODEC_AUTO, all, false, true, false, false);
+    assert(p.codec == AURORA_CODEC_HEVC && p.formats == 0x101);
+    p = aurora_video_plan_build(AURORA_CODEC_AUTO, 0x101, true, true, false, false);
+    assert(p.codec == AURORA_CODEC_HEVC && p.formats == 0x101);
+    p = aurora_video_plan_build(AURORA_CODEC_AUTO, 0x10301, true, true, true, false);
+    assert(p.codec == AURORA_CODEC_HEVC && p.formats == 0x301 && p.hdr);
     p = aurora_video_plan_build(AURORA_CODEC_AV1, all, true, true, true, false);
     assert(p.codec == AURORA_CODEC_AV1 && p.formats == 0x3301 && p.hdr && !p.yuv444);
     p = aurora_video_plan_build(AURORA_CODEC_AV1, all, false, true, true, false);
@@ -653,7 +659,9 @@ static void test_video_negotiation(void) {
     p = aurora_video_plan_build(AURORA_CODEC_H264, all, true, true, true, true);
     assert(p.formats == 1 && !p.hdr && p.yuv444);
     assert(aurora_video_plan_build(0, 0, true, true, true, true).formats == 1);
-    assert(aurora_video_plan_build(0, all, true, false, true, true).formats == 1);
+    assert(aurora_video_plan_build(0, all, true, false, true, true).formats == 0x3001);
+    assert(aurora_video_plan_build(0, all, false, false, false, false).formats == 1);
+    assert(aurora_video_offer(AURORA_CODEC_AUTO, false, true, true) == 0x1101);
     assert(aurora_video_features(0x40001) == AURORA_HOST_444);
     assert(aurora_video_matching_hdr(0x301, 0x20101) == 0);
     assert(aurora_video_matching_hdr(0x3301, 0x20101) == 0x2000);

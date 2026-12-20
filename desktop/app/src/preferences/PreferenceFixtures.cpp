@@ -265,9 +265,9 @@ void arguments(const QString &directory)
     const auto fresh = stream.read();
     CHECK(args(fresh).join('|') == "--absolute-mouse|--no-quit-after");
     CHECK(args(fresh, true, false).join('|') == "--absolute-mouse|--display-mode|windowed|--no-quit-after");
-    CHECK(args(fresh, false, true).join('|') == "--absolute-mouse|--no-frame-pacing|--keep-awake|--no-quit-after|--vsync");
+    CHECK(args(fresh, false, true).join('|') == "--absolute-mouse|--no-frame-pacing|--keep-awake|--no-quit-after|--video-codec|auto|--video-decoder|auto|--vsync");
     CHECK(args(fresh, true, true).join('|') ==
-          "--absolute-mouse|--display-mode|windowed|--no-frame-pacing|--keep-awake|--no-quit-after|--vsync");
+          "--absolute-mouse|--display-mode|windowed|--no-frame-pacing|--keep-awake|--no-quit-after|--video-codec|auto|--video-decoder|auto|--vsync");
     CHECK(!QFileInfo::exists(directory));
 
     CHECK(QDir().mkpath(directory));

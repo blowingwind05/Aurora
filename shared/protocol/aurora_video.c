@@ -441,14 +441,14 @@ aurora_video_size_t aurora_video_capture(int32_t width, int32_t height, int32_t 
     return size;
 }
 
-// Auto uses HEVC when available. Manual AV1 falls back via HEVC.
+// Auto prefers AV1, then HEVC, then H.264 when available.
 // Desktop manual modes allow software decoding. Mobile supplies hardware only.
 int32_t aurora_video_offer(int32_t preference, bool hdr, bool av1, bool hevc) {
     int32_t mask = AURORA_VF_H264_MAIN;
     if (hevc && (preference == AURORA_CODEC_AUTO || preference == AURORA_CODEC_HEVC ||
                  preference == AURORA_CODEC_AV1))
         mask |= AURORA_VF_H265_MAIN | (hdr ? AURORA_VF_H265_MAIN10 : 0);
-    if (av1 && preference == AURORA_CODEC_AV1)
+    if (av1 && (preference == AURORA_CODEC_AUTO || preference == AURORA_CODEC_AV1))
         mask |= AURORA_VF_AV1_MAIN8 | (hdr ? AURORA_VF_AV1_MAIN10 : 0);
     return mask;
 }
@@ -468,6 +468,10 @@ aurora_video_plan_t aurora_video_plan_build(int32_t preference, uint32_t server,
         av1 && (features & AURORA_HOST_AV1), hevc && (features & AURORA_HOST_HEVC));
     const int32_t matched = aurora_video_matching_hdr(mask, server);
     mask = (mask & ~(AURORA_VF_AV1_MAIN10 | AURORA_VF_H265_MAIN10)) | matched;
+    // Auto should preserve requested HDR when only HEVC can carry it.
+    if (preference == AURORA_CODEC_AUTO && hdr &&
+        (matched & AURORA_VF_H265_MAIN10) && !(matched & AURORA_VF_AV1_MAIN10))
+        mask &= ~(AURORA_VF_AV1_MAIN8 | AURORA_VF_AV1_MAIN10);
 
     // Only the preferred family can enable launch-wide options.
     if (mask & AURORA_VF_AV1_MAIN8) {
@@ -536,8 +540,7 @@ int32_t aurora_video_decoder_formats(int32_t preference, bool hdr, bool yuv444,
                                      bool av1, bool hevc) {
     // This legacy API enumerates all local decoders for auto, and just the
     // preferred available family for manual queries. It is not a launch offer.
-    int32_t mask = aurora_video_offer(preference == AURORA_CODEC_AUTO ? AURORA_CODEC_AV1 : preference,
-                                      hdr, av1, hevc);
+    int32_t mask = aurora_video_offer(preference, hdr, av1, hevc);
     if (preference != AURORA_CODEC_AUTO) {
         if (mask & AURORA_VF_AV1_MAIN8) mask &= AURORA_VF_AV1_MAIN8 | AURORA_VF_AV1_MAIN10;
         else if (mask & AURORA_VF_H265_MAIN) mask &= ~AURORA_VF_H264_MAIN;
