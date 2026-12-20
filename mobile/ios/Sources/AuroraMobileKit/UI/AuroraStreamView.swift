@@ -62,7 +62,7 @@ struct AuroraStreamView: View {
     private func stage(size: CGSize, profile: HostStreamProfile) -> some View {
         let mode = profile.inputMode
         let playing = !session.watchOnly && (mode == .gamingVkPlan || mode == .virtualGamepad)
-        let interactive = !drawerOpen && !composing && phase == .active && !session.watchOnly
+        let interactive = !drawerOpen && !composing && phase == .active && !session.watchOnly && !store.unlockBusy
         let animation: Animation? = reduceMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: 0.22)
         return ZStack(alignment: .trailing) {
             ZStack {
@@ -101,6 +101,34 @@ struct AuroraStreamView: View {
                         .padding(8)
                         .disabled(!interactive)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                }
+                if !session.watchOnly && !composing {
+                    VStack(spacing: 6) {
+                        if store.streamLockState?.locked == true && store.canUnlockStream &&
+                            !store.autoUnlockEnabled(for: session.device) {
+                            Button(store.unlockBusy ? "正在解锁…" : "一键解锁") {
+                                releaseModifiers()
+                                store.unlockStreamNow()
+                            }
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(AuroraPalette.ink)
+                                .padding(.horizontal, 22).frame(minHeight: 44)
+                                .background(.white, in: Capsule())
+                                .buttonStyle(.plain)
+                                .disabled(store.unlockBusy)
+                        } else if store.unlockBusy {
+                            Text("正在解锁…").font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.white).padding(8)
+                                .background(AuroraPalette.streamHudBg, in: Capsule())
+                        }
+                        if let status = store.unlockStatus {
+                            Text(status).font(.system(size: 13)).foregroundStyle(.white)
+                                .padding(8).background(AuroraPalette.streamHudBg, in: Capsule())
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .padding(.bottom, keyboardVisible ? max(143, keyboardHeight) + 20 : 24)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
                 }
                 StreamOrb(size: size, playing: playing, keyboardHeight: keyboardVisible ? max(143, keyboardHeight) : 0,
                           obstructed: drawerOpen || composing) {

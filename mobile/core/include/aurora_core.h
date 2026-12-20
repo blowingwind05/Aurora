@@ -13,6 +13,7 @@
 #include "../../../shared/session/aurora_adaptive.h"
 #include "../../../shared/session/aurora_preferences.h"
 #include "../../../shared/session/aurora_clipboard.h"
+#include "../../../shared/session/aurora_unlock.h"
 #include "../../../shared/session/aurora_route.h"
 
 #ifdef __cplusplus

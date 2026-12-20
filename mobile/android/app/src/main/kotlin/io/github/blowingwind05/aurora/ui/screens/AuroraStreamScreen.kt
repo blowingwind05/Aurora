@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -75,6 +76,8 @@ import io.github.blowingwind05.aurora.model.VideoCodecOption
 import io.github.blowingwind05.aurora.model.VkPlanPreset
 import io.github.blowingwind05.aurora.model.WallpaperChoice
 import io.github.blowingwind05.aurora.protocol.SafetyOption
+import io.github.blowingwind05.aurora.ui.icons.AuroraIcon
+import io.github.blowingwind05.aurora.ui.icons.AuroraIconKind
 import io.github.blowingwind05.aurora.ui.theme.AuroraColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -122,6 +125,9 @@ fun AuroraStreamScreen(
     onTouchpadScroll: (Float) -> Unit,
     onViewportTransform: (Float, Float, Float) -> Unit,
     onDisconnect: () -> Unit,
+    onAutoUnlock: (Boolean) -> Unit,
+    onUnlockPassword: () -> Unit,
+    onManualUnlock: () -> Unit,
 ) {
     val context = LocalContext.current
     DisposableEffect(Unit) {
@@ -516,6 +522,24 @@ fun AuroraStreamScreen(
                 keyboardHeight = if (keyboard) keyboardHeight else 0,
                 onOpen = { page = StreamPage.Home },
             )
+            if (page == null && !session.watchOnly && session.remoteLocked &&
+                hostProfile.hasSavedPassword && (!hostProfile.autoUnlockEnabled || session.unlockRetryNeeded || session.unlockBusy)) {
+                val dockHeight = if (keyboard) with(density) { keyboardHeight.toDp() } else 0.dp
+                Row(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp + dockHeight)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White)
+                        .clickable(enabled = session.unlockReady && !session.unlockBusy,
+                            role = Role.Button, onClick = onManualUnlock)
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AuroraIcon(AuroraIconKind.KeyRound, AuroraColors.Ink, size = 18.dp)
+                    Text(if (session.unlockBusy) "正在解锁…" else "一键解锁",
+                        color = AuroraColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
 
         StreamDrawer(page, onBack = ::back, onClose = { page = null }) { current ->
@@ -567,6 +591,9 @@ fun AuroraStreamScreen(
                     onDesktop = { page = null; streamEngine.sendKeyCombo(68, 8) },
                     onTaskView = { page = null; streamEngine.sendKeyCombo(9, 8) },
                     onLock = { page = null; onRequestPower(PowerActionKind.Lock) },
+                    onAutoUnlock = onAutoUnlock,
+                    onUnlockPassword = onUnlockPassword,
+                    onManualUnlock = onManualUnlock,
                 )
                 StreamPage.SendText -> StreamTextEntry(false) {
                     onSendText(it)

@@ -44,6 +44,7 @@ public enum SheetKind: String, Identifiable, Sendable {
     case deviceMore
     case deviceApps
     case devicePower
+    case unlockPassword
     case screensaver
     case disconnect
     case addAccount
@@ -55,6 +56,7 @@ public enum SheetKind: String, Identifiable, Sendable {
         switch self {
         case .feedback: return "问题反馈"
         case .deviceMore, .devicePower: return ""
+        case .unlockPassword: return "设置解锁密码"
         case .deviceApps: return "选择启动项"
         case .screensaver: return "隐私屏保壁纸"
         case .disconnect: return "退出远控"

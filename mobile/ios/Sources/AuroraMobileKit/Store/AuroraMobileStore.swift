@@ -12,18 +12,32 @@ public final class AuroraMobileStore: ObservableObject {
         didSet { if currentView != oldValue { restartCovers(); refreshClipboard() } }
     }
     @Published public var signedIn: Bool = false {
-        didSet { if !signedIn { clearClipboardSession() } }
+        didSet {
+            if !signedIn {
+                clearClipboardSession()
+                stopUnlockPlayback()
+                unlockAccount = nil
+                unlockController.resetSession()
+            }
+        }
     }
     @Published public var activeAccount: AccountProfile? = nil {
         didSet {
             if activeAccount.map(CompanionInventory.key) != oldValue.map(CompanionInventory.key) {
                 clearClipboardSession()
+                stopUnlockPlayback()
+                unlockAccount = nil
+                unlockController.resetSession()
             }
         }
     }
     @Published public var accounts: [AccountProfile] = []
     @Published public var switchingAccountId: String? = nil {
-        didSet { restartCovers(); refreshClipboard() }
+        didSet {
+            restartCovers()
+            refreshClipboard()
+            if switchingAccountId != nil { stopUnlockPlayback() }
+        }
     }
     @Published var browserLoginURL: URL?
 
@@ -59,6 +73,7 @@ public final class AuroraMobileStore: ObservableObject {
     @Published public var remoteFiles: [TransferQueueItem] = []
 
     @Published public var activeSheet: SheetKind? = nil
+    private(set) var unlockEnableOnSave = false
     @Published public var selectedDeviceId: String = ""
     @Published public var pendingPowerAction: PowerActionKind? = nil
 
@@ -98,8 +113,26 @@ public final class AuroraMobileStore: ObservableObject {
             routeMonitor?.cancel()
             routeMonitor = nil
             clearClipboardSession()
+            stopUnlockPlayback()
         }
     }
+    @Published private(set) var unlockBusy = false
+    @Published private(set) var unlockStatus: String?
+    @Published private(set) var streamLockState: AuroraAgentLockState?
+    @Published private var unlockAccount: AuroraUnlockAccountScope?
+    private let unlockSecrets = AuroraKeychainUnlockSecretStore()
+    private var unlockPoll: Task<Void, Never>?
+    private var unlockRevision = UUID()
+    private var unlockForeground = true
+    private lazy var unlockController = AuroraUnlockController(secrets: unlockSecrets,
+        publish: { [weak self] busy, status in
+            guard let self else { return }
+            if busy != self.unlockBusy {
+                if busy { self.unlockRevision = UUID() }
+                self.unlockBusy = busy
+            }
+            if status != self.unlockStatus { self.unlockStatus = status }
+        }, lockChanged: { [weak self] state in self?.publishStreamLock(state) })
     @Published private(set) var syncClipboard = false
     @Published private var clipboardSession: StreamClipboardTarget?
     private var clipboard: StreamClipboard?
@@ -157,6 +190,149 @@ public final class AuroraMobileStore: ObservableObject {
         if let encoded = try? JSONEncoder().encode(profile) {
             UserDefaults.standard.set(encoded, forKey: "aurora.hp.\(profile.hostKey)")
         }
+    }
+
+    // Use the authenticated stable peer ID and the raw tailnet account scope.
+    func unlockSecretKey(for device: AuroraDevice) -> AuroraUnlockSecretKey? {
+        guard signedIn, switchingAccountId == nil, let account = activeAccount,
+              let scope = unlockAccount, scope.profileKey == CompanionInventory.key(account),
+              !device.hostUuid.isEmpty else { return nil }
+        let bindings = CompanionInventory.load(account).known.filter { peer, binding in
+            peer == binding.peerID && binding.hostUUID == device.hostUuid &&
+                (device.certSha256Hex == nil || binding.pin == device.certSha256Hex)
+        }
+        guard bindings.count == 1, let peer = bindings.first?.key, !peer.isEmpty else { return nil }
+        return scope.key(for: peer)
+    }
+
+    func hasUnlockPassword(for device: AuroraDevice) -> Bool {
+        guard let key = unlockSecretKey(for: device) else { return false }
+        return (try? unlockSecrets.hasPassword(for: key)) == true
+    }
+
+    func autoUnlockEnabled(for device: AuroraDevice) -> Bool {
+        guard let key = unlockSecretKey(for: device) else { return false }
+        return UserDefaults.standard.bool(forKey: key.preferenceKey)
+    }
+
+    func setAutoUnlockEnabled(_ enabled: Bool, for device: AuroraDevice) {
+        guard let key = unlockSecretKey(for: device), !enabled || hasUnlockPassword(for: device) else { return }
+        persistAutoUnlockEnabled(enabled, key: key, device: device)
+    }
+
+    private func persistAutoUnlockEnabled(_ enabled: Bool, key: AuroraUnlockSecretKey, device: AuroraDevice) {
+        objectWillChange.send()
+        UserDefaults.standard.set(enabled, forKey: key.preferenceKey)
+        guard activeSession?.device.id == device.id else { return }
+        if enabled {
+            if let target = unlockTarget() { unlockController.startAuto(target) }
+        } else {
+            unlockController.disable()
+        }
+    }
+
+    func saveUnlockPassword(_ password: String, for device: AuroraDevice,
+                            expectedKey: AuroraUnlockSecretKey, enable: Bool) throws {
+        guard unlockSecretKey(for: device) == expectedKey else { throw AuroraUnlockSecretError.invalidKey }
+        if activeSession?.device.id == device.id { unlockController.disable() }
+        try unlockSecrets.savePassword(password, for: expectedKey)
+        persistAutoUnlockEnabled(enable, key: expectedKey, device: device)
+    }
+
+    func saveUnlockPreference(_ enabled: Bool, for device: AuroraDevice,
+                              expectedKey: AuroraUnlockSecretKey) throws {
+        guard unlockSecretKey(for: device) == expectedKey else { throw AuroraUnlockSecretError.invalidKey }
+        if enabled {
+            guard try unlockSecrets.hasPassword(for: expectedKey) else {
+                throw AuroraUnlockSecretError.invalidPassword
+            }
+        }
+        persistAutoUnlockEnabled(enabled, key: expectedKey, device: device)
+    }
+
+    func clearUnlockPassword(for device: AuroraDevice, expectedKey: AuroraUnlockSecretKey) throws {
+        guard unlockSecretKey(for: device) == expectedKey else { throw AuroraUnlockSecretError.invalidKey }
+        try unlockSecrets.clearPassword(for: expectedKey)
+        persistAutoUnlockEnabled(false, key: expectedKey, device: device)
+    }
+
+    private func publishStreamLock(_ state: AuroraAgentLockState?) {
+        if streamLockState != state { streamLockState = state }
+        if let id = activeSession?.device.id, companionLockStates[id] != state {
+            companionLockStates[id] = state
+        }
+    }
+
+    private func unlockTarget() -> AuroraUnlockController.Target? {
+        guard unlockForeground, currentView == .stream, let session = activeSession, !session.watchOnly,
+              let epoch = session.displayEpoch, epoch == streamEpoch, streamEngine.connected(to: epoch),
+              let host = session.controlHost, let pin = session.device.certSha256Hex,
+              let key = unlockSecretKey(for: session.device) else { return nil }
+        let attempt = playbackAttempt
+        let account = companionEpoch
+        let current: @MainActor () -> Bool = { [weak self] in
+            guard let self, let session = self.activeSession else { return false }
+            return self.unlockForeground && self.currentView == .stream && !session.watchOnly &&
+                self.streamEpoch == epoch && session.displayEpoch == epoch &&
+                self.companionEpoch == account && self.playbackAttempt == attempt &&
+                self.streamEngine.connected(to: epoch) && session.controlHost == host &&
+                session.device.certSha256Hex == pin && self.unlockSecretKey(for: session.device) == key
+        }
+        return .init(key: key, remoteWindows: session.device.platform.lowercased().hasPrefix("windows"),
+            current: current,
+            queryLockState: { [agentClient] in await agentClient.queryLockState(host: host, certSha256Hex: pin) },
+            sendKey: { [weak self] vk, down in
+                current() && self?.streamEngine.sendKey(vk, down: down, epoch: epoch) == true
+            },
+            sendUtf8Text: { [weak self] text in
+                current() && self?.streamEngine.sendUtf8Text(text, epoch: epoch) == true
+            })
+    }
+
+    var canUnlockStream: Bool {
+        guard let session = activeSession, unlockTarget() != nil else { return false }
+        return hasUnlockPassword(for: session.device)
+    }
+
+    func unlockStreamNow() {
+        guard let target = unlockTarget() else { return }
+        unlockController.startManual(target)
+    }
+
+    func openUnlockPasswordSheet(enableOnSave: Bool = false) {
+        guard let session = activeSession, !session.watchOnly, unlockSecretKey(for: session.device) != nil else { return }
+        unlockEnableOnSave = enableOnSave
+        openSheet(.unlockPassword, deviceId: session.device.id)
+    }
+
+    private func startUnlockPlayback() {
+        guard let session = activeSession, let target = unlockTarget() else { return }
+        if autoUnlockEnabled(for: session.device) { unlockController.startAuto(target) }
+        unlockPoll?.cancel()
+        unlockPoll = Task { [weak self] in
+            while !Task.isCancelled, target.current() {
+                if let self, !self.unlockBusy {
+                    let revision = self.unlockRevision
+                    let state = await target.queryLockState()
+                    guard !Task.isCancelled, target.current() else { return }
+                    if revision == self.unlockRevision, !self.unlockBusy { self.publishStreamLock(state) }
+                }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
+        }
+    }
+
+    private func stopUnlockPlayback() {
+        unlockPoll?.cancel()
+        unlockPoll = nil
+        unlockController.playbackLost()
+        streamLockState = nil
+    }
+
+    func setUnlockForeground(_ active: Bool) {
+        guard unlockForeground != active else { return }
+        unlockForeground = active
+        if active { startUnlockPlayback() } else { stopUnlockPlayback() }
     }
 
     public func activeVkPreset(for profile: HostStreamProfile) -> VkPlanPreset {
@@ -270,6 +446,7 @@ public final class AuroraMobileStore: ObservableObject {
         devices = []
         selectedDeviceId = ""
         companionLockStates = [:]
+        unlockAccount = nil
         terminalTarget = nil
         terminalConnected = false
         terminalSessionId = nil
@@ -397,11 +574,26 @@ public final class AuroraMobileStore: ObservableObject {
                 }
                 let profile = status.profiles.first { $0.id == status.activeId }
                 let running = status.state == .connected
-                let changed = signedIn != running || activeAccount != profile
+                var scope: AuroraUnlockAccountScope? = nil
+                if running, let profile {
+                    scope = await Task.detached { () -> AuroraUnlockAccountScope? in
+                        guard let raw = AuroraNativeBridge.shared.tailnetResult("status", id: 88,
+                            as: AuroraUnlockAccountScope.Status.self) else { return nil }
+                        return AuroraUnlockAccountScope(status: raw, profile: profile)
+                    }.value
+                }
+                guard !Task.isCancelled else { return }
+                let identityChanged = unlockAccount != nil && scope != nil && unlockAccount != scope
+                let changed = signedIn != running || activeAccount != profile || identityChanged
                 if changed { resetCompanions() }
                 signedIn = running
                 accounts = status.profiles
                 activeAccount = profile
+                if unlockAccount != scope {
+                    stopUnlockPlayback()
+                    unlockAccount = scope
+                    if scope != nil { startUnlockPlayback() }
+                }
                 if running, let profile, changed || currentView == .devices {
                     discover(profile, peers: status.peers ?? [])
                 }
@@ -670,6 +862,7 @@ public final class AuroraMobileStore: ObservableObject {
         grantMonitor?.cancel()
         grantMonitor = nil
         if connected { monitorGrant(epoch: epoch, accountEpoch: accountEpoch) }
+        if connected { startUnlockPlayback() } else { stopUnlockPlayback() }
         clearClipboardSession()
         guard connected, streamEngine.connected(to: epoch), let account = activeAccount, !account.id.isEmpty,
               let device = activeSession?.device, !device.hostUuid.isEmpty,
@@ -838,6 +1031,7 @@ public final class AuroraMobileStore: ObservableObject {
         )
         // Rebuilding a transport for the same app must not request the host's end-of-session actions.
         let resuming = initialBinding != nil && initialBinding?.id == previous?.id
+        if !resuming { unlockController.resetSession() }
         let launchAppID = resuming ? safetyAppID ?? targetApp.id : targetApp.id
         sessionSafety?.revoke()
         if activeSession != nil { streamEngine.stopSession() }
@@ -1195,6 +1389,7 @@ public final class AuroraMobileStore: ObservableObject {
         safetyAppID = nil
         safetyAccountEpoch = nil
         streamEpoch = UUID()
+        unlockController.resetSession()
         let epoch = streamEpoch
         bitrateTask?.cancel()
         adaptiveTask?.cancel()

@@ -7,6 +7,7 @@
 #include <string>
 
 #include "aurora_core.h"
+#include "aurora_unlock.h"
 
 #define LOG_TAG "AuroraNative"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -518,6 +519,21 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeSendUtf8(
     int rc = aurora_ml_send_utf8(utf8, len);
     if (utf8) env->ReleaseStringUTFChars(text, utf8);
     return (jint)rc;
+}
+
+JNIEXPORT jint JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeSendUnlockUtf8(
+    JNIEnv* env, jobject, jbyteArray bytes
+) {
+    const jsize size = bytes ? env->GetArrayLength(bytes) : 0;
+    if (size <= 0 || size > AU_MAX_SECRET_BYTES) return -1;
+    char utf8[AU_MAX_SECRET_BYTES];
+    env->GetByteArrayRegion(bytes, 0, size, reinterpret_cast<jbyte*>(utf8));
+    int rc = -1;
+    if (!env->ExceptionCheck() && aurora_unlock_valid_secret(utf8, size))
+        rc = aurora_ml_send_utf8(utf8, size);
+    for (volatile char* p = utf8; p != utf8 + size; ++p) *p = 0;
+    return rc;
 }
 
 JNIEXPORT jint JNICALL

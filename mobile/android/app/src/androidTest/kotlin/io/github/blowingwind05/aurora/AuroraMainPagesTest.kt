@@ -114,7 +114,8 @@ class AuroraMainPagesTest {
         ui.onAllNodes(hasText("剪贴板", substring = true) or hasContentDescription("剪贴板", substring = true)).assertCountEquals(0)
         ui.onNodeWithText("重启").assertIsNotEnabled()
         ui.onNodeWithText("关机").assertIsNotEnabled()
-        ui.onNodeWithText("自动解锁").assertIsNotEnabled()
+        ui.onNodeWithText("自动解锁").assertIsEnabled()
+        ui.onNodeWithText("未设置").assertIsDisplayed()
         ui.onNodeWithText("复制 IP 地址").performClick()
         ui.onNodeWithText(host.lanAddress!!).assertIsDisplayed()
         ui.onNodeWithContentDescription("返回设备工具").performClick()
@@ -123,6 +124,17 @@ class AuroraMainPagesTest {
         ui.onNodeWithText(host.tailscaleAddress!!).performClick()
         ui.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
         ui.runOnIdle { assertEquals(host.tailscaleAddress, copied) }
+    }
+
+    @Test
+    fun unlockPasswordSheetOpensFromDeviceTools() {
+        showTools(host) {}
+        ui.onNodeWithText("自动解锁").performClick()
+        ui.onNodeWithText("连接时自动解锁").assertIsDisplayed()
+        ui.onNodeWithText("输入锁屏密码或 PIN").assertIsDisplayed()
+        ui.onNodeWithText("保存").assertIsNotEnabled()
+        ui.onNodeWithContentDescription("显示密码").assertIsDisplayed()
+        ui.onNodeWithText("清除已保存密码").assertDoesNotExist()
     }
 
     @Test
@@ -213,7 +225,9 @@ class AuroraMainPagesTest {
         ui.setContent {
             AuroraSheetHost(
                 state, onDismiss = { state = state.copy(activeSheet = null) },
-                onOpenSheet = { _, _ -> }, onNavigateTool = { _, _ -> }, onCopyAddress = onCopy,
+                onOpenSheet = { kind, id -> state = state.copy(activeSheet = kind,
+                    selectedDeviceId = id ?: state.selectedDeviceId) },
+                onNavigateTool = { _, _ -> }, onCopyAddress = onCopy,
                 onLaunchApp = { _, _ -> },
                 onRequestPower = { state = state.copy(activeSheet = SheetKind.DevicePower, pendingPowerAction = it) },
                 onConfirmPower = {}, onSelectDraftWallpaper = {},

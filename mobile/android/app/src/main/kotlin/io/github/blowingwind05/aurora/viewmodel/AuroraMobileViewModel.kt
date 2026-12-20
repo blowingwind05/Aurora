@@ -12,6 +12,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.blowingwind05.aurora.BuildConfig
 import io.github.blowingwind05.aurora.core.AuroraNative
+import io.github.blowingwind05.aurora.core.AndroidUnlockSecretStore
+import io.github.blowingwind05.aurora.core.AuroraUnlockController
+import io.github.blowingwind05.aurora.core.DeviceSecretKey
 import io.github.blowingwind05.aurora.core.PrivacySession
 import io.github.blowingwind05.aurora.media.AuroraStreamEngine
 import io.github.blowingwind05.aurora.model.AccountProfile
@@ -20,6 +23,7 @@ import io.github.blowingwind05.aurora.model.AuroraDevice
 import io.github.blowingwind05.aurora.model.AuroraUiState
 import io.github.blowingwind05.aurora.model.AuroraVkPlanRepository
 import io.github.blowingwind05.aurora.model.CursorState
+import io.github.blowingwind05.aurora.model.DeviceUnlockPreferences
 import io.github.blowingwind05.aurora.model.HostResolutionMode
 import io.github.blowingwind05.aurora.model.HostStreamProfile
 import io.github.blowingwind05.aurora.model.MobileView
@@ -85,6 +89,11 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     private val agentClient = AuroraAgentClient(identityStore)
     val tailnetClient = AuroraTailnetClient.get(application)
     val streamEngine = AuroraStreamEngine(application)
+    private val unlockSecrets = AndroidUnlockSecretStore(application)
+    private var unlockController: AuroraUnlockController? = null
+    private var unlockMonitor: Job? = null
+    private var unlockNoticeJob: Job? = null
+    private var autoUnlockAttempted = false
 
     private val random = SecureRandom()
     private val lineSeq = AtomicLong(1L)
@@ -273,6 +282,95 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     private fun hostProfileKey(device: AuroraDevice): String =
         device.hostUuid.takeIf { it.isNotBlank() } ?: device.id
 
+    private fun unlockKey(device: AuroraDevice, account: AccountProfile? = _uiState.value.activeAccount): DeviceSecretKey {
+        val host = device.tailnetPeerId?.takeIf { it.isNotBlank() }?.let { "peer:$it" }
+            ?: "host:${device.serverUuid?.takeIf { it.isNotBlank() } ?: hostProfileKey(device)}"
+        return DeviceSecretKey(account?.network, accountBinding(account), host)
+    }
+
+    private fun withUnlockProfile(profile: HostStreamProfile, device: AuroraDevice,
+                                  account: AccountProfile? = _uiState.value.activeAccount): HostStreamProfile {
+        val unlock = unlockPreferences(device, account)
+        return profile.copy(hasSavedPassword = unlock.hasSavedPassword, autoUnlockEnabled = unlock.autoUnlockEnabled)
+    }
+
+    private fun unlockPreferences(device: AuroraDevice, account: AccountProfile?): DeviceUnlockPreferences {
+        val key = unlockKey(device, account)
+        return DeviceUnlockPreferences(
+            hasSavedPassword = unlockSecrets.hasSavedPassword(key),
+            autoUnlockEnabled = unlockSecrets.autoUnlockEnabled(key),
+        )
+    }
+
+    private fun refreshUnlockProfile(device: AuroraDevice) {
+        _uiState.update { state ->
+            state.copy(deviceUnlockPreferences = state.deviceUnlockPreferences +
+                (device.id to unlockPreferences(device, state.activeAccount)),
+                activeSession = state.activeSession?.let {
+                    if (it.device.id == device.id) it.copy(hostProfile = withUnlockProfile(it.hostProfile, it.device, state.activeAccount))
+                    else it
+                })
+        }
+    }
+
+    fun saveUnlockPassword(device: AuroraDevice, password: String, automatic: Boolean): Boolean {
+        val target = (_uiState.value.activeSession?.device ?: _uiState.value.selectedDevice)
+            ?.takeIf { it.id == device.id && unlockKey(it) == unlockKey(device) } ?: return false
+        if (_uiState.value.activeSession?.watchOnly == true) return false
+        val key = unlockKey(target)
+        if (password.isNotEmpty() && !AuroraNative.Unlock.validSecret(password)) {
+            showToast("请输入有效的锁屏密码或 PIN（最多 512 字节）")
+            return false
+        }
+        return try {
+            if (password.isNotEmpty()) unlockSecrets.savePassword(key, password, automatic)
+            else unlockSecrets.setAutoUnlockEnabled(key, automatic)
+            if (password.isNotEmpty() || !automatic) unlockController?.cancelAttempt()
+            refreshUnlockProfile(target)
+            true
+        } catch (_: Exception) {
+            showToast("无法保存解锁设置，请检查密码后重试")
+            false
+        }
+    }
+
+    fun clearUnlockPassword(device: AuroraDevice): Boolean {
+        val target = (_uiState.value.activeSession?.device ?: _uiState.value.selectedDevice)
+            ?.takeIf { it.id == device.id && unlockKey(it) == unlockKey(device) } ?: return false
+        if (_uiState.value.activeSession?.watchOnly == true) return false
+        return try {
+            unlockSecrets.clearPassword(unlockKey(target))
+            unlockController?.cancelAttempt()
+            refreshUnlockProfile(target)
+            true
+        } catch (_: Exception) {
+            showToast("无法清除已保存密码")
+            false
+        }
+    }
+
+    fun setStreamAutoUnlock(enabled: Boolean) {
+        val session = _uiState.value.activeSession ?: return
+        if (session.watchOnly) return
+        if (enabled && !session.hostProfile.hasSavedPassword) {
+            openSheet(SheetKind.UnlockPassword, session.device.id)
+            _uiState.update { it.copy(unlockEnableAfterSave = true) }
+        } else {
+            saveUnlockPassword(session.device, "", enabled)
+        }
+    }
+
+    fun triggerManualUnlock() {
+        val session = _uiState.value.activeSession ?: return
+        if (session.watchOnly || !session.hostProfile.hasSavedPassword || session.unlockBusy) return
+        if (unlockController?.triggerManualUnlock() == true) {
+            autoUnlockAttempted = true
+            _uiState.update { it.copy(activeSession = it.activeSession?.copy(unlockRetryNeeded = true)) }
+        } else {
+            showToast("无法确认远端锁屏状态，请手动解锁")
+        }
+    }
+
     private fun loadHostProfile(hostKey: String): HostStreamProfile {
         val prefix = "hp_${hostKey}_"
         val defaults = _uiState.value
@@ -315,7 +413,9 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             st.copy(
                 hostProfiles = st.hostProfiles + (profile.hostKey to profile),
                 activeSession = st.activeSession?.let { sess ->
-                    if (hostProfileKey(sess.device) == profile.hostKey) sess.copy(hostProfile = profile) else sess
+                    if (hostProfileKey(sess.device) == profile.hostKey)
+                        sess.copy(hostProfile = withUnlockProfile(profile, sess.device, st.activeAccount))
+                    else sess
                 },
             )
         }
@@ -371,6 +471,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             state.copy(
                 selectedDeviceId = targetDevice,
                 activeSheet = kind,
+                unlockEnableAfterSave = false,
                 draftWallpaper = if (kind == SheetKind.Screensaver) state.savedWallpaper else state.draftWallpaper,
             )
         }
@@ -560,6 +661,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             state.copy(
                 devices = finalDevices,
                 hostProfiles = profilesMap,
+                deviceUnlockPreferences = finalDevices.associate { it.id to unlockPreferences(it, state.activeAccount) },
                 selectedDeviceId = nextSelected,
             )
         }
@@ -635,6 +737,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                         if (_uiState.value.activeSession != null &&
                             (handingOff || (active != null && changedAccount))) {
                             closeStream(finish = false)
+                        } else if (changedAccount) {
+                            stopUnlockMonitor()
                         }
                         invalidateClipboard()
                         coverJob?.cancel()
@@ -651,6 +755,13 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                             signedIn = running,
                             accounts = profiles,
                             activeAccount = active,
+                            hostProfiles = if (changedAccount) emptyMap() else state.hostProfiles,
+                            deviceUnlockPreferences = if (changedAccount) emptyMap() else state.deviceUnlockPreferences,
+                            activeSession = if (changedAccount) state.activeSession?.let {
+                                it.copy(hostProfile = it.hostProfile.copy(autoUnlockEnabled = false, hasSavedPassword = false),
+                                    remoteLocked = false)
+                            } else state.activeSession,
+                            activeSheet = if (changedAccount && state.activeSheet == SheetKind.UnlockPassword) null else state.activeSheet,
                             authUrlPending = url,
                             signingInTailscale = loginLinkDeadline != 0L,
                             browserLoginUrl = if (openBrowser) url else state.browserLoginUrl?.takeIf { it == url },
@@ -1222,7 +1333,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             supportsCustomScreensaver = probed.supportsSessionPrivacy,
         )
         val profileKey = hostProfileKey(enrichedDevice)
-        val hostProfile = loadHostProfile(profileKey)
+        val hostProfile = withUnlockProfile(loadHostProfile(profileKey), enrichedDevice)
         val savedId = prefs.getString("hp_${profileKey}_wallpaper", null)
         val wallpaper = WallpaperChoice.BuiltInPresets.firstOrNull { it.id == savedId } ?: WallpaperChoice.Default
         cancelRoutes()
@@ -1231,6 +1342,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         revokePrivacy()
         pathJob?.cancel()
         stopClipboard()
+        stopUnlockMonitor()
+        if (continuing == null) autoUnlockAttempted = false
         clipboardFocused = false
         val epoch = ++streamEpoch
         safetyController?.retire()
@@ -1290,6 +1403,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             st.copy(
                 devices = st.devices.map { if (it.id == enrichedDevice.id) enrichedDevice else it },
                 hostProfiles = st.hostProfiles + (profileKey to hostProfile),
+                deviceUnlockPreferences = st.deviceUnlockPreferences +
+                    (enrichedDevice.id to unlockPreferences(enrichedDevice, st.activeAccount)),
                 selectedDeviceId = enrichedDevice.id,
                 savedWallpaper = wallpaper,
                 draftWallpaper = wallpaper,
@@ -1445,6 +1560,125 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                     safety = SessionSafetyState(unsupported = true, gainUnsupported = true)))
             }
         }
+        startUnlockMonitor(session, owner)
+    }
+
+    private fun stopUnlockMonitor() {
+        unlockController?.close()
+        unlockController = null
+        unlockMonitor?.cancel()
+        unlockMonitor = null
+        unlockNoticeJob?.cancel()
+        unlockNoticeJob = null
+        _uiState.update { it.copy(activeSession = it.activeSession?.copy(
+            unlockReady = false, unlockBusy = false, unlockNotice = null)) }
+    }
+
+    private fun startUnlockMonitor(session: ActiveStreamSession, owner: SafetyOwner) {
+        stopUnlockMonitor()
+        if (session.watchOnly || owner.uuid.isBlank() || !AuroraProtocolClient.isCertificatePin(owner.pin)) return
+        val key = unlockKey(session.device)
+        fun active(): ActiveStreamSession? {
+            val state = _uiState.value
+            return state.activeSession?.takeIf {
+                !handingOff && streamEngine.sessionRunning && streamEpoch == session.streamEpoch &&
+                    it.streamEpoch == session.streamEpoch && !it.watchOnly &&
+                    it.device.certSha256Hex.equals(owner.pin, true) &&
+                    it.controlHost == session.controlHost && it.controlPort == session.controlPort &&
+                    unlockKey(it.device, state.activeAccount) == key
+            }
+        }
+        fun publish(transform: (ActiveStreamSession) -> ActiveStreamSession) {
+            val current = active() ?: return
+            _uiState.update { it.copy(activeSession = transform(current)) }
+        }
+        fun snapshot(sample: AuroraAgentClient.LockStateSnapshot) {
+            when (sample.reportedLockState) {
+                AuroraAgentClient.LockState.Locked -> publish { it.copy(remoteLocked = true) }
+                AuroraAgentClient.LockState.Unlocked -> publish { it.copy(remoteLocked = false) }
+                AuroraAgentClient.LockState.Unknown -> publish { it.copy(remoteLocked = false) }
+            }
+        }
+        unlockMonitor = viewModelScope.launch {
+            suspend fun monitor(endpoint: AuroraAgentClient.Endpoint) {
+                if (active() == null) return
+                val controller = AuroraUnlockController(
+                    scope = viewModelScope, store = unlockSecrets, key = key,
+                    remoteIsWindows = session.device.platform.startsWith("win", ignoreCase = true),
+                    current = { active() != null && streamEngine.hasRenderedFrame && unlockSecrets.hasSavedPassword(key) },
+                    query = { agentClient.queryLockStateSnapshot(endpoint) },
+                    sendKey = streamEngine::sendKey, sendUtf8Text = streamEngine::sendUtf8Text,
+                    onSnapshot = ::snapshot,
+                    onState = { busy, status ->
+                        val message = AuroraUnlockController.message(status)
+                        unlockNoticeJob?.cancel()
+                        publish { it.copy(unlockBusy = busy, unlockNotice = message,
+                            remoteLocked = if (status == AuroraNative.Unlock.Status.UNLOCKED) false else it.remoteLocked,
+                            unlockRetryNeeded = autoUnlockAttempted || (!busy && status != AuroraNative.Unlock.Status.NONE)) }
+                        if (message != null && active() != null) {
+                            showToast(message, 3000L)
+                            unlockNoticeJob = viewModelScope.launch {
+                                delay(3000L)
+                                publish { it.copy(unlockNotice = null) }
+                            }
+                        }
+                    },
+                )
+                unlockController = controller
+                try {
+                    while (active() != null) {
+                        val videoReady = streamEngine.hasRenderedFrame
+                        publish { it.copy(unlockReady = videoReady) }
+                        if (!videoReady) {
+                            if (controller.isBusy) controller.playbackLost()
+                            delay(100)
+                            continue
+                        }
+                        val profile = active()?.hostProfile ?: break
+                        if (!autoUnlockAttempted && profile.autoUnlockEnabled && profile.hasSavedPassword) {
+                            if (controller.triggerAutoUnlock()) {
+                                autoUnlockAttempted = true
+                                publish { it.copy(unlockRetryNeeded = true) }
+                            }
+                        }
+                        if (!controller.isBusy && profile.hasSavedPassword) {
+                            val sample = agentClient.queryLockStateSnapshot(endpoint)
+                            if (active() != null && !controller.isBusy) snapshot(sample)
+                            delay(1200)
+                        } else {
+                            delay(if (controller.isBusy) 100 else 1200)
+                        }
+                    }
+                } finally {
+                    if (unlockController === controller) {
+                        controller.close()
+                        unlockController = null
+                        // The stream may have failed or been torn down during an RPC.
+                        _uiState.update { state ->
+                            if (state.activeSession?.streamEpoch == session.streamEpoch)
+                                state.copy(activeSession = state.activeSession.copy(unlockReady = false, unlockBusy = false))
+                            else state
+                        }
+                    }
+                }
+            }
+            while (active() != null && !streamEngine.hasRenderedFrame) delay(100)
+            while (active() != null) {
+                try {
+                    if (session.metrics.routeKind == RouteKindLabel.TailnetRelay ||
+                        (session.metrics.routeKind == RouteKindLabel.PublicIpv6 && session.device.tailscaleAddress != null)) {
+                        withAgentEndpoint(session.device.copy(lanAddress = null)) { monitor(it) }
+                    } else {
+                        monitor(AuroraAgentClient.Endpoint(session.controlHost, owner.pin))
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    publish { it.copy(unlockReady = false, unlockBusy = false, remoteLocked = false) }
+                }
+                if (active() != null) delay(1200)
+            }
+        }
     }
 
     private fun renewStreamGrant(
@@ -1579,6 +1813,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                                 grantJob?.cancel()
                                 releaseAllVkWheelKeys()
                                 stopClipboard()
+                                stopUnlockMonitor()
                                 pathJob?.cancel()
                                 revokePrivacy()
                                 closeBitrateSession()
@@ -1667,6 +1902,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                     return@launch
                 }
                 previous.retire()
+                stopUnlockMonitor()
                 closeBitrateSession()
                 displaySession?.close()
                 streamEngine.stopSession()
@@ -1682,6 +1918,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         }
         closeBitrateSession()
         displaySession?.close()
+        stopUnlockMonitor()
         streamEngine.stopSession()
         enterStream(
             device = sess.device,
@@ -1697,6 +1934,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         cancelRoutes()
         grantRenewal = null
         stopClipboard()
+        stopUnlockMonitor()
+        autoUnlockAttempted = false
         clipboardKey = null
         ++streamEpoch
         pathJob?.cancel()
@@ -2479,6 +2718,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     override fun onCleared() {
         cancelRoutes()
         stopClipboard()
+        stopUnlockMonitor()
         closeBitrateSession()
         displaySession?.close()
         super.onCleared()

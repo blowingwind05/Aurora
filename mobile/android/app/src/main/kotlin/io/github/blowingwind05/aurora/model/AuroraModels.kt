@@ -42,6 +42,7 @@ enum class BottomTab(val title: String) {
 enum class SheetKind(val defaultTitle: String) {
     Feedback("问题反馈"),
     DeviceMore(""),
+    UnlockPassword("设置解锁密码"),
     DeviceApps("选择启动项"),
     DevicePower(""),
     PinPairing("输入配对码"),
@@ -120,9 +121,16 @@ data class HostStreamProfile(
     val inputMode: TouchInputMode = TouchInputMode.Touchpad,
     val activeVkPresetId: String = "fps-pro",
     val showCornerStats: Boolean = false,
+    val autoUnlockEnabled: Boolean = false,
+    val hasSavedPassword: Boolean = false,
 ) {
     val bitrateKbps: Int get() = bitrateOverrideKbps ?: StreamPreferences.defaultBitrate(resolutionMode, fps)
 }
+
+data class DeviceUnlockPreferences(
+    val hasSavedPassword: Boolean = false,
+    val autoUnlockEnabled: Boolean = false,
+)
 
 enum class PrivacyProtectionMode(val label: String, val protocolMode: Int) {
     Off("关闭", 0),
@@ -317,6 +325,11 @@ data class ActiveStreamSession(
     val streamEpoch: Long = 0,
     val clipboardPaired: Boolean = false,
     val clipboardEnabled: Boolean = false,
+    val remoteLocked: Boolean = false,
+    val unlockReady: Boolean = false,
+    val unlockBusy: Boolean = false,
+    val unlockRetryNeeded: Boolean = false,
+    val unlockNotice: String? = null,
     val switchingDisplay: Boolean = false,
     val pendingBitrateKbps: Int? = null,
     val canResize: Boolean = false,
@@ -356,6 +369,7 @@ data class AuroraUiState(
     val switchingAccountId: String? = null,
     val devices: List<AuroraDevice> = emptyList(),
     val hostProfiles: Map<String, HostStreamProfile> = emptyMap(),
+    val deviceUnlockPreferences: Map<String, DeviceUnlockPreferences> = emptyMap(),
     val devicesRefreshing: Boolean = false,
     val accountRefreshing: Boolean = false,
     val checkingUpdate: Boolean = false,
@@ -378,6 +392,7 @@ data class AuroraUiState(
     val remoteFiles: List<TransferQueueItem> = emptyList(),
 
     val activeSheet: SheetKind? = null,
+    val unlockEnableAfterSave: Boolean = false,
     val activePairingPin: String? = null,
     val activePairingHostName: String? = null,
     val selectedDeviceId: String = "",
@@ -394,12 +409,14 @@ data class AuroraUiState(
 
     fun profileFor(device: AuroraDevice): HostStreamProfile {
         val key = device.hostUuid.ifBlank { device.id }
-        return hostProfiles[key] ?: HostStreamProfile(
+        val profile = hostProfiles[key] ?: HostStreamProfile(
             hostKey = key,
             inputMode = defaultInputMode,
             resolutionMode = defaultResolution,
             showCornerStats = defaultShowStats,
         )
+        val unlock = deviceUnlockPreferences[device.id] ?: return profile
+        return profile.copy(hasSavedPassword = unlock.hasSavedPassword, autoUnlockEnabled = unlock.autoUnlockEnabled)
     }
 
     fun activeVkPresetFor(profile: HostStreamProfile): VkPlanPreset =

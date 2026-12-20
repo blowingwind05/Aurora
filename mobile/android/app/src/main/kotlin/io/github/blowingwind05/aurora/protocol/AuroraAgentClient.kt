@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -41,6 +42,21 @@ class AuroraAgentClient(private val identityStore: AuroraIdentityStore) {
     // The TCP address may be a local relay. Its identity is always the remote host's.
     data class Endpoint(val host: String, val pin: String, val port: Int = DEFAULT_PORT)
     enum class LockState { Unknown, Locked, Unlocked }
+    data class LockStateSnapshot(
+        val locked: Boolean = false,
+        val supported: Boolean = false,
+        val focusSupported: Boolean = false,
+        val passwordFocused: Boolean = false,
+        val sessionStateKnown: Boolean = false,
+        val queryFailed: Boolean = false,
+    ) {
+        val reportedLockState: LockState
+            get() = when (AuroraNative.reportedLockState(!queryFailed && sessionStateKnown, locked)) {
+                1 -> LockState.Locked
+                0 -> LockState.Unlocked
+                else -> LockState.Unknown
+            }
+    }
 
     data class AgentDisplayInfo(val id: String, val name: String, val width: Int, val height: Int, val refreshRate: Double, val virtual: Boolean)
     data class AgentCapabilities(val hostname: String, val os: String, val arch: String, val agentVersion: String,
@@ -76,14 +92,12 @@ class AuroraAgentClient(private val identityStore: AuroraIdentityStore) {
         )
     }
 
-    suspend fun queryLockState(endpoint: Endpoint): LockState = safely {
-        val result = rpc(endpoint, "system.lockState")
-        when (AuroraNative.reportedLockState(result.flag("sessionStateKnown"), result.flag("locked"))) {
-            1 -> LockState.Locked
-            0 -> LockState.Unlocked
-            else -> LockState.Unknown
-        }
-    } ?: LockState.Unknown
+    suspend fun queryLockState(endpoint: Endpoint): LockState =
+        queryLockStateSnapshot(endpoint).reportedLockState
+
+    suspend fun queryLockStateSnapshot(endpoint: Endpoint): LockStateSnapshot = safely {
+        parseLockStateSnapshot(rpc(endpoint, "system.lockState"))
+    } ?: LockStateSnapshot(queryFailed = true)
 
     suspend fun sendPowerAction(endpoint: Endpoint, action: String, dryRun: Boolean = false): Boolean = safely {
         require(action in setOf("lock", "sleep", "restart", "shutdown"))
@@ -291,6 +305,16 @@ class AuroraAgentClient(private val identityStore: AuroraIdentityStore) {
     private fun JsonObject.terminal() = TerminalSessionInfo(text("sessionId"), text("name"), text("shell"), get("cols")?.jsonPrimitive?.intOrNull ?: 100, get("rows")?.jsonPrimitive?.intOrNull ?: 32, get("alive")?.jsonPrimitive?.booleanOrNull ?: true)
 
     companion object {
+        internal fun parseLockStateSnapshot(result: JsonObject): LockStateSnapshot {
+            var malformed = false
+            fun flag(name: String): Boolean {
+                val value = result[name] ?: return false
+                return (value as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+                    ?: false.also { malformed = true }
+            }
+            return LockStateSnapshot(flag("locked"), flag("supported"), flag("focusSupported"),
+                flag("passwordFocused"), flag("sessionStateKnown"), queryFailed = malformed)
+        }
         internal fun companionResult(envelope: JsonObject, id: Long): JsonObject {
             val version = envelope["jsonrpc"]?.jsonPrimitive?.takeIf { it.isString }?.content.orEmpty()
             val result = envelope["result"]

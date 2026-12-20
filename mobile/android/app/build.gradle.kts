@@ -10,7 +10,7 @@ val configureProtocolJvm by tasks.registering(Exec::class) {
   inputs.files("src/main/cpp/CMakeLists.txt", "../../../shared/CMakeLists.txt", "../../../shared/AuroraShared.cmake")
   outputs.file(protocolBuild.map { it.file("CMakeCache.txt") })
   commandLine("cmake", "-S", file("src/main/cpp"), "-B", protocolBuild.get().asFile,
-      "-DCMAKE_BUILD_TYPE=Release", "-DJAVA_HOME=" + System.getProperty("java.home"))
+      "-DCMAKE_BUILD_TYPE=Release", "-DJAVA_HOME=" + System.getProperty("java.home").replace('\\', '/'))
 }
 val buildProtocolJvm by tasks.registering(Exec::class) {
   dependsOn(configureProtocolJvm)
@@ -27,6 +27,7 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
 android {
   namespace = "io.github.blowingwind05.aurora"
   compileSdk = 37
+  compileSdkMinor = 0
   ndkVersion = "27.3.13750724"
 
   defaultConfig {

@@ -13,6 +13,79 @@ import kotlin.math.truncate
  * and dynamically binds Go `libauroratailnet.so`), with byte-identical pure-Kotlin fallbacks for JVM JUnit tests.
  */
 object AuroraNative {
+    private external fun unlockValidSecret(bytes: ByteArray): Boolean
+    private external fun unlockCreate(verifyDelayMs: Int, focusPollMs: Int, maxFocusPolls: Int, remoteIsWindows: Boolean): Long
+    private external fun unlockDestroy(handle: Long)
+    private external fun unlockSetRemoteWindows(handle: Long, remoteIsWindows: Boolean)
+    private external fun unlockIsIdle(handle: Long): Boolean
+    private external fun unlockIsBusy(handle: Long): Boolean
+    private external fun unlockStep(handle: Long, event: Int, locked: Boolean, supported: Boolean,
+                                    focusSupported: Boolean, passwordFocused: Boolean, sessionStateKnown: Boolean,
+                                    queryFailed: Boolean, delivered: Boolean): IntArray
+
+    class Unlock(
+        verifyDelayMs: Int = DEFAULT_VERIFY_DELAY_MS,
+        focusPollMs: Int = DEFAULT_FOCUS_POLL_MS,
+        maxFocusPolls: Int = DEFAULT_MAX_FOCUS_POLLS,
+        remoteIsWindows: Boolean = true,
+    ) : AutoCloseable {
+        enum class Event { RESET, START_AUTO, START_MANUAL, PLAYBACK_LOST, DISABLED, LOCK_REPLY,
+            WAKE_SENT, WAKE_ACK, SECRET_SENT, INPUT_ACK, TIMER }
+        enum class Action { NONE, QUERY_LOCK, SEND_WAKE, SEND_SECRET, WAIT_TIMER }
+        enum class Mode { GENERIC, DIRECT, WINDOWS_FALLBACK }
+        enum class Status { NONE, UNLOCKED, NO_FOCUS, UNSUPPORTED, REJECTED, FAILED }
+        data class Result(val action: Action, val mode: Mode, val status: Status,
+                          val delayMs: Int, val deadlineMs: Int, val finished: Boolean)
+
+        private var handle = unlockCreate(verifyDelayMs, focusPollMs, maxFocusPolls, remoteIsWindows)
+        val isIdle get() = unlockIsIdle(checkedHandle())
+        val isBusy get() = unlockIsBusy(checkedHandle())
+        private fun checkedHandle() = handle.also { check(it != 0L) }
+
+        fun setRemoteWindows(windows: Boolean) = unlockSetRemoteWindows(checkedHandle(), windows)
+
+        fun step(event: Event, locked: Boolean = false, supported: Boolean = false,
+                 focusSupported: Boolean = false, passwordFocused: Boolean = false,
+                 sessionStateKnown: Boolean = false, queryFailed: Boolean = false,
+                 delivered: Boolean = false): Result {
+            val raw = unlockStep(checkedHandle(), event.ordinal, locked, supported, focusSupported,
+                passwordFocused, sessionStateKnown, queryFailed, delivered)
+            return Result(Action.entries[raw[0]], Mode.entries[raw[1]], Status.entries[raw[2]],
+                raw[3], raw[4], raw[5] != 0)
+        }
+
+        override fun close() {
+            if (handle != 0L) unlockDestroy(handle)
+            handle = 0L
+        }
+
+        companion object {
+            const val MAX_SECRET_BYTES = 512
+            const val DEFAULT_VERIFY_DELAY_MS = 1600
+            const val DEFAULT_FOCUS_POLL_MS = 120
+            const val DEFAULT_MAX_FOCUS_POLLS = 20
+            const val WAKE_SPACE_VK = 0x20
+            const val WAKE_BACKSPACE_VK = 0x08
+            const val CTRL_LEFT_VK = 0xA2
+            const val KEY_A_VK = 0x41
+            const val ENTER_VK = 0x0D
+            const val WIN_CLEAR_DELAY_MS = 480L
+            const val WIN_TEXT_DELAY_MS = 60L
+            const val GENERIC_TEXT_DELAY_MS = 450L
+            const val ENTER_DELAY_MS = 80L
+
+            fun validSecret(bytes: ByteArray): Boolean =
+                sharedLoaded && bytes.size in 1..MAX_SECRET_BYTES && unlockValidSecret(bytes)
+
+            fun validSecret(text: String): Boolean {
+                if (text.length !in 1..MAX_SECRET_BYTES) return false
+                val bytes = runCatching { text.encodeToByteArray(throwOnInvalidSequence = true) }
+                    .getOrNull() ?: return false
+                return try { validSecret(bytes) } finally { bytes.fill(0) }
+            }
+        }
+    }
+
     private external fun clipCreate(): Long
     private external fun clipDestroy(handle: Long)
     private external fun clipStep(handle: Long, event: Int, bytes: Int, digest: ByteArray?,
@@ -313,6 +386,7 @@ object AuroraNative {
     ): Int
     private external fun nativeSendKey(vkCode: Int, pressed: Boolean, modifiers: Int, nonNormalized: Boolean): Int
     private external fun nativeSendUtf8(text: String): Int
+    private external fun nativeSendUnlockUtf8(bytes: ByteArray): Int
     private external fun nativeSendGamepad(
         controllerNum: Int,
         activeMask: Int,
@@ -606,6 +680,9 @@ object AuroraNative {
 
     fun sendUtf8(text: String): Int =
         if (jniLoaded) nativeSendUtf8(text) else 0
+
+    fun sendUnlockUtf8(bytes: ByteArray): Int =
+        if (jniLoaded) nativeSendUnlockUtf8(bytes) else -1
 
     fun sendGamepad(
         controllerNum: Int = 0,

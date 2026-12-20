@@ -504,12 +504,21 @@ internal fun SafetySettings(
     session: ActiveStreamSession, onSessionSafety: (SafetyOption, Int) -> Unit,
     onCtrlAltDel: () -> Unit, onDesktop: () -> Unit,
     onTaskView: () -> Unit, onLock: () -> Unit,
+    onAutoUnlock: (Boolean) -> Unit, onUnlockPassword: () -> Unit, onManualUnlock: () -> Unit,
 ) {
     val enabled = !session.watchOnly
     Column {
-        Setting("锁屏时自动解锁", Symbol.Safety, false, checked = false)
-        Setting("设置解锁密码", Symbol.Key, false)
-        StreamHint("当前版本暂不支持解锁和密码管理。")
+        Setting("锁屏时自动解锁", Symbol.Safety, enabled, checked = session.hostProfile.autoUnlockEnabled) {
+            onAutoUnlock(!session.hostProfile.autoUnlockEnabled)
+        }
+        Setting(if (session.hostProfile.hasSavedPassword) "更新解锁密码" else "设置解锁密码",
+            Symbol.Key, enabled, click = onUnlockPassword)
+        if (session.hostProfile.hasSavedPassword && enabled) {
+            Setting("立即解锁远端桌面", Symbol.Lock, session.unlockReady && !session.unlockBusy,
+                value = if (session.unlockBusy) "正在解锁…" else "", click = onManualUnlock)
+        }
+        if (session.unlockBusy) StreamHint("正在解锁…")
+        session.unlockNotice?.let { StreamHint(it) }
         SafetyToggle(session, SafetyOption.Lock, "结束后锁定电脑", Symbol.Lock, onSessionSafety)
         session.safety.message?.let { StreamHint(it) }
     }

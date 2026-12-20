@@ -14,11 +14,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -29,6 +34,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.blowingwind05.aurora.model.AuroraDevice
@@ -68,6 +76,8 @@ fun AuroraSheetHost(
     onConfirmAddAccount: () -> Unit,
     onConfirmLogout: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
+    onSaveUnlock: (AuroraDevice, String, Boolean) -> Boolean = { _, _, _ -> false },
+    onClearUnlock: (AuroraDevice) -> Boolean = { false },
 ) {
     val activeSheet = state.activeSheet ?: return
     // Discovery can select the first remaining host. Keep the original identity through confirmation.
@@ -82,6 +92,8 @@ fun AuroraSheetHost(
             if (targetDevice != null && action != null) "要${action.label}「${targetDevice.name}」吗？" else "电源操作"
         }
         SheetKind.Feedback -> "反馈"
+        SheetKind.UnlockPassword -> if (targetDevice?.let { state.profileFor(it).hasSavedPassword } == true)
+            "更新解锁密码" else "设置解锁密码"
         SheetKind.AddAccount -> "添加 Tailscale 账户"
         else -> activeSheet.defaultTitle
     }
@@ -91,6 +103,7 @@ fun AuroraSheetHost(
         onDismiss = onDismiss,
         onBack = if (showAddresses) ({ addressesOpen = false }) else null,
         message = state.toastMessage,
+        secureContent = activeSheet == SheetKind.UnlockPassword,
     ) {
         when (activeSheet) {
             SheetKind.PinPairing -> {
@@ -182,10 +195,15 @@ fun AuroraSheetHost(
                             "复制 IP 地址", leadingIcon = AuroraIconKind.Copy, enabled = addresses.isNotEmpty(),
                             valueText = if (addresses.isEmpty()) "暂无地址" else "${addresses.size} 个", showChevron = true,
                         ) { addressesOpen = true }
+                        val unlock = state.profileFor(targetDevice)
                         AuroraSettingRow(
                             "自动解锁", leadingIcon = AuroraIconKind.KeyRound,
-                            enabled = false, valueText = "暂不支持",
-                        ) {}
+                            valueText = when {
+                                unlock.autoUnlockEnabled -> "已开启"
+                                unlock.hasSavedPassword -> "已保存"
+                                else -> "未设置"
+                            }, showChevron = true,
+                        ) { onOpenSheet(SheetKind.UnlockPassword, targetDevice.id) }
                         val powerEnabled = targetDevice.online && targetDevice.supportsPower
                         AuroraSettingRow("重启", leadingIcon = AuroraIconKind.RotateCcw, enabled = powerEnabled) {
                             onRequestPower(PowerActionKind.Restart)
@@ -213,6 +231,57 @@ fun AuroraSheetHost(
                             SheetNote(details.joinToString(" · "))
                         }
                     }
+                }
+            }
+
+            SheetKind.UnlockPassword -> {
+                if (targetDevice == null || state.activeSession?.watchOnly == true) {
+                    SheetNote("设备已不在列表中，请关闭后刷新。")
+                } else {
+                    val profile = state.activeSession?.hostProfile ?: state.profileFor(targetDevice)
+                    val saved = profile.hasSavedPassword
+                    var password by remember(targetDevice.id) { mutableStateOf("") }
+                    var visible by remember(targetDevice.id) { mutableStateOf(false) }
+                    var automatic by remember(targetDevice.id) {
+                        mutableStateOf(state.unlockEnableAfterSave || profile.autoUnlockEnabled)
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("连接时自动解锁", Modifier.weight(1f), color = AuroraColors.Ink, fontSize = 14.sp)
+                        Switch(checked = automatic, onCheckedChange = { automatic = it })
+                    }
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text(if (saved) "留空以保留已保存密码" else "输入锁屏密码或 PIN", fontSize = 13.sp) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { visible = !visible }) {
+                                AuroraIcon(if (visible) AuroraIconKind.EyeOff else AuroraIconKind.Eye,
+                                    AuroraColors.Muted, Modifier.semantics {
+                                        contentDescription = if (visible) "隐藏密码" else "显示密码"
+                                    })
+                            }
+                        },
+                    )
+                    AuroraPrimaryButton("保存", onClick = {
+                        if (onSaveUnlock(targetDevice, password, automatic)) {
+                            password = ""
+                            onDismiss()
+                        }
+                    }, modifier = Modifier.fillMaxWidth(), enabled = saved || password.isNotEmpty())
+                    AuroraSecondaryButton("取消", onClick = {
+                        password = ""
+                        onDismiss()
+                    }, modifier = Modifier.fillMaxWidth())
+                    if (saved) AuroraDangerButton("清除已保存密码", onClick = {
+                        if (onClearUnlock(targetDevice)) {
+                            password = ""
+                            onDismiss()
+                        }
+                    }, modifier = Modifier.fillMaxWidth())
                 }
             }
 

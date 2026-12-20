@@ -348,6 +348,9 @@ struct StreamDrawer: View {
 
     private var safetySummary: String {
         if session.watchOnly { return "仅观看" }
+        if store.autoUnlockEnabled(for: session.device) && store.hasUnlockPassword(for: session.device) {
+            return "自动解锁已开启"
+        }
         let state = session.safety
         guard state.phase == .ready, let snapshot = state.snapshot else {
             return state.phase == .unsupported ? "旧端不支持" : "状态未确认"
@@ -461,12 +464,27 @@ struct StreamDrawer: View {
 
     private var safety: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Group {
-                Toggle(isOn: .constant(false)) { rowLabel("锁屏时自动解锁", .shield) }
-                rowLabel("设置解锁密码", .key)
+            let saved = store.hasUnlockPassword(for: session.device)
+            let editable = !session.watchOnly && store.unlockSecretKey(for: session.device) != nil
+            toggle("锁屏时自动解锁", .shield, saved && store.autoUnlockEnabled(for: session.device)) { enabled in
+                if enabled && !saved {
+                    store.openUnlockPasswordSheet(enableOnSave: true)
+                } else {
+                    store.setAutoUnlockEnabled(enabled, for: session.device)
+                }
             }
-            .toggleStyle(.switch).disabled(true).foregroundColor(AuroraPalette.disabledText)
-            hint("当前客户端不支持自动解锁或密码管理。")
+            .disabled(!editable)
+            row(saved ? "更新解锁密码" : "设置解锁密码", .key) { store.openUnlockPasswordSheet() }
+                .disabled(!editable)
+            if saved && !session.watchOnly {
+                row("立即解锁远端桌面", .lock) { store.unlockStreamNow() }
+                    .disabled(!store.canUnlockStream || store.unlockBusy)
+            }
+            if store.unlockBusy {
+                hint("正在解锁…")
+            } else if let status = store.unlockStatus {
+                hint(status)
+            }
             hostSwitch(.lock, title: "结束后锁定电脑", icon: .lock, unsupported: "当前桌面不支持结束后锁屏。")
             safetyNotice(session.safety.phase)
             row("锁定电脑", .lock) {

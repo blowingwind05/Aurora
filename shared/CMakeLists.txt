@@ -6,6 +6,7 @@ add_library(aurora_shared STATIC
     session/aurora_adaptive.cpp
     session/aurora_preferences.cpp
     session/aurora_clipboard.cpp
+    session/aurora_unlock.cpp
     session/aurora_route.c
     protocol/aurora_bitrate.c
     protocol/aurora_display_wire.c

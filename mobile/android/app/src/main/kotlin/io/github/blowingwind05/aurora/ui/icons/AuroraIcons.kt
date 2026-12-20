@@ -60,6 +60,8 @@ enum class AuroraIconKind {
     Gear,
     AppsDiamond,
     KeyRound,
+    Eye,
+    EyeOff,
     Sliders,
     ChevronRight,
     ChevronLeft,
@@ -138,6 +140,20 @@ fun AuroraIcon(
             AuroraIconKind.KeyRound -> scale(w / 24f, h / 24f, pivot = Offset.Zero) {
                 drawPath(keyRoundPath, tint, style = vectorStroke)
                 drawCircle(tint, 1.5f, Offset(16.5f, 7.5f))
+            }
+
+            AuroraIconKind.Eye, AuroraIconKind.EyeOff -> {
+                val outline = Path().apply {
+                    moveTo(sx(2f), sy(12f))
+                    cubicTo(sx(8f), sy(3f), sx(16f), sy(3f), sx(22f), sy(12f))
+                    cubicTo(sx(16f), sy(21f), sx(8f), sy(21f), sx(2f), sy(12f))
+                    close()
+                }
+                drawPath(outline, tint, style = stroke)
+                drawCircle(tint, sx(3f), Offset(sx(12f), sy(12f)), style = stroke)
+                if (kind == AuroraIconKind.EyeOff)
+                    drawLine(tint, Offset(sx(3f), sy(3f)), Offset(sx(21f), sy(21f)),
+                        strokeWidth = stroke.width, cap = StrokeCap.Round)
             }
 
             AuroraIconKind.Sliders -> {

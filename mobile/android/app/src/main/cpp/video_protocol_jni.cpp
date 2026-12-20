@@ -935,6 +935,64 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_normalizeServerInfo(
 }
 
 #include "aurora_clipboard.h"
+#include "aurora_unlock.h"
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_unlockValidSecret(
+    JNIEnv *env, jobject, jbyteArray bytes) {
+    const jsize size = bytes ? env->GetArrayLength(bytes) : 0;
+    if (size <= 0 || size > AU_MAX_SECRET_BYTES) return false;
+    char data[AU_MAX_SECRET_BYTES];
+    env->GetByteArrayRegion(bytes, 0, size, reinterpret_cast<jbyte *>(data));
+    const bool valid = !env->ExceptionCheck() && aurora_unlock_valid_secret(data, size);
+    for (volatile char *p = data; p != data + size; ++p) *p = 0;
+    return valid;
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_unlockCreate(
+    JNIEnv *, jobject, jint verify, jint poll, jint maxPolls, jboolean windows) {
+    return reinterpret_cast<jlong>(aurora_unlock_create({verify, poll, maxPolls, windows == JNI_TRUE}));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_unlockDestroy(JNIEnv *, jobject, jlong handle) {
+    aurora_unlock_destroy(reinterpret_cast<aurora_unlock_t *>(handle));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_unlockSetRemoteWindows(
+    JNIEnv *, jobject, jlong handle, jboolean windows) {
+    aurora_unlock_set_remote_windows(reinterpret_cast<aurora_unlock_t *>(handle), windows == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_unlockIsIdle(JNIEnv *, jobject, jlong handle) {
+    return aurora_unlock_is_idle(reinterpret_cast<aurora_unlock_t *>(handle));
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_unlockIsBusy(JNIEnv *, jobject, jlong handle) {
+    return aurora_unlock_is_busy(reinterpret_cast<aurora_unlock_t *>(handle));
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_unlockStep(
+    JNIEnv *env, jobject, jlong handle, jint event, jboolean locked, jboolean supported,
+    jboolean focusSupported, jboolean passwordFocused, jboolean sessionStateKnown,
+    jboolean queryFailed, jboolean delivered) {
+    if (!handle || event < AU_EVT_RESET || event > AU_EVT_TIMER) return nullptr;
+    const aurora_unlock_sample_t sample{locked == JNI_TRUE, supported == JNI_TRUE,
+        focusSupported == JNI_TRUE, passwordFocused == JNI_TRUE, sessionStateKnown == JNI_TRUE,
+        queryFailed == JNI_TRUE, delivered == JNI_TRUE};
+    const auto result = aurora_unlock_step(reinterpret_cast<aurora_unlock_t *>(handle),
+        static_cast<aurora_unlock_event_t>(event), sample);
+    const jint values[] = {result.action, result.mode, result.status,
+        result.delay_ms, result.deadline_ms, result.finished};
+    auto output = env->NewIntArray(6);
+    if (output) env->SetIntArrayRegion(output, 0, 6, values);
+    return output;
+}
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_io_github_blowingwind05_aurora_core_AuroraNative_00024Clipboard_validTextBytes(

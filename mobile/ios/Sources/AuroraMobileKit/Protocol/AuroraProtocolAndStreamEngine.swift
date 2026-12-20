@@ -338,6 +338,26 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         _ = AuroraNativeBridge.shared.sendUtf8(text)
     }
 
+    // Unlock commands are bound to the verified playback epoch. Match the
+    // desktop player's LiSendKeyboardEvent encoding and report enqueue failures.
+    static func unlockKeyCode(_ vk: Int32) -> Int16 {
+        Int16(bitPattern: 0x8000 | UInt16(vk))
+    }
+
+    @MainActor func sendKey(_ vk: Int32, down: Bool, epoch: UUID) -> Bool {
+        connectionLock.withLock {
+            guard connectedStream == epoch, !watchOnly else { return false }
+            return AuroraNativeBridge.shared.sendKey(vkCode: Self.unlockKeyCode(vk), pressed: down, modifiers: 0)
+        }
+    }
+
+    @MainActor func sendUtf8Text(_ text: String, epoch: UUID) -> Bool {
+        connectionLock.withLock {
+            guard connectedStream == epoch, !watchOnly, validUnlockPassword(text) else { return false }
+            return AuroraNativeBridge.shared.sendUtf8(text)
+        }
+    }
+
     public func sendGamepadState(
         buttonFlags: Int32,
         leftTrigger: UInt8,

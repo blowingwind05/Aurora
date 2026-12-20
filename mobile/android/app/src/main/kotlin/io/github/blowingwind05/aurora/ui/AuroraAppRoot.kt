@@ -176,6 +176,9 @@ fun AuroraAppRoot(
                 onTouchpadScroll = vm::onTouchpadScroll,
                 onViewportTransform = vm::onViewportTransform,
                 onDisconnect = vm::disconnectStream,
+                onAutoUnlock = vm::setStreamAutoUnlock,
+                onUnlockPassword = { vm.openSheet(SheetKind.UnlockPassword, activeSession.device.id) },
+                onManualUnlock = vm::triggerManualUnlock,
             )
         } else {
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -404,6 +407,8 @@ fun AuroraAppRoot(
             onConfirmAddAccount = vm::confirmAddAccount,
             onConfirmLogout = vm::confirmLogout,
             onOpenExternalUrl = openExternalUrl,
+            onSaveUnlock = vm::saveUnlockPassword,
+            onClearUnlock = vm::clearUnlockPassword,
         )
 
         val toastText = state.toastMessage

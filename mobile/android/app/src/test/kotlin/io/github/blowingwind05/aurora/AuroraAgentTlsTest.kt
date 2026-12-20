@@ -130,6 +130,20 @@ class AuroraAgentTlsTest {
     }
 
     @Test
+    fun lockStateSnapshotPreservesCurtainAndPasswordFocusFields() {
+        fun state(data: String) = exchange("system.lockState", data, client::queryLockStateSnapshot) {
+            assertTrue(it.isEmpty())
+        } as AuroraAgentClient.LockStateSnapshot
+        val curtain = state("""{"locked":true,"supported":false,"sessionStateKnown":true}""")
+        assertTrue(curtain.locked && curtain.sessionStateKnown)
+        assertFalse(curtain.supported || curtain.focusSupported || curtain.passwordFocused || curtain.queryFailed)
+        val focus = state("""{"locked":true,"supported":true,"focusSupported":true,"passwordFocused":true,"sessionStateKnown":true}""")
+        assertTrue(focus.locked && focus.supported && focus.focusSupported && focus.passwordFocused && focus.sessionStateKnown)
+        assertFalse(focus.queryFailed)
+        assertEquals(AuroraAgentClient.LockStateSnapshot(), state("{}"))
+    }
+
+    @Test
     fun wrongPinOrOneWayTlsNeverGetsAnApplicationFrame() = runBlocking {
         for (mutual in listOf(true, false)) {
             listener(mutual).use { server ->

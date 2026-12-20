@@ -53,8 +53,14 @@ public struct AuroraMobileRootView: View {
             }
         }
         .preferredColorScheme(.light)
-        .onAppear { store.setCoverForeground(scenePhase == .active) }
-        .onDisappear { store.setCoverForeground(false) }
+        .onAppear {
+            store.setCoverForeground(scenePhase == .active)
+            store.setUnlockForeground(scenePhase == .active)
+        }
+        .onDisappear {
+            store.setCoverForeground(false)
+            store.setUnlockForeground(false)
+        }
         .onChange(of: store.browserLoginURL) { url in
             if let url {
                 store.browserLoginURL = nil
@@ -68,6 +74,7 @@ public struct AuroraMobileRootView: View {
         }
         .onChange(of: scenePhase) { phase in
             store.setCoverForeground(phase == .active)
+            store.setUnlockForeground(phase == .active)
             if phase == .active && !store.accountRefreshing && AuroraNativeBridge.shared.isEmbeddedTailnetLinked {
                 store.refreshAccount()
             }

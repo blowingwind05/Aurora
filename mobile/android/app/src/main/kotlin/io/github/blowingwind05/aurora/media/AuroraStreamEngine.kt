@@ -689,6 +689,14 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         AuroraNative.sendUtf8(text)
     }
 
+    // Moonlight keyboard packets use the high bit on Windows virtual-key codes.
+    internal fun sendKey(vkCode: Int, pressed: Boolean): Boolean =
+        sessionRunning && !watchOnlySession && AuroraNative.isJniLoaded &&
+            AuroraNative.sendKey(0x8000 or vkCode, pressed) == 0
+
+    internal fun sendUtf8Text(bytes: ByteArray): Boolean =
+        sessionRunning && !watchOnlySession && AuroraNative.sendUnlockUtf8(bytes) == 0
+
     fun sendGamepadState(
         buttonFlags: Int,
         leftTrigger: Int,

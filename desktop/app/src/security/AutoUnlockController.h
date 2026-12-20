@@ -2,8 +2,10 @@
 #pragma once
 #include "LocalSecretStore.h"
 #include "../../../runtime/stream/AuroraStreamSessionProtocol.h"
+#include "aurora_unlock.h"
 #include <QObject>
 #include <functional>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -29,9 +31,10 @@ public:
     using SendUnlockSecret = std::function<bool(const QByteArray &, UnlockInputMode)>;
     using SendUnlockWake = std::function<bool()>;
     AutoUnlockController(LocalSecretStore &store, QueryLockState queryLockState, SendUnlockSecret sendUnlockSecret,
-                         SendUnlockWake sendUnlockWake = {}, int verificationDelayMs = 1600,
-                         int focusPollMs = 120, int maxFocusPolls = 20, QObject *parent = nullptr);
-    void setRemoteIsWindows(bool windows) { remoteIsWindows_ = windows; }
+                         SendUnlockWake sendUnlockWake = {}, int verificationDelayMs = AU_DEFAULT_VERIFY_DELAY_MS,
+                         int focusPollMs = AU_DEFAULT_FOCUS_POLL_MS, int maxFocusPolls = AU_DEFAULT_MAX_FOCUS_POLLS,
+                         QObject *parent = nullptr);
+    void setRemoteIsWindows(bool windows) { aurora_unlock_set_remote_windows(state_.get(), windows); }
     void playbackReady(const DeviceSecretKey &key, bool enabled, bool ready = true);
     void acknowledgeInput(bool delivered);
     void acknowledgeWake(bool delivered);
@@ -42,30 +45,25 @@ signals:
     void status(const QString &message);
 
 private:
-    enum class Delivery { None, Pending, Delivered, Rejected };
-    enum class Stage { Idle, Checking, Waking, FocusWaiting, Focusing, Waiting, Verifying, Done };
-    void wake(const DeviceSecretKey &key);
-    void scheduleFocusPoll(const DeviceSecretKey &key);
-    void sendSecret(const DeviceSecretKey &key, UnlockInputMode mode);
-    void scheduleVerification(const DeviceSecretKey &key);
-    void query(const DeviceSecretKey &key);
-    void checked(const DeviceSecretKey &key, Stage stage, bool locked, bool supported, bool focusSupported,
-                 bool passwordFocused, const QString &error, bool sessionStateKnown);
-    void finish(const QString &message);
+    void advance(aurora_unlock_event_t event, aurora_unlock_sample_t sample = {});
+    void dispatch(aurora_unlock_result_t result, const QString &message = {});
+    void scheduleDeadline(int milliseconds);
+    void wake(int deadlineMs);
+    void sendSecret(aurora_unlock_mode_t mode);
+    void query();
+    void checked(bool locked, bool supported, bool focusSupported, bool passwordFocused,
+                 const QString &error, bool sessionStateKnown);
     LocalSecretStore &store_;
     QueryLockState query_;
     SendUnlockSecret send_;
     SendUnlockWake wake_;
-    DeviceSecretKey wakeKey_;
-    int delayMs_;
-    int focusPollMs_;
-    int maxFocusPolls_;
-    int verificationReads_ = 0;
-    int focusPolls_ = 0;
+    std::unique_ptr<aurora_unlock_t, decltype(&aurora_unlock_destroy)> state_;
+    DeviceSecretKey key_;
     quint64 generation_ = 0;
     quint64 requestId_ = 0;
-    Stage stage_ = Stage::Idle;
-    Delivery delivery_ = Delivery::None;
-    bool remoteIsWindows_ = false;
+    quint64 deadlineId_ = 0;
+    bool verifying_ = false;
+    bool wakeReceiptPending_ = false;
+    bool inputReceiptPending_ = false;
 };
 }

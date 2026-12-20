@@ -13,6 +13,7 @@ private struct DeviceAddress: Identifiable {
     }
 }
 
+@MainActor
 struct HomeSheet: View {
     @ObservedObject var store: AuroraMobileStore
     let kind: SheetKind
@@ -20,6 +21,7 @@ struct HomeSheet: View {
     let onOpenURL: (String) -> Void
     let addAccount: () -> Void
     @State private var addressesOpen = false
+    @State private var unlockOpen = false
 
     // A refresh can remove the original selection. Never act on the first other device.
     private var device: AuroraDevice? {
@@ -31,7 +33,10 @@ struct HomeSheet: View {
         switch kind {
         case .deviceMore:
             if addressesOpen { return "复制 IP 地址" }
+            if unlockOpen { return "自动解锁" }
             return device?.name ?? "设备不可用"
+        case .unlockPassword:
+            return device.map { store.hasUnlockPassword(for: $0) } == true ? "更新解锁密码" : "设置解锁密码"
         case .devicePower:
             guard let device, let action = store.pendingPowerAction else { return "电源操作" }
             return "要\(action.label)「\(device.name)」吗？"
@@ -42,7 +47,8 @@ struct HomeSheet: View {
     }
 
     var body: some View {
-        CenteredDialog(title: title, back: addressesOpen ? returnToTools : nil,
+        CenteredDialog(title: title, back: addressesOpen || unlockOpen ? returnToTools : nil,
+                       allowContentDrag: !unlockOpen && kind != .unlockPassword,
                        dismiss: store.closeSheet) {
             switch kind {
             case .deviceMore, .deviceApps, .devicePower:
@@ -50,6 +56,14 @@ struct HomeSheet: View {
                     deviceContent(device)
                 } else {
                     note("设备已不在列表中，请关闭后刷新。")
+                }
+            case .unlockPassword:
+                if let device, let key = store.unlockSecretKey(for: device) {
+                    UnlockPasswordEditor(store: store, device: device, key: key,
+                                         enableOnSave: store.unlockEnableOnSave, done: store.closeSheet)
+                        .id(key)
+                } else {
+                    note("无法确认当前设备身份。")
                 }
             case .feedback:
                 HomeRow(title: "blowingwind05@mail.ustc.edu.cn", icon: .mail) {
@@ -121,6 +135,13 @@ struct HomeSheet: View {
                 }
                 .disabled(!target.online || !target.canStream)
             }
+        } else if unlockOpen {
+            if let key = store.unlockSecretKey(for: target) {
+                UnlockPasswordEditor(store: store, device: target, key: key, done: returnToTools)
+                    .id(key)
+            } else {
+                note("无法确认当前设备身份。")
+            }
         } else {
             tools(target)
         }
@@ -158,7 +179,10 @@ struct HomeSheet: View {
         } else {
             HomeRow(title: "复制 IP 地址", icon: .copy, value: "\(addresses.count) 个",
                     next: true, enabled: !addresses.isEmpty) { addressesOpen = true }
-            HomeRow(title: "自动解锁", icon: .key, value: "暂不支持", enabled: false) {}
+            let saved = store.hasUnlockPassword(for: target)
+            HomeRow(title: "自动解锁", icon: .key,
+                    value: saved ? (store.autoUnlockEnabled(for: target) ? "已开启" : "已保存") : "未设置",
+                    next: true, enabled: store.unlockSecretKey(for: target) != nil) { unlockOpen = true }
             let power = target.online && target.supportsPower
             HomeRow(title: "重启", icon: .restart, enabled: power) { store.requestPower(.restart) }
             HomeRow(title: "关机", icon: .power, enabled: power) { store.requestPower(.shutdown) }
@@ -168,7 +192,7 @@ struct HomeSheet: View {
         }
     }
 
-    private func returnToTools() { addressesOpen = false }
+    private func returnToTools() { addressesOpen = false; unlockOpen = false }
 
     private func open(_ address: String) {
         store.closeSheet()
@@ -188,6 +212,96 @@ struct HomeSheet: View {
             confirm()
         }
         .padding(8)
+    }
+}
+
+@MainActor
+private struct UnlockPasswordEditor: View {
+    @ObservedObject var store: AuroraMobileStore
+    let device: AuroraDevice
+    let key: AuroraUnlockSecretKey
+    let done: () -> Void
+    @State private var enabled: Bool
+    @State private var password = ""
+    @State private var revealed = false
+    @State private var error: String?
+
+    init(store: AuroraMobileStore, device: AuroraDevice, key: AuroraUnlockSecretKey,
+         enableOnSave: Bool = false, done: @escaping () -> Void) {
+        self.store = store
+        self.device = device
+        self.key = key
+        self.done = done
+        _enabled = State(initialValue: enableOnSave || store.autoUnlockEnabled(for: device))
+    }
+
+    var body: some View {
+        let saved = store.hasUnlockPassword(for: device)
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle("连接时自动解锁", isOn: $enabled)
+                .tint(AuroraPalette.blue)
+            HStack {
+                Group {
+                    if revealed {
+                        TextField(saved ? "输入新密码" : "远端桌面密码", text: $password)
+                    } else {
+                        SecureField(saved ? "输入新密码" : "远端桌面密码", text: $password)
+                    }
+                }
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                Button { revealed.toggle() } label: {
+                    Image(systemName: revealed ? "eye.slash" : "eye")
+                        .foregroundStyle(AuroraPalette.muted)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(revealed ? "隐藏密码" : "显示密码")
+            }
+            .padding(.leading, 10)
+            .background(AuroraPalette.frame, in: RoundedRectangle(cornerRadius: 8))
+            if saved {
+                Text("已保存密码。留空可仅修改自动解锁设置。")
+                    .font(.system(size: 12)).foregroundStyle(AuroraPalette.muted)
+            }
+            if !password.isEmpty && !validUnlockPassword(password) {
+                Text("密码须为 1–512 字节的可打印文字")
+                    .font(.system(size: 12)).foregroundStyle(AuroraPalette.dangerText)
+            }
+            if let error {
+                Text(error).font(.system(size: 12)).foregroundStyle(AuroraPalette.dangerText)
+            }
+            HStack {
+                if saved {
+                    DangerModalButton(title: "清除已保存密码") {
+                        do {
+                            try store.clearUnlockPassword(for: device, expectedKey: key)
+                            password = ""
+                            enabled = false
+                            error = nil
+                        } catch { self.error = error.localizedDescription }
+                    }
+                }
+                Spacer(minLength: 0)
+                PrimaryModalButton(title: "保存",
+                                   disabled: password.isEmpty ? !saved : !validUnlockPassword(password)) {
+                    do {
+                        if password.isEmpty {
+                            try store.saveUnlockPreference(enabled, for: device, expectedKey: key)
+                        } else {
+                            try store.saveUnlockPassword(password, for: device, expectedKey: key, enable: enabled)
+                        }
+                        password = ""
+                        done()
+                    } catch { self.error = error.localizedDescription }
+                }
+            }
+        }
+        .font(.system(size: 14))
+        .padding(8)
+        .onDisappear { password = "" }
     }
 }
 

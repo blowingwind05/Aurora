@@ -60,14 +60,35 @@ public struct AuroraAgentCapabilities: Decodable, Sendable {
 public struct AuroraAgentLockState: Decodable, Sendable, Equatable {
     /// nil means the host could not determine the session state.
     public let locked: Bool?
+    public let rawLocked: Bool
+    public let supported: Bool
+    public let focusSupported: Bool
+    public let passwordFocused: Bool
+    public let sessionStateKnown: Bool
 
-    private enum CodingKeys: CodingKey { case locked, sessionStateKnown }
+    private enum CodingKeys: CodingKey {
+        case locked, supported, focusSupported, passwordFocused, sessionStateKnown
+    }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let observed = try values.decode(Bool.self, forKey: .locked)
         let known = values.contains(.sessionStateKnown) ? try values.decode(Bool.self, forKey: .sessionStateKnown) : false
-        switch aurora_agent_lock_state(known, observed) {
+        self.init(rawLocked: observed,
+                  supported: try values.decodeIfPresent(Bool.self, forKey: .supported) ?? false,
+                  focusSupported: try values.decodeIfPresent(Bool.self, forKey: .focusSupported) ?? false,
+                  passwordFocused: try values.decodeIfPresent(Bool.self, forKey: .passwordFocused) ?? false,
+                  sessionStateKnown: known)
+    }
+
+    public init(rawLocked: Bool, supported: Bool = false, focusSupported: Bool = false,
+                passwordFocused: Bool = false, sessionStateKnown: Bool = false) {
+        self.rawLocked = rawLocked
+        self.supported = supported
+        self.focusSupported = focusSupported
+        self.passwordFocused = passwordFocused
+        self.sessionStateKnown = sessionStateKnown
+        switch aurora_agent_lock_state(sessionStateKnown, rawLocked) {
         case Int32(AURORA_LOCK_LOCKED): locked = true
         case Int32(AURORA_LOCK_OPEN): locked = false
         default: locked = nil

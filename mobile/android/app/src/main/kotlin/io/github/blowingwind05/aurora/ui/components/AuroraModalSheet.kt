@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.SecureFlagPolicy
 import io.github.blowingwind05.aurora.ui.icons.AuroraIconKind
 import io.github.blowingwind05.aurora.ui.theme.AuroraColors
 import kotlinx.coroutines.Job
@@ -51,12 +52,14 @@ fun AuroraModalSheet(
     onDismiss: () -> Unit,
     onBack: (() -> Unit)? = null,
     message: String? = null,
+    secureContent: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // A separate dialog window isolates accessibility and keyboard focus from the page.
     Dialog(
         onDismissRequest = onBack ?: onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
+            securePolicy = if (secureContent) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit),
     ) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(0f) }

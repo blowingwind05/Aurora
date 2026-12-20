@@ -189,6 +189,28 @@ final class CompanionProtocolTests: XCTestCase {
         XCTAssertThrowsError(try state(#"{"supported":true}"#))
     }
 
+    func testUnlockLockStateSnapshots() throws {
+        func decode(_ json: String) throws -> AuroraAgentLockState {
+            try JSONDecoder().decode(AuroraAgentLockState.self, from: Data(json.utf8))
+        }
+        let legacy = try decode(#"{"locked":true,"supported":true}"#)
+        XCTAssertEqual(legacy, .init(rawLocked: true, supported: true))
+        XCTAssertNil(legacy.locked)
+        let old = try decode(#"{"locked":false}"#)
+        XCTAssertEqual(old, .init(rawLocked: false))
+        let curtain = try decode(#"{"locked":true,"supported":false,"sessionStateKnown":true}"#)
+        XCTAssertEqual(curtain, .init(rawLocked: true, sessionStateKnown: true))
+        XCTAssertEqual(curtain.locked, true)
+        let unfocused = try decode(#"{"locked":true,"supported":true,"focusSupported":true,"passwordFocused":false,"sessionStateKnown":true}"#)
+        XCTAssertEqual(unfocused, .init(rawLocked: true, supported: true, focusSupported: true, sessionStateKnown: true))
+        let focused = try decode(#"{"locked":true,"supported":true,"focusSupported":true,"passwordFocused":true,"sessionStateKnown":true}"#)
+        XCTAssertEqual(focused, .init(rawLocked: true, supported: true, focusSupported: true, passwordFocused: true,
+                                      sessionStateKnown: true))
+        let unknown = try decode(#"{"locked":false,"supported":false,"sessionStateKnown":false}"#)
+        XCTAssertEqual(unknown, .init(rawLocked: false))
+        XCTAssertNil(unknown.locked)
+    }
+
     func testFeatureMembershipUsesAdvertisedProtocolOnly() throws {
         let json = #"{"protocol":"AURORA/AGENT/1","hostname":"PC","os":"windows","arch":"amd64","agentVersion":"0.8.0","displays":[],"features":["lockState","clipboard","files","power","terminalX"]}"#
         let binding = CompanionBinding(peerID: "abc", hostUUID: hostID, pin: pin, name: "PC", platform: "windows")
