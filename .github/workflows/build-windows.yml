@@ -197,7 +197,7 @@ jobs:
           $streamer = Join-Path $cache 'Moonlight'
           if ($env:STREAMER_READY -ne 'true') {
             $built = ./desktop/packaging/Build-Windows-Streamer.ps1 -Qmake $qmake |
-              Where-Object { $_ -is [IO.DirectoryInfo] } | Select-Object -Last 1
+              ForEach-Object { if ($_ -is [IO.DirectoryInfo]) { $_ } else { Write-Host $_ } } | Select-Object -Last 1
             if (!$built) { throw 'The AuroraStream build did not return its runtime.' }
             if ($env:STREAMER_HIT -eq 'true') { $streamer = $built.FullName }
             else { Copy-Item -LiteralPath $built.FullName -Destination $streamer -Recurse }
@@ -207,7 +207,7 @@ jobs:
           if ($env:HOST_READY -ne 'true') {
             $nativePath = Join-Path ([IO.Path]::GetPathRoot($env:RUNNER_TEMP)) 'aurora-native'
             $built = ./desktop/packaging/Build-Windows-Sunshine.ps1 -Msys2Root $env:MSYS2_ROOT -WorkDirectory $nativePath |
-              Where-Object { $_ -is [IO.DirectoryInfo] } | Select-Object -Last 1
+              ForEach-Object { if ($_ -is [IO.DirectoryInfo]) { $_ } else { Write-Host $_ } } | Select-Object -Last 1
             if (!$built) { throw 'The AuroraHost build did not return its runtime.' }
             if ($env:HOST_HIT -eq 'true') { $hostRuntime = $built.FullName }
             else { Copy-Item -LiteralPath $built.FullName -Destination $hostRuntime -Recurse }
