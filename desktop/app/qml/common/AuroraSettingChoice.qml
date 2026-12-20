@@ -55,7 +55,7 @@ T.ComboBox {
             anchors.fill: parent
             anchors.margins: -4
             radius: parent.radius + 4
-            color: "transparent"
+            color: AuroraTheme.clear
             border.width: 2
             border.color: AuroraTheme.blue
             visible: field.visualFocus
@@ -100,7 +100,7 @@ T.ComboBox {
         background: Rectangle {
             radius: 5
             color: option.selected ? AuroraTheme.selected
-                : option.hovered || option.highlighted ? AuroraTheme.hover : "transparent"
+                : option.hovered || option.highlighted ? AuroraTheme.hover : AuroraTheme.clear
             border.width: option.visualFocus ? 2 : 0
             border.color: AuroraTheme.blue
         }

@@ -14,7 +14,7 @@ Window {
     height: 580
     minimumWidth: 320
     minimumHeight: 400
-    color: qmlWindowFrame ? "transparent" : nativeWindowsFrame ? AuroraTheme.surface : AuroraTheme.frame
+    color: qmlWindowFrame ? AuroraTheme.clear : nativeWindowsFrame ? AuroraTheme.surface : AuroraTheme.frame
     flags: qmlWindowFrame ? Qt.Window | Qt.FramelessWindowHint : Qt.Window
 
     property bool customWindowChrome: AuroraTheme.windows
@@ -461,7 +461,7 @@ Window {
         objectName: "windowOutline"
         anchors.fill: parent
         visible: window.qmlWindowFrame
-        color: "transparent"
+        color: AuroraTheme.clear
         radius: window.windowRadius
         border.color: AuroraTheme.frameLine
         border.width: 1

@@ -1,7 +1,7 @@
 {
   "base": "e05bd75",
-  "managedOptions": {"port": "48989", "origin_web_ui_allowed": "pc", "lan_encryption_mode": "2", "wan_encryption_mode": "2", "upnp": "disabled", "system_tray": "disabled", "cert": "credentials/cacert.pem", "pkey": "credentials/cakey.pem", "file_state": "sunshine_state.json", "credentials_file": "account.json", "file_apps": "apps.json", "log_path": "sunshine.log"},
-  "managedKeysInOrder": ["system_tray", "upnp", "port", "origin_web_ui_allowed", "lan_encryption_mode", "wan_encryption_mode", "file_apps", "credentials_file", "log_path", "pkey", "cert", "file_state"],
+  "managedOptions": {"address_family": "both", "port": "48989", "origin_web_ui_allowed": "pc", "lan_encryption_mode": "2", "wan_encryption_mode": "2", "upnp": "disabled", "system_tray": "disabled", "cert": "credentials/cacert.pem", "pkey": "credentials/cakey.pem", "file_state": "sunshine_state.json", "credentials_file": "account.json", "file_apps": "apps.json", "log_path": "sunshine.log"},
+  "managedKeysInOrder": ["system_tray", "upnp", "address_family", "port", "origin_web_ui_allowed", "lan_encryption_mode", "wan_encryption_mode", "file_apps", "credentials_file", "log_path", "pkey", "cert", "file_state"],
   "validation": [
     {"key": "lan_encryption_mode", "raw": "0", "repeat": null, "managed": true, "group": "options", "normalized": null, "error": "此配置项由 Aurora 统一管理。"},
     {"key": "wan_encryption_mode", "raw": "0", "repeat": null, "managed": true, "group": "options", "normalized": null, "error": "此配置项由 Aurora 统一管理。"},

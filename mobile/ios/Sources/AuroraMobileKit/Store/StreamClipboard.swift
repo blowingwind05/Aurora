@@ -107,7 +107,9 @@ final class StreamClipboard {
             return value
         }
         let digest = SHA256.hash(data: Data(text.utf8))
-        withUnsafeMutableBytes(of: &value.sha256) { $0.copyBytes(from: digest) }
+        withUnsafeMutableBytes(of: &value.sha256) { destination in
+            digest.withUnsafeBytes { destination.copyMemory(from: $0) }
+        }
         return value
     }
 

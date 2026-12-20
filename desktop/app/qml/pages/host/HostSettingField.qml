@@ -89,7 +89,7 @@ Column {
                     radius: 9
                     color: row.checked ? AuroraTheme.blue : AuroraTheme.subtleSurface
                     border.color: row.checked ? AuroraTheme.blue : AuroraTheme.switchOffLine
-                    opacity: control.enabled ? 1 : 0.55
+                    opacity: control.enabled ? 1 : AuroraTheme.disabledControlOpacity
                     Rectangle {
                         x: row.checked ? 17 : 3
                         anchors.verticalCenter: parent.verticalCenter
@@ -102,7 +102,7 @@ Column {
                         anchors.fill: parent
                         anchors.margins: -3
                         radius: 11
-                        color: "transparent"
+                        color: AuroraTheme.clear
                         border.width: 2
                         border.color: AuroraTheme.blue
                         visible: control.visualFocus

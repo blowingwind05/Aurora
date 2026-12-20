@@ -44,7 +44,7 @@ struct CenteredDialog<BodyContent: View>: View {
                         ScrollView {
                             rows.background {
                                 GeometryReader { content in
-                                    Color.clear.preference(key: DialogScrollTop.self,
+                                    AuroraPalette.clear.preference(key: DialogScrollTop.self,
                                         value: content.frame(in: .named(viewport)).minY)
                                 }
                             }
@@ -58,7 +58,7 @@ struct CenteredDialog<BodyContent: View>: View {
                 .frame(maxWidth: 360, maxHeight: min(proxy.size.height * 0.8, 645))
                 .foregroundStyle(AuroraPalette.ink)
                 .homeCard(radius: 13)
-                .shadow(color: AuroraPalette.ink.opacity(0.2), radius: 18, y: 12)
+                .shadow(color: AuroraPalette.dialogShadow, radius: 18, y: 12)
                 .padding(.horizontal, 16)
                 .offset(y: closing ? proxy.size.height : (drag?.distance ?? 0))
                 .animation(reduceMotion || drag != nil ? nil : .easeOut(duration: 0.18), value: drag == nil)

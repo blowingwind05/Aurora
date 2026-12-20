@@ -50,6 +50,57 @@ object AuroraColors {
     val StreamRailBg = Color(0xFF1D293A)
     val StreamText = Color(0xFFF8FAFC)
     val StreamHudBg = Color(0xC9101823)
+
+    val WallpaperAppBadge = Color(0xB80F172A)
+    val StreamHighlight = Color(0xFF38BDF8)
+    val StreamSecondaryText = Color(0xFFE2E8F0)
+    val StreamChevron = Color(0xFF8C99AC)
+    val StreamExitFill = Color(0xFFFCF1F2)
+    val SelectedChoiceInk = Color(0xFF173D83)
+    val FloatingControlSurface = Color(0xFFF7F9FD)
+    val DrawerScrim = Color(0x3D19283F)
+    val GameGlass = Color(0x7319283F)
+    val GameOutline = Color(0x80FFFFFF)
+    val GamePressed = Color(0xCC087CF5)
+    val GamePrimary = Color(0xA8087CF5)
+    val GamePrimaryOutline = Color(0xCCBFDBFE)
+    val GameWheelThumb = Color(0xE6FFFFFF)
+    val ComboKeyFill = Color(0xFFF2F6FC)
+    val ComboKeyLine = Color(0xFFC8DDFB)
+    val CursorOutline = Color(0xFF0F172A)
+    val StreamStatsText = Color(0xFFF1F5F9)
+    val TerminalSurface = Color(0xFF0D131D)
+    val TerminalLine = Color(0xFF233044)
+    val TerminalSystem = Color(0xFF60A5FA)
+    val TerminalCommand = Color(0xFF34D399)
+    val TransferLine = Color(0xFFC7DDFB)
+    val ForwardingActive = Color(0xFF10B981)
+
+    val Clear = Color.Transparent
+    val LoginFill = Blue
+    val LoginDisabled = LoginFill.copy(alpha = .5f)
+    val OnPrimary = White
+    val PrimaryDisabled = PrimarySolid.copy(alpha = .5f)
+    val OnPrimaryDisabled = White.copy(alpha = .9f)
+    val NavigationBarDark = Color(0xFFCCCCCC)
+    val TailscaleDot = Color(0xFF141414)
+    val TailscaleDotMuted = TailscaleDot.copy(alpha = .22f)
+    val WallpaperTitle = White
+    val WallpaperGradientStart = Clear
+
+    val ConnectionSpinner = White.copy(alpha = .85f)
+    val ConnectionTitle = White.copy(alpha = .92f)
+    val ConnectionDetail = White.copy(alpha = .52f)
+    val ConnectionCancelFill = White.copy(alpha = .10f)
+    val ConnectionCancelText = White.copy(alpha = .82f)
+    val KeyboardSurface = Paper.copy(alpha = .96f)
+    val TerminalOutput = StreamSecondaryText
+    val TerminalInput = StreamRailBg
+    val TerminalInputText = StreamText
+    const val DisabledActionOpacity = .45f
+    const val DisabledChoiceOpacity = .48f
+    const val DisabledControlOpacity = .50f
+    const val DisabledSliderOpacity = .55f
 }
 
 private val AuroraLightColorScheme = lightColorScheme(

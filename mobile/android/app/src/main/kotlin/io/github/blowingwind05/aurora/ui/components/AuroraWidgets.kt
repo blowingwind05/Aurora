@@ -2,6 +2,9 @@
 package io.github.blowingwind05.aurora.ui.components
 
 import android.graphics.BitmapFactory
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+import java.io.ByteArrayOutputStream
 import android.net.Uri
 import android.util.LruCache
 import androidx.compose.animation.core.LinearEasing
@@ -114,13 +117,65 @@ fun AuroraWallpaperImage(
     }
 }
 
+private fun accountAvatar(url: String): ImageBitmap? {
+    if (url.length !in 1..2048) return null
+    val target = URL(url)
+    if (target.protocol != "https" || target.userInfo != null || target.port != -1 || target.ref != null) return null
+    when (target.host) {
+        "avatars.githubusercontent.com" -> if (!target.path.matches(Regex("/u/[0-9]+")) ||
+            (target.query != null && target.query != "v=4")) return null
+        "lh3.googleusercontent.com", "lh4.googleusercontent.com" -> if (target.query != null) return null
+        else -> return null
+    }
+    val connection = target.openConnection() as HttpsURLConnection
+    try {
+        connection.instanceFollowRedirects = false
+        connection.connectTimeout = 4000
+        connection.readTimeout = 5000
+        val limit = 2 * 1024 * 1024
+        if (connection.responseCode != 200 || connection.contentLengthLong > limit) return null
+        val bytes = connection.inputStream.use { input ->
+            val buffer = ByteArray(8192)
+            val output = ByteArrayOutputStream()
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (output.size() + count > limit) return null
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        }
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        if (opts.outWidth !in 1..4096 || opts.outHeight !in 1..4096) return null
+        opts.inJustDecodeBounds = false
+        while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize.coerceAtLeast(1) > 256)
+            opts.inSampleSize = opts.inSampleSize.coerceAtLeast(1) * 2
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+    } finally {
+        connection.disconnect()
+    }
+}
+
 @Composable
 fun AuroraAvatar(
     initial: String,
     size: Dp = 44.dp,
     fontSize: TextUnit = 15.sp,
     modifier: Modifier = Modifier,
+    avatarUrl: String = "",
 ) {
+    val key = "avatar:$avatarUrl"
+    var photo by remember(key) { mutableStateOf(bitmapCache.get(key)) }
+    LaunchedEffect(key) {
+        if (photo == null && avatarUrl.isNotEmpty()) {
+            val loaded = withContext(Dispatchers.IO) { runCatching { accountAvatar(avatarUrl) }.getOrNull() }
+            if (loaded != null) {
+                bitmapCache.put(key, loaded)
+                photo = loaded
+            }
+        }
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -128,7 +183,10 @@ fun AuroraAvatar(
             .clip(CircleShape)
             .background(AuroraColors.AvatarBg),
     ) {
-        Text(
+        val image = photo
+        if (image != null) {
+            Image(image, contentDescription = null, modifier = Modifier.size(size), contentScale = ContentScale.Crop)
+        } else Text(
             text = initial.take(1),
             color = AuroraColors.StrongBlue,
             fontSize = fontSize,
@@ -342,6 +400,7 @@ fun AuroraPrimaryButton(
     onClick: () -> Unit,
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
+    login: Boolean = false,
 ) {
     Button(
         onClick = onClick,
@@ -349,10 +408,10 @@ fun AuroraPrimaryButton(
         shape = RoundedCornerShape(8.dp),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = AuroraColors.PrimarySolid,
-            contentColor = AuroraColors.White,
-            disabledContainerColor = AuroraColors.PrimarySolid.copy(alpha = 0.5f),
-            disabledContentColor = AuroraColors.White.copy(alpha = 0.9f),
+            containerColor = if (login) AuroraColors.LoginFill else AuroraColors.PrimarySolid,
+            contentColor = AuroraColors.OnPrimary,
+            disabledContainerColor = if (login) AuroraColors.LoginDisabled else AuroraColors.PrimaryDisabled,
+            disabledContentColor = AuroraColors.OnPrimaryDisabled,
         ),
         modifier = modifier.heightIn(min = 44.dp),
     ) {

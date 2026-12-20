@@ -81,13 +81,14 @@ GitHub Actions 在 `main` 上读取同名仓库变量，并通过 `AURORA_MAC_SI
 
 ## QML 色板约定
 
-新增或调整界面颜色时，先在 [AuroraTheme.qml](desktop/app/qml/common/AuroraTheme.qml) 中按用途查找现有 token，不要在组件里硬编码散落的色值。
+桌面和移动端按相同用途命名，允许各平台使用不同的色值。先核对[设计规范](docs/visual-design/visual-guidelines.md#色彩)和原型，再在对应色板中复用或新增颜色，最后修改组件。
 
-确需引入新产品色时，按顺序完成两步：
-1. 先同步更新[视觉原型与色彩规范](docs/visual-design/visual-guidelines.md#色彩)。
-2. 再在 `AuroraTheme.qml` 中新增按用途命名的 `readonly property color`，供页面和组件统一引用（背景、描边、文字、渐变停靠点、悬停/按下等交互态都走同一约定）。
+- 桌面 QML 使用 [AuroraTheme.qml](desktop/app/qml/common/AuroraTheme.qml)。[独立连接页](desktop/runtime/stream/qt-session/connection-stage.qrc)也打包这一份文件。原生窗口绘制前的底色和托盘颜色集中在 [WindowsPalette.h](desktop/app/src/platform/WindowsPalette.h) 和 [AuroraNativePalette.h](desktop/runtime/stream/qt-session/AuroraNativePalette.h)。
+- Android 使用 [AuroraColors](mobile/android/app/src/main/kotlin/io/github/blowingwind05/aurora/ui/theme/AuroraPalette.kt)，iOS 使用 [AuroraPalette](mobile/ios/Sources/AuroraMobileKit/UI/AuroraPalette.swift)。登录按钮使用交互蓝派生的登录色，保存等其他主按钮继续使用 PrimarySolid 或 primarySolid。
+- 普通颜色、预置色、渐变色标、遮罩、阴影及固定状态透明度都在色板定义。系统高对比度、动画进度、用户控制的透明度和视频像素处理继续使用运行时数据。
+- 两端应用图标和关于页复用与 `desktop/Assets/Aurora.png` 一致的母版。Android 使用同一个 drawable，iOS 的正式构建入口会生成不透明的 AppIcon 资产目录。打包不得读取设计文档目录。
 
-[ConnectionStage.qml](desktop/app/qml/stream/ConnectionStage.qml) 通过[独立资源入口](desktop/runtime/stream/qt-session/connection-stage.qrc)随串流组件独立打包。这里用到的新产品色同样先合入 `AuroraTheme.qml`，再以相同色值集中在 `ConnectionStage.qml` 顶部声明 `readonly property color`，保证独立加载不依赖主程序资源树。
+运行 `python tests/Check-UiPalettes.py` 检查颜色和图标引用。新增状态还要在对应平台验证实际渲染。
 
 ## 验证与提交 PR
 

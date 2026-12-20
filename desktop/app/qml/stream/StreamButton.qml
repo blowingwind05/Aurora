@@ -6,7 +6,7 @@ import "../common" as Aurora
 Aurora.AuroraButton {
     id: button
     property int cornerRadius: 7
-    property color idleFill: "transparent"
+    property color idleFill: Aurora.AuroraTheme.clear
     property bool showLabel: true
     property bool rowStyle: false
     property bool flushRow: false

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "AuroraNativePalette.h"
 
 #include "../AuroraStreamSessionSafety.h"
 
@@ -40,7 +41,7 @@ public:
     {
         setFlags(Qt::SubWindow);
         setResizeMode(SizeRootObjectToView);
-        setColor(QColor(0xed, 0xf1, 0xf8));
+        setColor(Aurora::NativePalette::frame);
         setSource(source);
         if (auto* chrome = rootObject()) {
             controls = chrome->findChild<QQuickItem*>(QStringLiteral("controlCenter"));

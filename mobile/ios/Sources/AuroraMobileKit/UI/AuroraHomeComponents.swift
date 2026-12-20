@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
+import ImageIO
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -10,7 +11,7 @@ struct WallpaperBackdropView: View {
     let wallpaperId: String
 
     var body: some View {
-        LinearGradient(colors: [AuroraPalette.strongBlue, AuroraPalette.blue],
+        LinearGradient(colors: AuroraPalette.wallpaperFallback,
                        startPoint: .topLeading, endPoint: .bottomTrailing)
             .overlay {
                 if let image = bundledImage(wallpaperId, extension: "webp") {
@@ -49,7 +50,64 @@ private typealias BundleArtwork = NSImage
     #endif
 }
 
+private final class AvatarRedirectPolicy: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+enum AccountAvatar {
+    // The embedded node also vets URLs before writing account metadata.
+    static func source(_ raw: String?) -> URL? {
+        guard let raw, raw.utf8.count <= 2048, let url = URL(string: raw),
+              url.scheme == "https", url.port == nil, url.user == nil, url.password == nil,
+              url.fragment == nil else { return nil }
+        switch url.host {
+        case "avatars.githubusercontent.com":
+            guard url.path.hasPrefix("/u/"), !url.path.dropFirst(3).isEmpty,
+                  url.path.dropFirst(3).utf8.allSatisfy({ (48...57).contains($0) }),
+                  url.query == nil || url.query == "v=4" else { return nil }
+        case "lh3.googleusercontent.com", "lh4.googleusercontent.com":
+            guard url.path.count > 1, url.query == nil else { return nil }
+        default: return nil
+        }
+        return url
+    }
+
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 0, diskPath: nil)
+        config.timeoutIntervalForRequest = 5
+        config.timeoutIntervalForResource = 10
+        return URLSession(configuration: config, delegate: AvatarRedirectPolicy(), delegateQueue: nil)
+    }()
+
+    static func load(_ url: URL) async throws -> CGImage? {
+        let (bytes, response) = try await session.bytes(from: url)
+        let limit = 2 * 1024 * 1024
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              response.expectedContentLength <= Int64(limit) else { return nil }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { return nil }
+            data.append(byte)
+        }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: 256,
+                                        kCGImageSourceCreateThumbnailWithTransform: true]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+}
+
 struct HomeAvatar: View {
+    @State private var loaded: (url: URL, image: CGImage)?
     let account: AccountProfile?
     let size: CGFloat
     let fontSize: CGFloat
@@ -57,11 +115,24 @@ struct HomeAvatar: View {
     var body: some View {
         Group {
             if let account {
-                Text(account.initial)
-                    .font(.system(size: fontSize, weight: size == 20 ? .semibold : .regular))
-                    .foregroundStyle(AuroraPalette.strongBlue)
-                    .frame(width: size, height: size)
-                    .background(AuroraPalette.avatarBg, in: Circle())
+                let url = AccountAvatar.source(account.avatarUrl)
+                Group {
+                    if let loaded, loaded.url == url {
+                        Image(decorative: loaded.image, scale: 1).resizable().scaledToFill()
+                    } else {
+                        Text(account.initial)
+                            .font(.system(size: fontSize, weight: size == 20 ? .semibold : .regular))
+                            .foregroundStyle(AuroraPalette.strongBlue)
+                    }
+                }
+                .frame(width: size, height: size)
+                .background(AuroraPalette.avatarBg)
+                .clipShape(Circle())
+                .task(id: url) {
+                    guard let url else { loaded = nil; return }
+                    guard let image = try? await AccountAvatar.load(url), !Task.isCancelled else { return }
+                    loaded = (url, image)
+                }
             } else {
                 VStack(spacing: size / 8) {
                     ForEach(0..<3, id: \.self) { row in
@@ -69,7 +140,7 @@ struct HomeAvatar: View {
                             ForEach(0..<3, id: \.self) { column in
                                 Circle()
                                     .frame(width: size / 4, height: size / 4)
-                                    .opacity(row == 1 || (row == 2 && column == 1) ? 1 : 0.2)
+                                    .opacity(row == 1 || (row == 2 && column == 1) ? 1 : AuroraPalette.inactiveDotOpacity)
                             }
                         }
                     }
@@ -183,7 +254,7 @@ struct HomeRow: View {
 extension View {
     func homeCard(radius: CGFloat = 11) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
-        return background(Color.white, in: shape)
+        return background(AuroraPalette.white, in: shape)
             .clipShape(shape)
             .overlay(shape.strokeBorder(AuroraPalette.line, lineWidth: 1).allowsHitTesting(false))
     }
@@ -248,7 +319,7 @@ struct HomeTabs: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 5)
-        .background(Color.white.ignoresSafeArea(edges: .bottom))
+        .background(AuroraPalette.white.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { AuroraPalette.line.frame(height: 1) }
     }
 }

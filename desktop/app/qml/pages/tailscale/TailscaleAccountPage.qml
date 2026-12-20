@@ -190,8 +190,8 @@ Item {
 
     Flickable {
         anchors.top: feedbackSlot.bottom
-        anchors.left: heading.left
-        anchors.right: heading.right
+        anchors.left: parent.left
+        anchors.right: parent.right
         anchors.bottom: parent.bottom
         contentWidth: width
         contentHeight: cards.height + page.verticalInset
@@ -202,7 +202,8 @@ Item {
 
         Column {
             id: cards
-            width: parent.width
+            x: AuroraTheme.panelEdge(page, page.inset, Screen.devicePixelRatio)
+            width: AuroraTheme.panelEdge(page, page.width - page.inset, Screen.devicePixelRatio) - x
             spacing: 12
 
             Card {
@@ -357,7 +358,7 @@ Item {
                                     background: Rectangle {
                                         radius: 7
                                         color: profileMenu.opened ? AuroraTheme.selected :
-                                            profileTrigger.hovered && profileTrigger.enabled ? AuroraTheme.hover : "transparent"
+                                            profileTrigger.hovered && profileTrigger.enabled ? AuroraTheme.hover : AuroraTheme.clear
                                         border.color: AuroraTheme.blue
                                         border.width: profileTrigger.visualFocus ? 2 : 0
                                     }
@@ -393,7 +394,7 @@ Item {
                                     radius: 3
                                     anchors.verticalCenter: parent.verticalCenter
                                     border.color: page.statusColor
-                                    color: page.connected ? page.statusColor : "transparent"
+                                    color: page.connected ? page.statusColor : AuroraTheme.clear
                                 }
                                 Body {
                                     id: nameStatus
@@ -414,7 +415,7 @@ Item {
                             visible: page.connected
                             enabled: page.actionsAvailable
                             quiet: true
-                            hoverFill: "transparent"
+                            hoverFill: AuroraTheme.clear
                             text: qsTr("退出登录")
                             hint: page.narrow ? text : ""
 

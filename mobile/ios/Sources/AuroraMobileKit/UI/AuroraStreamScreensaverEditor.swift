@@ -46,11 +46,11 @@ struct StreamScreensaverEditor: View {
                                 store.savePrivacyScreensaver()
                             } label: {
                                 HStack(spacing: 5) {
-                                    if store.savingWallpaper { ProgressView().controlSize(.small).tint(.white) }
+                                    if store.savingWallpaper { ProgressView().controlSize(.small).tint(AuroraPalette.white) }
                                     Text(store.savingWallpaper ? "保存中" : "保存样式")
                                 }
-                                .foregroundColor(.white).padding(.horizontal, 10).frame(minHeight: 44)
-                                .background(AuroraPalette.blue.opacity(canSave ? 1 : 0.45), in: RoundedRectangle(cornerRadius: 8))
+                                .foregroundColor(AuroraPalette.white).padding(.horizontal, 10).frame(minHeight: 44)
+                                .background(canSave ? AuroraPalette.primarySolid : AuroraPalette.primaryInactive, in: RoundedRectangle(cornerRadius: 8))
                             }
                             .disabled(!canSave)
                             .accessibilityHint("仅保存样式，不会开启隐私屏保")
@@ -133,7 +133,7 @@ struct StreamScreensaverEditor: View {
     }
 
     private var preview: some View {
-        Color.clear.aspectRatio(16.0 / 9, contentMode: .fit)
+        AuroraPalette.clear.aspectRatio(16.0 / 9, contentMode: .fit)
             .overlay {
                 if let imported {
                     Image(decorative: imported, scale: 1).resizable().scaledToFill()
@@ -143,7 +143,7 @@ struct StreamScreensaverEditor: View {
                         VStack(spacing: 5) {
                             bundledImage("aurora_logo", extension: "png")?
                                 .resizable().scaledToFit().frame(width: 24, height: 24)
-                            Text("Aurora 隐私保护").font(.system(size: 11, weight: .semibold)).foregroundColor(.white)
+                            Text("Aurora 隐私保护").font(.system(size: 11, weight: .semibold)).foregroundColor(AuroraPalette.white)
                         }
                     }
                 }
@@ -167,7 +167,7 @@ struct StreamScreensaverEditor: View {
             }
             .padding(3).frame(minHeight: 44)
             .background(selected ? AuroraPalette.presetFill : AuroraPalette.paper, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? AuroraPalette.blue : .clear, lineWidth: 1.5))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? AuroraPalette.blue : AuroraPalette.clear, lineWidth: 1.5))
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

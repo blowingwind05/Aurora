@@ -97,9 +97,9 @@ struct StreamKeyboard: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 8).padding(.vertical, 6)
         .contentShape(Rectangle())
-        .background(AuroraPalette.paper.opacity(0.95), in: RoundedRectangle(cornerRadius: 12))
+        .background(AuroraPalette.keyboardSurface, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(AuroraPalette.line))
-        .shadow(color: AuroraPalette.streamStageBg.opacity(0.18), radius: 8, y: 4)
+        .shadow(color: AuroraPalette.keyboardShadow, radius: 8, y: 4)
         .environment(\.colorScheme, .light)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("快捷扩展键盘")
@@ -119,7 +119,7 @@ struct StreamKeyboard: View {
             Text(title).fontWeight(tab == target ? .semibold : .regular)
                 .foregroundColor(tab == target ? AuroraPalette.blue : AuroraPalette.muted)
                 .padding(.horizontal, 8).frame(height: 36)
-                .background(tab == target ? Color.white : AuroraPalette.frame, in: RoundedRectangle(cornerRadius: 6))
+                .background(tab == target ? AuroraPalette.white : AuroraPalette.frame, in: RoundedRectangle(cornerRadius: 6))
         }
         .accessibilityAddTraits(tab == target ? .isSelected : [])
     }
@@ -143,7 +143,7 @@ struct StreamKeyboard: View {
     private func keyButton(_ key: Key, combo: Bool, width: CGFloat) -> some View {
         let sticky = key.sticky && (session.stickyModifiers & key.modBit != 0)
         let foreground = combo ? AuroraPalette.strongBlue : AuroraPalette.ink
-        let background = combo ? AuroraPalette.presetFill : Color.white
+        let background = combo ? AuroraPalette.presetFill : AuroraPalette.white
         return Button {
             guard !session.watchOnly else { return }
             if key.sticky && key.modBit != 0 {
@@ -156,7 +156,7 @@ struct StreamKeyboard: View {
             }
         } label: {
             Text(key.label).font(.system(size: 11.5, weight: .semibold))
-                .foregroundColor(sticky ? .white : foreground)
+                .foregroundColor(sticky ? AuroraPalette.white : foreground)
                 .lineLimit(1).minimumScaleFactor(0.75)
                 .frame(width: width, height: 42)
                 .background(sticky ? AuroraPalette.blue : background, in: RoundedRectangle(cornerRadius: 7))

@@ -46,11 +46,10 @@ int aurora_route_select_best(
 
 bool aurora_route_should_migrate(
     const aurora_route_candidate_t* active_route,
-    uint32_t                        degraded_duration_ms,
     const aurora_route_candidate_t* challenger,
     bool                            privacy_allows_replacement);
 
-enum { AURORA_ROUTE_WEAK_MS = 8000, AURORA_ROUTE_RECHECK_MS = 30000, AURORA_ROUTE_COOLDOWN_MS = 30000,
+enum { AURORA_ROUTE_RECHECK_MS = 30000, AURORA_ROUTE_COOLDOWN_MS = 30000,
        AURORA_ROUTE_ROUND_MS = 12000, AURORA_ROUTE_PROBE_MS = 1500 };
 typedef struct aurora_route_quality {
     int successfulChecks;
@@ -63,23 +62,23 @@ typedef struct aurora_route_decision {
 
 // Initial connection tries LAN, then the authenticated tailnet. Public v6
 // requires a separate verified offer and does not enter this queue.
+// Local route lookup only. No datagrams or third-party connectivity probes.
+bool aurora_route_ipv6_egress(const char *literal);
 int aurora_route_initial(bool lan, bool tailnet, unsigned index);
 bool aurora_route_parse(const char *data, size_t size, aurora_route_quality_t *out);
 bool aurora_route_better(aurora_route_quality_t current, aurora_route_quality_t candidate);
 bool aurora_route_healthy_lan(aurora_route_quality_t sample);
 aurora_route_decision_t aurora_route_compare(aurora_route_quality_t current, aurora_route_quality_t candidate,
     const aurora_route_quality_t *best, bool lan, bool recovering);
-int aurora_route_delay(bool weak, int64_t elapsed_ms, int cooldown_ms);
 
 // Endpoints, identity and transport leases stay with the owner of the session.
 // Only pass candidates already bound to that session.
 typedef struct aurora_route_plan {
-    bool enabled, weak, discover_lan, try_tailnet, try_public;
+    bool enabled, discover_lan, try_tailnet, try_public;
     int delay_ms;
 } aurora_route_plan_t;
 aurora_route_plan_t aurora_route_plan_build(aurora_route_kind_t active,
-    bool has_tailnet, bool has_public, bool public_compared, bool weak,
-    int64_t weak_ms, int cooldown_ms, bool recovery);
+    bool has_tailnet, bool has_public, int cooldown_ms, bool recovery);
 
 typedef struct aurora_route_survey {
     aurora_route_quality_t current, best;
@@ -91,10 +90,10 @@ aurora_route_decision_t aurora_route_consider(aurora_route_survey_t *survey,
 // Three authenticated serverinfo timings, negative on failed checks.
 aurora_route_quality_t aurora_route_measure(const int32_t times[3]);
 enum { AURORA_CHECK_LAN = 1, AURORA_CHECK_TAILNET = 2, AURORA_CHECK_PUBLIC = 4,
-       AURORA_CHECK_WEAK = 8, AURORA_ROUTE_SAMPLE_LIMIT = 10 };
-// first distinguishes the initial 8 s weak-link window from post-switch cooldown.
-int aurora_route_check_flags(int active, bool has_tailnet, bool has_public, bool public_compared,
-    int64_t weak_ms, int64_t since_last_ms, bool recovery, bool first);
+       AURORA_ROUTE_SAMPLE_LIMIT = 10 };
+// Network changes wake a survey; only transport loss bypasses the handoff cooldown.
+int aurora_route_check_flags(int active, bool has_tailnet, bool has_public,
+    bool network_changed, int64_t since_last_ms, bool recovery, bool cooling);
 // Rows contain kind plus three timings. Row zero is the current route.
 // Nonnegative: preferred index. Negative: stop probing and use -(result+1).
 int aurora_route_pick(const int32_t *samples, size_t count, bool recovering);

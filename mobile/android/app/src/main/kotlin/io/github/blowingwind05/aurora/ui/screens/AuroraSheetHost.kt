@@ -106,62 +106,6 @@ fun AuroraSheetHost(
         secureContent = activeSheet == SheetKind.UnlockPassword,
     ) {
         when (activeSheet) {
-            SheetKind.PinPairing -> {
-                val pin = state.activePairingPin
-                if (pin.isNullOrBlank()) {
-                    SheetNote("正在等待配对码…")
-                    return@AuroraModalSheet
-                }
-                val hostName = state.activePairingHostName ?: "被控电脑"
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        text = "请打开电脑「$hostName」上的 Aurora 窗口 → 左侧「本机被控」→ Moonlight 配对请求，输入以下 4 位 PIN 并点击「确认配对」：",
-                        color = AuroraColors.Muted,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        pin.toCharArray().forEach { ch ->
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .weight(1f).heightIn(min = 64.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(AuroraColors.PresetSelectedFill)
-                                    .border(1.dp, AuroraColors.Blue, RoundedCornerShape(12.dp)),
-                            ) {
-                                Text(
-                                    text = ch.toString(),
-                                    color = AuroraColors.Blue,
-                                    fontSize = 28.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        text = "电脑端确认后将自动进入桌面远控…",
-                        color = AuroraColors.Muted,
-                        fontSize = 12.sp,
-                    )
-                    AuroraSecondaryButton(
-                        text = "取消",
-                        onClick = onDismiss,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-
             SheetKind.DeviceMore -> {
                 if (targetDevice == null) {
                     SheetNote("设备已不在列表中，请关闭后刷新。")
@@ -397,7 +341,7 @@ fun AuroraSheetHost(
             )
             SheetKind.AddAccount -> ConfirmAction(
                 "在浏览器登录 Tailscale 并完成授权后，返回 Aurora。",
-                "前往登录", onDismiss, onConfirmAddAccount, destructive = false,
+                "前往登录", onDismiss, onConfirmAddAccount, login = true, enabled = !state.signingInTailscale,
             )
             SheetKind.Logout -> ConfirmAction(
                 "退出后需要重新登录才能跨网连接。局域网直连不受影响。",
@@ -422,12 +366,13 @@ private fun ConfirmAction(
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
     cancelLabel: String = "取消",
-    destructive: Boolean = true,
+    login: Boolean = false,
+    enabled: Boolean = true,
 ) {
     SheetNote(note)
     Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
         AuroraSecondaryButton(cancelLabel, onCancel)
-        if (destructive) AuroraDangerButton(label, onConfirm)
-        else AuroraPrimaryButton(label, onConfirm)
+        if (login) AuroraPrimaryButton(label, onConfirm, enabled = enabled, login = true)
+        else AuroraDangerButton(label, onConfirm)
     }
 }

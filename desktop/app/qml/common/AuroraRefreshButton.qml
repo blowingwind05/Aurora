@@ -17,7 +17,7 @@ AuroraButton {
     width: 34
     height: 34
     quiet: true
-    hoverFill: "transparent"
+    hoverFill: AuroraTheme.clear
     enabled: available && !showingProgress
     text: showingProgress ? busyLabel : idleLabel
     hint: !showingProgress && lastFailure.length ? text + "\n" + lastFailure : text

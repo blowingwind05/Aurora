@@ -47,7 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -398,8 +397,8 @@ fun AuroraStreamScreen(
                             lineTo(cx + 10.5.dp.toPx(), cy + 12.5.dp.toPx())
                             close()
                         }
-                        drawPath(pointerPath, color = Color.White)
-                        drawPath(pointerPath, color = Color(0xFF0F172A), style = Stroke(width = 1.4.dp.toPx()))
+                        drawPath(pointerPath, color = AuroraColors.White)
+                        drawPath(pointerPath, color = AuroraColors.CursorOutline, style = Stroke(width = 1.4.dp.toPx()))
                     }
                 }
             }
@@ -413,21 +412,21 @@ fun AuroraStreamScreen(
                 ) {
                     if (session.connectionError == null) {
                         CircularProgressIndicator(
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = AuroraColors.ConnectionSpinner,
                             strokeWidth = 2.2.dp,
                             modifier = Modifier.size(28.dp),
                         )
                     }
                     Text(
                         text = session.connectionError ?: "正在连接「${session.device.name}」",
-                        color = Color.White.copy(alpha = 0.92f),
+                        color = AuroraColors.ConnectionTitle,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                     )
                     if (session.connectionError == null) {
                         Text(
                             text = decoderStats.stageText,
-                            color = Color.White.copy(alpha = 0.52f),
+                            color = AuroraColors.ConnectionDetail,
                             fontSize = 12.sp,
                         )
                     }
@@ -435,11 +434,11 @@ fun AuroraStreamScreen(
                         modifier = Modifier
                             .padding(top = 4.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.10f))
+                            .background(AuroraColors.ConnectionCancelFill)
                             .clickable(role = Role.Button, onClick = onDisconnect)
                             .padding(horizontal = 16.dp, vertical = 7.dp),
                     ) {
-                        Text(text = "取消连接", color = Color.White.copy(alpha = 0.82f), fontSize = 12.sp)
+                        Text(text = "取消连接", color = AuroraColors.ConnectionCancelText, fontSize = 12.sp)
                     }
                 }
             }
@@ -469,7 +468,7 @@ fun AuroraStreamScreen(
             }
             Text(
                 text = "${session.metrics.height}p · $reading · ${decoderStats.codecFamily} · 解码 ${"%.1f".format(decoderStats.lastDecodeMs)}ms · $path",
-                color = Color(0xFFF1F5F9), fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                color = AuroraColors.StreamStatsText, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
                 modifier = Modifier.align(if (gaming) Alignment.TopCenter else Alignment.TopEnd)
                     .padding(safePadding)
                     .padding(end = if (gaming) 0.dp else 66.dp,
@@ -528,7 +527,7 @@ fun AuroraStreamScreen(
                 Row(
                     Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp + dockHeight)
                         .clip(RoundedCornerShape(50))
-                        .background(Color.White)
+                        .background(AuroraColors.White)
                         .clickable(enabled = session.unlockReady && !session.unlockBusy,
                             role = Role.Button, onClick = onManualUnlock)
                         .padding(horizontal = 20.dp, vertical = 12.dp),

@@ -9,6 +9,7 @@
 #include <QScreen>
 
 #ifdef Q_OS_WIN
+#include "WindowsPalette.h"
 #include <QPainter>
 #include <QProxyStyle>
 #include <QSettings>
@@ -25,25 +26,8 @@ constexpr int trayRadius = 8;
 constexpr int rowHeight = 31;
 constexpr int iconSize = 16;
 
-struct TrayColors
-{
-    QColor panel;
-    QColor border;
-    QColor divider;
-    QColor text;
-    QColor hover;
-    QColor hoverText;
-    bool shadow = true;
-};
-
-TrayColors trayColors(bool dark)
-{
-    if (dark)
-        return {{0x29, 0x2D, 0x35}, {0x4B, 0x52, 0x60}, {0x43, 0x49, 0x55},
-                {0xEA, 0xED, 0xF4}, {0x39, 0x40, 0x4C}, {0xEA, 0xED, 0xF4}};
-    return {Qt::white, {0xDB, 0xE2, 0xED}, {0xE6, 0xEA, 0xF1},
-            {0x24, 0x36, 0x50}, {0xED, 0xF1, 0xF7}, {0x24, 0x36, 0x50}};
-}
+using Aurora::WindowsPalette::TrayColors;
+using Aurora::WindowsPalette::trayColors;
 
 QColor windowColor(int index)
 {
@@ -115,7 +99,7 @@ public:
         if (colors.shadow) {
             const auto shadow = panel.translated(0, 2);
             for (int spread = 6; spread >= 1; --spread) {
-                painter->setBrush(QColor(0, 0, 0, spread >= 4 ? 3 : 6));
+                painter->setBrush(spread >= 4 ? Aurora::WindowsPalette::shadowOuter : Aurora::WindowsPalette::shadowInner);
                 painter->drawRoundedRect(shadow.adjusted(-spread, -spread, spread, spread),
                                          trayRadius + spread, trayRadius + spread);
             }

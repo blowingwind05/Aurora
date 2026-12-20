@@ -1,0 +1,15 @@
+name: Check UI palettes and app icons
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  palettes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tests/Check-UiPalettes.py

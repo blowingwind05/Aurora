@@ -12,7 +12,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -33,8 +32,8 @@ import io.github.blowingwind05.aurora.model.ActiveStreamSession
 import io.github.blowingwind05.aurora.model.VkPlanPreset
 import kotlin.math.roundToInt
 
-private val glass = Color(0x7319283F)
-private val outline = Color(0x80FFFFFF)
+private val glass = AuroraColors.GameGlass
+private val outline = AuroraColors.GameOutline
 
 @Composable
 private fun GameButton(
@@ -70,14 +69,14 @@ private fun GameButton(
             }
         }
     val fill = when {
-        pressed -> Color(0xCC087CF5)
-        primary -> Color(0xA8087CF5)
+        pressed -> AuroraColors.GamePressed
+        primary -> AuroraColors.GamePrimary
         else -> glass
     }
     Box(modifier.clip(shape).background(fill)
-        .border(1.5.dp, if (primary) Color(0xCCBFDBFE) else outline, shape).then(input),
+        .border(1.5.dp, if (primary) AuroraColors.GamePrimaryOutline else outline, shape).then(input),
         contentAlignment = Alignment.Center) {
-        Text(label, fontSize = 11.sp, color = Color.White, maxLines = 1, fontWeight = FontWeight.Bold)
+        Text(label, fontSize = 11.sp, color = AuroraColors.White, maxLines = 1, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -122,13 +121,13 @@ private fun Stick(
                 }
                 val lit = mask and bit != 0
                 Text(key, Modifier.align(align).padding(horizontal = 10.dp, vertical = 6.dp),
-                    color = if (lit) Color(0xFF38BDF8) else Color.White, fontWeight = FontWeight.Bold,
+                    color = if (lit) AuroraColors.StreamHighlight else AuroraColors.White, fontWeight = FontWeight.Bold,
                     fontSize = if (lit) 13.sp else 11.sp)
             }
         }
         Box(Modifier.offset { IntOffset(knob.x.roundToInt(), knob.y.roundToInt()) }
             .fillMaxSize(.36f).background(
-                if (mask and AuroraNative.VK_WHEEL_SPRINT != 0) AuroraColors.Blue else Color(0xE6FFFFFF), CircleShape))
+                if (mask and AuroraNative.VK_WHEEL_SPRINT != 0) AuroraColors.Blue else AuroraColors.GameWheelThumb, CircleShape))
     }
 }
 
@@ -258,7 +257,7 @@ internal fun StreamGameKeys(
             Text("拖动调整按键 · 完成", Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
                 .clip(RoundedCornerShape(8.dp)).background(AuroraColors.StreamHudBg)
                 .clickable(role = Role.Button, onClick = onFinish).padding(12.dp),
-                color = Color.White, fontSize = 13.sp)
+                color = AuroraColors.White, fontSize = 13.sp)
         }
     }
 }

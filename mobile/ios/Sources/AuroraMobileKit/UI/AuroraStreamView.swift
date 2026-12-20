@@ -77,7 +77,7 @@ struct AuroraStreamView: View {
                         StreamIcon(.privacy, size: 14)
                         Text(session.privacyMode.rawValue).font(.system(size: 12, weight: .semibold))
                     }
-                    .foregroundColor(.white).padding(7)
+                    .foregroundColor(AuroraPalette.white).padding(7)
                     .background(AuroraPalette.streamHudBg, in: RoundedRectangle(cornerRadius: 7))
                     .padding(.top, profile.showCornerStats ? 42 : 10)
                     .frame(maxHeight: .infinity, alignment: .top)
@@ -87,7 +87,7 @@ struct AuroraStreamView: View {
                     let latency = "\(session.latencyLabel) ms"
                     Text("\(latency) · \(session.resolutionLabel) · \(session.receiveFPSLabel) FPS · \(session.codecLabel) · \(session.receiveMbpsLabel) Mbps\(session.mediaPathSuffix)")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundColor(.white)
+                        .foregroundColor(AuroraPalette.white)
                         .padding(6).background(AuroraPalette.streamHudBg, in: RoundedRectangle(cornerRadius: 5))
                         .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .allowsHitTesting(false)
@@ -96,7 +96,7 @@ struct AuroraStreamView: View {
                     StreamKeyboard(store: store, session: session, maxHeight: size.height - 72,
                                    compose: { composing = true }, close: toggleKeyboard)
                         .background(GeometryReader { geometry in
-                            Color.clear.preference(key: KeyboardHeight.self, value: geometry.size.height)
+                            AuroraPalette.clear.preference(key: KeyboardHeight.self, value: geometry.size.height)
                         })
                         .padding(8)
                         .disabled(!interactive)
@@ -113,16 +113,16 @@ struct AuroraStreamView: View {
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(AuroraPalette.ink)
                                 .padding(.horizontal, 22).frame(minHeight: 44)
-                                .background(.white, in: Capsule())
+                                .background(AuroraPalette.white, in: Capsule())
                                 .buttonStyle(.plain)
                                 .disabled(store.unlockBusy)
                         } else if store.unlockBusy {
                             Text("正在解锁…").font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(.white).padding(8)
+                                .foregroundStyle(AuroraPalette.white).padding(8)
                                 .background(AuroraPalette.streamHudBg, in: Capsule())
                         }
                         if let status = store.unlockStatus {
-                            Text(status).font(.system(size: 13)).foregroundStyle(.white)
+                            Text(status).font(.system(size: 13)).foregroundStyle(AuroraPalette.white)
                                 .padding(8).background(AuroraPalette.streamHudBg, in: Capsule())
                                 .allowsHitTesting(false)
                         }
@@ -142,7 +142,7 @@ struct AuroraStreamView: View {
             .accessibilityHidden(drawerOpen)
 
             if drawerOpen {
-                AuroraPalette.ink.opacity(0.24).ignoresSafeArea()
+                AuroraPalette.drawerScrim.ignoresSafeArea()
                     .onTapGesture { dismissDrawer() }.accessibilityHidden(true)
                     .transition(.opacity)
                 StreamDrawer(store: store, session: session, size: size, usePreset: $usePreset,
@@ -217,9 +217,9 @@ private struct StreamOrb: View {
         let position = drag ?? parked
         ZStack {
             RoundedRectangle(cornerRadius: compact ? 11 : 13)
-                .fill(Color(red: 0.969, green: 0.976, blue: 0.992))
+                .fill(AuroraPalette.floatingSurface)
                 .overlay(RoundedRectangle(cornerRadius: compact ? 11 : 13).stroke(AuroraPalette.line))
-                .shadow(color: AuroraPalette.ink.opacity(0.22), radius: 7, y: 4)
+                .shadow(color: AuroraPalette.controlShadow, radius: 7, y: 4)
                 .overlay {
                     if compact {
                         Capsule().fill(AuroraPalette.muted)

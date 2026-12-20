@@ -11,7 +11,7 @@ Window {
     property bool enableAfterSave: false
     title: dialog.hasSavedPassword ? qsTr("更新解锁密码") : qsTr("设置解锁密码")
     flags: Qt.Dialog | Qt.FramelessWindowHint
-    color: "transparent"
+    color: AuroraTheme.clear
     width: 430
     height: dialog.implicitHeight
 

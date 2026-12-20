@@ -73,7 +73,7 @@ QtObject {
             visible: manager.showing && !!manager.owner
             flags: Qt.ToolTip | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint |
                    Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
-            color: "transparent"
+            color: AuroraTheme.clear
 
             readonly property bool systemColors: !!manager.colors.background
             readonly property int shadow: systemColors ? 0 : 6
@@ -149,7 +149,7 @@ QtObject {
                 radius: 6
                 color: tip.systemColors ? manager.colors.background : AuroraTheme.tooltipSurface
                 border.width: tip.systemColors ? 1 : 0
-                border.color: tip.systemColors ? manager.colors.outline : "transparent"
+                border.color: tip.systemColors ? manager.colors.outline : AuroraTheme.clear
 
                 Text {
                     id: label

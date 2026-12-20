@@ -30,6 +30,7 @@ fi
 
 if command -v xcodegen >/dev/null 2>&1; then
   echo "=== [3/3] Generating AuroraMobile.xcodeproj and Building for iOS Simulator ==="
+  swift "$SCRIPT_DIR/Prepare-AppIcon.swift" "$SCRIPT_DIR/Sources/AuroraMobileKit/Resources/aurora_logo.png" "$REPO_ROOT/mobile/obj/AuroraIcons.xcassets"
   xcodegen generate --spec "${SCRIPT_DIR}/project.yml"
   xcodebuild -project "${SCRIPT_DIR}/AuroraMobile.xcodeproj" \
     -scheme AuroraApp \
@@ -40,4 +41,17 @@ if command -v xcodegen >/dev/null 2>&1; then
     -configuration Debug \
     CODE_SIGNING_ALLOWED=NO \
     build
+
+  # A device build is opt-in. Use the signing identity already configured in Xcode.
+  if [[ -n "${AURORA_IOS_TEAM_ID:-}" ]]; then
+    xcodebuild -project "${SCRIPT_DIR}/AuroraMobile.xcodeproj" \
+      -scheme AuroraApp -sdk iphoneos -destination 'generic/platform=iOS' \
+      -derivedDataPath "${SCRIPT_DIR}/DerivedData" -configuration Debug \
+      CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$AURORA_IOS_TEAM_ID" \
+      -allowProvisioningUpdates build
+    codesign --verify --strict "${SCRIPT_DIR}/DerivedData/Build/Products/Debug-iphoneos/Aurora.app"
+  fi
+elif [[ -n "${AURORA_IOS_TEAM_ID:-}" ]]; then
+  echo "XcodeGen is required for a signed iOS device build" >&2
+  exit 1
 fi

@@ -12,10 +12,12 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 
 	"tailscale.com/envknob"
@@ -26,12 +28,40 @@ import (
 	"tailscale.com/util/dnsname"
 )
 
+// Keep only canonical public provider images, never arbitrary IdP URLs or signed query strings.
+func accountAvatar(raw string) string {
+	if len(raw) == 0 || len(raw) > 2048 {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" ||
+		u.RawPath != "" || len(u.Path) <= 1 {
+		return ""
+	}
+	switch u.Host {
+	case "avatars.githubusercontent.com":
+		id, ok := strings.CutPrefix(u.Path, "/u/")
+		if !ok || id == "" || strings.Trim(id, "0123456789") != "" ||
+			(u.RawQuery != "" && u.RawQuery != "v=4") {
+			return ""
+		}
+	case "lh3.googleusercontent.com", "lh4.googleusercontent.com":
+		if u.RawQuery != "" {
+			return ""
+		}
+	default:
+		return ""
+	}
+	return raw
+}
+
 type AccountProfile struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Login   string `json:"login"`
-	Network string `json:"network"`
-	Address string `json:"address"`
+	AvatarURL string `json:"avatarUrl,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Login     string `json:"login"`
+	Network   string `json:"network"`
+	Address   string `json:"address"`
 }
 
 type mobileNetInterface struct {
@@ -240,10 +270,11 @@ func (m *MobileTailnetManager) syncAccountMetadataLocked(status *ipnstate.Status
 	if status == nil || status.BackendState != ipn.Running.String() || status.Self == nil {
 		return
 	}
-	var displayName, loginName, networkName, selfAddr string
+	var displayName, loginName, networkName, selfAddr, avatar string
 	if profile, ok := status.User[status.Self.UserID]; ok {
 		displayName = profile.DisplayName
 		loginName = profile.LoginName
+		avatar = accountAvatar(profile.ProfilePicURL)
 	}
 	if status.CurrentTailnet != nil {
 		networkName = status.CurrentTailnet.Name
@@ -261,6 +292,10 @@ func (m *MobileTailnetManager) syncAccountMetadataLocked(status *ipnstate.Status
 	for i := range m.index.Profiles {
 		if m.index.Profiles[i].ID == m.index.ActiveID {
 			p := &m.index.Profiles[i]
+			if p.AvatarURL != avatar {
+				p.AvatarURL = avatar
+				changed = true
+			}
 			if displayName != "" && p.Name != displayName {
 				p.Name = displayName
 				changed = true

@@ -22,6 +22,7 @@ const auto profileVariable = QStringLiteral("AURORA_SUNSHINE_PROFILE");
 const auto stopVariable = QStringLiteral("AURORA_SUNSHINE_STOP_EVENT");
 const QMap<QString, QString> expectedOptions{
     {QStringLiteral("port"), QStringLiteral("48989")},
+    {QStringLiteral("address_family"), QStringLiteral("both")},
     {QStringLiteral("origin_web_ui_allowed"), QStringLiteral("pc")},
     {QStringLiteral("lan_encryption_mode"), QStringLiteral("2")},
     {QStringLiteral("wan_encryption_mode"), QStringLiteral("2")},

@@ -225,6 +225,12 @@ void NativeDesktop::connectionAccountReady(bool statusUnavailable)
 
 void NativeDesktop::prepareNextRoute()
 {
+    while (ownsConnection() && !connection->routes.isEmpty() && connection->routes.head().publicIpv6) {
+        const auto &address = connection->routes.head().endpoint.address;
+        if (connection->publicRetryAfter.value(address).hasExpired() &&
+            aurora_route_ipv6_egress(address.toString().toLatin1().constData())) break;
+        connection->routes.dequeue();
+    }
     if (!ownsConnection() || connection->routes.isEmpty()) {
         cancelConnection(tr("暂时没有可用的连接路径。"));
         return;

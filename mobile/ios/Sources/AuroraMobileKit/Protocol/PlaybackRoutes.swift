@@ -23,17 +23,19 @@ actor PlaybackRoutes {
     private let appID: Int
     private let fetch: Fetch
     private let now: @Sendable () -> Int64
-    private let weak: @Sendable () -> Int64
-    private var first: Bool
+    private let hasIPv6Route: @Sendable (String) -> Bool
+    private var unavailableUntil: [String: Int64] = [:]
+    private var cooling: Bool
     private var last: Int64
-    private var publicCompared = false
     private var busy = false
 
     // Keep the session's original addresses. Never return a loopback forwarder.
     init(active: String, lan: String?, tailnet: String?, publicIPv6: [String],
          hostUUID: String, certSha256Hex: String, appID: Int, first: Bool,
          now: @escaping @Sendable () -> Int64 = { MobileMediaRoute.uptimeMs },
-         weak: @escaping @Sendable () -> Int64 = { aurora_ml_weak_ms() },
+         hasIPv6Route: @escaping @Sendable (String) -> Bool = { host in
+             host.withCString { aurora_route_ipv6_egress($0) }
+         },
          fetch: @escaping Fetch = { host, pin in
              // sendPinnedControl owns and closes its temporary AuroraTLSRoute.
              await AuroraProtocolService.sendPinnedControl(host: host, certSha256Hex: pin,
@@ -46,10 +48,10 @@ actor PlaybackRoutes {
         self.hostUUID = hostUUID
         self.pin = certSha256Hex
         self.appID = appID
-        self.first = first
+        self.cooling = !first
         self.now = now
         self.last = now()
-        self.weak = weak
+        self.hasIPv6Route = hasIPv6Route
         self.fetch = fetch
         // A verified LAN hint may have become active after a previous migration.
         let ip = AuroraTLSRoute.literal(active)
@@ -66,10 +68,8 @@ actor PlaybackRoutes {
 
     func replaceOffer(_ address: String?) {
         let next = [address].compactMap { $0 }.filter { MobileAddressKind($0) == .publicIPv6 }
-        if next != publicIPv6 {
-            publicIPv6 = next
-            publicCompared = false
-        }
+        unavailableUntil = unavailableUntil.filter { next.contains($0.key) }
+        publicIPv6 = next
     }
 
     func watch(lanHint: Hint = { nil }, isCurrent: Current) async -> Winner? {
@@ -86,17 +86,18 @@ actor PlaybackRoutes {
     }
 
     /// Poll once. Recovery skips the broken endpoint and keeps its row for C indexing.
-    func survey(recovery: Bool = false, lanHint: Hint = { nil }, isCurrent: Current) async -> Winner? {
+    func survey(recovery: Bool = false, networkChanged: Bool = false, lanHint: Hint = { nil }, isCurrent: Current) async -> Winner? {
         guard let active, let activeIP = AuroraTLSRoute.literal(active.address),
               !Task.isCancelled, await isCurrent(), !Task.isCancelled, !busy else { return nil }
+        if networkChanged { unavailableUntil.removeAll() }
         let started = now()
         let flags = aurora_route_check_flags(Int32(active.kind), tailnet != nil, !publicIPv6.isEmpty,
-            publicCompared, recovery ? -1 : weak(), started - last, recovery, first)
+            networkChanged, started - last, recovery, cooling)
         guard flags != 0 else { return nil }
         busy = true
         defer {
             busy = false
-            first = false
+            cooling = false
             last = now()
         }
 
@@ -113,22 +114,24 @@ actor PlaybackRoutes {
         }
         if flags & Int32(AURORA_CHECK_TAILNET) != 0 { append(tailnet, 2) }
         if flags & Int32(AURORA_CHECK_PUBLIC) != 0 {
-            for ip in publicIPv6 { append(ip, 3) }
+            for ip in publicIPv6 where (unavailableUntil[ip] ?? 0) <= started && hasIPv6Route(ip) {
+                append(ip, 3)
+            }
         }
         guard routes.count > 1 else { return nil }
 
-        // An old comparison must not survive background suspension or a new weak episode.
+        // A bitrate reduction can clear loss mid-survey. Keep only fresh, same-session samples.
         func valid() async -> Bool {
             guard !Task.isCancelled, await isCurrent(), !Task.isCancelled, now() - started < Int64(AURORA_ROUTE_ROUND_MS)
             else { return false }
-            return flags & Int32(AURORA_CHECK_WEAK) == 0 || weak() >= now() - started
+            return true
         }
 
         var rows = [Int32]()
         var decision = 0
         for (index, route) in routes.enumerated() {
             var times = [Int32](repeating: -1, count: 3)
-            if index != 0 || !recovery {
+            if index != 0 || (!recovery && (route.kind != 3 || hasIPv6Route(route.address))) {
                 for i in times.indices {
                     guard await valid() else { return nil }
                     let before = now()
@@ -146,9 +149,11 @@ actor PlaybackRoutes {
                     times[i] = Int32(max(1, elapsed))
                 }
             }
+            if index > 0 && route.kind == 3 && times.allSatisfy({ $0 < 0 }) {
+                unavailableUntil[route.address] = now() + 60_000
+            }
             rows.append(Int32(route.kind))
             rows.append(contentsOf: times)
-            if route.kind == 3 { publicCompared = true }
             decision = Int(aurora_route_pick(rows, index + 1, recovery))
             if decision < 0 { break }
         }

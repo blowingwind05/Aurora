@@ -4,7 +4,6 @@
 #include "HostPairingOffer.h"
 #include "LifecycleController.h"
 
-#include <QNetworkInterface>
 #include <QThread>
 
 #include <utility>
@@ -308,7 +307,7 @@ void SystemPairingCoordinator::authenticated(quint64 host, quint64 generation, q
     if (peer.request == RequestKind::HostIdentity || peer.request == RequestKind::HostRoutes) {
         const auto &pin = context_->scope.certificateSha256;
         const auto reply = peer.request == RequestKind::HostRoutes
-            ? hostRoutesFrame(pin, QNetworkInterface::allAddresses(), supportsClientGrant_,
+            ? hostRoutesFrame(pin, listeningPublicIpv6(), supportsClientGrant_,
                 clientGrantInstance(context_->sunshineSession)) : hostIdentityFrame(pin);
         if (!reply.isEmpty() && channel->write(reply) == reply.size())
             channel->disconnectFromHost();
@@ -334,7 +333,7 @@ void SystemPairingCoordinator::authenticated(quint64 host, quint64 generation, q
     if (peer.request == RequestKind::ClientGrant) {
         const auto offer = grantChallenge(HostOffer::randomBytes(ClientProof::DigestSize),
             context_->scope.certificateSha256, context_->account.ownerId, context_->account.tailnetId,
-            context_->account.nodeId, peer.nodeId, QNetworkInterface::allAddresses(),
+            context_->account.nodeId, peer.nodeId, listeningPublicIpv6(),
             clientGrantInstance(context_->sunshineSession));
         if (offer.isEmpty() || channel->write(offer) != offer.size()) {
             transport_->closeConnection(host, connection);

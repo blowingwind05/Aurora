@@ -360,7 +360,8 @@ Column {
 
             Column {
                 width: parent.width
-                spacing: 3
+                topPadding: 3
+                spacing: 0
                 visible: audio.gain.available === true
 
                 Item {
@@ -372,6 +373,7 @@ Column {
                     }
                     StreamText {
                         anchors.right: parent.right
+                        anchors.baseline: gainLabel.baseline
                         text: qsTr("%1%").arg(gainSlider.value)
                         color: Aurora.AuroraTheme.muted
                         font.pixelSize: 12

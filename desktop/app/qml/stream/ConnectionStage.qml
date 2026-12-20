@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import QtQuick 2.12
 import QtQuick.Controls 2.12
+import "../common" as Aurora
 
 Rectangle {
     id: stage
-    color: stage.surface
+    color: Aurora.AuroraTheme.surface
 
     property bool connecting: true
     property bool failed: false
@@ -15,16 +16,6 @@ Rectangle {
     readonly property int uiEmphasisWeight: Qt.platform.os === "windows" ? Font.Bold : Font.DemiBold
     readonly property string uiFont: Qt.platform.os === "windows" ? "Microsoft YaHei UI"
         : Qt.platform.os === "osx" ? "PingFang SC" : Qt.application.font.family
-
-    // Keep these local colors in sync with AuroraTheme for the stand-alone resource.
-    readonly property color surface: "#FFFFFF"
-    readonly property color onAccent: "#FFFFFF"
-    readonly property color connectionProgressTrack: "#D4E0F2"
-    readonly property color blue: "#087CF5"
-    readonly property color ink: "#19283F"
-    readonly property color muted: "#526176"
-    readonly property color bluePressed: "#175CB7"
-    readonly property color blueHover: "#076DDA"
 
     signal retryRequested()
     signal quitPreviousRequested()
@@ -44,9 +35,9 @@ Rectangle {
             Rectangle {
                 anchors.fill: parent
                 radius: 13
-                color: "transparent"
+                color: Aurora.AuroraTheme.clear
                 border.width: 2
-                border.color: stage.connectionProgressTrack
+                border.color: Aurora.AuroraTheme.connectionProgressTrack
             }
 
             Canvas {
@@ -54,7 +45,7 @@ Rectangle {
                 onPaint: {
                     const ctx = getContext("2d")
                     ctx.reset()
-                    ctx.strokeStyle = stage.blue
+                    ctx.strokeStyle = Aurora.AuroraTheme.blue
                     ctx.lineWidth = 2
                     ctx.lineCap = "round"
                     ctx.beginPath()
@@ -77,7 +68,7 @@ Rectangle {
             horizontalAlignment: Text.AlignHCenter
             text: stage.heading
             elide: Text.ElideRight
-            color: stage.ink
+            color: Aurora.AuroraTheme.ink
             font.family: stage.uiFont
             font.pixelSize: 18
             font.weight: stage.uiEmphasisWeight
@@ -109,7 +100,7 @@ Rectangle {
                 textFormat: TextEdit.PlainText
                 font.family: stage.uiFont
                 font.pixelSize: 13
-                color: stage.muted
+                color: Aurora.AuroraTheme.muted
                 padding: 2
                 background: null
                 onTextChanged: cursorPosition = 0
@@ -138,16 +129,16 @@ Rectangle {
             contentItem: Text {
                 text: actionButton.text
                 font: actionButton.font
-                color: stage.onAccent
+                color: Aurora.AuroraTheme.onAccent
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
             }
 
             background: Rectangle {
                 radius: 7
-                color: actionButton.down ? stage.bluePressed : actionButton.hovered ? stage.blueHover : stage.blue
+                color: actionButton.down ? Aurora.AuroraTheme.bluePressed : actionButton.hovered ? Aurora.AuroraTheme.blueHover : Aurora.AuroraTheme.blue
                 border.width: actionButton.visualFocus ? 1 : 0
-                border.color: stage.ink
+                border.color: Aurora.AuroraTheme.ink
             }
         }
     }

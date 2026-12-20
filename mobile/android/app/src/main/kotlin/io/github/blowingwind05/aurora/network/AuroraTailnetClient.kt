@@ -18,6 +18,8 @@ import android.net.NetworkRequest
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -58,6 +60,14 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
     private val initMutex = Mutex()
     private val netScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var initialized = false
+    private val routeChanges = Channel<Unit>(Channel.CONFLATED)
+    @Volatile var networkRevision: Long = 0
+        private set
+    private var lastDefaultNetwork: Network? = null
+
+    suspend fun awaitNetworkChange(timeoutMs: Long): Boolean =
+        withTimeoutOrNull(timeoutMs) { routeChanges.receive(); true } ?: false
+
     private var lastNetworkSnapshot: JsonObject? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -291,7 +301,13 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
             put("defaultGateway", defaultGateway)
             put("interfaces", interfacesJson)
         }
-        if (snapshot != lastNetworkSnapshot && rpc("update-network", snapshot) != null) {
+        if ((snapshot != lastNetworkSnapshot || activeNetwork != lastDefaultNetwork) &&
+            rpc("update-network", snapshot) != null) {
+            if (lastNetworkSnapshot != null) {
+                networkRevision++
+                routeChanges.trySend(Unit)
+            }
+            lastDefaultNetwork = activeNetwork
             lastNetworkSnapshot = snapshot
         }
     }

@@ -61,9 +61,9 @@ struct StreamDrawer: View {
         .tint(AuroraPalette.blue)
         .buttonStyle(.plain)
         .environment(\.colorScheme, .light)
-        .background(Color.white.ignoresSafeArea())
+        .background(AuroraPalette.white.ignoresSafeArea())
         .overlay(alignment: .leading) { AuroraPalette.line.frame(width: 1) }
-        .shadow(color: AuroraPalette.ink.opacity(0.15), radius: 12, x: -5)
+        .shadow(color: AuroraPalette.drawerShadow, radius: 12, x: -5)
         .onPreferenceChange(StreamSliderBounds.self) { sliderFrames = $0 }
         .simultaneousGesture(dismissGesture)
         .offset(x: swipe)
@@ -165,7 +165,7 @@ struct StreamDrawer: View {
             }
             .frame(maxWidth: .infinity, minHeight: 44)
             .foregroundColor(destructive ? AuroraPalette.destructiveText : AuroraPalette.ink)
-            .background(destructive ? Color(red: 0.988, green: 0.945, blue: 0.949) : AuroraPalette.frame,
+            .background(destructive ? AuroraPalette.exitFill : AuroraPalette.frame,
                         in: RoundedRectangle(cornerRadius: 8))
         }
     }
@@ -411,7 +411,7 @@ struct StreamDrawer: View {
             toggle("同步声音到手机", .volume, profile.playAudioOnPhone, store.updateHostPhoneAudio)
             StreamSlider(title: "串流音量", value: profile.streamVolumePercent, range: 0...100, step: 1,
                          format: { "\($0)%" }, live: true, commit: store.updateHostVolume)
-                .disabled(!profile.playAudioOnPhone).opacity(profile.playAudioOnPhone ? 1 : 0.55).padding(.top, 8)
+                .disabled(!profile.playAudioOnPhone).opacity(profile.playAudioOnPhone ? 1 : AuroraPalette.disabledControlOpacity).padding(.top, 8)
             if session.safety.phase == .ready || session.safety.phase == .changing {
                 if let gain = session.safety.gain {
                     StreamSlider(title: "被控端采集音量", value: gain, range: 0...100, step: 1,
@@ -587,8 +587,8 @@ private struct StreamSlider: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(AuroraPalette.selected).frame(height: 5)
                     Capsule().fill(tint).frame(width: offset + 10, height: 5)
-                    Circle().fill(tint).frame(width: 19, height: 19).overlay(Circle().stroke(Color.white))
-                        .shadow(color: AuroraPalette.ink.opacity(0.22), radius: 2, y: 1).offset(x: offset)
+                    Circle().fill(tint).frame(width: 19, height: 19).overlay(Circle().stroke(AuroraPalette.white))
+                        .shadow(color: AuroraPalette.controlShadow, radius: 2, y: 1).offset(x: offset)
                 }
                 .frame(height: 44).contentShape(Rectangle())
                 .preference(key: StreamSliderBounds.self, value: [proxy.frame(in: .named("streamStage"))])

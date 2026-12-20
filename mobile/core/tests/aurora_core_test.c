@@ -40,17 +40,14 @@ static void test_touch_and_route_engine(void) {
     assert(aurora_route_initial(true, true, 1) == AURORA_ROUTE_TAILNET);
     assert(aurora_route_initial(false, true, 0) == AURORA_ROUTE_TAILNET);
     assert(aurora_route_initial(false, false, 0) == AURORA_ROUTE_NONE);
-    assert(aurora_route_delay(true, 7500, -1) == 500);
-    assert(aurora_route_delay(true, 8500, 600) == 600);
-    assert(aurora_route_delay(false, 0, 0) == 30000);
     aurora_route_quality_t far = {3, 100}, near = {3, 80}, weak = {2, 5}, lan = {3, 50};
     assert(aurora_route_better(far, near));
     assert(!aurora_route_better(far, weak));
     assert(aurora_route_compare(far, lan, NULL, true, false).stop_comparison);
     assert(!aurora_route_compare(far, near, NULL, true, false).prefer);
     assert(aurora_route_compare(far, near, NULL, true, true).prefer);
-    assert(aurora_route_should_migrate(&routes[0], 0, &routes[1], true));
-    assert(!aurora_route_should_migrate(&routes[0], 0, &routes[1], false)); /* Blocked by privacy screen */
+    assert(aurora_route_should_migrate(&routes[0], &routes[1], true));
+    assert(!aurora_route_should_migrate(&routes[0], &routes[1], false)); /* Blocked by privacy screen */
 }
 
 static void test_nist_aes_gcm_and_cbc_crypto(void) {

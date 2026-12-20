@@ -11,7 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -110,7 +109,7 @@ internal fun StreamWallpaperEditor(
                             Column(
                                 Modifier.weight(1f).heightIn(min = 44.dp).clip(shape)
                                     .background(if (active) AuroraColors.PresetSelectedFill else AuroraColors.Paper)
-                                    .border(1.5.dp, if (active) AuroraColors.Blue else Color.Transparent, shape)
+                                    .border(1.5.dp, if (active) AuroraColors.Blue else AuroraColors.Clear, shape)
                                     .semantics { selected = active }
                                     .clickable(enabled, role = Role.RadioButton) { select(choice) }
                                     .padding(3.dp),
@@ -146,13 +145,13 @@ private fun WallpaperButton(
     text: String, enabled: Boolean, primary: Boolean = false, plus: Boolean = false, click: () -> Unit,
 ) {
     Row(
-        Modifier.heightIn(min = 44.dp).alpha(if (enabled) 1f else .5f)
-            .clip(RoundedCornerShape(8.dp)).background(if (primary) AuroraColors.PrimarySolid else Color.Transparent)
+        Modifier.heightIn(min = 44.dp).alpha(if (enabled) 1f else AuroraColors.DisabledControlOpacity)
+            .clip(RoundedCornerShape(8.dp)).background(if (primary) AuroraColors.PrimarySolid else AuroraColors.Clear)
             .clickable(enabled, role = Role.Button, onClick = click).padding(horizontal = if (primary) 10.dp else 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (plus) AuroraIcon(AuroraIconKind.Plus, AuroraColors.StrongBlue, size = 14.dp)
         Text(text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-            color = if (primary) Color.White else AuroraColors.StrongBlue)
+            color = if (primary) AuroraColors.OnPrimary else AuroraColors.StrongBlue)
     }
 }

@@ -620,7 +620,7 @@ FocusScope {
                 visible: !editor.largePreview
                 primary: true
                 enabled: editor.canSave
-                opacity: enabled || editor.saveState === PrivacyScreensaverEditor.Saving ? 1 : 0.55
+                opacity: enabled || editor.saveState === PrivacyScreensaverEditor.Saving ? 1 : Aurora.AuroraTheme.disabledControlOpacity
                 implicitWidth: Math.max(76, implicitContentWidth + 22)
                 text: editor.saveState === PrivacyScreensaverEditor.Saving ? qsTr("正在保存…")
                     : editor.saveState === PrivacyScreensaverEditor.Failed ? qsTr("重试保存") : qsTr("保存样式")

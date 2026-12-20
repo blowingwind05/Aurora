@@ -1,7 +1,8 @@
 const app = document.querySelector('.mobile-app');
 const panels = [...app.querySelectorAll('[data-view-panel]')];
 const tabs = [...app.querySelectorAll('.tab-bar button')];
-const sheet = app.querySelector('.mobile-sheet');
+const sheet = app.querySelector('.sheet-frame');
+const sheetCard = sheet.querySelector('.mobile-sheet');
 const sheetHeader = sheet.querySelector('.sheet-header');
 const sheetBody = sheet.querySelector('.sheet-body');
 const sheetPanels = [...sheet.querySelectorAll('[data-sheet-panel]')];
@@ -255,10 +256,35 @@ function showSheet(name) {
   sheet.querySelector('h2').textContent = title;
   sheetPanels.forEach(panel => { panel.hidden = panel.dataset.sheetPanel !== name; });
   sheetBody.scrollTop = 0;
-  if (!sheet.open) sheet.showModal();
+  if (!sheet.open) {
+    syncSheetFrame();
+    sheet.showModal();
+  }
   if (name === 'device-unlock' && app.dataset.view === 'stream') passwordInput.focus();
   if (name === 'device-power') sheet.querySelector('[data-sheet-panel="device-power"] [data-cancel]').focus();
 }
+
+// A modal dialog lives in the browser top layer, outside the device's clipping box.
+function syncSheetFrame() {
+  const frame = app.getBoundingClientRect();
+  Object.assign(sheet.style, {
+    left: frame.left + app.clientLeft + 'px',
+    top: frame.top + app.clientTop + 'px',
+    width: app.clientWidth + 'px',
+    height: app.clientHeight + 'px',
+    borderRadius: getComputedStyle(app).borderRadius,
+  });
+}
+
+function syncOpenSheet() {
+  if (sheet.open) syncSheetFrame();
+}
+new ResizeObserver(syncOpenSheet).observe(app);
+window.addEventListener('resize', syncOpenSheet);
+window.addEventListener('scroll', syncOpenSheet, { passive: true });
+sheet.addEventListener('click', event => {
+  if (event.target === sheet) closeSheet();
+});
 
 function closeSheet() {
   resetSheetDrag();
@@ -305,8 +331,10 @@ function finishSheetDrag(id, cancelled = false) {
     return;
   }
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { closeSheet(); return; }
-  const bounds = sheet.getBoundingClientRect();
-  const remaining = app.dataset.view === 'stream' && rotatedStream() ? bounds.right : window.innerHeight - bounds.top;
+  const bounds = sheetCard.getBoundingClientRect();
+  const frame = sheet.getBoundingClientRect();
+  const remaining = app.dataset.view === 'stream' && rotatedStream()
+    ? bounds.right - frame.left : frame.bottom - bounds.top;
   sheet.style.setProperty('--sheet-offset', (distance + remaining + 2) + 'px');
   sheetCloseTimer = setTimeout(closeSheet, 180);
 }

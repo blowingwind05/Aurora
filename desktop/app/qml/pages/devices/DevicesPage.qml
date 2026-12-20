@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import QtQuick 2.15
+import QtQuick.Window 2.15
 import QtQuick.Controls 2.15
 import "../../common"
 
@@ -93,7 +94,7 @@ Item {
         objectName: "deviceGallery"
         anchors.top: feedbackSlot.bottom
         anchors.bottom: parent.bottom
-        anchors.left: heading.left
+        anchors.left: parent.left
         anchors.right: parent.right
         contentWidth: width
         // Leave space after the final card, inside the scrollable content.
@@ -115,6 +116,7 @@ Item {
 
         Grid {
             id: cards
+            x: AuroraTheme.panelEdge(page, page.inset, Screen.devicePixelRatio)
             objectName: "deviceCards"
             visible: page.ready && deviceRepeater.count > 0
             width: page.contentWidth
@@ -172,7 +174,7 @@ Item {
             id: placeholder
             objectName: "devicePlaceholder"
             y: 24
-            x: (page.contentWidth - width) / 2
+            x: page.inset + (page.contentWidth - width) / 2
             width: Math.min(438, page.contentWidth)
             height: placeholderContent.implicitHeight + 52
             visible: !cards.visible

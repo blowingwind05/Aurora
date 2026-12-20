@@ -45,7 +45,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
-import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.HttpsURLConnection
@@ -518,157 +517,6 @@ class AuroraProtocolClient(
         }.getOrNull()
     }
 
-    /**
-     * GameStream 5-stage SHA-256 + AES-128-ECB pairing with strict server certificate pinning.
-     */
-    suspend fun pairGameStream(
-        host: String,
-        httpPort: Int,
-        httpsPort: Int,
-        pin4: String,
-        deviceName: String = "Aurora-${Build.MODEL.orEmpty().replace(" ", "-").ifEmpty { "Android" }}",
-    ): String? = withContext(Dispatchers.IO) {
-        // Fresh 16-hex session uniqueid prevents HTTP 409 ALREADY_EXISTS collisions on Sunshine
-        val sessionUniqueId = ByteArray(8).also { random.nextBytes(it) }
-            .joinToString("") { "%02X".format(it) }
-        val job = currentCoroutineContext()[Job]
-        var completed = false
-        try {
-            val identity = identityStore.loadOrCreate()
-            val salt = ByteArray(16).also { random.nextBytes(it) }
-            val saltedPin = salt + pin4.toByteArray(Charsets.US_ASCII)
-            val aesKey = MessageDigest.getInstance("SHA-256").digest(saltedPin).copyOf(16)
-
-            val certHex = identity.certificatePem.toHexLower()
-            val safeDevName = java.net.URLEncoder.encode(deviceName, "UTF-8")
-            val stage1 = httpGetPlain(
-                host = host,
-                port = httpPort,
-                path = "pair",
-                query = "devicename=$safeDevName&updateState=1&phrase=getservercert&salt=${salt.toHexLower()}&clientcert=$certHex",
-                readTimeoutMs = 180_000,
-                uniqueId = sessionUniqueId,
-                cancelJob = job,
-            ) ?: return@withContext null
-            if (extractXmlTag(stage1, "paired") != "1") {
-                Log.w("AuroraPair", "Stage 1 failed: $stage1")
-                return@withContext null
-            }
-            val plainCertHex = extractXmlTag(stage1, "plaincert") ?: return@withContext null
-            val serverCertPem = plainCertHex.hexToBytes()
-            val cf = CertificateFactory.getInstance("X.509")
-            val serverCert = cf.generateCertificate(serverCertPem.inputStream()) as X509Certificate
-            val serverCertSha256Hex = MessageDigest.getInstance("SHA-256").digest(serverCert.encoded).toHexLower()
-
-            val randomChallenge = ByteArray(16).also { random.nextBytes(it) }
-            val encChallenge = aes128EcbEncrypt(randomChallenge, aesKey)
-            val stage2 = httpGetPlain(
-                host = host,
-                port = httpPort,
-                path = "pair",
-                query = "devicename=roth&updateState=1&clientchallenge=${encChallenge.toHexLower()}",
-                uniqueId = sessionUniqueId,
-            ) ?: return@withContext null
-            if (extractXmlTag(stage2, "paired") != "1") {
-                Log.w("AuroraPair", "Stage 2 failed: $stage2")
-                return@withContext null
-            }
-
-            val challengeRespDec = aes128EcbDecrypt(
-                (extractXmlTag(stage2, "challengeresponse") ?: return@withContext null).hexToBytes(),
-                aesKey,
-            )
-            val serverResponseHash = challengeRespDec.copyOfRange(0, 32)
-            val serverChallenge16 = challengeRespDec.copyOfRange(32, 48)
-            val clientSecret16 = ByteArray(16).also { random.nextBytes(it) }
-
-            val clientSigBytes = identity.certificate.signature
-            val respConcat = serverChallenge16 + clientSigBytes + clientSecret16
-            val respHash = MessageDigest.getInstance("SHA-256").digest(respConcat)
-            val encRespHash = aes128EcbEncrypt(respHash, aesKey)
-
-            val stage3 = httpGetPlain(
-                host = host,
-                port = httpPort,
-                path = "pair",
-                query = "devicename=roth&updateState=1&serverchallengeresp=${encRespHash.toHexLower()}",
-                uniqueId = sessionUniqueId,
-            ) ?: return@withContext null
-            if (extractXmlTag(stage3, "paired") != "1") {
-                Log.w("AuroraPair", "Stage 3 failed: $stage3")
-                return@withContext null
-            }
-
-            val pairingSecret = (extractXmlTag(stage3, "pairingsecret") ?: return@withContext null).hexToBytes()
-            val serverSecret16 = pairingSecret.copyOfRange(0, 16)
-            val serverSig = pairingSecret.copyOfRange(16, pairingSecret.size)
-
-            val verifier = Signature.getInstance("SHA256withRSA")
-            verifier.initVerify(serverCert.publicKey)
-            verifier.update(serverSecret16)
-            if (!verifier.verify(serverSig)) {
-                Log.w("AuroraPair", "Server secret RSA signature verification failed")
-                return@withContext null
-            }
-
-            val expectedServerHash = MessageDigest.getInstance("SHA-256")
-                .digest(randomChallenge + serverCert.signature + serverSecret16)
-            if (!expectedServerHash.contentEquals(serverResponseHash)) {
-                Log.w("AuroraPair", "PIN hash mismatch at Stage 3")
-                return@withContext null
-            }
-
-            val clientSecretSig = identityStore.signSha256Rsa(clientSecret16)
-            val clientPairingSecret = (clientSecret16 + clientSecretSig).toHexLower()
-            val stage4 = httpGetPlain(
-                host = host,
-                port = httpPort,
-                path = "pair",
-                query = "devicename=roth&updateState=1&clientpairingsecret=$clientPairingSecret",
-                uniqueId = sessionUniqueId,
-            ) ?: return@withContext null
-            if (extractXmlTag(stage4, "paired") != "1") {
-                Log.w("AuroraPair", "Stage 4 failed: $stage4")
-                return@withContext null
-            }
-
-            val stage5 = httpsPinnedRequest(
-                host = host,
-                httpsPort = httpsPort,
-                expectedCertSha256Hex = serverCertSha256Hex,
-                method = "GET",
-                path = "pair",
-                query = "devicename=roth&updateState=1&phrase=pairchallenge",
-                uniqueId = sessionUniqueId,
-            )?.toString(Charsets.UTF_8) ?: return@withContext null
-            if (extractXmlTag(stage5, "paired") != "1") {
-                Log.w("AuroraPair", "Stage 5 failed: $stage5")
-                return@withContext null
-            }
-
-            completed = true
-            serverCertSha256Hex
-        } catch (t: Throwable) {
-            Log.w("AuroraPair", "Pairing aborted: ${t.message}")
-            null
-        } finally {
-            if (!completed) {
-                withContext(NonCancellable) {
-                    // Triggers `fail_pair` -> `map_id_sess.erase` in Sunshine `nvhttp.cpp` so cancelled
-                    // sessions immediately disappear from PC Aurora's `Moonlight 配对请求` dropdown!
-                    httpGetPlain(
-                        host = host,
-                        port = httpPort,
-                        path = "pair",
-                        query = "phrase=cancel",
-                        readTimeoutMs = 1500,
-                        uniqueId = sessionUniqueId,
-                    )
-                }
-            }
-        }
-    }
-
     suspend fun fetchAuroraWallpaper(
         host: String,
         httpsPort: Int,
@@ -994,18 +842,6 @@ class AuroraProtocolClient(
             conn.disconnect()
         }
     }.getOrNull()
-
-    private fun aes128EcbEncrypt(plain: ByteArray, key16: ByteArray): ByteArray {
-        val cipher = Cipher.getInstance("AES/ECB/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key16, "AES"))
-        return cipher.doFinal(plain)
-    }
-
-    private fun aes128EcbDecrypt(cipherBytes: ByteArray, key16: ByteArray): ByteArray {
-        val cipher = Cipher.getInstance("AES/ECB/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key16, "AES"))
-        return cipher.doFinal(cipherBytes)
-    }
 
     companion object {
         internal fun parseServerInfoXml(raw: ByteArray, http: Int, https: Int, rtt: Int): ServerInfoSnapshot? {

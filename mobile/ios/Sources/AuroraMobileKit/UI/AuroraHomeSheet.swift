@@ -47,53 +47,62 @@ struct HomeSheet: View {
     }
 
     var body: some View {
-        CenteredDialog(title: title, back: addressesOpen || unlockOpen ? returnToTools : nil,
+        CenteredDialog(title: title, back: backAction,
                        allowContentDrag: !unlockOpen && kind != .unlockPassword,
                        dismiss: store.closeSheet) {
-            switch kind {
-            case .deviceMore, .deviceApps, .devicePower:
-                if let device {
-                    deviceContent(device)
-                } else {
-                    note("设备已不在列表中，请关闭后刷新。")
+            sheetContent
+        }
+    }
+
+    private var backAction: (() -> Void)? {
+        if addressesOpen || unlockOpen { return returnToTools }
+        return nil
+    }
+
+    @ViewBuilder private var sheetContent: some View {
+        switch kind {
+        case .deviceMore, .deviceApps, .devicePower:
+            if let device {
+                deviceContent(device)
+            } else {
+                note("设备已不在列表中，请关闭后刷新。")
+            }
+        case .unlockPassword:
+            if let device, let key = store.unlockSecretKey(for: device) {
+                UnlockPasswordEditor(store: store, device: device, key: key,
+                                     enableOnSave: store.unlockEnableOnSave, done: store.closeSheet)
+                    .id(key)
+            } else {
+                note("无法确认当前设备身份。")
+            }
+        case .feedback:
+            HomeRow(title: "blowingwind05@mail.ustc.edu.cn", icon: .mail) {
+                open("mailto:blowingwind05@mail.ustc.edu.cn")
+            }
+            HomeRow(title: "GitHub Issues", icon: .github) {
+                open("https://github.com/blowingwind05/Aurora/issues")
+            }
+        case .logout:
+            note("退出后，需要重新登录才能通过 Tailscale 连接设备。")
+            actions { DangerModalButton(title: "退出登录", action: store.confirmLogout) }
+        case .addAccount:
+            note("在浏览器登录 Tailscale 并完成授权后，返回 Aurora。")
+            actions {
+                PrimaryModalButton(title: "前往登录", disabled: store.accountRefreshing, login: true, action: addAccount)
+            }
+        case .screensaver:
+            ForEach([WallpaperChoice.auroraDefault] + WallpaperChoice.builtInPresets) { wallpaper in
+                ChoiceModalRow(title: wallpaper.title, selected: store.draftWallpaper.id == wallpaper.id) {
+                    store.draftWallpaper = wallpaper
                 }
-            case .unlockPassword:
-                if let device, let key = store.unlockSecretKey(for: device) {
-                    UnlockPasswordEditor(store: store, device: device, key: key,
-                                         enableOnSave: store.unlockEnableOnSave, done: store.closeSheet)
-                        .id(key)
-                } else {
-                    note("无法确认当前设备身份。")
-                }
-            case .feedback:
-                HomeRow(title: "blowingwind05@mail.ustc.edu.cn", icon: .mail) {
-                    open("mailto:blowingwind05@mail.ustc.edu.cn")
-                }
-                HomeRow(title: "GitHub Issues", icon: .github) {
-                    open("https://github.com/blowingwind05/Aurora/issues")
-                }
-            case .logout:
-                note("退出后，需要重新登录才能通过 Tailscale 连接设备。")
-                actions { DangerModalButton(title: "退出登录", action: store.confirmLogout) }
-            case .addAccount:
-                note("在浏览器登录 Tailscale 并完成授权后，返回 Aurora。")
-                actions {
-                    PrimaryModalButton(title: "前往登录", disabled: store.accountRefreshing, action: addAccount)
-                }
-            case .screensaver:
-                ForEach([WallpaperChoice.auroraDefault] + WallpaperChoice.builtInPresets) { wallpaper in
-                    ChoiceModalRow(title: wallpaper.title, selected: store.draftWallpaper.id == wallpaper.id) {
-                        store.draftWallpaper = wallpaper
-                    }
-                }
-                actions {
-                    PrimaryModalButton(title: "保存", disabled: store.savingWallpaper,
-                                       action: store.savePrivacyScreensaver)
-                }
-            case .disconnect:
-                actions(cancel: "继续远控") {
-                    DangerModalButton(title: "断开远控", action: store.disconnectStream)
-                }
+            }
+            actions {
+                PrimaryModalButton(title: "保存", disabled: store.savingWallpaper,
+                                   action: store.savePrivacyScreensaver)
+            }
+        case .disconnect:
+            actions(cancel: "继续远控") {
+                DangerModalButton(title: "断开远控", action: store.disconnectStream)
             }
         }
     }

@@ -3,6 +3,7 @@ import Combine
 import AuroraCoreC
 import CryptoKit
 import Foundation
+import Network
 import SwiftUI
 
 @MainActor
@@ -148,6 +149,11 @@ public final class AuroraMobileStore: ObservableObject {
     private var terminalReadOffset: Int64 = 0
     private var lastWheelMask: UInt8 = 0
 
+    deinit { pathMonitor.cancel() }
+
+    private let pathMonitor = NWPathMonitor()
+    private var networkRevision: UInt64 = 0
+
     public init() {
         let defaults = UserDefaults.standard
         if let m = defaults.string(forKey: "aurora.defaultInput"), let mode = TouchInputMode(rawValue: m) {
@@ -162,6 +168,16 @@ public final class AuroraMobileStore: ObservableObject {
         let supportDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         let tailnetDir = supportDir.appendingPathComponent("AuroraTailnet", isDirectory: true).path
+        pathMonitor.pathUpdateHandler = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.networkRevision &+= 1
+                guard self.coverForeground, self.currentView == .devices, self.activeSession == nil,
+                      self.signedIn, !self.accountRefreshing, self.switchingAccountId == nil else { return }
+                self.refreshDevices()
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "Aurora.NetworkPath"))
         if bridge.tailnetInit(rootDir: tailnetDir, deviceModel: "iPhone") {
             refreshAccount()
         }
@@ -531,8 +547,10 @@ public final class AuroraMobileStore: ObservableObject {
     }
 
     func refreshVisibleRoutes() async {
+        var previous: [CompanionPeer]?
+        var announcements: [String: DecodedPresencePacket] = [:]
         while !Task.isCancelled {
-            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
             guard currentView == .devices, !devicesRefreshing, !accountRefreshing,
                   signedIn, let profile = activeAccount, activeSession == nil else { continue }
             let status = await Task.detached {
@@ -541,12 +559,20 @@ public final class AuroraMobileStore: ObservableObject {
             guard !Task.isCancelled, activeAccount == profile, currentView == .devices,
                   !devicesRefreshing, !accountRefreshing, let status, status.activeId == profile.id,
                   status.state == .connected else { continue }
-            let inventory = CompanionInventory.load(profile)
+            if let updated = status.profiles.first(where: { $0.id == profile.id }), updated == profile,
+               updated.avatarUrl != profile.avatarUrl {
+                activeAccount = updated
+                accounts = status.profiles
+            }
+            let revision = networkRevision
             let peers = status.peers ?? []
-            if peers.contains(where: { peer in
-                guard peer.online, let address = peer.lanCandidate, inventory.known[peer.id] != nil else { return false }
-                return inventory.direct[address] != peer.id
-            }) {
+            // Presence is read-only. Do not issue a new client grant on every timer tick.
+            let current = await CompanionDiscovery.announcements(peers)
+            guard !Task.isCancelled, revision == networkRevision, currentView == .devices,
+                  activeSession == nil, activeAccount == profile, !devicesRefreshing, !accountRefreshing else { continue }
+            if previous != peers || announcements != current {
+                previous = peers
+                announcements = current
                 discover(profile, peers: peers)
             }
         }
@@ -963,7 +989,7 @@ public final class AuroraMobileStore: ObservableObject {
                 try? AuroraClientIdentity.existing()?.certificateDER
             }).value else { return }
             var delay = elapsed.map { Int(aurora_grant_delay_ms(true, $0)) } ?? 0
-            func current() -> Bool {
+            @MainActor func current() -> Bool {
                 guard let self else { return false }
                 return !Task.isCancelled && self.streamEpoch == epoch && self.companionEpoch == accountEpoch &&
                     self.signedIn && self.activeAccount?.id == account && self.switchingAccountId == nil &&
@@ -1217,6 +1243,7 @@ public final class AuroraMobileStore: ObservableObject {
             guard stillCurrent(), status?.state == .connected, status?.activeId == profile.id else { return nil }
             return status?.peers?.first { $0.id == peer && $0.ipv4 == mesh && $0.online }?.lanCandidate
         }
+        var observedNetwork = networkRevision
         routeMonitor = Task { [weak self] in
             var routes: PlaybackRoutes?
             while !Task.isCancelled && stillCurrent() {
@@ -1235,15 +1262,18 @@ public final class AuroraMobileStore: ObservableObject {
                 }
                 let offered = self.activeSession?.device.publicIPv6
                 await routes?.replaceOffer(offered)
+                let revision = self.networkRevision
                 let eligible: PlaybackRoutes.Current = { [weak self] in
                     guard let self, stillCurrent(), let current = self.activeSession else { return false }
-                    return self.switchingAccountId == nil && !self.savingWallpaper &&
+                    return self.networkRevision == revision && self.switchingAccountId == nil && !self.savingWallpaper &&
                         current.device.publicIPv6 == offered &&
                         (lost ? self.streamEngine.transportLost(epoch) :
                             self.streamEngine.connected(to: epoch) && current.allowsRouteSwitch)
                 }
                 guard eligible() else { continue }
-                let winner = await routes?.survey(recovery: lost, lanHint: lanHint, isCurrent: eligible)
+                let winner = await routes?.survey(recovery: lost, networkChanged: observedNetwork != revision,
+                                                  lanHint: lanHint, isCurrent: eligible)
+                observedNetwork = revision
                 guard !Task.isCancelled, stillCurrent() else { return }
                 guard eligible(), winner != nil || lost else { continue }
                 var prepared: MobileMediaRoute?
@@ -1287,7 +1317,7 @@ public final class AuroraMobileStore: ObservableObject {
                 if kept != host { prepared?.close() }
                 if kept != previous.host { old.close() }
             }
-            func current() -> Bool {
+            @MainActor func current() -> Bool {
                 !Task.isCancelled && epoch == streamEpoch && account == companionEpoch &&
                     signedIn && activeAccount?.id == previous.scope.account && activeSession != nil
             }

@@ -123,7 +123,8 @@ void NativeDesktop::updatePublicRoutes(const Aurora::Pairing::Client::Result &re
     const auto &selected = *connection->selected;
     QList<StreamHost> routes;
     for (const auto &address : result.publicIpv6) {
-        if (address != selected.endpoint.address && Aurora::Pairing::globalIpv6(address))
+        // Keep the active address for later comparisons after a route change.
+        if (Aurora::Pairing::globalIpv6(address))
             routes.append({{address, Aurora::Discovery::BundledSunshinePort},
                 selected.id, selected.name, false, false, false, false, true});
     }
@@ -131,10 +132,10 @@ void NativeDesktop::updatePublicRoutes(const Aurora::Pairing::Client::Result &re
         connection->publicRoutes.cbegin(), connection->publicRoutes.cend(),
         [](const StreamHost &a, const StreamHost &b) { return a.endpoint.address == b.endpoint.address; });
     if (changed) {
+        connection->publicRetryAfter.clear();
         // A comparison still in progress owns a copy of the old candidates.
         if (routeQuality && routeQuality->mode == RouteCheckMode::Playing)
             endRouteQuality();
-        connection->comparedPublicRoutes = false;
     }
     connection->publicCertificateSha256 = result.pinnedSha256;
     connection->publicRoutes = std::move(routes);

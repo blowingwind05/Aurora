@@ -134,7 +134,7 @@ Item {
         transientParent: overlays.owner
         flags: Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
             | (overlays.session.keyboardReveal ? 0 : Qt.WindowDoesNotAcceptFocus)
-        color: "transparent"
+        color: Aurora.AuroraTheme.clear
         x: overlays.owner ? overlays.owner.x : 0
         y: overlays.owner ? overlays.owner.y : 0
         width: overlays.session.width
@@ -163,7 +163,7 @@ Item {
         objectName: "streamFloatingOverlay"
         transientParent: overlays.owner
         flags: Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
-        color: "transparent"
+        color: Aurora.AuroraTheme.clear
         x: overlays.owner ? overlays.owner.x + (overlays.dockSide === "right" ? overlays.session.width - width : overlays.floatingX) : 0
         y: overlays.owner ? overlays.owner.y + (overlays.dockSide === "bottom" ? overlays.session.height - height : overlays.floatingY) : 0
         width: overlays.stowed && overlays.dockSide !== "bottom" ? 18 : overlays.floatingSize
@@ -275,7 +275,7 @@ Item {
         transientParent: overlays.owner
         // Qt.Popup becomes a global topmost HWND on Windows. Keep this panel owned by the session window.
         flags: Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
-        color: "transparent"
+        color: Aurora.AuroraTheme.clear
         x: overlays.owner && overlays.panel ? overlays.owner.x + overlays.panel.placementLeft : 0
         y: overlays.owner && overlays.panel ? overlays.owner.y + overlays.panel.placementTop : 0
         width: overlays.panel ? Math.max(1, overlays.panel.width) : 1

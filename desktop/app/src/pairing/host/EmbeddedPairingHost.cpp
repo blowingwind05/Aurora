@@ -7,7 +7,6 @@
 
 #include <QNetworkProxy>
 #include <QTcpSocket>
-#include <QNetworkInterface>
 #include <QThread>
 
 #include <atomic>
@@ -539,7 +538,7 @@ void EmbeddedPairingHost::statusFinished(quint64 generation, const aurora::tails
             }
             const auto offer = grantChallenge(HostOffer::randomBytes(ClientProof::DigestSize),
                 context_->scope.certificateSha256, context_->account.ownerId, context_->account.tailnetId,
-                context_->account.nodeId, peer->nodeId, QNetworkInterface::allAddresses(),
+                context_->account.nodeId, peer->nodeId, listeningPublicIpv6(),
                 clientGrantInstance(context_->sunshineSession));
             if (offer.isEmpty()) {
                 finish(attempt, true);
@@ -555,7 +554,7 @@ void EmbeddedPairingHost::statusFinished(quint64 generation, const aurora::tails
         if (attempt->request != RequestKind::Pair) {
             const auto &pin = context_->scope.certificateSha256;
             finishWithReply(attempt, attempt->request == RequestKind::HostRoutes
-                ? hostRoutesFrame(pin, QNetworkInterface::allAddresses(), supportsClientGrant_,
+                ? hostRoutesFrame(pin, listeningPublicIpv6(), supportsClientGrant_,
                     clientGrantInstance(context_->sunshineSession))
                 : hostIdentityFrame(pin));
             return;

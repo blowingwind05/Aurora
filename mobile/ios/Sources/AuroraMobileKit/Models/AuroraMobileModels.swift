@@ -468,6 +468,13 @@ public struct AccountProfile: Identifiable, Equatable, Codable, Sendable {
     public var login: String
     public var network: String
     public var address: String
+    public var avatarUrl: String?
+
+    // Display metadata must not invalidate the active account's device bindings.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.name == rhs.name && lhs.login == rhs.login &&
+            lhs.network == rhs.network && lhs.address == rhs.address
+    }
 
     public init(id: String, name: String, login: String, network: String, address: String) {
         self.id = id
@@ -847,30 +854,4 @@ public struct ActiveStreamSession: Equatable, Sendable {
         self.editingVkLayout = false
         self.activeWheelMask = 0
     }
-}
-
-public enum AuroraPalette {
-    public static let frame = Color(red: 0xED / 255.0, green: 0xF1 / 255.0, blue: 0xF8 / 255.0)
-    public static let paper = Color(red: 0xF9 / 255.0, green: 0xFA / 255.0, blue: 0xFC / 255.0)
-    public static let white = Color.white
-    public static let ink = Color(red: 0x19 / 255.0, green: 0x28 / 255.0, blue: 0x3F / 255.0)
-    public static let muted = Color(red: 0x52 / 255.0, green: 0x61 / 255.0, blue: 0x76 / 255.0)
-    public static let line = Color(red: 0xDB / 255.0, green: 0xE2 / 255.0, blue: 0xED / 255.0)
-    public static let selected = Color(red: 0xE2 / 255.0, green: 0xE7 / 255.0, blue: 0xEF / 255.0)
-    public static let presetFill = Color(red: 0xEA / 255.0, green: 0xF2 / 255.0, blue: 0xFC / 255.0)
-    public static let blue = Color(red: 0x08 / 255.0, green: 0x7C / 255.0, blue: 0xF5 / 255.0)
-    public static let primarySolid = Color(red: 0x07 / 255.0, green: 0x6B / 255.0, blue: 0xD3 / 255.0)
-    public static let strongBlue = Color(red: 0x23 / 255.0, green: 0x50 / 255.0, blue: 0xB4 / 255.0)
-    public static let statusOnline = Color(red: 0x24 / 255.0, green: 0x4F / 255.0, blue: 0xC5 / 255.0)
-    public static let avatarBg = Color(red: 0xDC / 255.0, green: 0xE8 / 255.0, blue: 0xFA / 255.0)
-    public static let disabledText = Color(red: 0x83 / 255.0, green: 0x90 / 255.0, blue: 0xA1 / 255.0)
-    public static let onlineBadgeBg = Color(red: 0xF5 / 255.0, green: 0xF7 / 255.0, blue: 0xFA / 255.0)
-    public static let destructiveText = Color(red: 0xA4 / 255.0, green: 0x3B / 255.0, blue: 0x47 / 255.0)
-    public static let dangerFill = Color(red: 0xFB / 255.0, green: 0xE7 / 255.0, blue: 0xE7 / 255.0)
-    public static let dangerText = Color(red: 0x9C / 255.0, green: 0x2B / 255.0, blue: 0x2B / 255.0)
-    public static let sheetBackdrop = Color(red: 0x19 / 255.0, green: 0x28 / 255.0, blue: 0x3F / 255.0).opacity(0.35)
-    public static let sheetHandle = Color(red: 0xD7 / 255.0, green: 0xDE / 255.0, blue: 0xEA / 255.0)
-    public static let toastBg = Color(red: 0x20 / 255.0, green: 0x26 / 255.0, blue: 0x31 / 255.0)
-    public static let streamStageBg = Color(red: 0x09 / 255.0, green: 0x0D / 255.0, blue: 0x14 / 255.0)
-    public static let streamHudBg = Color(red: 0x0F / 255.0, green: 0x17 / 255.0, blue: 0x2A / 255.0).opacity(0.78)
 }

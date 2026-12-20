@@ -4,7 +4,8 @@ package io.github.blowingwind05.aurora
 import android.content.Intent
 import android.net.Uri
 import android.content.pm.PackageManager
-import android.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import io.github.blowingwind05.aurora.ui.theme.AuroraColors
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -38,8 +39,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(Color.WHITE, Color.LTGRAY),
+            statusBarStyle = SystemBarStyle.light(AuroraColors.Clear.toArgb(), AuroraColors.Clear.toArgb()),
+            navigationBarStyle = SystemBarStyle.light(AuroraColors.White.toArgb(), AuroraColors.NavigationBarDark.toArgb()),
         )
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {

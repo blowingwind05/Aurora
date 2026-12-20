@@ -39,13 +39,10 @@ int main(void) {
     int fps, rate;
     uint32_t rtt;
     cb_video_start();
-    assert(aurora_ml_weak_ms() == -1);
     cb_conn_status(CONN_STATUS_POOR);
-    now = 8000;
-    cb_conn_status(CONN_STATUS_POOR);
-    assert(aurora_ml_weak_ms() == 8000);
+    assert(network.poor);
     cb_conn_status(CONN_STATUS_OKAY);
-    assert(aurora_ml_weak_ms() == -1);
+    assert(!network.poor);
     now = 0;
     assert(!strcmp(aurora_ml_path_label(NULL, 0, 0), "Tailscale"));
     assert(!strcmp(aurora_ml_path_label("derp", 100, 200), "DERP"));

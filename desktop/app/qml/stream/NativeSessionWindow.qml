@@ -126,7 +126,7 @@ Window {
         transientParent: window
         modality: Qt.WindowModal
         flags: Qt.Dialog | Qt.FramelessWindowHint
-        color: "transparent"
+        color: Aurora.AuroraTheme.clear
         title: qsTr("设置隐私屏保")
         width: Math.min(686, window.width - 24)
         height: Math.min(520, window.height - 24)

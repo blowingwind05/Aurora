@@ -87,11 +87,11 @@ private struct DeviceCardView: View {
                 }
             }
             .clipped()
-            .overlay { if !device.online { Color.white.opacity(0.30) } }
+            .overlay { if !device.online { AuroraPalette.wallpaperOffline } }
             .overlay {
                 LinearGradient(stops: [
-                    .init(color: .clear, location: 0.34),
-                    .init(color: Color(red: 0.043, green: 0.067, blue: 0.133).opacity(0.84), location: 1)
+                    .init(color: AuroraPalette.wallpaperGradientStart, location: 0.34),
+                    .init(color: AuroraPalette.wallpaperGradientEnd, location: 1)
                 ], startPoint: .top, endPoint: .bottom)
             }
             .overlay(alignment: .topLeading) {
@@ -107,7 +107,7 @@ private struct DeviceCardView: View {
             }
             .overlay(alignment: .bottomLeading) {
                 Text(device.name)
-                    .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                    .font(.system(size: 17, weight: .semibold)).foregroundStyle(AuroraPalette.white)
                     .lineLimit(2).multilineTextAlignment(.leading)
                     .padding(.horizontal, 13).padding(.bottom, 10)
             }
@@ -116,9 +116,9 @@ private struct DeviceCardView: View {
 
     private func coverAction(_ name: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+            Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(AuroraPalette.white)
                 .padding(.horizontal, 10).padding(.vertical, 4)
-                .background(.black.opacity(0.56), in: RoundedRectangle(cornerRadius: 6))
+                .background(AuroraPalette.wallpaperAppBadge, in: RoundedRectangle(cornerRadius: 6))
                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain).padding(.trailing, 10)

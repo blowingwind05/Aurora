@@ -248,7 +248,7 @@ func TestAccountStatusThroughBrowserLogin(t *testing.T) {
 			st.Self = &ipnstate.PeerStatus{ID: "node-different-from-profile", UserID: 42}
 			st.TailscaleIPs = []netip.Addr{netip.MustParseAddr("fd7a:115c:a1e0::1"), netip.MustParseAddr("100.64.0.1")}
 			st.CurrentTailnet = &ipnstate.TailnetStatus{Name: "mesh"}
-			st.User = map[tailcfg.UserID]tailcfg.UserProfile{42: {DisplayName: "Alice", LoginName: "alice@example.org"}}
+			st.User = map[tailcfg.UserID]tailcfg.UserProfile{42: {DisplayName: "Alice", LoginName: "alice@example.org", ProfilePicURL: "https://avatars.githubusercontent.com/u/123?v=4"}}
 			node.loginErr = errors.New("late error from queued login")
 		}
 		var res struct {
@@ -271,7 +271,20 @@ func TestAccountStatusThroughBrowserLogin(t *testing.T) {
 		}
 	}
 	data, err := os.ReadFile(m.indexPath())
-	if err != nil || !strings.Contains(string(data), "100.64.0.1") || m.index.Profiles[0].Name != "Alice" || node.wantsLogin {
+	if err != nil || !strings.Contains(string(data), "100.64.0.1") || m.index.Profiles[0].AvatarURL != "https://avatars.githubusercontent.com/u/123?v=4" || m.index.Profiles[0].Name != "Alice" || node.wantsLogin {
 		t.Fatal("profile not synchronized", err)
+	}
+}
+
+func TestAvatarProviders(t *testing.T) {
+	for _, bad := range []string{"http://avatars.githubusercontent.com/u/2", "https://avatars.githubusercontent.com.evil/u/1", "https://avatars.githubusercontent.com/u/2?token=example", "https://localhost/foo", "https://user@lh3.googleusercontent.com/a"} {
+		if accountAvatar(bad) != "" {
+			t.Fatal("unexpected avatar origin")
+		}
+	}
+	for _, good := range []string{"https://avatars.githubusercontent.com/u/123?v=4", "https://lh3.googleusercontent.com/a/picture"} {
+		if accountAvatar(good) != good {
+			t.Fatal("missing avatar")
+		}
 	}
 }

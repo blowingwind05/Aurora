@@ -28,7 +28,7 @@ Column {
         visible: feedback.editor.failed && feedback.editor.ready
         enabled: !feedback.editor.state.busy && !feedback.editor.inFlight
         quiet: true
-        hoverFill: "transparent"
+        hoverFill: AuroraTheme.clear
         text: qsTr("重试保存")
         onClicked: feedback.editor.retry()
     }

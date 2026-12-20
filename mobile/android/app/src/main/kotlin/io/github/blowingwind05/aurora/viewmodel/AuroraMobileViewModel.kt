@@ -98,7 +98,6 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     private val random = SecureRandom()
     private val lineSeq = AtomicLong(1L)
     private var toastClearJob: Job? = null
-    private var pairingJob: Job? = null
     private var streamLaunchJob: Job? = null
     private var bitrateSession: BitrateSession? = null
 
@@ -209,7 +208,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         val account = state.activeAccount ?: return
         val owner = accountBinding(account) ?: return
         if (!resumed || !state.signedIn || state.currentView != MobileView.Devices || state.activeSession != null ||
-            accountAction?.isActive == true || streamLaunchJob?.isActive == true || pairingJob?.isActive == true) return
+            accountAction?.isActive == true || streamLaunchJob?.isActive == true) return
         val devices = state.devices.associateBy { it.id }
         covers.update { old -> old.filter { (id, cover) -> devices[id]?.let { cover.matches(account, it) } == true } }
         coverJob = viewModelScope.launch(Dispatchers.IO) {
@@ -484,20 +483,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun closeSheet() {
-        val wasPairing = _uiState.value.activeSheet == SheetKind.PinPairing
-        if (wasPairing) {
-            pairingJob?.cancel()
-            pairingJob = null
-            streamLaunchJob?.cancel()
-            streamLaunchJob = null
-        }
-        _uiState.update {
-            it.copy(
-                activeSheet = null,
-                activePairingPin = null,
-                activePairingHostName = null,
-            )
-        }
+        _uiState.update { it.copy(activeSheet = null) }
     }
 
     fun showToast(message: String, durationMs: Long = 2200L) {
@@ -655,6 +641,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             if (!profilesMap.containsKey(pk)) profilesMap[pk] = loadHostProfile(pk)
             if (row.lan < 0) device.withCapabilities(companionCapabilities(device)) else device
         }
+        kotlin.coroutines.coroutineContext.ensureActive()
         _uiState.update { state ->
             val nextSelected = state.selectedDeviceId.takeIf { sel -> finalDevices.any { it.id == sel } }
                 ?: finalDevices.firstOrNull()?.id.orEmpty()
@@ -722,8 +709,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         if (!resumed || accountAction?.isActive == true) return
         accountObserver = viewModelScope.launch {
             var previous: AuroraTailnetClient.TailnetStatusSnapshot? = null
-            var first = true
-            var lastDiscovery = 0L
+            var networkChanged = true
             while (true) {
                 val status = tailnetClient.readStatus()
                 if (status != null) {
@@ -786,24 +772,21 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                     }
                     _uiState.update { it.copy(accountRefreshing = false) }
                 }
-                val now = SystemClock.elapsedRealtime()
-                val refreshLan = now - lastDiscovery >= 30_000L && discoveryJob?.isActive != true &&
-                    _uiState.value.activeSession == null && streamLaunchJob?.isActive != true && pairingJob?.isActive != true
-                if (first || refreshLan || (status != null && (previous == null || previous.activeId != status.activeId ||
-                        previous.running != status.running || previous.peers != status.peers))) {
-                    lastDiscovery = now
-                    discoveryJob?.cancel()
+                val devicesVisible = _uiState.value.currentView == MobileView.Devices
+                if ((devicesVisible || networkChanged || _uiState.value.devicesRefreshing) &&
+                    _uiState.value.activeSession == null && streamLaunchJob?.isActive != true &&
+                    (networkChanged || discoveryJob?.isActive != true)) {
+                    if (networkChanged) discoveryJob?.cancel()
                     val silent = !_uiState.value.devicesRefreshing
                     discoveryJob = viewModelScope.launch {
                         discoverDevices(status ?: previous, silent)
                         _uiState.update { it.copy(devicesRefreshing = false) }
                     }
                 }
-                first = false
                 if (status != null) previous = status
-                delay(if (status == null || status.nodeState == AuroraNative.NODE_STARTING ||
+                networkChanged = tailnetClient.awaitNetworkChange(if (status == null || status.nodeState == AuroraNative.NODE_STARTING ||
                     status.nodeState == AuroraNative.NODE_APPROVAL ||
-                    loginLinkDeadline != 0L || status.authUrl.isNotEmpty()) 1_000L else 15_000L)
+                    loginLinkDeadline != 0L || status.authUrl.isNotEmpty()) 1_000L else 3_000L)
             }
         }
     }
@@ -1057,7 +1040,6 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         cancelRoutes()
         grantRenewal = null
         streamLaunchJob?.cancel()
-        pairingJob?.cancel()
         activeRelayLease?.let { tailnetClient.releaseViewModelLeases(null, it) }
         activeRelayLease = null
 
@@ -1121,7 +1103,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             // Media may already be on LAN. AUTH/1 always uses the independently
             // authenticated mesh peer and confirms via the selected HTTPS endpoint.
             val peer = GrantPeer.from(device, account)
-            if (certHex == null && peer != null && (savedPin != null || relayBasePort > 0)) {
+            if (certHex == null && peer != null) {
                 fun current() = _uiState.value.let { state ->
                     state.signedIn && accountBinding(state.activeAccount) == peer.account &&
                         identityStore.loadExisting() === identity && savedCertFor(resolvedUuid, null) == stored
@@ -1141,88 +1123,14 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                     return@launch
                 }
             }
-            // An expired grant, refused request or stale pin is never consent to pair again.
-            if (savedPin != null && certHex == null) {
-                abortAuthorization()
-                return@launch
-            }
-
-            // Portable hosts also support interactive PIN pairing.
+            // A failed grant never falls back to the interactive GameStream PIN exchange.
             if (certHex.isNullOrBlank()) {
-                val autoPin = "%04d".format(random.nextInt(9000) + 1000)
-                _uiState.update { cur ->
-                    cur.copy(
-                        selectedDeviceId = device.id,
-                        activeSheet = SheetKind.PinPairing,
-                        activePairingPin = autoPin,
-                        activePairingHostName = probed.hostname.ifBlank { device.name },
-                    )
+                if (relayBasePort > 0) {
+                    activeRelayLease?.let { tailnetClient.releaseViewModelLeases(null, it) }
+                    activeRelayLease = null
                 }
-                val pairDeferred = viewModelScope.launch {
-                    val newlyPaired = protocolClient.pairGameStream(
-                        host = targetHost,
-                        httpPort = probed.httpPort,
-                        httpsPort = probed.httpsPort,
-                        pin4 = autoPin,
-                    )
-                    if (newlyPaired.isNullOrBlank()) {
-                        _uiState.update { cur ->
-                            if (cur.activeSheet == SheetKind.PinPairing) {
-                                cur.copy(activeSheet = null, activePairingPin = null, activePairingHostName = null)
-                            } else cur
-                        }
-                        showToast("配对未完成，请核对电脑端 Aurora 设置页输入的 4 位 PIN 码")
-                        return@launch
-                    }
-                    val verifiedInfo = protocolClient.probePairedServerInfo(
-                        host = targetHost,
-                        httpsPort = probed.httpsPort,
-                        expectedCertSha256Hex = newlyPaired,
-                        httpPortFallback = probed.httpPort,
-                    )
-                    if (verifiedInfo?.paired != true || !verifiedInfo.uniqueId.equals(resolvedUuid, ignoreCase = true)) {
-                        closeSheet()
-                        showToast("主机身份或配对状态未通过验证")
-                        return@launch
-                    }
-                    persistPairedCert(resolvedUuid, peerAddress, newlyPaired)
-                    if (relayBasePort == 0 && !verifiedInfo.macAddress.isNullOrBlank() && device.lanAddress != null) {
-                        prefs.edit().putString("host_mac_${device.lanAddress}", verifiedInfo.macAddress).apply()
-                    }
-                    val updatedDevice = device.withCapabilities(null).copy(
-                        publicIpv6 = null,
-                        name = verifiedInfo.hostname.ifBlank { device.name },
-                        hostUuid = resolvedUuid,
-                        httpPort = if (relayBasePort > 0) device.httpPort else verifiedInfo.httpPort,
-                        httpsPort = if (relayBasePort > 0) device.httpsPort else verifiedInfo.httpsPort,
-                        macAddress = verifiedInfo.macAddress ?: device.macAddress,
-                        certSha256Hex = newlyPaired,
-                        serverCodecModeSupport = verifiedInfo.serverCodecModeSupport,
-                        rttMs = verifiedInfo.rttMs,
-                    )
-                    _uiState.update { cur ->
-                        cur.copy(
-                            devices = cur.devices.map { if (it.id == device.id) updatedDevice else it },
-                            activeSheet = null,
-                            activePairingPin = null,
-                            activePairingHostName = null,
-                        )
-                    }
-                    showToast("配对成功，正在连接桌面…")
-                    startPairedStreamSession(
-                        device = updatedDevice,
-                        targetHost = targetHost,
-                        httpsPort = verifiedInfo.httpsPort,
-                        relayBasePort = relayBasePort,
-                        probed = verifiedInfo,
-                        certHex = newlyPaired,
-                        watchOnly = watchOnly,
-                        requestedApp = appEntry,
-                        screenLandscapeW = screenLandscapeW,
-                        screenLandscapeH = screenLandscapeH,
-                    )
-                }
-                pairingJob = pairDeferred
+                showToast(if (peer == null) "未识别到这台电脑的 Tailscale 身份，请确认两端登录同一账号"
+                          else "未能取得被控端授权，请检查设备在线状态后重试")
                 return@launch
             }
 
@@ -1776,7 +1684,6 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                     if (stable()) return@launch
                     continue
                 }
-                val weak = if (recovery) -1L else RoutePolicy.weakMs()
                 val before = _uiState.value.activeSession ?: return@launch
                 val safety = safetyController?.session
                 if (safety?.id != before.safetySessionId || (safety != null && safety.owner != owner)) return@launch
@@ -1794,7 +1701,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                             } else PlaybackEndpoint(winner, winner.address, device.httpsPort)
                         },
                         close = tailnetClient::closeStreamLease,
-                        ready = { stable() && routes.stillAdvertised(winner) && (weak < 0 || RoutePolicy.weakMs() >= weak) },
+                        ready = { stable() && routes.stillAdvertised(winner) },
                         current = ::current,
                         verify = { target ->
                             info = protocolClient.probePairedServerInfo(target.host, target.port, owner.pin,
@@ -2722,7 +2629,6 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         closeBitrateSession()
         displaySession?.close()
         super.onCleared()
-        pairingJob?.cancel()
         streamLaunchJob?.cancel()
         tailnetClient.releaseViewModelLeases(null, activeRelayLease)
         streamEngine.shutdown()

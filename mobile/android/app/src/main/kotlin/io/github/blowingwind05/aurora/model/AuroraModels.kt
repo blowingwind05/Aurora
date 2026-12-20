@@ -45,7 +45,6 @@ enum class SheetKind(val defaultTitle: String) {
     UnlockPassword("设置解锁密码"),
     DeviceApps("选择启动项"),
     DevicePower(""),
-    PinPairing("输入配对码"),
     Screensaver("隐私屏保壁纸"),
     Disconnect("退出远控"),
     AddAccount("添加组网账户"),
@@ -155,6 +154,7 @@ data class AccountProfile(
     val network: String,
     val address: String,
     val connected: Boolean = true,
+    val avatarUrl: String = "",
 ) {
     val initial: String
         get() = name.trim().firstOrNull()?.toString() ?: "A"
@@ -393,8 +393,6 @@ data class AuroraUiState(
 
     val activeSheet: SheetKind? = null,
     val unlockEnableAfterSave: Boolean = false,
-    val activePairingPin: String? = null,
-    val activePairingHostName: String? = null,
     val selectedDeviceId: String = "",
     val pendingPowerAction: PowerActionKind? = null,
     val savedWallpaper: WallpaperChoice = WallpaperChoice.Default,

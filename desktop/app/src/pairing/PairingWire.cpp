@@ -2,7 +2,11 @@
 #include "PairingWire.h"
 
 #include <QMessageAuthenticationCode>
+#include <QDeadlineTimer>
 #include <QtEndian>
+#include <QNetworkInterface>
+#include <QNetworkProxy>
+#include <QTcpSocket>
 
 #include <cstring>
 
@@ -49,6 +53,33 @@ bool globalIpv6(const QHostAddress &address)
 {
     return address.protocol() == QAbstractSocket::IPv6Protocol && address.scopeId().isEmpty() &&
         (address.toIPv6Address().c[0] & 0xe0) == 0x20;
+}
+
+QList<QHostAddress> listeningPublicIpv6()
+{
+    QList<QHostAddress> addresses;
+    for (const auto &link : QNetworkInterface::allInterfaces()) {
+        const auto flags = link.flags();
+        if (!(flags & QNetworkInterface::IsUp) || !(flags & QNetworkInterface::IsRunning) ||
+            (flags & QNetworkInterface::IsLoopBack)) continue;
+        for (const auto &entry : link.addressEntries()) {
+            const auto ip = entry.ip();
+            if (globalIpv6(ip) && !addresses.contains(ip) &&
+                (!entry.isLifetimeKnown() || !entry.validityLifetime().hasExpired()))
+                addresses.append(ip);
+        }
+    }
+    if (addresses.isEmpty()) return {};
+    // Do not advertise an old IPv4-only host. Check only local listeners;
+    // a public route still requires the controller's pinned HTTPS probes.
+    for (quint16 port : {48984, 49010}) {
+        QTcpSocket check;
+        check.setProxy(QNetworkProxy::NoProxy);
+        check.connectToHost(QHostAddress::LocalHostIPv6, port);
+        if (!check.waitForConnected(40)) return {};
+        check.abort();
+    }
+    return addresses;
 }
 
 QByteArray requestFrame(RequestKind kind)

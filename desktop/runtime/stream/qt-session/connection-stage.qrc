@@ -2,4 +2,8 @@
   <qresource prefix="/aurora/session">
     <file>ConnectionStage.qml</file>
   </qresource>
+  <qresource prefix="/aurora/common">
+    <file alias="qmldir">connection-theme.qmldir</file>
+    <file>AuroraTheme.qml</file>
+  </qresource>
 </RCC>

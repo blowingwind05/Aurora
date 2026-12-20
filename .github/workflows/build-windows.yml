@@ -59,7 +59,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/aurora-windows-runtimes/Moonlight
-          key: windows-2025-x64-streamer-v1-qt-${{ env.AURORA_QT_VERSION }}-${{ steps.runtime-keys.outputs.moonlight }}-${{ steps.runtime-keys.outputs.qml-imports }}-${{ hashFiles('shared/protocol/**', 'shared/session/**', 'shared/*.cmake', 'shared/CMakeLists.txt', 'desktop/runtime/stream/**', 'desktop/app/qml/stream/ConnectionStage.qml', 'desktop/Assets/Aurora.ico', 'desktop/packaging/Build-Windows-Streamer.ps1', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
+          key: windows-2025-x64-streamer-v1-qt-${{ env.AURORA_QT_VERSION }}-${{ steps.runtime-keys.outputs.moonlight }}-${{ steps.runtime-keys.outputs.qml-imports }}-${{ hashFiles('shared/protocol/**', 'shared/session/**', 'shared/*.cmake', 'shared/CMakeLists.txt', 'desktop/runtime/stream/**', 'desktop/app/qml/stream/ConnectionStage.qml', 'desktop/app/qml/common/AuroraTheme.qml', 'desktop/Assets/Aurora.ico', 'desktop/packaging/Build-Windows-Streamer.ps1', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
 
       - name: Restore AuroraHost runtime
         id: host-cache

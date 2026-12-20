@@ -43,7 +43,7 @@ public struct AuroraMobileRootView: View {
 
             if let toast = store.toastMessage {
                 Text(toast)
-                    .font(.system(size: 12)).foregroundStyle(.white)
+                    .font(.system(size: 12)).foregroundStyle(AuroraPalette.white)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 12).padding(.vertical, 7)
                     .background(AuroraPalette.toastBg, in: RoundedRectangle(cornerRadius: 10))
@@ -225,14 +225,14 @@ private struct AuroraTerminalView: View {
                     ForEach(store.terminalLines) { line in
                         Text(line.text)
                             .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(line.isSystem ? Color.cyan : (line.isCommand ? Color.green : Color.white))
+                            .foregroundStyle(line.isSystem ? AuroraPalette.terminalSystem : (line.isCommand ? AuroraPalette.terminalCommand : AuroraPalette.terminalOutput))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 .padding(12)
             }
             .frame(height: 290)
-            .background(Color(red: 0.05, green: 0.08, blue: 0.12), in: RoundedRectangle(cornerRadius: 12))
+            .background(AuroraPalette.terminalSurface, in: RoundedRectangle(cornerRadius: 12))
 
             HStack(spacing: 8) {
                 TextField("输入命令…", text: $draft)
@@ -370,12 +370,21 @@ struct ChoiceModalRow: View {
 }
 
 struct PrimaryModalButton: View {
-    let title: String; let disabled: Bool; let action: () -> Void
+    let title: String
+    let disabled: Bool
+    var login = false
+    let action: () -> Void
+
+    private var fill: Color {
+        if login { return disabled ? AuroraPalette.loginDisabled : AuroraPalette.loginFill }
+        return disabled ? AuroraPalette.primaryDisabled : AuroraPalette.primarySolid
+    }
+
     var body: some View {
         Button(action: action) {
-            Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+            Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(AuroraPalette.white)
                 .padding(.horizontal, 14).frame(minHeight: 44)
-                .background(AuroraPalette.primarySolid.opacity(disabled ? 0.5 : 1.0), in: RoundedRectangle(cornerRadius: 8))
+                .background(fill, in: RoundedRectangle(cornerRadius: 8))
         }.buttonStyle(.plain).disabled(disabled)
     }
 }

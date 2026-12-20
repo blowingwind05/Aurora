@@ -245,10 +245,10 @@ private:
         QByteArray resumeCertificateSha256;
         QByteArray publicCertificateSha256;
         QList<Aurora::Discovery::StreamHost> publicRoutes;
+        QHash<QHostAddress, QDeadlineTimer> publicRetryAfter;
         bool requestedHostRoutes = false;
         bool lookingForPublicFallback = false;
         bool recoveringRoute = false;
-        bool comparedPublicRoutes = false;
         QDeadlineTimer routeSwitchCooldown;
         std::optional<Aurora::Session::SessionControlRoute> controls;
         Aurora::Preferences::StreamPreferenceSnapshot playbackPreferences;
@@ -375,8 +375,6 @@ private:
         quint64 generation;
         RouteCheckMode mode = RouteCheckMode::Playing;
         bool testingLan = false;
-        bool comparingWeakRoute = false;
-        bool testedPublicRoute = false;
         QQueue<Aurora::Discovery::StreamHost> remaining;
         std::optional<Aurora::Discovery::StreamHost> candidate;
         std::optional<Aurora::Discovery::StreamHost> best;

@@ -18,7 +18,6 @@ private const val LAN = 1
 private const val TAILNET = 2
 private const val PUBLIC = 3
 private const val CHECK_PUBLIC = 4
-private const val WEAK = 8
 private val PROBE_MS = RoutePolicy.timeoutMs(false)
 private val ROUND_MS = RoutePolicy.timeoutMs(true).toLong()
 
@@ -48,7 +47,8 @@ internal class PlaybackRoutes internal constructor(
     private val probe: suspend (String, Int) -> AuroraProtocolClient.ServerInfoSnapshot?,
     private val open: suspend (String) -> StreamRelayLease?,
     private val close: suspend (String) -> Unit,
-    private val weakMs: () -> Long = RoutePolicy::weakMs,
+    private val hasIpv6Route: (String) -> Boolean = RoutePolicy::hasIpv6Route,
+    private val networkRevision: () -> Long = { 0L },
     private val now: () -> Long = { System.nanoTime() / 1_000_000L },
     private val waitTick: suspend () -> Unit = { delay(500) },
 ) {
@@ -62,9 +62,11 @@ internal class PlaybackRoutes internal constructor(
             protocol.probePairedServerInfo(host, port, pin, timeoutMs = PROBE_MS, boundIdentity = identity)
         },
         open = { tailnet.openStreamRelay(it) },
-        close = tailnet::closeStreamLease,
+        close = tailnet::closeStreamLease, networkRevision = { tailnet.networkRevision },
     )
 
+    private var observedRevision = networkRevision()
+    private val unavailableUntil = mutableMapOf<String, Long>()
     private val originalLan = lan?.takeIf { it.validV4(LAN) }
     private val mesh = tailnetIp?.takeIf { it.validV4(TAILNET) }
     private fun candidates(addresses: List<String>) =
@@ -79,7 +81,10 @@ internal class PlaybackRoutes internal constructor(
     fun replacePublic(addresses: List<String>, activePublic: String?) {
         playingPublic = activePublic?.takeIf { AuroraNative.isPublicIpv6(it) }
         val next = candidates(addresses)
-        if (next != public) public = next
+        if (next != public) {
+            public = next
+            unavailableUntil.keys.retainAll(next.toSet())
+        }
     }
 
     fun stillAdvertised(route: PlaybackRoute) = route.kind != PUBLIC || route.address in public
@@ -99,21 +104,21 @@ internal class PlaybackRoutes internal constructor(
     ): PlaybackRoute? {
         if (!accepts(active)) return null
         var since = now()
-        var initial = first
-        var compared: List<String>? = null
+        var cooling = !first
         while (current()) {
             currentCoroutineContext().ensureActive()
-            val snapshot = public
-            val flags = RoutePolicy.checkFlags(active.kind, mesh != null, snapshot.isNotEmpty(),
-                compared === snapshot, weakMs(), now() - since, false, initial)
+            val revision = networkRevision()
+            val flags = RoutePolicy.checkFlags(active.kind, mesh != null, public.isNotEmpty(),
+                revision != observedRevision, now() - since, false, cooling)
             if (flags == 0) {
                 waitTick()
                 continue
             }
-            val result = compare(active, relayBasePort, current, discoverLan, flags, false)
-            if (result.winner != null) return result.winner
-            if (result.publicCompared) compared = snapshot
-            initial = false
+            if (revision != observedRevision) unavailableUntil.clear()
+            observedRevision = revision
+            val result = compare(active, relayBasePort, { current() && networkRevision() == revision }, discoverLan, flags, false)
+            if (result != null) return result
+            cooling = false
             since = now()
         }
         return null
@@ -123,29 +128,25 @@ internal class PlaybackRoutes internal constructor(
     suspend fun survey(
         active: PlaybackRoute, relayBasePort: Int, current: () -> Boolean,
         discoverLan: suspend () -> List<String> = { emptyList() },
-        recovery: Boolean = true, sinceLastMs: Long = 0, first: Boolean = true,
-        publicCompared: Boolean = false,
+        recovery: Boolean = true, sinceLastMs: Long = 0, networkChanged: Boolean = false,
     ): PlaybackRoute? {
         if (!current() || !accepts(active)) return null
-        val flags = RoutePolicy.checkFlags(active.kind, mesh != null, public.isNotEmpty(), publicCompared,
-            if (recovery) -1 else weakMs(), sinceLastMs, recovery, first)
+        val flags = RoutePolicy.checkFlags(active.kind, mesh != null, public.isNotEmpty(),
+            networkChanged, sinceLastMs, recovery, false)
         if (flags == 0) return null
-        return compare(active, relayBasePort, current, discoverLan, flags, recovery).winner
+        return compare(active, relayBasePort, current, discoverLan, flags, recovery)
     }
-
-    private data class Result(val winner: PlaybackRoute? = null, val publicCompared: Boolean = false)
 
     private suspend fun compare(
         active: PlaybackRoute, relayBasePort: Int, current: () -> Boolean,
         discoverLan: suspend () -> List<String>, flags: Int, recovery: Boolean,
-    ): Result {
+    ): PlaybackRoute? {
         val snapshot = public
         val started = now()
-        val weak = flags and WEAK != 0
         suspend fun valid(): Boolean {
             currentCoroutineContext().ensureActive()
             val elapsed = now() - started
-            return current() && elapsed in 0 until ROUND_MS && (!weak || weakMs() >= elapsed)
+            return current() && elapsed in 0 until ROUND_MS
         }
 
         val result = withTimeoutOrNull(ROUND_MS) {
@@ -153,9 +154,9 @@ internal class PlaybackRoutes internal constructor(
             val samples = IntArray(40) { -1 }
             samples[0] = active.kind
             if (!valid()) return@withTimeoutOrNull null
-            if (!recovery) {
+            if (!recovery && (active.kind != PUBLIC || hasIpv6Route(active.address))) {
                 if (!measure(active, relayBasePort, samples, 0, ::valid)) return@withTimeoutOrNull null
-                if (RoutePolicy.pick(samples.copyOf(4), false) < 0) return@withTimeoutOrNull Result()
+                if (RoutePolicy.pick(samples.copyOf(4), false) < 0) return@withTimeoutOrNull null
             }
             val candidates = mutableListOf<PlaybackRoute>()
             if (flags and LAN != 0) {
@@ -168,25 +169,27 @@ internal class PlaybackRoutes internal constructor(
             if (flags and CHECK_PUBLIC != 0 && public === snapshot) snapshot.mapTo(candidates) { PlaybackRoute(PUBLIC, it) }
 
             var pick = 0
-            var compared = false
             for (route in candidates) {
                 if (route == active || !stillAdvertised(route)) continue
+                if (route.kind == PUBLIC && ((unavailableUntil[route.address] ?: 0L) > now() ||
+                    !hasIpv6Route(route.address))) continue
                 if (!valid()) return@withTimeoutOrNull null
                 val offset = rows.size * 4
                 rows += route
                 samples[offset] = route.kind
                 if (!measure(route, 0, samples, offset) { valid() && stillAdvertised(route) })
                     return@withTimeoutOrNull null
-                if (route.kind == PUBLIC) compared = true
+                if (route.kind == PUBLIC && (1..3).all { samples[offset + it] < 0 })
+                    unavailableUntil[route.address] = now() + 60_000L
                 pick = RoutePolicy.pick(samples.copyOf(rows.size * 4), recovery)
                 if (pick < 0) {
                     pick = -(pick + 1)
                     break
                 }
             }
-            Result(if (pick > 0) rows[pick].takeIf(::stillAdvertised) else null, compared)
+            if (pick > 0) rows[pick].takeIf(::stillAdvertised) else null
         }
-        return if (result != null && valid()) result else Result()
+        return if (result != null && valid()) result else null
     }
 
     private suspend fun measure(

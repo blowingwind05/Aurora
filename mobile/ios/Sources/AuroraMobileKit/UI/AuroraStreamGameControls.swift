@@ -167,11 +167,11 @@ private struct StreamHoldKey: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: shoulder ? 16 : diameter / 2)
         Text(label)
-            .font(.system(size: 11.5, weight: .bold)).foregroundColor(.white)
+            .font(.system(size: 11.5, weight: .bold)).foregroundColor(AuroraPalette.white)
             .lineLimit(1).minimumScaleFactor(0.7)
             .frame(width: shoulder ? 56 : diameter, height: diameter)
-            .background(held || primary ? AuroraPalette.blue.opacity(held ? 0.8 : 0.66) : AuroraPalette.ink.opacity(0.45), in: shape)
-            .overlay(shape.strokeBorder(Color.white.opacity(0.5), lineWidth: 1.5))
+            .background(held ? AuroraPalette.gamePressed : (primary ? AuroraPalette.gamePrimary : AuroraPalette.gameGlass), in: shape)
+            .overlay(shape.strokeBorder(AuroraPalette.gameOutline, lineWidth: 1.5))
             .scaleEffect(held ? 0.92 : 1)
             .contentShape(shape)
             .gesture(DragGesture(minimumDistance: 0)
@@ -202,16 +202,16 @@ private struct StreamStick: View {
         let radius = diameter / 2
         let travel = max(1, radius - 21)
         ZStack {
-            Circle().fill(AuroraPalette.ink.opacity(0.36))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.47), lineWidth: 1.5))
+            Circle().fill(AuroraPalette.wheelGlass)
+                .overlay(Circle().strokeBorder(AuroraPalette.wheelOutline, lineWidth: 1.5))
             if wasd {
                 direction("W", 0, -1)
                 direction("S", 0, 1)
                 direction("A", -1, 0)
                 direction("D", 1, 0)
             }
-            Circle().fill(Color.white.opacity(touching ? 1 : 0.88))
-                .frame(width: 42, height: 42).shadow(color: .black.opacity(0.25), radius: 6, y: 4)
+            Circle().fill(touching ? AuroraPalette.white : AuroraPalette.wheelThumb)
+                .frame(width: 42, height: 42).shadow(color: AuroraPalette.wheelShadow, radius: 6, y: 4)
                 .offset(x: vector.width * travel, y: vector.height * travel)
         }
         .frame(width: diameter, height: diameter)
@@ -239,7 +239,7 @@ private struct StreamStick: View {
     private func direction(_ name: String, _ x: CGFloat, _ y: CGFloat) -> some View {
         let active = vector.width * x + vector.height * y > 0.35
         return Text(name).font(.system(size: 11, weight: .bold))
-            .foregroundColor(active ? .cyan : .white.opacity(0.8))
+            .foregroundColor(active ? AuroraPalette.gameHighlight : AuroraPalette.gameLabel)
             .offset(x: x * (diameter / 2 - 14), y: y * (diameter / 2 - 14))
     }
 
@@ -262,9 +262,9 @@ private struct ScrollStrip: View {
     @State private var lastY: CGFloat = 0
 
     var body: some View {
-        Text(label).font(.system(size: 11, weight: .bold)).foregroundColor(.white)
+        Text(label).font(.system(size: 11, weight: .bold)).foregroundColor(AuroraPalette.white)
             .frame(width: diameter, height: diameter)
-            .background(AuroraPalette.ink.opacity(0.45), in: Circle())
+            .background(AuroraPalette.gameGlass, in: Circle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { value in
                     scroll(value.translation.height - lastY)

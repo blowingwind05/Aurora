@@ -11,7 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -177,7 +176,7 @@ internal fun StreamOrb(visible: Boolean, game: Boolean, keyboardHeight: Int, onO
         ) {
             Box(
                 Modifier.size(if (bottom) 44.dp else thickness, if (bottom) thickness else 44.dp)
-                    .shadow(5.dp, shape).background(Color(0xFFF7F9FD)).border(1.dp, AuroraColors.Line, shape),
+                    .shadow(5.dp, shape).background(AuroraColors.FloatingControlSurface).border(1.dp, AuroraColors.Line, shape),
                 contentAlignment = Alignment.Center,
             ) {
                 if (compact) {
@@ -201,7 +200,7 @@ internal fun StreamDrawer(
     val current = page ?: last
     val close by rememberUpdatedState(onClose)
     val backdrop by animateColorAsState(
-        if (page != null) Color(0x3D19283F) else Color.Transparent, tween(200), label = "scrim",
+        if (page != null) AuroraColors.DrawerScrim else AuroraColors.Clear, tween(200), label = "scrim",
     )
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
         if (page != null || backdrop.alpha > 0f) {
@@ -227,7 +226,7 @@ internal fun StreamDrawer(
             var start by remember { mutableLongStateOf(0L) }
             Column(
                 Modifier.width(width).fillMaxHeight().offset { IntOffset(translation.roundToInt(), 0) }
-                    .shadow(12.dp).background(Color.White)
+                    .shadow(12.dp).background(AuroraColors.White)
                     .semantics { paneTitle = current.title }
                     .onPreviewKeyEvent {
                         if (it.key != Key.Escape) false else {
