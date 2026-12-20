@@ -46,6 +46,8 @@ $output = Join-Path $repository "dist/macos-$Architecture-$variant"
 $bundle = Join-Path $output 'Aurora.app'
 $zipName = "Aurora-macOS-$Architecture-$variant.zip"
 $zip = Join-Path $repository "dist/$zipName"
+$dmgName = "Aurora-macOS-$Architecture-$variant.dmg"
+$dmg = Join-Path $repository "dist/$dmgName"
 $plist = Join-Path $PSScriptRoot 'Info.plist'
 $work = Join-Path $output ('.build-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Force -Path $work
@@ -53,6 +55,7 @@ $null = New-Item -ItemType Directory -Force -Path $work
 try {
     $stagedBundle = Join-Path $work 'Aurora.app'
     $stagedZip = Join-Path $work $zipName
+    $stagedDmg = Join-Path $work $dmgName
     $assemble = @((Join-Path $PSScriptRoot 'Build-NativeDesktop.py'), 'macos',
         '--architecture', $Architecture, '--output', $stagedBundle)
     if ($TailscaleDirectory) {
@@ -95,6 +98,8 @@ try {
     Invoke-Native /bin/bash (Join-Path $PSScriptRoot 'Sign-Mac-App.sh') $stagedBundle
     Invoke-Native /usr/bin/ditto -c -k --sequesterRsrc --keepParent $stagedBundle $stagedZip
     & (Join-Path $PSScriptRoot 'Artifact-Checksums.ps1') -Path $stagedZip | Out-Null
+    Invoke-Native /bin/bash (Join-Path $PSScriptRoot 'Build-Mac-Dmg.sh') $stagedBundle $stagedDmg
+    & (Join-Path $PSScriptRoot 'Artifact-Checksums.ps1') -Path $stagedDmg | Out-Null
 
     if (Test-Path -LiteralPath $bundle) {
         $previous = Join-Path $output ("Aurora-" + [Guid]::NewGuid().ToString('N') + ".app")
@@ -103,9 +108,12 @@ try {
     Move-Item -LiteralPath $stagedBundle -Destination $bundle
     Move-Item -LiteralPath $stagedZip -Destination $zip -Force
     Move-Item -LiteralPath "$stagedZip.sha256" -Destination "$zip.sha256" -Force
+    Move-Item -LiteralPath $stagedDmg -Destination $dmg -Force
+    Move-Item -LiteralPath "$stagedDmg.sha256" -Destination "$dmg.sha256" -Force
 }
 finally {
     Remove-Item -LiteralPath $work -Recurse -Force
 }
 
 Get-Item -LiteralPath $zip
+Get-Item -LiteralPath $dmg

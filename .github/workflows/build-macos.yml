@@ -370,11 +370,16 @@ jobs:
 
       - name: Assemble and sign Aurora.app
         env:
+          AURORA_MAC_REQUIRE_SIGNING: ${{ github.repository == 'blowingwind05/Aurora' && github.ref == 'refs/heads/main' }}
           AURORA_MAC_SIGNING_CERT_SHA1: ${{ github.ref == 'refs/heads/main' && vars.AURORA_MAC_SIGNING_CERT_SHA1 || '' }}
           SIGNING_P12_BASE64: ${{ github.ref == 'refs/heads/main' && secrets.AURORA_MAC_SIGNING_P12_BASE64 || '' }}
           SIGNING_P12_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.AURORA_MAC_SIGNING_P12_PASSWORD || '' }}
         run: |
           set -euo pipefail
+          if [[ "$AURORA_MAC_REQUIRE_SIGNING" == true && -z "${AURORA_MAC_SIGNING_CERT_SHA1}" ]]; then
+            echo 'The main release build requires the configured long-term signing certificate.' >&2
+            exit 1
+          fi
           if [[ -n "${AURORA_MAC_SIGNING_CERT_SHA1}$SIGNING_P12_BASE64$SIGNING_P12_PASSWORD" ]]; then
             if [[ ! "$AURORA_MAC_SIGNING_CERT_SHA1" =~ ^[0-9a-fA-F]{40}$ ||
                   -z "$SIGNING_P12_BASE64" || -z "$SIGNING_P12_PASSWORD" ]]; then
@@ -421,9 +426,15 @@ jobs:
             -TailscaleDirectory "$AURORA_MACOS_COMPONENTS/tailnet"
 
       - name: Verify the packaged launcher and runtimes
+        env:
+          AURORA_MAC_SIGNING_CERT_SHA1: ${{ github.ref == 'refs/heads/main' && vars.AURORA_MAC_SIGNING_CERT_SHA1 || '' }}
         run: |
           zip="dist/Aurora-macOS-${AURORA_ARCHITECTURE}-integrated.zip"
-          (cd dist && shasum -a 256 -c "$(basename "$zip").sha256")
+          dmg="dist/Aurora-macOS-${AURORA_ARCHITECTURE}-integrated.dmg"
+          (cd dist && shasum -a 256 -c "$(basename "$zip").sha256" "$(basename "$dmg").sha256")
+          if [[ -n "$AURORA_MAC_SIGNING_CERT_SHA1" ]]; then
+            codesign --verify --strict -R "=identifier \"org.aurora-remote.desktop.disk-image\" and certificate leaf = H\"$AURORA_MAC_SIGNING_CERT_SHA1\"" "$dmg"
+          fi
           check="$(mktemp -d)"
           ditto -x -k "$zip" "$check"
           app="$check/Aurora.app"
@@ -475,6 +486,15 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-macOS-${{ matrix.architecture }}-integrated-dmg
+          path: |
+            dist/Aurora-macOS-${{ matrix.architecture }}-integrated.dmg
+            dist/Aurora-macOS-${{ matrix.architecture }}-integrated.dmg.sha256
+          if-no-files-found: error
+          compression-level: 0
+
   attest:
     name: Attest macOS artifacts
     needs: build
@@ -488,10 +508,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: Aurora-macOS-*-integrated
+          pattern: Aurora-macOS-*-integrated*
           path: artifacts
 
       - name: Generate build provenance
         uses: actions/attest@v4
         with:
-          subject-path: 'artifacts/Aurora-macOS-*-integrated/Aurora-macOS-*-integrated.zip'
+          subject-path: |
+            artifacts/Aurora-macOS-*-integrated/Aurora-macOS-*-integrated.zip
+            artifacts/Aurora-macOS-*-integrated-dmg/Aurora-macOS-*-integrated.dmg

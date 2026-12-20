@@ -45,7 +45,7 @@ Aurora 是面向自有设备的开源远程桌面与串流应用，覆盖 Window
 | [上游引擎](desktop/upstream) · [内置 Tailscale](desktop/packaging/Tailnet.md) | Moonlight / Sunshine 子模块锁定机制与 `AuroraTailnet` 节点构建 |
 | [签名与下载验证](docs/signing.md) | 构建签名、来源证明与下载包 SHA-256 校验方法 |
 
-GitHub Actions 的 **Build Aurora for Windows** 产出 Windows x64 便携 ZIP 和安装器，**Build Aurora for macOS** 产出 Apple Silicon（`arm64`）与 Intel（`x64`）原生包，所有下载包均附带 SHA-256 校验文件。
+GitHub Actions 的 **Build Aurora for Windows** 产出 Windows x64 便携 ZIP 和安装器，**Build Aurora for macOS** 产出 Apple Silicon（`arm64`）与 Intel（`x64`）的 DMG 和 ZIP 原生包，所有下载包均附带 SHA-256 校验文件。Mac 用户打开 DMG 后，将 Aurora 拖入「应用程序」即可安装。
 
 旧版 `.NET` 桌面端及构建脚本已归档至 [desktop-dotnet-archive](https://github.com/blowingwind05/Aurora/tree/desktop-dotnet-archive)。
 

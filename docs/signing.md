@@ -2,14 +2,15 @@
 
 ## 桌面构建
 
-Windows 安装器、独立高级屏保安装器和便携 ZIP，以及 macOS ZIP 都附带同名的 `.sha256` 文件。Windows 从源码构建的便携目录另有一份 `SHA256SUMS.txt`，包含目录内每个文件的摘要。摘要可用于确认下载或复制后的文件与发布的版本一致。
+Windows 安装器、独立高级屏保安装器和便携 ZIP，以及 macOS DMG 和 ZIP 都附带同名的 `.sha256` 文件。Windows 从源码构建的便携目录另有一份 `SHA256SUMS.txt`，包含目录内每个文件的摘要。摘要可用于确认下载或复制后的文件与发布的版本一致。
 
-从 GitHub Actions 下载时，先解开 Actions 的外层归档，再校验其中的 Aurora 安装器或 ZIP。公开仓库的 Windows 和 macOS 构建流程为这些文件出具来源证明，可用已登录的 GitHub CLI 核验。来源证明绑定仓库、构建流程、提交和文件摘要。Windows 的 Authenticode 和 Apple 的公证是独立的系统信任机制。[GitHub 构建来源证明](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
+从 GitHub Actions 下载时，先解开 Actions 的外层归档，再校验其中的 Aurora 安装器、DMG 或 ZIP。公开仓库的 Windows 和 macOS 构建流程为这些文件出具来源证明，可用已登录的 GitHub CLI 核验。来源证明绑定仓库、构建流程、提交和文件摘要。Windows 的 Authenticode 和 Apple 的公证是独立的系统信任机制。[GitHub 构建来源证明](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
 
 ```sh
 gh attestation verify AuroraSetup.exe --repo blowingwind05/Aurora
 gh attestation verify AuroraPrivacySetup.exe --repo blowingwind05/Aurora
 gh attestation verify Aurora-macOS-arm64-integrated.zip --repo blowingwind05/Aurora
+gh attestation verify Aurora-macOS-arm64-integrated.dmg --repo blowingwind05/Aurora
 ```
 
 本地编译或离线传输可用仓库里的脚本验证 SHA-256。保留原始文件名，将校验文件放在同一目录。便携目录把 `-Path` 指向解压后的目录。
@@ -19,7 +20,8 @@ pwsh -File ./desktop/packaging/Artifact-Checksums.ps1 -Path ./AuroraSetup.exe -V
 ```
 
 ```sh
-shasum -a 256 -c Aurora-macOS-arm64-integrated.zip.sha256
+shasum -a 256 -c Aurora-macOS-arm64-integrated.dmg.sha256
+codesign --verify --strict Aurora-macOS-arm64-integrated.dmg
 codesign --verify --deep --strict --verbose=2 Aurora.app
 ```
 
@@ -33,7 +35,7 @@ Windows 正式安装器自动部署高级隐私屏保，使用本机代码签名
 
 ### macOS
 
-测试包使用免费 ad-hoc 签名，并在归档后解压核验。直接公开分发时，要获得 Apple 的发布者信任需 Developer ID 和公证。Apple Developer Program 通常是每年 99 美元。符合条件的学校可以作为机构申请免年费，个人学生身份本身不属于免年费范围。[Apple Developer ID](https://developer.apple.com/help/account/certificates/create-developer-id-certificates) · [Apple 年费减免](https://developer.apple.com/help/account/membership/fee-waivers)
+主仓库的 main 分支使用项目长期自签证书签署 Aurora.app 及其 DMG，构建时校验签名；未配置证书的本地测试构建使用 ad-hoc 应用签名。打开 DMG 并将 Aurora 拖入「应用程序」，安装前退出正在运行的旧版本。直接公开分发时，要获得 Apple 的发布者信任需 Developer ID 和公证。Apple Developer Program 通常是每年 99 美元。符合条件的学校可以作为机构申请免年费，个人学生身份本身不属于免年费范围。[Apple Developer ID](https://developer.apple.com/help/account/certificates/create-developer-id-certificates) · [Apple 年费减免](https://developer.apple.com/help/account/membership/fee-waivers)
 
 ## 未来的移动端
 
