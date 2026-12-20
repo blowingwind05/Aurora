@@ -57,7 +57,7 @@
 - 只读显示使用 `sessionStateKnown` 和 `locked`。只有前者为真且后者为布尔值时才显示已锁屏或已解锁，其余情况显示未知。普通宿主和 Windows 服务宿主都显式报告状态是否已知。操作能力由 `supported` 和平台权限独立决定。
 - Windows 11 会话已锁定、输入桌面仍为 `Default` 时，宿主返回 `{"sessionStateKnown":true,"locked":true,"supported":false,"lockCurtain":true}`，本机记录 `state.locked_default`。兼容字段 `lockCurtain` 只标识锁屏封面，不能视作凭据输入框已聚焦。新主控也能解析早期宿主仅用 `lockCurtain` 标识封面的回复。
 - 从封面切换期间，主控仍须确认凭据输入框的焦点。超时或无法确认时停止并提示手动解锁。会话标志未知或当前桌面不可用时，宿主记录 `state.unknown`。
-- Windows 服务将最近 128 条请求摘要写入 `%ProgramData%\Aurora Host Control\companion-requests.log`。按本机生成的编号关联请求、处理结果及写入结果。`reply.written` 仅表示本机 TLS 写入完成，无法证明对方已处理回复。日志不含输入内容、原始请求或剪贴板数据。
+- Windows 服务将最近 128 条请求摘要写入 `<安装目录>\Service\Control\companion-requests.log`。按本机生成的编号关联请求、处理结果及写入结果。`reply.written` 仅表示本机 TLS 写入完成，无法证明对方已处理回复。日志不含输入内容、原始请求或剪贴板数据。
 - Windows 普通进程使用 WTS 会话信息，状态未知时再检查活动输入桌面。macOS 使用 `CGSessionCopyCurrentDictionary()` 的 `CGSSessionScreenIsLocked`。
 
 ### 3.4 `clipboard.get` / `clipboard.set`

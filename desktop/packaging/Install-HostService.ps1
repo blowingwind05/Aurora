@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][ValidateSet('Verify', 'Install', 'Remove')][string] $Mode,
     [string] $Payload,
     [string] $PayloadHash,
+    [string] $AppDirectory,
     [switch] $MigratePairs
 )
 
@@ -14,12 +15,11 @@ Microsoft.PowerShell.Core\Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Ut
 
 $service = 'AuroraHostService'
 $directoryName = 'Aurora Host Service'
-$imageRoot = [IO.Path]::Combine([Environment]::GetFolderPath('ProgramFiles'), $directoryName)
-$profile = [IO.Path]::Combine([Environment]::GetFolderPath('CommonApplicationData'), $directoryName)
-$controlRoot = [IO.Path]::Combine([Environment]::GetFolderPath('CommonApplicationData'), 'Aurora Host Control')
-$previousImage = "$imageRoot.previous"
-$image = [IO.Path]::Combine($imageRoot, "$service.exe")
-$ownerFile = [IO.Path]::Combine($profile, 'owner.sid')
+$legacyImage = [IO.Path]::Combine([Environment]::GetFolderPath('ProgramFiles'), $directoryName)
+$legacyProfile = [IO.Path]::Combine([Environment]::GetFolderPath('CommonApplicationData'), $directoryName)
+$legacyControl = [IO.Path]::Combine([Environment]::GetFolderPath('CommonApplicationData'), 'Aurora Host Control')
+# Verify can run before Setup has created the destination. Compiler scratch stays private.
+$profile = $legacyProfile
 $system = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')
 $admins = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
 $trustedParents = @($system.Value, $admins.Value, 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
@@ -249,7 +249,9 @@ function Assert-SafeAcl([string] $Path, [bool] $Directory, [bool] $Parent = $fal
         }
         if ($ace.AceQualifier -ne 'AccessAllowed' -or $ace.SecurityIdentifier.Value -in $owners) { continue }
         if ($Reader -and $ace.SecurityIdentifier.Value -eq $Reader -and -not ($ace.AccessMask -band 0xffedff56)) { continue }
-        if (-not $Parent -or ($ace.AccessMask -band 0x500D0040)) {
+        # A volume root cannot itself be renamed or deleted. DELETE_CHILD still matters.
+        $replaceMask = if ($Path -eq [IO.Path]::GetPathRoot($Path)) { 0x500C0040 } else { 0x500D0040 }
+        if (-not $Parent -or ($ace.AccessMask -band $replaceMask)) {
             throw 'An Aurora service path allows untrusted access or replacement.'
         }
     }
@@ -362,20 +364,98 @@ function Sync-HostFirewall([bool] $Install) {
     }
 }
 
-function Get-ServiceStartup {
+function Get-AppLayout([string] $Base) {
+    if ($Base -notmatch '^[A-Za-z]:\\[^:%"]+$' -or [IO.Path]::GetFullPath($Base) -ne $Base -or
+        $Base -match '[. ](\\|$)' -or $Base.EndsWith('\')) {
+        throw 'Use an absolute local installation directory without aliases or environment references.'
+    }
+    $root = [IO.Path]::Combine($Base, 'Service')
+    return @{ Root=$root; Bin=[IO.Path]::Combine($root,'Bin'); Profile=[IO.Path]::Combine($root,'Profile')
+              Control=[IO.Path]::Combine($root,'Control'); Marker=[IO.Path]::Combine($root,'aurora-service-v1') }
+}
+
+function Get-RegisteredLayout([string] $Image) {
+    if ($Image -eq [IO.Path]::Combine($legacyImage,"$service.exe")) {
+        return @{ Root=''; Bin=$legacyImage; Profile=$legacyProfile; Control=$legacyControl; Marker='' }
+    }
+    $suffix = "\Service\Bin\$service.exe"
+    if (-not $Image.EndsWith($suffix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Unrecognized Aurora service location.'
+    }
+    return Get-AppLayout $Image.Substring(0,$Image.Length-$suffix.Length)
+}
+
+function Assert-Layout($Layout) {
+    if ($Layout.Root) {
+        Assert-SafeParent $Layout.Root
+        if (-not (Get-PlainDirectory $Layout.Root)) { throw 'The installed service directory is missing.' }
+        Assert-SafeAcl $Layout.Root $true -Root $true
+        if (-not [IO.File]::Exists($Layout.Marker) -or ([IO.File]::GetAttributes($Layout.Marker) -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Unrecognized service directory. No files were changed.'
+        }
+        Assert-SafeAcl $Layout.Marker $false
+    }
+    foreach ($path in @($Layout.Bin, ($Layout.Bin + '.previous'), $Layout.Profile, $Layout.Control)) {
+        Assert-SafeParent $path
+    }
+}
+
+function Remove-Layout($Layout, [string] $Owner) {
+    Assert-Layout $Layout
+    foreach ($path in @($Layout.Bin, ($Layout.Bin + '.previous'), $Layout.Control)) {
+        Remove-PrivateTree $path $Owner
+    }
+    Remove-PrivateTree $Layout.Profile
+    if ($Layout.Root) {
+        [IO.File]::Delete($Layout.Marker)
+        if (![IO.Directory]::GetFileSystemEntries($Layout.Root).Length) { [IO.Directory]::Delete($Layout.Root, $false) }
+    }
+}
+
+function Copy-ProfileTree([string] $From, [string] $To) {
+    foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($From)) {
+        $attributes = [IO.File]::GetAttributes($entry)
+        if ($attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link in service profile.' }
+        $dest = [IO.Path]::Combine($To,[IO.Path]::GetFileName($entry))
+        if ($attributes -band [IO.FileAttributes]::Directory) {
+            [void][IO.Directory]::CreateDirectory($dest)
+            Copy-ProfileTree $entry $dest
+        } else {
+            [IO.File]::Copy($entry,$dest,$false)
+        }
+    }
+}
+
+function Get-ServiceRegistration {
     $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($serviceKey)
     if ($null -eq $key) { return $null }
     try {
-        if ($key.GetValue('ImagePath', '', 'DoNotExpandEnvironmentNames') -ne ('"' + $image + '"') -or
+        $command = $key.GetValue('ImagePath', '', 'DoNotExpandEnvironmentNames')
+        if ($command -notmatch '^"([A-Za-z]:\\[^"]+\\AuroraHostService\.exe)"$' -or
             $key.GetValue('ObjectName', '') -ne 'LocalSystem' -or $key.GetValue('Type', 0) -ne 16) {
             throw 'The AuroraHostService name is already in use by an unexpected service.'
         }
-        switch ($key.GetValue('Start')) {
-            3 { return 'demand' }
-            4 { return 'disabled' }
+        $startup = switch ($key.GetValue('Start')) {
+            3 { 'demand' }
+            4 { 'disabled' }
             default { throw 'AuroraHostService has an unexpected startup mode.' }
         }
+        # Setup invokes this program in a child scope. Return both values together.
+        return @{ Image = $command.Substring(1, $command.Length - 2); Startup = $startup }
     } finally { $key.Dispose() }
+}
+
+function Test-HostRunning {
+    $controller = [ServiceProcess.ServiceController]::new($service)
+    try { return $controller.Status -in @('Running','StartPending') }
+    finally { $controller.Dispose() }
+}
+
+function Resume-HostService {
+    [void](Invoke-Sc start -Allowed @(0, 1056))
+    $controller = [ServiceProcess.ServiceController]::new($service)
+    try { $controller.WaitForStatus('Running', [TimeSpan]::FromSeconds(30)) }
+    finally { $controller.Dispose() }
 }
 
 function Stop-HostService {
@@ -614,6 +694,7 @@ function Read-ProfileOwner {
 }
 
 function Install-HostService([string] $Sid, [string] $Startup, [string] $PreviousOwner) {
+    $resume = $starting = $false
     $imageStage = $profileStage = $controlStage = $oldDacl = $null
     $imagePublished = $profilePublished = $controlPublished = $created = $parked = $disabled = $false
     $profileDirectory = $profile
@@ -652,8 +733,19 @@ function Install-HostService([string] $Sid, [string] $Startup, [string] $Previou
         if ($Startup) {
             $descriptor = (Invoke-Sc sdshow).Trim()
             $oldDacl = [Security.AccessControl.RawSecurityDescriptor]::new($descriptor).GetSddlForm('Access')
+            $resume = Test-HostRunning
             $disabled = $true
             Stop-HostService
+        }
+        if ($moving -and $PreviousOwner) {
+            # The old worker is stopped. Copy into a private stage on the destination
+            # volume. The source stays intact until SCM accepts the replacement.
+            Assert-PrivateTree $old.Profile
+            $profileStage = New-PrivateStage $profile
+            Copy-ProfileTree $old.Profile $profileStage
+            Set-StageOwners $profileStage
+            Assert-PrivateTree $profileStage
+            $profileDirectory = $profileStage
         }
         if (-not (Get-PlainDirectory $controlRoot)) {
             $controlDirectory = New-InstallationDirectory $controlRoot $fresh
@@ -707,8 +799,10 @@ function Install-HostService([string] $Sid, [string] $Startup, [string] $Previou
                 $controlPublished = $true
             }
         }
-        if (-not $Startup) {
-            $binPath = 'binPath= "\"' + $image + '\""'
+        $binPath = 'binPath= "\"' + $image + '\""'
+        if ($Startup -and $moving) {
+            [void](Invoke-Sc config $binPath)
+        } elseif (-not $Startup) {
             [void](Invoke-Sc create "$binPath start= disabled obj= LocalSystem")
             $created = $true
         }
@@ -716,9 +810,17 @@ function Install-HostService([string] $Sid, [string] $Startup, [string] $Previou
         $dacl = "D:P(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;LC;;;S-1-3-4)(A;;LCRPWP;;;$Sid)"
         [void](Invoke-Sc sdset $dacl)
         [void](Invoke-Sc config 'start= demand')
+        if ($resume) {
+            $starting = $true
+            Resume-HostService
+        }
     } catch {
         $failure = $_.Exception.Message
         try {
+            if ($starting) { Stop-HostService }
+            if ($disabled -and $moving) {
+                [void](Invoke-Sc config ('binPath= "\"' + $registeredImage + '\""'))
+            }
             if ($created) { [void](Invoke-Sc delete) }
             if ($imagePublished) {
                 if ($fresh) { Set-StageOwners $imageRoot }
@@ -736,6 +838,7 @@ function Install-HostService([string] $Sid, [string] $Startup, [string] $Previou
             if ($disabled) {
                 [void](Invoke-Sc sdset $oldDacl)
                 [void](Invoke-Sc config "start= $Startup")
+                if ($resume) { Resume-HostService }
             }
         } catch { throw "$failure The service rollback also failed. Retry Setup from the same Windows account." }
         throw
@@ -770,19 +873,81 @@ try {
     if (-not $locked) { throw 'Another Aurora installer is configuring the host service.' }
     if ($Mode -eq 'Install') { Confirm-ConsoleUser $sid }
 
-    $startup = Get-ServiceStartup
-    foreach ($path in @($imageRoot, $previousImage, $profile, $controlRoot)) {
-        Assert-SafeParent $path
+    $registration = Get-ServiceRegistration
+    $startup = $registeredImage = $old = $null
+    if ($registration) {
+        $startup = $registration.Startup
+        $registeredImage = $registration.Image
+        $old = Get-RegisteredLayout $registeredImage
+    } elseif (Get-PlainDirectory $legacyProfile) {
+        $old = Get-RegisteredLayout ([IO.Path]::Combine($legacyImage,"$service.exe"))
     }
-    if (Get-PlainDirectory $profile) { Assert-PrivateTree $profile }
-    $previousOwner = Read-ProfileOwner
-    foreach ($path in @($imageRoot, $previousImage, $controlRoot)) {
-        if (Get-PlainDirectory $path) { Assert-PrivateTree $path -Reader $previousOwner }
+    if (-not $AppDirectory) {
+        # A portable provisioner updates an existing installation in place.
+        if ($old -and $old.Root) { $AppDirectory = [IO.Path]::GetDirectoryName($old.Root) }
+        else {
+            $AppDirectory = [Microsoft.Win32.Registry]::GetValue(
+                'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{2EBC707A-8C2F-45C4-9F9C-BAD150CB483B}_is1',
+                'InstallLocation','')
+            if (!$AppDirectory) { $AppDirectory = [IO.Path]::Combine([Environment]::GetFolderPath('ProgramFiles'),'Aurora') }
+            $AppDirectory = $AppDirectory.TrimEnd('\')
+        }
+    }
+    $target = Get-AppLayout $AppDirectory
+    if (-not $old -and (Get-PlainDirectory $target.Root)) { $old = $target }
+    $previousOwner = ''
+    if ($old) {
+        Assert-Layout $old
+        $profile = $old.Profile
+        $ownerFile = [IO.Path]::Combine($profile, 'owner.sid')
+        if (Get-PlainDirectory $profile) { Assert-PrivateTree $profile }
+        $previousOwner = Read-ProfileOwner
+        foreach ($path in @($old.Bin, ($old.Bin + '.previous'), $old.Control)) {
+            if (Get-PlainDirectory $path) { Assert-PrivateTree $path -Reader $previousOwner }
+        }
     }
     if ($Mode -eq 'Install') {
-        Install-HostService $sid.Value $startup $previousOwner
+        if ($previousOwner -and $previousOwner -ne $sid.Value) { throw 'Different host profile owner.' }
+        $moving = $old -and ($old.Bin -ne $target.Bin)
+        if ($old -and $old.Root -and $moving -and
+            ($target.Root.StartsWith($old.Root + '\',[StringComparison]::OrdinalIgnoreCase) -or
+             $old.Root.StartsWith($target.Root + '\',[StringComparison]::OrdinalIgnoreCase))) {
+            throw 'Overlapping service directories.'
+        }
+        $imageRoot = $target.Bin
+        $previousImage = "$imageRoot.previous"
+        $image = [IO.Path]::Combine($imageRoot, "$service.exe")
+        $profile = $target.Profile
+        $ownerFile = [IO.Path]::Combine($profile, 'owner.sid')
+        $controlRoot = $target.Control
+        $newRoot = -not (Get-PlainDirectory $target.Root)
+        if ($moving -and !$newRoot) { throw 'The new service location is already occupied.' }
+        if ($newRoot) {
+            if (-not (Get-PlainDirectory $AppDirectory)) {
+                Assert-SafeParent $AppDirectory
+                $acl = [Security.AccessControl.DirectorySecurity]::new()
+                $acl.SetSecurityDescriptorSddlForm($directoryAcl + '(A;OICI;GRGX;;;BU)')
+                [void][IO.Directory]::CreateDirectory($AppDirectory,$acl)
+            }
+            Assert-SafeParent $target.Root
+            [AuroraConsoleIdentity]::CreatePrivateDirectory($target.Root, $directoryAcl)
+            [IO.File]::WriteAllText($target.Marker, 'AuroraHostService', $utf8)
+            Set-StageOwners $target.Root
+        }
+        Assert-Layout $target
+        try { Install-HostService $sid.Value $startup $previousOwner }
+        catch {
+            if ($newRoot -and ![IO.File]::Exists($image) -and ![IO.Directory]::Exists($profile)) {
+                [IO.File]::Delete($target.Marker)
+                if (![IO.Directory]::GetFileSystemEntries($target.Root).Length) { [IO.Directory]::Delete($target.Root,$false) }
+            }
+            throw
+        }
         Sync-HostFirewall $true
+        if ($moving) { Remove-Layout $old $previousOwner }
     } else {
+        if (!$old) { Sync-HostFirewall $false; exit 0 }
+        if ($old.Root -and $old.Root -ne $target.Root) { throw 'The service belongs to another Aurora installation.' }
         if ($startup) {
             try {
                 Stop-HostService
@@ -794,10 +959,7 @@ try {
         }
         # Keep the installation directories as retry markers until rule removal succeeds.
         Sync-HostFirewall $false
-        Remove-PrivateTree $imageRoot $previousOwner
-        Remove-PrivateTree $previousImage $previousOwner
-        Remove-PrivateTree $controlRoot $previousOwner
-        Remove-PrivateTree $profile
+        Remove-Layout $old $previousOwner
     }
     exit 0
 } catch {

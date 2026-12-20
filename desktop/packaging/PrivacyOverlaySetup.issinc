@@ -1,3 +1,45 @@
+const
+#ifdef PrivacyAddOnDir
+  AuroraUninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{5A7E5000-F0B2-44B3-99F4-668312C9E129}_is1';
+#else
+  AuroraUninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{2EBC707A-8C2F-45C4-9F9C-BAD150CB483B}_is1';
+#endif
+var
+  PreviousUninstaller: String;
+  UninstallerMigrated: Boolean;
+
+function RegisteredUninstaller: String;
+var
+  Command: String;
+begin
+  Result := '';
+  if RegQueryStringValue(HKLM64, AuroraUninstallKey, 'UninstallString', Command) then
+    Result := RemoveQuotes(Command);
+end;
+
+procedure RememberUninstaller;
+begin
+  PreviousUninstaller := RegisteredUninstaller;
+end;
+
+procedure FinishUninstallerMigration;
+var
+  Current, PreviousDir, Name: String;
+begin
+  Current := RegisteredUninstaller;
+  PreviousDir := ExtractFileDir(PreviousUninstaller);
+  Name := ExtractFileName(PreviousUninstaller);
+  if (PreviousUninstaller = '') or (CompareText(Current, PreviousUninstaller) = 0) or
+     (CompareText(ExtractFileName(Current), Name) <> 0) or
+     not FileExists(Current) or not FileExists(ChangeFileExt(Current, '.dat')) then Exit;
+  { Only retire the exact previous entry that Prepare validated and carried forward. }
+  if not UninstallerMigrated then Exit;
+  if not DeleteFile(PreviousUninstaller) then Exit;
+  DeleteFile(ChangeFileExt(PreviousUninstaller, '.dat'));
+  DeleteFile(ChangeFileExt(PreviousUninstaller, '.msg'));
+  RemoveDir(PreviousDir);
+end;
+
 function SetProcessEnvironment(Name, Value: String): Boolean;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
@@ -15,7 +57,8 @@ begin
   try
     AppDirectory := '';
     if Mode = 'Prepare' then AppDirectory := WizardDirValue;
-    if not SetProcessEnvironment('AURORA_PRIVACY_SETUP_MODE', Mode) or
+    if not SetProcessEnvironment('AURORA_PREVIOUS_UNINSTALLER', PreviousUninstaller) or
+       not SetProcessEnvironment('AURORA_PRIVACY_SETUP_MODE', Mode) or
        not SetProcessEnvironment('AURORA_PRIVACY_SETUP_PAYLOAD', PayloadDirectory) or
        not SetProcessEnvironment('AURORA_PRIVACY_SETUP_APP', AppDirectory) then
       RaiseException('Could not prepare the privacy overlay installer environment.');
@@ -23,7 +66,8 @@ begin
       '-NoLogo -NoProfile -NonInteractive -EncodedCommand ' + PrivacyCommand,
       ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code, nil) then
     begin
-      Result := Code = 0;
+      if Mode = 'Prepare' then UninstallerMigrated := Code = 10;
+      Result := (Code = 0) or ((Mode = 'Prepare') and UninstallerMigrated);
       Log(Format('Privacy overlay %s returned %d.', [Mode, Code]));
     end
     else
@@ -31,6 +75,7 @@ begin
   except
     Log('Privacy overlay installer: ' + GetExceptionMessage);
   end;
+  SetProcessEnvironment('AURORA_PREVIOUS_UNINSTALLER', '');
   SetProcessEnvironment('AURORA_PRIVACY_SETUP_MODE', '');
   SetProcessEnvironment('AURORA_PRIVACY_SETUP_PAYLOAD', '');
   SetProcessEnvironment('AURORA_PRIVACY_SETUP_APP', '');

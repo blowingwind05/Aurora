@@ -10,6 +10,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "../../../runtime/host/AuroraHostServicePath.h"
 #include <shlobj.h>
 
 #include <type_traits>
@@ -129,8 +130,7 @@ class WindowsHostService final : public InstalledHostService
 {
 public:
     WindowsHostService()
-        : programFiles_(knownFolder(FOLDERID_ProgramFiles)),
-          bundledHost_(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("Components/Host/AuroraHost.exe")))
+        : bundledHost_(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("Components/Host/AuroraHost.exe")))
     {
     }
 
@@ -197,10 +197,21 @@ public:
 
     QString controlDirectory() const override
     {
-        const auto programData = knownFolder(FOLDERID_ProgramData);
-        if (programData.isEmpty())
-            return {};
-        const auto directory = QDir(programData).filePath(QStringLiteral("Aurora Host Control"));
+        const auto location = QString::fromStdWString(Aurora::HostService::registeredDirectory());
+        if (location.isEmpty()) return {};
+        const auto bin = QDir::fromNativeSeparators(location);
+        QString directory;
+        if (bin.endsWith(QStringLiteral("/Service/Bin"), Qt::CaseInsensitive)) {
+            directory = QDir::cleanPath(bin + QStringLiteral("/../Control"));
+        } else {
+            // Existing releases used separate Program Files and ProgramData directories.
+            const auto data = knownFolder(FOLDERID_ProgramData);
+            const auto programs = knownFolder(FOLDERID_ProgramFiles);
+            if (data.isEmpty() || programs.isEmpty() || bin.compare(
+                    QDir(QDir::fromNativeSeparators(programs)).filePath(QStringLiteral("Aurora Host Service")), Qt::CaseInsensitive) != 0)
+                return {};
+            directory = QDir(data).filePath(QStringLiteral("Aurora Host Control"));
+        }
         const QFileInfo info(directory);
         return info.isDir() && !info.isSymLink() ? directory : QString{};
     }
@@ -208,19 +219,19 @@ public:
 private:
     Payload comparePayload()
     {
-        if (programFiles_.isEmpty())
+        const auto location = QString::fromStdWString(Aurora::HostService::registeredDirectory());
+        if (location.isEmpty())
             return Payload::Unknown;
         const auto bundled = bundledDigest_.read(bundledHost_);
         if (bundled.isEmpty())
             return Payload::Unknown;
         const auto installed = installedDigest_.read(
-            QDir(programFiles_).filePath(QStringLiteral("Aurora Host Service/AuroraHost.exe")));
+            QDir(location).filePath(QStringLiteral("AuroraHost.exe")));
         if (installed.isEmpty())
             return Payload::Unknown;
         return bundled == installed ? Payload::Current : Payload::Different;
     }
 
-    QString programFiles_;
     QString bundledHost_;
     ExecutableDigest installedDigest_;
     ExecutableDigest bundledDigest_;

@@ -3,6 +3,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include "AuroraHostServicePath.h"
 #include <aclapi.h>
 #include <sddl.h>
 #include <shlobj.h>
@@ -20,7 +21,6 @@ namespace Aurora::HostService {
 
 inline constexpr wchar_t PrivateConfigAcl[] = L"O:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)";
 inline constexpr wchar_t Name[] = L"AuroraHostService";
-inline constexpr wchar_t Directory[] = L"Aurora Host Service";
 inline constexpr wchar_t WorkerArgument[] = L"--aurora-protected-worker";
 inline constexpr wchar_t StopEvent[] = L"Global\\AuroraHostService.Stop.v1";
 inline constexpr wchar_t CompanionReadyEvent[] = L"Global\\AuroraHostService.CompanionReady.v1";
@@ -62,27 +62,27 @@ inline std::optional<bool> readConsoleLockFlag(DWORD session)
     return flag;
 }
 
-inline std::filesystem::path knownDirectory(int id, const wchar_t* leaf = Directory)
-{
-    wchar_t path[MAX_PATH]{};
-    if (FAILED(SHGetFolderPathW(nullptr, id, nullptr, SHGFP_TYPE_CURRENT, path)))
-        return {};
-    return std::filesystem::path(path) / leaf;
-}
-
 inline std::filesystem::path binaryDirectory()
 {
-    return knownDirectory(CSIDL_PROGRAM_FILES);
+    return registeredDirectory();
+}
+
+inline std::filesystem::path serviceDataDirectory(const wchar_t* leaf)
+{
+    const auto dir = binaryDirectory();
+    if (dir.empty() || !equal(dir.filename().native(), L"Bin") ||
+        !equal(dir.parent_path().filename().native(), L"Service")) return {};
+    return dir.parent_path() / leaf;
 }
 
 inline std::filesystem::path profileDirectory()
 {
-    return knownDirectory(CSIDL_COMMON_APPDATA);
+    return serviceDataDirectory(L"Profile");
 }
 
 inline std::filesystem::path controlDirectory()
 {
-    return knownDirectory(CSIDL_COMMON_APPDATA, L"Aurora Host Control");
+    return serviceDataDirectory(L"Control");
 }
 
 inline std::wstring modulePath()

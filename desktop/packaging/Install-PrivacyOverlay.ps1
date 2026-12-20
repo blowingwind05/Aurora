@@ -18,11 +18,13 @@ $privateAcl = 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
 $publicAcl = "$privateAcl(A;OICI;GRGX;;;BU)"
 $privateFileAcl = 'O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)'
 $programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
-$applicationDirectory = [IO.Path]::Combine($programFiles, 'Aurora Privacy')
-$addOnDirectory = [IO.Path]::Combine($programFiles, 'Aurora Privacy Add-on')
-$directory = if ($Scope -eq 'AddOn') { $addOnDirectory } else { $applicationDirectory }
+$container = [IO.Path]::Combine($programFiles,'Aurora')
+$applicationDirectory = [IO.Path]::Combine($container, 'Privacy')
+$addOnDirectory = [IO.Path]::Combine($container, 'Privacy Add-on')
+$legacyApp = [IO.Path]::Combine($programFiles,'Aurora Privacy')
+$legacyAddOn = [IO.Path]::Combine($programFiles,'Aurora Privacy Add-on')
+$legacyInstaller = [IO.Path]::Combine($programFiles,'Aurora Installer')
 $helperName = 'AuroraPrivacyOverlay.exe'
-$helper = [IO.Path]::Combine($directory, $helperName)
 $recordPattern = '^signer-([0-9A-F]{40})\.txt$'
 $stagePattern = '^\.stage-([0-9a-f]{32})$'
 $subjectPrefix = if ($Scope -eq 'AddOn') { 'CN=Aurora Privacy Add-on ' } else { 'CN=Aurora Privacy Overlay ' }
@@ -50,9 +52,11 @@ function Assert-ProtectedPath([string] $Path, [bool] $Directory, [bool] $Ancesto
         throw "Unexpected owner or missing access restrictions at $Path."
     }
     # Ancestors can allow creation of siblings, but only trusted principals can replace a descendant.
-    $writeMask = if ($Ancestor) { 0x500D0040 } else { 0x500D0156 }
+    $writeMask = if (!$Ancestor) { 0x500D0156 }
+                 elseif ($Path -eq [IO.Path]::GetPathRoot($Path)) { 0x500C0040 }
+                 else { 0x500D0040 }
     foreach ($ace in $descriptor.DiscretionaryAcl) {
-        if (($Ancestor -or $Path -eq $programFiles) -and
+        if ($Directory -and
             ([int]$ace.AceFlags -band [int][Security.AccessControl.AceFlags]::InheritOnly) -ne 0) { continue }
         if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.IsCallback) {
             throw "Unsupported access rule at $Path."
@@ -304,34 +308,86 @@ function Publish-Overlay([byte[]] $Bytes, $Root, $Prior) {
     }
 }
 
-function Invoke-PrivacySetup {
-    Assert-ProgramFiles
-    if ($Mode -eq 'Prepare') {
-        $appPath = [IO.Path]::GetFullPath($env:AURORA_PRIVACY_SETUP_APP).TrimEnd('\')
-        if ($Scope -eq 'AddOn') {
-            if ($appPath -ne $directory) { throw 'The privacy add-on requires its fixed Program Files directory.' }
-            $uninstaller = $directory
-        } else {
-            $uninstaller = [IO.Path]::Combine($programFiles, 'Aurora Installer')
-            foreach ($reserved in @($uninstaller, $applicationDirectory, $addOnDirectory)) {
-                if ($appPath -eq $reserved -or $appPath.StartsWith("$reserved\", [StringComparison]::OrdinalIgnoreCase)) {
-                    throw 'Choose an Aurora application directory outside the protected installer and overlay directories.'
-                }
+function Protect-InstallationDirectory([string] $Path) {
+    if ($Path -notmatch '^[A-Za-z]:\\[^:%"]+$' -or [IO.Path]::GetFullPath($Path) -ne $Path -or
+        $Path -match '[. ](\\|$)' -or [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Path)).DriveType -ne 'Fixed') {
+        throw 'Choose a local fixed drive for Aurora.'
+    }
+    $missing = [Collections.Generic.Stack[string]]::new()
+    for ($part = $Path; $part; $part = [IO.Path]::GetDirectoryName($part)) {
+        if (Get-PlainPath $part $true) { Assert-ProtectedPath $part $true ($part -ne $Path) }
+        else { $missing.Push($part) }
+    }
+    while ($missing.Count) { New-ProtectedDirectory $missing.Pop() $publicAcl }
+}
+
+function Prepare-Uninstaller {
+    $appPath = [IO.Path]::GetFullPath($env:AURORA_PRIVACY_SETUP_APP).TrimEnd('\')
+    if ($Scope -eq 'AddOn') {
+        if ($appPath -ne $addOnDirectory) { throw 'The privacy add-on requires its fixed Program Files directory.' }
+        $uninstaller = $addOnDirectory
+    } else {
+        foreach ($reserved in @($legacyInstaller, $legacyApp, $legacyAddOn, $applicationDirectory, $addOnDirectory)) {
+            if ($appPath -eq $reserved -or $appPath.StartsWith("$reserved\", [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Choose a directory outside the protected installer and overlay directories.'
             }
         }
-        # Refuse aliases that can make separate installer and application paths overlap.
-        for ($path = $appPath; $path; $path = [IO.Path]::GetDirectoryName($path)) {
-            $null = Get-PlainPath $path $true
-        }
-        if (Get-PlainPath $uninstaller $true) { Assert-ProtectedPath $uninstaller $true }
-        else { New-ProtectedDirectory $uninstaller $publicAcl }
-        foreach ($file in [IO.Directory]::EnumerateFileSystemEntries($uninstaller, 'unins*')) {
-            if (-not (Get-PlainPath $file $false)) { throw "Missing uninstaller file at $file." }
-            Assert-ProtectedPath $file $false
-        }
+        $uninstaller = [IO.Path]::Combine($appPath, 'Installer')
+        Protect-InstallationDirectory $appPath
+    }
+    Protect-InstallationDirectory $uninstaller
+    foreach ($file in [IO.Directory]::EnumerateFileSystemEntries($uninstaller, 'unins*')) {
+        if (-not (Get-PlainPath $file $false)) { throw "Missing uninstaller file at $file." }
+        Assert-ProtectedPath $file $false
+    }
+    # Let Inno append to its own log after the location changes. Never run the
+    # previous uninstaller, which would revoke the host profile during upgrade.
+    $old = $env:AURORA_PREVIOUS_UNINSTALLER
+    if (!$old -or ![IO.File]::Exists($old)) { return 0 }
+    $parent = [IO.Path]::GetDirectoryName($old)
+    if ($parent -eq $uninstaller) { return 0 }
+    if ([IO.Path]::GetFileName($old) -notmatch '^unins[0-9]{3}\.exe$') { return 0 }
+    if ($Scope -eq 'AddOn') {
+        if ($parent -ne $legacyAddOn) { return 0 }
+    } elseif ($parent -ne $legacyInstaller -and [IO.Path]::GetFileName($parent) -ne 'Installer') {
         return 0
     }
+    Protect-InstallationDirectory $parent
+    foreach ($ext in @('.dat','.msg','.exe')) {
+        $from = [IO.Path]::ChangeExtension($old,$ext)
+        if (-not (Get-PlainPath $from $false)) {
+            if ($ext -eq '.msg') { continue }
+            throw 'Missing previous Aurora uninstall log.'
+        }
+        Assert-ProtectedPath $from $false
+        $to = [IO.Path]::Combine($uninstaller,[IO.Path]::GetFileName($from))
+        if (Get-PlainPath $to $false) {
+            if ((Get-FileDigest $from) -ne (Get-FileDigest $to)) { throw 'Unrelated uninstall log in the destination.' }
+        } else {
+            [IO.File]::Copy($from,$to,$false)
+            Set-ProtectedFile $to $publicAcl.Replace('OICI','')
+        }
+    }
+    return 10
+}
 
+function Invoke-PrivacySetup {
+    Assert-ProgramFiles
+    if ($Mode -ne 'Remove' -and $Mode -ne 'Probe') { Protect-InstallationDirectory $container }
+    elseif (Get-PlainPath $container $true) { Assert-ProtectedPath $container $true }
+    if ($Mode -eq 'Prepare') { return Prepare-Uninstaller }
+    $dest = if ($Scope -eq 'AddOn') { $addOnDirectory } else { $applicationDirectory }
+    $previous = if ($Scope -eq 'AddOn') { $legacyAddOn } else { $legacyApp }
+    $result = Invoke-OverlayAt $Mode $dest
+    if ($result -eq 0 -and $Mode -in @('Install','Remove') -and (Get-PlainPath $previous $true)) {
+        # Each scope removes only its own recorded helper and public signer.
+        [void](Invoke-OverlayAt 'Remove' $previous)
+    }
+    return $result
+}
+
+function Invoke-OverlayAt([string] $Mode, [string] $directory) {
+    $helper = [IO.Path]::Combine($directory, $helperName)
     $directoryExists = Get-PlainPath $directory $true
     if (-not $directoryExists -and $Mode -ne 'Install') {
         if ($Mode -eq 'Probe') { return 2 }

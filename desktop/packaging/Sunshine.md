@@ -54,6 +54,24 @@ Windows CI 另从便携树运行 `Aurora.exe --check-native`，限制 PATH 并�
 
 常用设置会自动保存。手动重启被控组件后，新的配置才会用于之后的连接。
 
+### Windows 安装目录与升级
+
+正式安装器默认沿用上次选择的本地安装目录。在可由普通用户任意替换的上级目录中，安装器会要求选择受保护的位置，避免高权限服务被替换。不会修改用户现有的上级目录权限。
+
+| 相对目录 | 用途 |
+| --- | --- |
+| `Components` | 播放器、宿主、内置网络和驱动安装资源 |
+| `Service\Bin` | Windows 服务与被控程序的受保护副本 |
+| `Service\Profile` | 服务配置、设备配对和证书私钥，仅管理员和系统可访问 |
+| `Service\Control` | 供服务所有者读取的管理状态和公钥 |
+| `Installer` | Inno Setup 卸载器和卸载记录 |
+
+高级隐私组件安装在 `%ProgramFiles%\Aurora\Privacy`，独立插件使用同级的 `Privacy Add-on`。两个安装器分别管理自己的文件和签名记录。Windows 驱动存储和每位用户的偏好目录不变。
+
+升级时保留旧服务程序和配置，停服后在目标盘准备新副本。切换 Windows 服务登记、恢复原运行状态成功后才清理旧目录。切换失败时回退服务路径和启动状态。跨目录升级先复制受保护的卸载记录，注册新版卸载器后再移除旧入口。卸载从系统登记的路径执行，用户目录中的偏好和独立安装的另一套屏保不随之删除。
+
+便携版不把高权限服务放在可移动的包中。维护工具沿用现有服务位置，首次启用且没有安装版登记时使用 `%ProgramFiles%\Aurora\Service`。可用 Windows PowerShell 5.1 运行 `desktop/packaging/tests/Test-InstallationLayout.ps1` 验证模拟升级和回滚。
+
 ### Windows 虚拟显示器
 
 Windows x64 正式安装器自动安装或升级 Aurora 管理的 [MttVDD 26.12.3](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/26.12.3)，卸载时只移除 Aurora 管理的虚拟显示器。

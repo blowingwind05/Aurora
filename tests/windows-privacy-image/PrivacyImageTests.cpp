@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "AuroraHostPrivacyImage.h"
 #include "AuroraHostPrivacyOverlay.h"
+#include "AuroraHostServicePath.h"
 
 #include <array>
 #include <cstdio>
@@ -76,10 +77,20 @@ bool check_mapping(const PrivacyScreensaverImage &image)
 bool check_overlay_choice(const std::filesystem::path &root)
 {
     using aurora::host::privacy_uiaccess_executable;
+    using Aurora::HostService::directoryFromImage;
+    if (directoryFromImage(L"\"D:\\Apps Here\\Aurora\\Service\\Bin\\AuroraHostService.exe\"") !=
+        L"D:\\Apps Here\\Aurora\\Service\\Bin") return false;
+    if (directoryFromImage(L"\"C:\\Program Files\\Aurora Host Service\\AuroraHostService.exe\"") !=
+        L"C:\\Program Files\\Aurora Host Service") return false;
+    for (auto command : {L"", L"\"D:\\Other.exe\"", L"\".\\AuroraHostService.exe\"",
+                         L"\"D:\\Test\\AuroraHostService.exe\" --other", L"\"D:\\..\\AuroraHostService.exe\""})
+        if (!directoryFromImage(command).empty()) return false;
     const auto programFiles = root / L"Program Files";
     const auto profile = root / L"profile";
-    const auto standard = programFiles / L"Aurora Privacy" / L"AuroraPrivacyOverlay.exe";
-    const auto addOn = programFiles / L"Aurora Privacy Add-on" / L"AuroraPrivacyOverlay.exe";
+    const auto standard = programFiles / L"Aurora" / L"Privacy" / L"AuroraPrivacyOverlay.exe";
+    const auto legacy = programFiles / L"Aurora Privacy" / L"AuroraPrivacyOverlay.exe";
+    const auto addOn = programFiles / L"Aurora" / L"Privacy Add-on" / L"AuroraPrivacyOverlay.exe";
+    const auto oldAddOn = programFiles / L"Aurora Privacy Add-on" / L"AuroraPrivacyOverlay.exe";
     const auto developer = programFiles / L"Aurora Developer" / L"AuroraPrivacyOverlay.exe";
     const auto marker = profile / L"privacy-uiaccess-test";
     std::filesystem::create_directories(profile);
@@ -87,10 +98,16 @@ bool check_overlay_choice(const std::filesystem::path &root)
     std::ofstream{developer}.put('x');
     if (!privacy_uiaccess_executable(programFiles, profile).empty()) return false;
 
+    std::filesystem::create_directories(oldAddOn.parent_path());
+    std::ofstream{oldAddOn}.put('x');
+    if (privacy_uiaccess_executable(programFiles, profile) != oldAddOn) return false;
     std::filesystem::create_directories(addOn.parent_path());
     std::ofstream{addOn}.put('x');
     if (privacy_uiaccess_executable(programFiles, profile) != addOn) return false;
 
+    std::filesystem::create_directories(legacy.parent_path());
+    std::ofstream{legacy}.put('x');
+    if (privacy_uiaccess_executable(programFiles, profile) != legacy) return false;
     std::filesystem::create_directories(standard.parent_path());
     std::ofstream{standard}.put('x');
     if (privacy_uiaccess_executable(programFiles, profile) != standard) return false;
@@ -100,6 +117,8 @@ bool check_overlay_choice(const std::filesystem::path &root)
     std::filesystem::remove(developer);
     if (privacy_uiaccess_executable(programFiles, profile) != standard) return false;
     std::filesystem::remove(standard);
+    std::filesystem::remove(legacy);
+    std::filesystem::remove(oldAddOn);
     if (privacy_uiaccess_executable(programFiles, profile) != addOn) return false;
     std::filesystem::remove(addOn);
     return privacy_uiaccess_executable(programFiles, profile).empty();

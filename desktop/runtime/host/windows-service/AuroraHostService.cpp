@@ -69,6 +69,7 @@ struct Worker {
 Worker startWorker(DWORD session)
 {
     const auto directory = binaryDirectory();
+    if (directory.empty()) return {};
     const auto image = directory / L"AuroraHost.exe";
     if (!protectedPath(image, false) || !protectedPath(directory / L"zlib1.dll", false) ||
         !protectedPath(directory / L"assets", true))

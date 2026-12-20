@@ -31,7 +31,7 @@ DefaultDirName={autopf}\Aurora
 UsePreviousAppDir=yes
 DisableDirPage=no
 DisableProgramGroupPage=yes
-UninstallFilesDir={code:UninstallDirectory}
+UninstallFilesDir={app}\Installer
 UninstallDisplayIcon={app}\Aurora.exe
 SetupIconFile={#AuroraIcon}
 ArchitecturesAllowed=x64os
@@ -62,7 +62,9 @@ Source: "{#AuroraSourceDir}\*"; DestDir: "{app}"; Excludes: "\Components\ViGEmBu
 Type: files; Name: "{app}\Components\Host\portable-host-setup"
 
 [Dirs]
-Name: "{commonpf64}\Aurora Installer"; Check: HasProtectedUninstaller; Flags: uninsalwaysuninstall
+Name: "{app}"; Flags: uninsalwaysuninstall
+Name: "{app}\Installer"; Flags: uninsalwaysuninstall
+Name: "{commonpf64}\Aurora"; Flags: uninsalwaysuninstall
 
 [Icons]
 Name: "{autoprograms}\Aurora"; Filename: "{app}\Aurora.exe"; WorkingDir: "{app}"
@@ -100,19 +102,24 @@ end;
 function RunHostSetup(const Mode: String; Migrate: Boolean): Boolean;
 var
   Code: Integer;
-  Payload, Consent: String;
+  Payload, Consent, AppDirectory: String;
 begin
   Result := False;
   try
     Payload := '';
     Consent := '';
+    AppDirectory := '';
+#ifndef AuroraPortableHostProvisioner
+    if Mode <> 'Verify' then AppDirectory := ExpandConstant('{app}');
+#endif
     if Migrate then Consent := '1';
     if Mode = 'Install' then
     begin
       ExtractTemporaryFile(HostPayloadName);
       Payload := ExpandConstant('{tmp}\' + HostPayloadName);
     end;
-    if not SetHostSetupEnvironment('AURORA_HOST_SETUP_MODE', Mode) or
+    if not SetHostSetupEnvironment('AURORA_HOST_SETUP_APP', AppDirectory) or
+       not SetHostSetupEnvironment('AURORA_HOST_SETUP_MODE', Mode) or
        not SetHostSetupEnvironment('AURORA_HOST_SETUP_PAYLOAD', Payload) or
        not SetHostSetupEnvironment('AURORA_HOST_SETUP_MIGRATE', Consent) then
       RaiseException('Could not prepare the Aurora host service installer environment.');
@@ -127,6 +134,7 @@ begin
   except
     Log('Aurora host service installer: ' + GetExceptionMessage);
   end;
+  SetHostSetupEnvironment('AURORA_HOST_SETUP_APP', '');
   SetHostSetupEnvironment('AURORA_HOST_SETUP_MODE', '');
   SetHostSetupEnvironment('AURORA_HOST_SETUP_PAYLOAD', '');
   SetHostSetupEnvironment('AURORA_HOST_SETUP_MIGRATE', '');
@@ -198,8 +206,10 @@ const
   VirtualDisplayHash = '{#GetSHA256OfFile(AuroraSourceDir + "\Install Virtual Display.exe")}';
 #endif
   PrivacyHelper = 'AuroraPrivacyOverlay.exe';
-  PrivacyDirectory = '{commonpf64}\Aurora Privacy';
-  PrivacyAddOnDirectory = '{commonpf64}\Aurora Privacy Add-on';
+  PrivacyDirectory = '{commonpf64}\Aurora\Privacy';
+  LegacyPrivacyDirectory = '{commonpf64}\Aurora Privacy';
+  PrivacyAddOnDirectory = '{commonpf64}\Aurora\Privacy Add-on';
+  LegacyPrivacyAddOnDirectory = '{commonpf64}\Aurora Privacy Add-on';
   ProtectedInstallerDirectory = '{commonpf64}\Aurora Installer';
   { Pinned ViGEmBus 1.22.0 bootstrapper DefaultProdCode. }
   GamepadProduct = '{966606F3-2745-49E9-BF15-5C3EAA4E9077}';
@@ -208,7 +218,6 @@ const
 var
   GamepadRestartPending: Boolean;
   PrivacyWarning: String;
-  ProtectedUninstaller: Boolean;
   HostServiceDeferred: Boolean;
 #ifdef AuroraVirtualDisplay
   FoundOtherVirtualDisplay: Boolean;
@@ -216,19 +225,6 @@ var
   DisplayDriverRestartPending: Boolean;
   DisplayDriverError: String;
 #endif
-
-function HasProtectedUninstaller: Boolean;
-begin
-  Result := ProtectedUninstaller;
-end;
-
-function UninstallDirectory(Param: String): String;
-begin
-  if ProtectedUninstaller then
-    Result := ExpandConstant(ProtectedInstallerDirectory)
-  else
-    Result := ExpandConstant('{app}');
-end;
 
 #include "PrivacyOverlaySetup.issinc"
 
@@ -348,7 +344,6 @@ var
 begin
   Result := '';
   PrivacyWarning := '';
-  ProtectedUninstaller := False;
   HostServiceDeferred := False;
   AppPath := Lowercase(AddBackslash(WizardDirValue));
   if AppPathOverlaps(AppPath, HostServiceDirectory) or AppPathOverlaps(AppPath, HostServiceDirectory + '.previous') or
@@ -357,7 +352,8 @@ begin
     Result := 'Choose an application folder outside the protected Aurora host service directories.';
     Exit;
   end;
-  if (Pos(Lowercase(AddBackslash(ExpandConstant(ProtectedInstallerDirectory))), AppPath) = 1) or
+  if AppPathOverlaps(AppPath, ProtectedInstallerDirectory) or
+     AppPathOverlaps(AppPath, LegacyPrivacyDirectory) or AppPathOverlaps(AppPath, LegacyPrivacyAddOnDirectory) or
      (Pos(Lowercase(AddBackslash(ExpandConstant(PrivacyDirectory))), AppPath) = 1) or
      (Pos(Lowercase(AddBackslash(ExpandConstant(PrivacyAddOnDirectory))), AppPath) = 1) then
   begin
@@ -368,10 +364,10 @@ begin
   HostServiceDeferred := not VerifyHostSetupUser;
   if HostServiceDeferred then Log('Could not verify the console user. Host setup deferred.');
 #endif
-  ProtectedUninstaller := RunPrivacyProvisioning('Prepare', '');
-  if not ProtectedUninstaller then
+  RememberUninstaller;
+  if not RunPrivacyProvisioning('Prepare', '') then
   begin
-    Result := 'Could not prepare the protected Aurora uninstaller. See the setup log.';
+    Result := 'Choose a local installation folder protected against replacement by other users. See the setup log.';
     Exit;
   end;
   if not QueryGamepadDriver(Code) then
@@ -466,6 +462,8 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssDone then
+    FinishUninstallerMigration;
   if CurStep <> ssPostInstall then Exit;
 #ifdef AuroraVirtualDisplay
   InstallVirtualDisplay;
@@ -535,18 +533,16 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  { Called after confirmation, before Inno removes its uninstall entry. }
   if CurUninstallStep <> usUninstall then Exit;
+  if CompareText(ExtractFileDir(ExpandConstant('{uninstallexe}')), ExpandConstant('{app}\Installer')) <> 0 then
+    RaiseException('Run the registered Aurora uninstaller.');
+  if (RegKeyExists(HKLM, HostServiceKey) or DirExists(ExpandConstant('{app}\Service')) or
+      DirExists(ExpandConstant(HostProfileDirectory))) and not RunHostSetup('Remove', False) then
+    RaiseException('Could not remove the Aurora host service. See the uninstall log and retry uninstalling.');
 #ifdef AuroraVirtualDisplay
   UninstallVirtualDisplay;
 #endif
-  if CompareText(ExtractFileDir(ExpandConstant('{uninstallexe}')),
-       ExpandConstant(ProtectedInstallerDirectory)) <> 0 then Exit;
-  if (RegKeyExists(HKLM, HostServiceKey) or DirExists(ExpandConstant(HostProfileDirectory)) or
-     DirExists(ExpandConstant(HostServiceDirectory)) or DirExists(ExpandConstant(HostControlDirectory)) or
-     DirExists(ExpandConstant(HostServiceDirectory + '.previous'))) and not RunHostSetup('Remove', False) then
-    RaiseException('Could not remove the Aurora host service. See the uninstall log and retry uninstalling.');
-  if DirExists(ExpandConstant(PrivacyDirectory)) then
+  if DirExists(ExpandConstant(PrivacyDirectory)) or DirExists(ExpandConstant(LegacyPrivacyDirectory)) then
     if not RunPrivacyProvisioning('Remove', '') then
       RaiseException('Could not remove the enhanced privacy overlay. Close any active Aurora host session and retry uninstalling.');
   RemoveOwnedGamepad;

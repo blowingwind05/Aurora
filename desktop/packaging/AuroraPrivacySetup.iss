@@ -1,4 +1,4 @@
-#define PrivacyAddOnDir "{commonpf64}\Aurora Privacy Add-on"
+#define PrivacyAddOnDir "{commonpf64}\Aurora\Privacy Add-on"
 
 [Setup]
 AppId={{5A7E5000-F0B2-44B3-99F4-668312C9E129}
@@ -25,6 +25,7 @@ Compression=lzma2/fast
 Source: "{#AuroraPrivacyOverlay}"; Flags: dontcopy
 
 [Dirs]
+Name: "{commonpf64}\Aurora"; Flags: uninsalwaysuninstall
 Name: "{app}"; Flags: uninsalwaysuninstall
 
 [Code]
@@ -48,12 +49,14 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  RememberUninstaller;
   if not RunPrivacyProvisioning('Prepare', '') then
     Result := 'Setup could not prepare the protected privacy overlay directory. See the setup log.';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssDone then FinishUninstallerMigration;
   if CurStep = ssPostInstall then
     ProvisioningFailed := not InstallPrivacyOverlay;
 end;
