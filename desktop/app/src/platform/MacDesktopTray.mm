@@ -8,13 +8,31 @@
 @interface AuroraStatusMenuTarget : NSObject {
 @public
     DesktopTray *tray;
+    NSMenu *menu;
 }
+- (void)statusItemClicked:(NSStatusBarButton *)button;
 - (void)openAurora:(id)sender;
 - (void)openSettings:(id)sender;
 - (void)quitAurora:(id)sender;
 @end
 
 @implementation AuroraStatusMenuTarget
+- (void)statusItemClicked:(NSStatusBarButton *)button
+{
+    NSEvent *event = NSApp.currentEvent;
+    if (event.type == NSEventTypeLeftMouseUp && !(event.modifierFlags & NSEventModifierFlagControl)) {
+        [self openAurora:button];
+        return;
+    }
+
+    // Right click, Control-click and keyboard activation use AppKit menu tracking.
+    const NSRect bounds = button.bounds;
+    const NSPoint anchor = NSMakePoint(NSMinX(bounds), button.isFlipped ? NSMaxY(bounds) : NSMinY(bounds));
+    [button highlight:YES];
+    [menu popUpMenuPositioningItem:nil atLocation:anchor inView:button];
+    [button highlight:NO];
+}
+
 - (void)openAurora:(id)sender
 {
     QMetaObject::invokeMethod(tray, &DesktopTray::openRequested, Qt::QueuedConnection);
@@ -72,6 +90,7 @@ bool DesktopTray::initialize()
     native->target = [[AuroraStatusMenuTarget alloc] init];
     native->target->tray = this;
     native->menu = [[NSMenu alloc] init];
+    native->target->menu = native->menu;
     const auto addItem = [&native](const QString &title, SEL action) {
         auto *item = [native->menu addItemWithTitle:title.toNSString() action:action keyEquivalent:@""];
         item.target = native->target;
@@ -98,7 +117,11 @@ void DesktopTray::setVisible(bool visible)
         macTray->item = [[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength] retain];
         macTray->item.button.image = macTray->icon;
         macTray->item.button.toolTip = tr("Aurora 远程桌面").toNSString();
-        macTray->item.menu = macTray->menu;
+        // Assigning NSStatusItem.menu would swallow the primary click.
+        NSStatusBarButton *button = macTray->item.button;
+        button.target = macTray->target;
+        button.action = @selector(statusItemClicked:);
+        [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
     } else {
         [NSStatusBar.systemStatusBar removeStatusItem:macTray->item];
         [macTray->item release];

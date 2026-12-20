@@ -18,6 +18,13 @@ void setDesktopDockVisible(bool visible)
     const auto policy = visible ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory;
     if (app.activationPolicy != policy)
         [app setActivationPolicy:policy];
+    if (visible) {
+        if (app.hidden) [app unhide:nil];
+        if (@available(macOS 14.0, *))
+            [app activate];
+        else
+            [app activateIgnoringOtherApps:YES];
+    }
 }
 
 namespace {
