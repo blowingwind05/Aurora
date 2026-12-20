@@ -141,6 +141,8 @@ void AuroraMore::checkUpdates()
 {
     if (checking() || !hasSnapshot)
         return;
+    if (nativeUpdateCheck && nativeUpdateCheck())
+        return;
     updateInProgress = true;
     emit checkingChanged();
     const auto version = parseVersion(currentVersion);

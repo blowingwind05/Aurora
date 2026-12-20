@@ -181,6 +181,23 @@ private slots:
         QCOMPARE(notices.at(1).first().toString(), QStringLiteral("无法打开系统邮件应用。"));
     }
 
+    void nativeUpdateCheckTakesPrecedence()
+    {
+        OfflineNetwork network;
+        AuroraMore more(network, fakeOpen);
+        more.setApplicationVersion("0.8.0");
+        more.setNativeUpdateCheck([] { return true; });
+        more.request("checkUpdates");
+        QCOMPARE(network.requests, 0);
+        QVERIFY(!more.checking());
+
+        more.setNativeUpdateCheck([] { return false; });
+        more.request("checkUpdates");
+        QCOMPARE(network.requests, 1);
+        network.reply->complete(404, QNetworkReply::ContentNotFoundError);
+        QVERIFY(!more.checking());
+    }
+
     void requestPolicyAndDeduplication()
     {
         OfflineNetwork network;

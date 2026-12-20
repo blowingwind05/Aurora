@@ -33,6 +33,12 @@ sign_libraries() {
 
 # Sign dependencies before their containing framework or app.
 sign_libraries "$contents/Frameworks" "$contents/PlugIns" "$contents/Resources/qml"
+sparkle="$contents/Frameworks/Sparkle.framework/Versions/Current"
+if [[ -d "$sparkle" ]]; then
+    # Sparkle contains separately launched binaries and nested XPC services.
+    "${sign[@]}" "$sparkle/Autoupdate"
+    /usr/bin/find "$sparkle/" -depth -type d \( -name '*.app' -o -name '*.xpc' \) -exec "${sign[@]}" '{}' '+'
+fi
 if [[ -d "$contents/Frameworks" ]]; then
     /usr/bin/find "$contents/Frameworks" -depth -type d -name '*.framework' -exec "${sign[@]}" '{}' '+'
 fi

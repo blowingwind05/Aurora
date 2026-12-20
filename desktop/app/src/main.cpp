@@ -2,6 +2,9 @@
 #include "desktop/NativeDesktop.h"
 #include "platform/NativeInstance.h"
 #include "platform/PlatformBackends.h"
+#ifdef Q_OS_MACOS
+#include "platform/MacUpdater.h"
+#endif
 #ifdef Q_OS_WIN
 #include "platform/WindowsWindowFrame.h"
 #include <qt_windows.h>
@@ -250,6 +253,12 @@ int main(int argc, char *argv[])
         app.setQuitOnLastWindowClosed(false);
         bridge.installApplicationMenu();
         desktop.start(QFileInfo(packagedEntry).isFile());
+#ifdef Q_OS_MACOS
+        if (QGuiApplication::platformName() == QLatin1String("cocoa")) {
+            startMacUpdater();
+            more.setNativeUpdateCheck(&checkMacUpdates);
+        }
+#endif
     }
     return app.exec();
 }

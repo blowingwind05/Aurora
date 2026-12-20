@@ -37,6 +37,10 @@ Windows 正式安装器自动部署高级隐私屏保，使用本机代码签名
 
 主仓库的 main 分支使用项目长期自签证书签署 Aurora.app 及其 DMG，构建时校验签名；未配置证书的本地测试构建使用 ad-hoc 应用签名。打开 DMG 并将 Aurora 拖入「应用程序」，安装前退出正在运行的旧版本。直接公开分发时，要获得 Apple 的发布者信任需 Developer ID 和公证。Apple Developer Program 通常是每年 99 美元。符合条件的学校可以作为机构申请免年费，个人学生身份本身不属于免年费范围。[Apple Developer ID](https://developer.apple.com/help/account/certificates/create-developer-id-certificates) · [Apple 年费减免](https://developer.apple.com/help/account/membership/fee-waivers)
 
+Mac 客户端通过 Sparkle 检查更新。Apple Silicon 和 Intel 分别使用 `docs/updates/macos-arm64.xml` 和 `docs/updates/macos-x64.xml`。在首个正式版本发布前，这两个索引保持为空；后台检查和手动检查均不提供安装包。
+
+发布更新时，递增 `desktop/CMakeLists.txt` 和 `desktop/packaging/Info.plist` 中的版本号，继续使用现有长期证书签署整包。使用 Sparkle 的 `sign_update --account org.aurora-remote.desktop.updates <更新包>` 签署 ZIP 或 DMG，并将签名、版本、下载地址和文件大小写入相应架构的更新索引。Ed25519 私钥保存在开发 Mac 的钥匙串中，公钥已嵌入应用。自动发布前需将该私钥安全配置到 CI 的 Secret 中。GitHub Releases 应托管正式更新包，发布成功后再更新索引，避免客户端下载到缺失的资源。[Sparkle 发布说明](https://sparkle-project.org/documentation/publishing/)
+
 ## 未来的移动端
 
 - **Android**。给发布版 APK 使用自己的长期签名密钥，备份密钥和密码，并把签名证书的 SHA-256 指纹与 APK 一起公布。构建时使用 `apksigner verify --print-certs` 核验签名。签 APK 本身免费。小范围分发可用 Android Developer Console 的免费限量账户，最多 20 台授权设备。广泛分发再按目标地区和渠道确认开发者验证规则。Google Play Console 注册费目前是一次性 25 美元。[APK 签名工具](https://developer.android.com/tools/apksigner) · [免费限量分发](https://developer.android.com/developer-verification/guides/limited-distribution) · [Play Console 费用](https://support.google.com/googleplay/android-developer/answer/6112435)

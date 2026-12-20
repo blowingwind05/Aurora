@@ -19,7 +19,9 @@ class AuroraMore final : public QObject
 
 public:
     using OpenUrl = bool (*)(const QUrl &);
+    using NativeUpdateCheck = bool (*)();
     AuroraMore(QNetworkAccessManager &network, OpenUrl openUrl);
+    void setNativeUpdateCheck(NativeUpdateCheck check) { nativeUpdateCheck = check; }
 
     void setApplicationVersion(const QString &version);
     QString versionLabel() const;
@@ -41,6 +43,7 @@ private:
 
     QNetworkAccessManager &network;
     const OpenUrl openUrl;
+    NativeUpdateCheck nativeUpdateCheck = nullptr;
     QNetworkReply *activeReply = nullptr;
     QTimer deadline;
     QByteArray response;

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Aurora for macOS (Apple Silicon)</title>
+    <link>https://github.com/blowingwind05/Aurora/releases</link>
+    <description>Aurora stable updates for Apple Silicon.</description>
+    <sparkle:bundleIdentifier>org.aurora-remote.desktop</sparkle:bundleIdentifier>
+  </channel>
+</rss>

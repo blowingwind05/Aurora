@@ -11,6 +11,11 @@
   <key>CFBundleShortVersionString</key><string>0.8.0</string>
   <key>CFBundleVersion</key><string>0.8.0</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>SUPublicEDKey</key><string>raoiR4yuY2+mu+AJbIn0m2FYg74wZhrooGcdtZy8ZuA=</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUAutomaticallyUpdate</key><false/>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
+  <key>SUAllowsPackageUpdates</key><false/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Aurora uses your local network to discover and connect to Sunshine hosts.</string>

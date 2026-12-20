@@ -1,3 +1,7 @@
+Sparkle 2.11.0 (macOS application updates)
+https://github.com/sparkle-project/Sparkle/tree/2.11.0
+Distributed under the MIT license; see Contents/Resources/ThirdParty/Sparkle/LICENSE.
+
 Lucide 1.77.0 (UI icon geometries and the cropped panel-top mask)
 https://github.com/lucide-icons/lucide/tree/1.77.0/icons
 
