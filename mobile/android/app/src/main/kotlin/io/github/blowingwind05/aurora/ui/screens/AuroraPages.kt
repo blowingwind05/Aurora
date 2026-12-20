@@ -576,7 +576,7 @@ fun AboutPage(onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
                 }
             }
             Text(
-                "Aurora 是开源远程桌面应用。登录 Tailscale 后，即可通过局域网或异地网络访问自己的电脑。",
+                "Aurora 是一款开源的跨平台远程桌面应用。",
                 Modifier.padding(top = 12.dp), color = AuroraColors.Muted, fontSize = 13.sp, lineHeight = 21.sp,
             )
         }

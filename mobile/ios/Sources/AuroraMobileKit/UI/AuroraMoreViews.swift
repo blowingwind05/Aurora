@@ -139,7 +139,7 @@ struct AboutView: View {
                             .font(.system(size: 12)).foregroundStyle(AuroraPalette.muted)
                     }
                 }
-                Text("Aurora 是开源远程桌面应用。登录 Tailscale 后，即可通过局域网或异地网络访问自己的电脑。")
+                Text("Aurora 是一款开源的跨平台远程桌面应用。")
                     .font(.system(size: 13)).lineSpacing(4).foregroundStyle(AuroraPalette.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

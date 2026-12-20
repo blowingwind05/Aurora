@@ -70,30 +70,34 @@ Item {
             border.color: link.visualFocus ? AuroraTheme.blue : AuroraTheme.panelLine
         }
 
-        contentItem: RowLayout {
+        contentItem: Item {
             id: body
-            spacing: link.card ? 11 : 8
+            implicitHeight: Math.max(labels.implicitHeight, link.card ? 24 : 16)
 
-            Item {
+            AuroraGlyph {
                 visible: link.card
-                implicitWidth: 24
-                implicitHeight: 24
-                AuroraGlyph {
-                    anchors.centerIn: parent
-                    width: 22
-                    height: 22
-                    icon.source: link.mark
-                    icon.color: link.foreground
-                }
+                anchors.verticalCenter: parent.verticalCenter
+                x: 1
+                width: 22
+                height: 22
+                icon.source: link.mark
+                icon.color: link.foreground
             }
 
-            GridLayout {
-                Layout.fillWidth: true
-                columns: link.card || link.stacked ? 1 : 2
-                columnSpacing: 8
-                rowSpacing: link.card ? 4 : 2
+            Item {
+                id: labels
+                readonly property bool vertical: link.card || link.stacked
+                readonly property int lineGap: link.card ? 4 : 2
+                anchors.verticalCenter: parent.verticalCenter
+                x: link.card ? 35 : 0
+                width: Math.max(0, arrow.x - x - (link.card ? 11 : 8))
+                implicitHeight: vertical && description.visible
+                    ? name.height + lineGap + description.height : Math.max(name.height, description.height)
 
                 Text {
+                    id: name
+                    width: labels.vertical ? parent.width : 120
+                    y: labels.vertical ? 0 : (parent.height - height) / 2
                     text: link.text
                     textFormat: Text.PlainText
                     color: link.foreground
@@ -101,20 +105,22 @@ Item {
                     font.pixelSize: 13
                     font.weight: AuroraTheme.emphasisWeight
                     wrapMode: Text.Wrap
-                    Layout.preferredWidth: link.card || link.stacked ? -1 : 120
-                    Layout.fillWidth: link.card || link.stacked
                 }
 
                 Detail {
+                    id: description
+                    x: labels.vertical ? 0 : name.width + 8
+                    y: labels.vertical ? name.height + labels.lineGap : (parent.height - height) / 2
+                    width: Math.max(0, parent.width - x)
                     text: link.detail
                     visible: text.length > 0
-                    Layout.fillWidth: true
                 }
             }
 
             AuroraGlyph {
-                Layout.preferredWidth: 16
-                Layout.preferredHeight: 16
+                id: arrow
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
                 width: 16
                 height: 16
                 rotation: -45
@@ -237,19 +243,22 @@ Item {
                     width: parent.width - 2 * x
                     spacing: 9
 
-                    Row {
+                    RowLayout {
                         width: parent.width
                         spacing: 12
                         Image {
-                            id: brand
-                            width: 56
-                            height: 56
+                            objectName: "moreBrand"
+                            Layout.preferredWidth: page.compact ? 48 : 56
+                            Layout.preferredHeight: Layout.preferredWidth
+                            Layout.alignment: Qt.AlignVCenter
                             source: AuroraTheme.desktopAsset("Aurora.png")
                             fillMode: Image.PreserveAspectFit
                             Accessible.ignored: true
                         }
                         Column {
-                            width: parent.width - brand.width - parent.spacing
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            Layout.alignment: Qt.AlignVCenter
                             spacing: 3
                             Heading {
                                 width: parent.width
@@ -266,7 +275,7 @@ Item {
                     }
                     Detail {
                         width: parent.width
-                        text: qsTr("Aurora 是开源远程桌面应用，可通过局域网或 Tailscale 连接自己的电脑并串流桌面。")
+                        text: qsTr("Aurora 是一款开源的跨平台远程桌面应用。")
                     }
                 }
             }
