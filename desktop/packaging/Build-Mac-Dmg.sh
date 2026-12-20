@@ -5,6 +5,7 @@ app="${1:?Pass the signed Aurora.app}"
 dmg="${2:?Pass the output .dmg path}"
 identity="${AURORA_MAC_SIGNING_CERT_SHA1:-}"
 keychain="${AURORA_MAC_SIGNING_KEYCHAIN:-}"
+layout="$(cd "$(dirname "${BASH_SOURCE[0]}")/dmg" && pwd)"
 
 [[ ! -e "$dmg" ]] || { echo 'The disk image output already exists.' >&2; exit 1; }
 /usr/bin/codesign --verify --deep --strict "$app"
@@ -26,11 +27,16 @@ cleanup() {
     rm -rf -- "$work"
 }
 trap cleanup EXIT
-mkdir "$work/contents" "$work/mounted"
-/usr/bin/ditto "$app" "$work/contents/Aurora.app"
-ln -s /Applications "$work/contents/Applications"
+mkdir "$work/mounted"
+python="${AURORA_DMG_PYTHON:-}"
+if [[ -z "$python" ]]; then
+    python3 -m venv "$work/python"
+    python="$work/python/bin/python"
+    "$python" -m pip install --disable-pip-version-check -r "$layout/requirements.txt"
+fi
 
-/usr/bin/hdiutil create -volname Aurora -fs HFS+ -format UDZO -srcfolder "$work/contents" "$dmg"
+"$python" -m dmgbuild -s "$layout/settings.py" \
+    -D "app=$app" -D "background=$layout/background.png" Aurora "$dmg"
 if [[ -n "$identity" ]]; then
     sign=(/usr/bin/codesign --sign "$identity" --timestamp=none --identifier org.aurora-remote.desktop.disk-image)
     if [[ -n "$keychain" ]]; then
@@ -48,6 +54,8 @@ fi
 mounted=true
 test -L "$work/mounted/Applications"
 test "$(readlink "$work/mounted/Applications")" = /Applications
+test -f "$work/mounted/.DS_Store"
+test -f "$work/mounted/.background.tiff"
 /usr/bin/codesign --verify --deep --strict "$work/mounted/Aurora.app"
 cmp "$app/Contents/MacOS/Aurora" "$work/mounted/Aurora.app/Contents/MacOS/Aurora"
 /usr/bin/hdiutil detach "$work/mounted"

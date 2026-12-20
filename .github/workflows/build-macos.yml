@@ -241,9 +241,14 @@ jobs:
             aurora-boost-archive-macos-${{ steps.native-inputs.outputs.sunshine }}
 
       - uses: actions/setup-python@v5
-        if: steps.components.outputs.host != 'true'
         with:
           python-version: '3.12'
+
+      - name: Install DMG layout dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/aurora-dmg-python"
+          "$RUNNER_TEMP/aurora-dmg-python/bin/python" -m pip install --disable-pip-version-check -r desktop/packaging/dmg/requirements.txt
+          echo "AURORA_DMG_PYTHON=$RUNNER_TEMP/aurora-dmg-python/bin/python" >> "$GITHUB_ENV"
 
       - name: Install native build dependencies
         if: steps.components.outputs.streamer != 'true' || steps.components.outputs.host != 'true'
