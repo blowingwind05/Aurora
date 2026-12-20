@@ -597,6 +597,13 @@ void SessionSupervisor::handleLine(QByteArray line)
         return;
 
     if (platform_ == Stream::RuntimePlatform::Windows) {
+        if (line == StreamSession::PlaybackEnding) {
+            // Keep the shell for an in-session video replacement. A terminal
+            // playback exit should hide the owner before the child destroys its video.
+            if (!videoChange_ && view_.owner && phase_ == Phase::Streaming)
+                view_.owner->hide();
+            return;
+        }
         if (line == StreamSession::DisplayPaused || line == StreamSession::DisplayPauseDenied) {
             controls_.display().beginPausedDisplaySwitch(line == StreamSession::DisplayPaused);
             return;
@@ -801,6 +808,8 @@ void SessionSupervisor::cancelVideoChange()
 
 void SessionSupervisor::beginStop(SessionEnd reason)
 {
+    if (reason == SessionEnd::Cancelled && platform_ == Stream::RuntimePlatform::Windows && view_.owner)
+        view_.owner->hide();
     if (phase_ == Phase::Stopping && stopReason_ == SessionEnd::RouteSwitched && reason == SessionEnd::Cancelled)
         stopReason_ = SessionEnd::Cancelled;
     if (phase_ == Phase::Idle || phase_ == Phase::Stopping || pendingFinish_)
@@ -855,6 +864,9 @@ void SessionSupervisor::finish(SessionResult result)
     result.canResumeAfterLoss = resolved_.certificateSha256.size() == 32 &&
         (result.reason == SessionEnd::RelayLost || result.reason == SessionEnd::TransportLost) &&
         (resumeAfterRelayStop_ || canKeepApplication());
+    if (platform_ == Stream::RuntimePlatform::Windows && view_.owner &&
+        result.reason != SessionEnd::RouteSwitched && !result.canResumeAfterLoss)
+        view_.owner->hide();
     pendingFinish_ = std::move(result);
     retireWorker();
     if (sessionControlBusy())

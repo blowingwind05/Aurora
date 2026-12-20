@@ -10,6 +10,7 @@ namespace StreamSession {
 constexpr int TransportLost = 76;
 constexpr int RouteSwitched = 77;
 constexpr char PlaybackReady[] = "aurora-playback/1,ready";
+constexpr char PlaybackEnding[] = "aurora-playback/1,ending";
 constexpr char PinnedControlAvailable[] = "aurora-playback/1,pinned-control";
 constexpr char SwitchReady[] = "aurora-playback/1,switch-ready";
 constexpr char SwitchDenied[] = "aurora-playback/1,switch-denied";

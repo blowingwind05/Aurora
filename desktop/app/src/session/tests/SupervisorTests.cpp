@@ -728,6 +728,7 @@ void SupervisorTests::authorizationAndView()
     session.setViewport(QRect(0, 44, 540, 310), false);
     QTRY_VERIFY(!sizes.isEmpty() && sizes.last().at(0).value<QSize>().width() == qRound(540 * owner.devicePixelRatio()));
     QVERIFY(!owner.close()); // handled as a graceful worker stop while the HWND is kept alive
+    QVERIFY(!owner.isVisible()); // cleanup can continue without exposing an empty window
 #else
     QSignalSpy settings(&session, &SessionSupervisor::preferenceChangeRequested);
     QVERIFY(session.start({attempt, generation}));
@@ -1302,6 +1303,7 @@ void SupervisorTests::videoCancelDuringTeardown()
     QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30"}));
     QVERIFY(session.reconfigureVideo(picture("120")));
     QVERIFY(session.cancel(attempt));
+    QVERIFY(!owner.isVisible());
     QVERIFY(!session.videoSettingsPending());
     QVERIFY(session.controlState().value("pendingPreferences").toMap().isEmpty());
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
