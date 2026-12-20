@@ -47,7 +47,6 @@ Item {
     SignalSpy { id: bitrateSpy; target: chrome; signalName: "bitrateRequested" }
     SignalSpy { id: privacySpy; target: chrome; signalName: "privacyModeRequested" }
     SignalSpy { id: safetySpy; target: chrome; signalName: "sessionSafetyRequested" }
-    SignalSpy { id: audioSpy; target: chrome; signalName: "audioConfigurationRequested" }
     SignalSpy { id: remoteAudioSpy; target: chrome; signalName: "remoteAudioMutedRequested" }
     SignalSpy { id: fullscreenSpy; target: chrome; signalName: "fullScreenRequested" }
 
@@ -104,7 +103,6 @@ Item {
             chrome.nativeWindowCorners = false
             chrome.fullScreen = false
             chrome.videoSettingsApplyDuringSession = false
-            chrome.audioSettingsApplyDuringSession = false
             chrome.audioGain = ({})
             chrome.revealControls = false
             chrome.networkQuality = Stream.StreamSessionChrome.Normal
@@ -126,8 +124,6 @@ Item {
                     {value: "auto", label: "自动"}, {value: "h264", label: "H.264"},
                     {value: "hevc", label: "HEVC"}, {value: "av1", label: "AV1"} ] },
                 hdr: {value: false, writable: true},
-                audioConfiguration: {value: "stereo", writable: true, options: [
-                    {value: "stereo", label: "立体声"}, {value: "5.1", label: "5.1 声道"} ] },
                 remoteAudioMuted: {value: true, writable: true},
                 swapMouseButtons: {value: false, writable: true},
                 reverseScroll: {value: false, writable: true}
@@ -138,7 +134,7 @@ Item {
             chrome.canCreateDisplay = true
             chrome.displayActionError = ""
             var spies = [selectSpy, createSpy, removeSpy, cancelSpy, disconnectSpy, fpsSpy, hdrSpy,
-              bitrateSpy, privacySpy, safetySpy, audioSpy, remoteAudioSpy, fullscreenSpy]
+              bitrateSpy, privacySpy, safetySpy, remoteAudioSpy, fullscreenSpy]
             spies.forEach(function(spy) { spy.clear() })
             wait(20)
         }
@@ -374,15 +370,15 @@ Item {
             tryCompare(lookup("controlCenter"), "activeFocus", true)
         }
 
-        function test_nextConnectionNotes() {
+        function test_stereoGainOnly() {
             chrome.videoSettingsApplyDuringSession = true
             menu("quality")
             verify(lookup("adaptiveBitrate").visible)
             chrome.closePanel(false)
             menu("audio")
-            verify(lookup("nextConnectionNote").visible)
             chrome.audioGain = {available: true, writable: true, value: 70}
-            verify(lookup("nextConnectionNote").visible)
+            compare(findChild(chrome, "audioConfigurationSelect"), null)
+            compare(findChild(chrome, "nextConnectionNote"), null)
             const gain = lookup("captureAudioGainSlider")
             verify(gain.visible)
             compare(gain.handle.color, Aurora.AuroraTheme.blue)
@@ -390,8 +386,6 @@ Item {
             chrome.audioGain = {available: true, writable: false, value: 70}
             compare(gain.handle.color, Aurora.AuroraTheme.disabled)
             chrome.audioGain = ({})
-            chrome.audioSettingsApplyDuringSession = true
-            verify(!lookup("nextConnectionNote").visible)
         }
 
         function test_audioSettingsAndTabWrap() {
@@ -404,10 +398,6 @@ Item {
             tryCompare(lookup("controlPage:quality"), "activeFocus", true)
             click("controlPage:audio")
             compare(findChild(chrome, "muteOnFocusLoss"), null)
-            choose("audioConfiguration", 1)
-            compare(audioSpy.count, 1)
-            compare(audioSpy.signalArguments[0][0], "5.1")
-            tryCompare(lookup("audioConfigurationSelect"), "selectedIndex", 0)
             verify(!lookup("remoteAudioMuted").visible)
             chrome.sessionSafety = {capabilitiesKnown: false, commandAvailable: true}
             verify(!lookup("remoteAudioMuted").visible)

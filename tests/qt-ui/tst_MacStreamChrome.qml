@@ -48,7 +48,7 @@ Item {
             menu.visible = true
             menu.controlState = {
                 preferences: {resolution: "1920x1080", fps: "60", bitrate: "20000", hdr: "off",
-                              "audio-config": "stereo", "video-codec": "auto"},
+                              "video-codec": "auto"},
                 settingsWritable: true, bitrateWritable: true, canReconfigure: true
             }
             click(menu, "controlPage:quality")
@@ -156,14 +156,9 @@ Item {
             startSettings()
             const initial = menu.controlState
             const cases = [
-                ["resolution", "2560x1440", "resolutionSelect", "1440p"],
-                ["audio-config", "5.1", "audioConfigurationSelect", "5.1 环绕声"]
+                ["resolution", "2560x1440", "resolutionSelect", "1440p"]
             ]
             for (const [key, value, name, expected] of cases) {
-                if (key === "audio-config") {
-                    click(menu, "controlBack")
-                    click(menu, "controlPage:audio")
-                }
                 const pending = {}
                 pending[key] = value
                 menu.controlState = Object.assign({}, initial, {pendingPreferences: pending, videoSettingsPending: true})
@@ -337,7 +332,7 @@ Item {
             tryVerify(function() { return menu.height > 160 })
 
             var ids = ["quality", "audio", "input", "safety", "controls"]
-            var fields = ["resolution", "audioConfiguration", "clipboardSync", "privacyScreen", "floatingBallSwitch"]
+            var fields = ["resolution", "captureAudioGainSlider", "clipboardSync", "privacyScreen", "floatingBallSwitch"]
             for (var i = 0; i < ids.length; ++i) {
                 click(menu, "controlPage:" + ids[i])
                 compare(page.count, 2 * i + 1)

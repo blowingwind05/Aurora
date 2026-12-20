@@ -38,10 +38,6 @@ QtObject {
         ]},
         bitrate: {value: Number(values.bitrate), writable: bitrateWritable,
             minimum: 500, maximum: bitrateMaximum, step: 500},
-        audioConfiguration: {value: values["audio-config"], writable: writable, options: [
-            {value: "stereo", label: qsTr("立体声")}, {value: "5.1-surround", label: qsTr("5.1 环绕声")},
-            {value: "7.1-surround", label: qsTr("7.1 环绕声")}
-        ]},
         remoteAudioMuted: hostMute(),
         swapMouseButtons: values["mouse-buttons-swap"] === undefined ? null : {value: values["mouse-buttons-swap"] === "on", writable: inputWritable},
         clipboardSync: desktopToggle("clipboardSync", "clipboard-sync", true),

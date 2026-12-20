@@ -342,35 +342,12 @@ AuroraMacControlsView* openSettingsPage(Viewer& viewer, const QString& page)
     return controls;
 }
 
-bool emitsPlaybackReconfiguration(QQuickItem* selector, int index, const QByteArray& expected)
-{
-    auto* capture = std::tmpfile();
-    if (!capture) return false;
-    std::fflush(stdout);
-    const int saved = dup(STDOUT_FILENO);
-    if (saved < 0 || dup2(fileno(capture), STDOUT_FILENO) < 0) {
-        if (saved >= 0) close(saved);
-        std::fclose(capture);
-        return false;
-    }
-    const bool activated = selector && selector->isVisible() && selector->isEnabled() &&
-        QMetaObject::invokeMethod(selector, "activated", Q_ARG(int, index));
-    std::fflush(stdout);
-    const bool restored = dup2(saved, STDOUT_FILENO) >= 0;
-    close(saved);
-    std::rewind(capture);
-    char recorded[256];
-    const auto size = std::fread(recorded, 1, sizeof(recorded), capture);
-    std::fclose(capture);
-    return activated && restored && QByteArray(recorded, static_cast<int>(size)).contains(expected);
-}
-
 bool testAudioPage(Viewer& viewer, const QString& gainReads)
 {
     auto* controls = openSettingsPage(viewer, QStringLiteral("audio"));
     if (!controls) return false;
     auto* root = controls->rootObject();
-    if (!check(viewer.wait([&] { return visibleItemNamed(root, QStringLiteral("audioConfigurationSelect")); }) &&
+    if (!check(viewer.wait([&] { return visibleItemNamed(root, QStringLiteral("captureAudioGainSlider")); }) &&
                !visibleItemNamed(root, QStringLiteral("remoteAudioMuted")),
                "offer remote mute only on the shared Safety page when live mute is available")) return false;
     QQuickItem* slider = nullptr;
@@ -386,10 +363,6 @@ bool testAudioPage(Viewer& viewer, const QString& gainReads)
         const auto state = root->property("controlState").toMap();
         return state.value("audioGain").toMap().value("confirmedValue").toInt() == 51;
     }) && QFileInfo(gainReads).size() >= 3, "read back an unacknowledged write before applying the queued gain")) return false;
-    auto* audioConfiguration = visibleItemNamed(root, QStringLiteral("audioConfigurationSelect"));
-    const bool requested = emitsPlaybackReconfiguration(audioConfiguration, 1,
-        "aurora-stream-reconfigure/1\taudio-config\t5.1-surround\n");
-    if (!check(requested, "request audio format reconfiguration from the shared control")) return false;
     auto* host = reinterpret_cast<NSView*>(controls->winId());
     postKey(host.window, 53, @"\033");
     return check(viewer.wait([&] { return visibleItemNamed(root, QStringLiteral("controlPage:audio")); }),
@@ -1070,7 +1043,7 @@ int main(int argc, char** argv)
     qputenv("AURORA_STREAM_ROUTE_SWITCH", "1");
     qputenv("AURORA_STREAM_PREFERENCES", rememberedSettingsOnly
         ? R"({"lock-on-end":"on","capture-audio-gain":"51","privacy-mode":"display-off"})"
-        : R"({"audio-config":"stereo","audio-on-host":"off"})");
+        : R"({"audio-on-host":"off"})");
     QGuiApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
     QQuickStyle::setStyle(QStringLiteral("Fusion"));

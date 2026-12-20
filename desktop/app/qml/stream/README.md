@@ -45,7 +45,7 @@ Windows NVENC 原地调整码率。Windows QSV、AMF、MF 和软件编码器，�
 | --- | --- | --- |
 | `preferences.resolution`、`frameRate`、`bitrate` | `resolutionRequested(string resolution)`、`frameRateRequested(int fps)`、`bitrateRequested(int kbps)` | 当前会话，等待热调确认 |
 | `adaptiveBitrateEnabled` | `adaptiveBitrateEnabledRequested(bool enabled)` | 当前会话，自动调整依赖宿主码率控制能力 |
-| `preferences.audioConfiguration`、`remoteAudioMuted` | `audioConfigurationRequested(string configuration)`、`remoteAudioMutedRequested(bool muted)` | 声道按会话能力调整；兼容静音在下次连接生效 |
+| `remoteAudioMuted` | `remoteAudioMutedRequested(bool muted)` | 播放固定为立体声；兼容静音在下次连接生效 |
 | `preferences.swapMouseButtons`、`reverseScroll` | `swapMouseButtonsRequested(bool enabled)`、`reverseScrollRequested(bool enabled)` | 下次连接 |
 | `privacyScreen` | `privacyModeRequested(string mode)` | 当前会话 |
 

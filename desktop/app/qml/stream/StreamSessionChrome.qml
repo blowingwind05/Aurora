@@ -54,7 +54,6 @@ Item {
     property string bitrateError
     property var preferences: ({})
     property bool videoSettingsApplyDuringSession: false
-    property bool audioSettingsApplyDuringSession: false
     property bool inputSettingsApplyDuringSession: false
     property int liveVideoBitrateLimit: 0
     property string videoSettingsMessage
@@ -102,7 +101,6 @@ Item {
     signal bitrateRequested(int kbps)
     property bool adaptiveBitrateEnabled: true
     signal adaptiveBitrateEnabledRequested(bool enabled)
-    signal audioConfigurationRequested(string configuration)
     signal audioGainRequested(int gain)
     signal remoteAudioMutedRequested(bool muted)
     signal swapMouseButtonsRequested(bool enabled)

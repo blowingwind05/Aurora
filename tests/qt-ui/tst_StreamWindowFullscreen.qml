@@ -25,8 +25,8 @@ Item {
             canSetFullScreen: true
             canDisconnect: true
             connectionMetrics: ({resolution: "2560 × 1440", latency: "17 ms"})
-            preferences: ({audioConfiguration: {value: "stereo", writable: true, options: [
-                {value: "stereo", label: "立体声"}, {value: "5.1", label: "5.1 环绕声"}]}})
+            preferences: ({resolution: {value: "1280x720", writable: true, options: [
+                {value: "1280x720", label: "720p"}, {value: "1920x1080", label: "1080p"}]}})
             onFullScreenFloatingBallRequested: enabled => fullScreenFloatingBall = enabled
             onFullScreenTopBarRevealRequested: enabled => fullScreenTopBarReveal = enabled
             windowsOverlays: true
@@ -206,8 +206,8 @@ Item {
             compare(popup.x, window.x + overlays.floatingX)
             tryCompare(panel, "floatingAbove", true)
             compare(popup.y + popup.height, window.y + overlays.floatingY - 6)
-            mouseClick(findChild(popup.contentItem, "controlPage:audio"))
-            const choice = findChild(popup.contentItem, "audioConfigurationSelect")
+            mouseClick(findChild(popup.contentItem, "controlPage:quality"))
+            const choice = findChild(popup.contentItem, "resolutionSelect")
             mouseClick(choice)
             tryCompare(choice.popup, "opened", true)
             const list = choice.popup.contentItem

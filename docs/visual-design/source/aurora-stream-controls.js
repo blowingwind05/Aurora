@@ -10,7 +10,6 @@
   const resolution = menu.querySelector('[data-control-setting="resolution"]');
   const bitrate = menu.querySelector('#control-bitrate');
   const gain = menu.querySelector('#capture-audio-gain');
-  const channels = menu.querySelector('[data-control-setting="channels"]');
   const release = menu.querySelector('[data-release-mouse]');
   const keyHint = menu.querySelector('.key-hint');
   const modal = document.querySelector('.unlock-editor');
@@ -131,13 +130,13 @@
       if (field.type === 'radio') field.checked = field.value === value;
       else if (field.type === 'checkbox') field.checked = value;
       else if (field.value !== value) field.value = value;
-      if (qualityView.contains(field) || field === channels) field.disabled = Boolean(adjustment);
+      if (qualityView.contains(field)) field.disabled = Boolean(adjustment);
     }
     updateRange(bitrate);
     updateRange(gain);
-    menu.querySelector('[data-gain-group]').hidden = !gainAvailable;
+    gain.disabled = !gainAvailable;
+    if (!gainAvailable) menu.querySelector('output[for="' + gain.id + '"]').value = '暂不可用';
     timing(menu.querySelector('[data-deferred="quality"]'), deferred ? '当前会话不支持调整画质' : '');
-    timing(menu.querySelector('[data-deferred="audio"]'), deferred ? '音频配置下次连接生效' : '');
     timing(menu.querySelector('#bitrate-note'), liveLimit ? '本次会话最高可即时调至 ' + liveLimit + ' Mbps' : '');
     menu.querySelector('#input-deferred').hidden = mouseImmediate;
     const relative = values.get('mouse') === 'relative';
@@ -147,7 +146,7 @@
       feedback('clipboard', '剪贴板通道暂不可用。', 'info');
     } else feedback('clipboard');
     summary('quality', resolution.selectedOptions[0].textContent + ' · ' + displayValue('fps') + ' FPS');
-    summary('audio', gainAvailable ? values.get('gain') + '%' : channels.selectedOptions[0].textContent);
+    summary('audio', gainAvailable ? values.get('gain') + '%' : '');
     summary('input', relative ? '锁定鼠标' : '桌面指针');
     refreshUnlock();
     renderManualUnlock();
