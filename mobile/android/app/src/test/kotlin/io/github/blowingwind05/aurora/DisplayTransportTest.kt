@@ -56,6 +56,9 @@ class DisplayTransportTest {
                     "videoWidth":1920,"videoHeight":1080,"videoFps":60,
                     "displays":[{"id":7,"ready":true,"kind":"virtual","refreshRate":120}]}"""
                 val cadence = "/$path?operation=cadence&id=7&width=1920&height=1080&fps=120"
+                val format = "/$path?operation=configure&id=7&width=1920&height=1080&fps=60&chroma=444&format=16384"
+                val refused = snapshot.replace("ok", "mode-unavailable")
+                    .replace(""""videoFps":60,""", """"videoFps":60,"videoFormat":4096,"videoFormats":21504,""")
                 val replies = listOf(
                     Triple(v2, 404, ""), Triple("/$path?$legacy", 200, snapshot),
                     Triple(v2, 404, ""), Triple("/$path?$legacy", 404, ""),
@@ -67,6 +70,9 @@ class DisplayTransportTest {
                     Triple(cadence, 202, snapshot),
                     Triple("/$path?operation=list", 200, snapshot.replace(":60,", ":120,")),
                     Triple("/$path?operation=configure&id=7&width=1280&height=720&fps=120", 409, ""),
+                    Triple(format, 409, refused),
+                    Triple(format, 409, refused.replace("mode-unavailable", "busy")),
+                    Triple(format, 403, refused),
                     Triple(v2, 0, ""),
                 )
                 val fixture = async(Dispatchers.IO) {
@@ -129,6 +135,13 @@ class DisplayTransportTest {
                 }
                 val resize = requireNotNull(DisplayQuery.build("configure", "7", fps = 120, width = 1280, height = 720))
                 assertTrue(runCatching { api.post(resize) }.exceptionOrNull() is ResizeRejected)
+                val full = requireNotNull(DisplayQuery.build("configure", "7", fps = 60, width = 1920,
+                    height = 1080, chroma = 444, format = 16384))
+                for (expected in listOf(4096, null, null)) {
+                    val failure = runCatching { api.post(full) }.exceptionOrNull()
+                    assertTrue(failure is ResizeRejected)
+                    assertEquals(expected, (failure as ResizeRejected).unchanged?.videoFormat)
+                }
                 assertNull(create())
                 assertNull(DisplayTransport(client, address, server.localPort, "0".repeat(64)).post(request))
                 fixture.await()

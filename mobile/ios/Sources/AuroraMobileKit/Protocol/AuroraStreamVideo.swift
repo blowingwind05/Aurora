@@ -63,6 +63,8 @@ struct AuroraResizeFormat: Equatable {
     let height: Int32
     let fps: Int32
     var chroma: VideoChroma? = nil
+    var wire: UInt32 = 0
+    var explicit = false
 
     var valid: Bool {
         (1...7680).contains(width) && width.isMultiple(of: 2) &&
@@ -81,13 +83,16 @@ final class AuroraStreamVideo: @unchecked Sendable {
         let decoder: AuroraVideoDecoder
         let duration: CMTime
         let format: AuroraResizeFormat
+        var failedKeys = 0
         var minimumFrame: UInt32?
         var needsIDR = true
 
-        init(codec: AuroraVideoCodec, format: AuroraResizeFormat, first: UInt32? = nil) {
+        init(codec: AuroraVideoCodec, format: AuroraResizeFormat, first: UInt32? = nil,
+             reusing previous: AuroraVideoDecoder? = nil) {
             self.format = format
             minimumFrame = first
-            decoder = AuroraVideoDecoder(codec: codec)
+            if let previous, previous.codec == codec { decoder = previous }
+            else { decoder = AuroraVideoDecoder(codec: codec) }
             duration = CMTime(value: 1, timescale: max(1, format.fps))
         }
     }
@@ -96,12 +101,15 @@ final class AuroraStreamVideo: @unchecked Sendable {
         let stream: Stream
         let number: UInt32
         let image: CVPixelBuffer
+        let actualFormat: UInt32
+        let hdr: Bool
         let timing: CMSampleTimingInfo
     }
 
     private let queue = DispatchQueue(label: "Aurora.stream.video", qos: .userInteractive)
     private let lock = NSLock()
     private var active = false
+    private var controlHDR: Bool?
     private var confirmedDuration: CMTime?
     private var stream: Stream?
     private var prepared: AuroraResizeFormat?
@@ -112,7 +120,10 @@ final class AuroraStreamVideo: @unchecked Sendable {
 
     @MainActor let layer = AVSampleBufferDisplayLayer()
     @MainActor private var recent: [Frame] = []
+    @MainActor private(set) var presentedHDR = false
+    @MainActor private(set) var presentedFormat: UInt32?
     @MainActor private weak var presented: Stream?
+    @MainActor var av1Failure: (@MainActor @Sendable (UInt32) -> Void)?
     @MainActor var onFirstPresentation: (@MainActor @Sendable () -> Void)?
     @MainActor var hasVideo: Bool {
         guard let presented else { return false }
@@ -143,6 +154,7 @@ final class AuroraStreamVideo: @unchecked Sendable {
     private func reset(active: Bool) {
         lock.withLock {
             self.active = active
+            controlHDR = nil
             chromaPresented = false
             prepared = nil
             rollback = nil
@@ -170,7 +182,11 @@ final class AuroraStreamVideo: @unchecked Sendable {
             rollback = nil
             barrier.cancel()
             chromaPresented = false
-            let initial = AuroraResizeFormat(width: width, height: height, fps: fps)
+            // Setup and decode units carry the full VF. Normalize only to
+            // choose a decoder, retaining sampling and depth for verification.
+            let wire = UInt32(bitPattern: format)
+            let initial = AuroraResizeFormat(width: width, height: height, fps: fps,
+                chroma: aurora_video_format_chroma(wire) == 444 ? .c444 : nil, wire: wire)
             stream = AuroraVideoCodec(format: format).map { Stream(codec: $0, format: initial) }
             DispatchQueue.main.async { [weak self] in self?.clearLayer() }
         }
@@ -179,15 +195,30 @@ final class AuroraStreamVideo: @unchecked Sendable {
     var liveCodec: VideoCodecOption? {
         lock.withLock {
             guard let stream else { return nil }
-            return stream.decoder.codec == .hevc ? .hevc : .h264
+            return stream.decoder.codec.option
         }
     }
 
     private var chromaPresented = false
     var confirmedChromaFrame: Bool { lock.withLock { chromaPresented } }
 
-    func prepareResize(width: Int32, height: Int32, fps: Int32, chroma: VideoChroma? = nil) -> Bool {
-        let target = AuroraResizeFormat(width: width, height: height, fps: fps, chroma: chroma)
+    var preparedFormat: UInt32 { lock.withLock { prepared?.wire ?? 0 } }
+
+    func setHDR(_ enabled: Bool) -> Bool {
+        lock.withLock {
+            guard active, controlHDR != enabled else { return false }
+            controlHDR = enabled
+            // The first target IDR can precede its control-channel change.
+            return prepared?.explicit == true && rollback != nil
+        }
+    }
+
+    func prepareResize(width: Int32, height: Int32, fps: Int32, chroma: VideoChroma? = nil,
+                       format: UInt32 = 0) -> Bool {
+        guard format == 0 || (AuroraVideoCodec(format: Int32(bitPattern: format)) != nil &&
+              chroma?.rawValue == UInt32(aurora_video_format_chroma(format))) else { return false }
+        let target = AuroraResizeFormat(width: width, height: height, fps: fps, chroma: chroma,
+                                        wire: format, explicit: format != 0)
         return lock.withLock {
             guard active, let stream, stream.format.width > 0, stream.format.height > 0,
                   target.valid, prepared == nil, !barrier.pending else { return false }
@@ -197,19 +228,28 @@ final class AuroraStreamVideo: @unchecked Sendable {
         }
     }
 
-    // True asks the engine for an IDR. Keep the layer image but never reuse
-    // a decoder or its presentation callbacks across a format boundary.
-    func armResize(generation: UInt32, firstFrame: UInt32, width: Int32, height: Int32, fps: Int32) -> Bool {
+    // Every generation gets a new presentation identity. The serial decode
+    // queue can reuse VT for compatible parameter sets within a codec.
+    func armResize(generation: UInt32, firstFrame: UInt32, width: Int32, height: Int32, fps: Int32,
+                   commit: (UInt32) -> Bool = { _ in false }) -> Bool {
         lock.withLock {
             guard let stream, let prepared, rollback == nil,
                   prepared.width == width, prepared.height == height, prepared.fps == fps else { return false }
             var format = prepared
             if format.chroma == nil { format.chroma = stream.format.chroma }
-            let next = Stream(codec: stream.decoder.codec, format: format, first: firstFrame)
-            guard barrier.arm(generation: generation, first: firstFrame, source: ObjectIdentifier(next))
-                else { return false }
+            if format.wire == 0 {
+                format.wire = stream.format.wire
+                format.explicit = stream.format.explicit
+            }
+            guard let codec = AuroraVideoCodec(format: Int32(bitPattern: format.wire)) else { return false }
+            let next = Stream(codec: codec, format: format, first: firstFrame, reusing: stream.decoder)
+            var fence = barrier
+            guard fence.arm(generation: generation, first: firstFrame, source: ObjectIdentifier(next)),
+                  prepared.wire == 0 || commit(prepared.wire) else { return false }
+            barrier = fence
             rollback = AuroraResizeFormat(width: stream.format.width, height: stream.format.height,
-                                          fps: (confirmedDuration ?? stream.duration).timescale, chroma: stream.format.chroma)
+                                          fps: (confirmedDuration ?? stream.duration).timescale, chroma: stream.format.chroma,
+                                          wire: stream.format.wire, explicit: stream.format.explicit)
             replace(with: next)
             return true
         }
@@ -225,7 +265,8 @@ final class AuroraStreamVideo: @unchecked Sendable {
             }
             barrier.cancel()
             guard !applied else { return false }
-            replace(with: Stream(codec: stream.decoder.codec, format: rollback, first: stream.minimumFrame))
+            guard let codec = AuroraVideoCodec(format: Int32(bitPattern: rollback.wire)) else { return false }
+            replace(with: Stream(codec: codec, format: rollback, first: stream.minimumFrame))
             return true
         }
     }
@@ -237,11 +278,21 @@ final class AuroraStreamVideo: @unchecked Sendable {
         DispatchQueue.main.async { [weak self] in self?.clearPresentation() }
     }
 
-    func submit(_ data: Data, number: Int32, isIDR: Bool, ptsMs: UInt64) -> Int32 {
+    func submit(_ data: Data, number: Int32, isIDR: Bool, ptsMs: UInt64,
+                wire: UInt32? = nil, hdr: Bool? = nil) -> Int32 {
         lock.withLock {
             guard let stream else { return -1 }
             let frame = UInt32(bitPattern: number)
             if let minimum = stream.minimumFrame, Int32(bitPattern: frame &- minimum) < 0 { return 0 }
+            // Never feed an early marked IDR or a late delta to a different decoder.
+            if let wire {
+                guard wire == stream.format.wire,
+                      AuroraVideoCodec(format: Int32(bitPattern: wire)) == stream.decoder.codec else {
+                    stream.needsIDR = true
+                    return -1
+                }
+            }
+            let hostHDR = controlHDR ?? hdr
             guard !data.isEmpty, data.count <= 32 * 1024 * 1024, queued < 4,
                   let pts = Int64(exactly: ptsMs), isIDR || !stream.needsIDR else {
                 stream.needsIDR = true
@@ -260,35 +311,91 @@ final class AuroraStreamVideo: @unchecked Sendable {
                     presentationTimeStamp: CMTime(value: pts, timescale: 1000), decodeTimeStamp: .invalid)
                 let start = DispatchTime.now().uptimeNanoseconds
                 guard let image = stream.decoder.decode(data, isIDR: isIDR, timing: timing),
-                      self.acceptsDecoded(image, from: stream) else {
-                    stream.decoder.reset()
-                    // The native callback has already returned. Request recovery on the next delta.
-                    self.lock.withLock { stream.needsIDR = true }
+                      let actual = self.acceptsDecoded(image, from: stream, hdr: hostHDR) else {
+                    // A retired generation must not reset a decoder lent to its successor.
+                    let recover = self.lock.withLock {
+                        guard self.stream === stream else { return false }
+                        stream.needsIDR = true
+                        return true
+                    }
+                    if recover {
+                        stream.decoder.reset()
+                        if isIDR && stream.decoder.codec == .av1 {
+                            self.failedAV1Key(stream)
+                        }
+                    }
                     return
                 }
                 let decodeUs = (DispatchTime.now().uptimeNanoseconds - start) / 1_000
-                self.publish(Frame(stream: stream, number: UInt32(bitPattern: number), image: image, timing: timing),
+                self.publish(Frame(stream: stream, number: UInt32(bitPattern: number), image: image,
+                                   actualFormat: actual, hdr: hostHDR == true && aurora_video_format_hdr(actual), timing: timing),
                              decodeUs: UInt32(clamping: decodeUs))
             }
             return 0
         }
     }
 
-    private func acceptsDecoded(_ image: CVPixelBuffer, from source: Stream) -> Bool {
+    // One more IDR may carry a missing sequence header. After that, ask the
+    // owner for a video-only handoff. Never change codecs based on packet data.
+    private func failedAV1Key(_ source: Stream) {
+        let attempt = lock.withLock { () -> Int in
+            guard stream === source else { return 0 }
+            source.failedKeys += 1
+            return source.failedKeys
+        }
+        guard attempt == 1 || attempt == 2 else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let wire = self.lock.withLock({ () -> UInt32? in
+                self.active && self.stream === source && source.failedKeys == attempt ? source.format.wire : nil
+            }) else { return }
+            if attempt == 1 { aurora_ml_request_idr() }
+            else { self.av1Failure?(wire) }
+        }
+    }
+
+    private func acceptsDecoded(_ image: CVPixelBuffer, from source: Stream, hdr: Bool?) -> UInt32? {
         lock.withLock {
-            guard stream === source else { return false }
-            if let expected = source.format.chroma, VideoChroma.output(image) != expected { return false }
-            if rollback == nil, let target = prepared?.chroma, VideoChroma.output(image) == target {
-                return false // The new IDR arrived before its generation was armed.
+            guard stream === source else { return nil }
+            if prepared != nil || source.minimumFrame != nil {
+                guard source.format.matches(image) else { return nil }
             }
-            // An encoder can change before its control reply arrives.
-            return (prepared == nil && source.minimumFrame == nil) || source.format.matches(image)
+            let sampling = VideoChroma.output(image)
+            if let expected = source.format.chroma, sampling != expected { return nil }
+            if rollback == nil, prepared?.wire == 0, let target = prepared?.chroma, sampling == target { return nil }
+            let wide = sampling == .c444
+            if source.decoder.codec == .av1 && sampling == nil { return nil }
+            let ten = VideoChroma.tenBit(image)
+            let actual: UInt32
+            switch source.decoder.codec {
+            case .h264: actual = UInt32(wide ? AURORA_VF_H264_HIGH8_444 : AURORA_VF_H264_MAIN)
+            case .av1:
+                actual = ten ? UInt32(wide ? AURORA_VF_AV1_HIGH10_444 : AURORA_VF_AV1_MAIN10)
+                             : UInt32(wide ? AURORA_VF_AV1_HIGH8_444 : AURORA_VF_AV1_MAIN8)
+            case .hevc:
+                actual = ten ? UInt32(wide ? AURORA_VF_H265_REXT10_444 : AURORA_VF_H265_MAIN10)
+                             : UInt32(wide ? AURORA_VF_H265_REXT8_444 : AURORA_VF_H265_MAIN)
+            }
+            let exact = source.format.explicit || source.decoder.codec == .av1 ||
+                aurora_video_format_chroma(source.format.wire) == 444
+            if exact && actual != source.format.wire { return nil }
+            // VT normally propagates the bitstream attachments. Supply PQ only
+            // for an HDR control indication, never merely because a VF is 10 bit.
+            if ten && hdr == true {
+                CVBufferSetAttachment(image, kCVImageBufferColorPrimariesKey,
+                                      kCVImageBufferColorPrimaries_ITU_R_2020, .shouldPropagate)
+                CVBufferSetAttachment(image, kCVImageBufferTransferFunctionKey,
+                                      kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, .shouldPropagate)
+                CVBufferSetAttachment(image, kCVImageBufferYCbCrMatrixKey,
+                                      kCVImageBufferYCbCrMatrix_ITU_R_2020, .shouldPropagate)
+            }
+            return actual
         }
     }
 
     private func publish(_ frame: Frame, decodeUs: UInt32) {
         lock.withLock {
             guard stream === frame.stream else { return }
+            frame.stream.failedKeys = 0
             aurora_ml_video_decoded(decodeUs)
             // Coalesce decoded images only. Dropping compressed deltas would break references.
             let schedule = latest == nil
@@ -310,6 +417,8 @@ final class AuroraStreamVideo: @unchecked Sendable {
 
     @MainActor private func clearPresentation() {
         presented = nil
+        presentedFormat = nil
+        presentedHDR = false
         inspection?.cancel()
         inspection = nil
         recent.removeAll()
@@ -366,7 +475,7 @@ final class AuroraStreamVideo: @unchecked Sendable {
     @MainActor private func needsInspection(_ frame: Frame) -> Bool {
         lock.withLock {
             active && stream === frame.stream &&
-                (presented !== frame.stream || barrier.accepts(frame.number))
+                (presented !== frame.stream || presentedHDR != frame.hdr || barrier.accepts(frame.number))
         }
     }
 
@@ -462,7 +571,12 @@ final class AuroraStreamVideo: @unchecked Sendable {
         guard rendering else { return }
         lock.withLock {
             guard active, stream === frame.stream else { return }
+            // Ten-bit output alone does not prove that HDR was enabled.
+            if prepared?.explicit == true && rollback != nil &&
+                frame.hdr != aurora_video_format_hdr(frame.actualFormat) { return }
             presented = frame.stream
+            presentedFormat = frame.actualFormat
+            presentedHDR = frame.hdr
             barrier.displayed(frame.number, source: ObjectIdentifier(frame.stream)) { generation, number in
                 let sent = AuroraNativeBridge.shared.sendDisplayBarrier(generation: generation, firstFrameIndex: number)
                 if sent && frame.stream.format.chroma != nil { self.chromaPresented = true }

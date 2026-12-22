@@ -87,7 +87,6 @@ struct MoreView: View {
 }
 
 enum HomePreference: String {
-    case codec = "编码格式"
     case input = "默认输入方式"
 }
 
@@ -110,9 +109,8 @@ struct HomeSettings: View {
             SubpageHeader(title: "设置") { store.navigate(.more) }
             HomeHeading(title: "画面")
             VStack(spacing: 0) {
-                videoRow(.codec, store.defaultCodec == .auto ? "自动" : store.defaultCodec.rawValue)
                 settingSwitch("HDR", $store.defaultHDR)
-                    .disabled(store.defaultCodec == .h264 || !AuroraAppleStreamEngine.detectHardwareCodecs().hevc)
+                    .disabled(!AuroraAppleStreamEngine.detectHardwareCodecs().hevc && !AuroraVideoCodec.hardwareAV1)
             }
             .padding(.horizontal, 9).padding(.vertical, 5).homeCard()
             HomeHeading(title: "串流")
@@ -127,11 +125,6 @@ struct HomeSettings: View {
             settingSwitch("硬件解码低延迟优先", Binding(get: { store.lowLatencyDecode }, set: store.setLowLatencyDecode))
                 .padding(.horizontal, 9).padding(.vertical, 5).homeCard()
         }
-    }
-
-    private func videoRow(_ option: HomePreference, _ value: String) -> some View {
-        HomeRow(title: option.rawValue, value: value, next: true) { preference = option }
-            .dialogTrigger(preference == option)
     }
 
     private func settingSwitch(_ title: String, _ binding: Binding<Bool>) -> some View {
@@ -149,16 +142,6 @@ struct PreferenceDialog: View {
     var body: some View {
         CenteredDialog(title: preference.rawValue, dismiss: dismiss) {
             switch preference {
-            case .codec:
-                ForEach([VideoCodecOption.auto, .h264, .hevc], id: \.rawValue) { codec in
-                    let enabled = codec != .hevc || AuroraAppleStreamEngine.detectHardwareCodecs().hevc
-                    ChoiceModalRow(title: codec == .auto ? "自动" : codec.rawValue, selected: store.defaultCodec == codec) {
-                        store.defaultCodec = codec
-                        if codec == .h264 { store.defaultHDR = false }
-                        dismiss()
-                    }
-                    .disabled(!enabled).opacity(enabled ? 1 : AuroraPalette.disabledControlOpacity)
-                }
             case .input:
                 ForEach(TouchInputMode.allCases, id: \.rawValue) { mode in
                     ChoiceModalRow(title: mode.homeTitle, selected: store.defaultInputMode == mode) {

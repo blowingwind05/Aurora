@@ -8,6 +8,20 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
+# SwiftPM compiles the repository common-c translation units. Verify the
+# linked image too, including Xcode's separate Debug dylib when enabled.
+verify_stream_core() {
+  local app="$SCRIPT_DIR/DerivedData/Build/Products/Debug-$1/Aurora.app"
+  local image
+  for image in "$app/Aurora" "$app/Aurora.debug.dylib"; do
+    if [[ -f "$image" ]] && LC_ALL=C grep -aFq 'x-ss-video[0].chromaSamplingType' "$image"; then
+      return 0
+    fi
+  done
+  echo "Missing common-c 4:4:4 SDP negotiation in $app" >&2
+  return 1
+}
+
 echo "=== [1/3] Running AuroraMobileKit & AuroraCoreC SwiftPM Tests ==="
 cd "${SCRIPT_DIR}"
 swift test
@@ -41,6 +55,7 @@ if command -v xcodegen >/dev/null 2>&1; then
     -configuration Debug \
     CODE_SIGNING_ALLOWED=NO \
     build
+  verify_stream_core iphonesimulator
 
   # A device build is opt-in. Use the signing identity already configured in Xcode.
   if [[ -n "${AURORA_IOS_TEAM_ID:-}" ]]; then
@@ -49,6 +64,7 @@ if command -v xcodegen >/dev/null 2>&1; then
       -derivedDataPath "${SCRIPT_DIR}/DerivedData" -configuration Debug \
       CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$AURORA_IOS_TEAM_ID" \
       -allowProvisioningUpdates build
+    verify_stream_core iphoneos
     codesign --verify --strict "${SCRIPT_DIR}/DerivedData/Build/Products/Debug-iphoneos/Aurora.app"
   fi
 elif [[ -n "${AURORA_IOS_TEAM_ID:-}" ]]; then

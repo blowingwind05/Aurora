@@ -669,10 +669,76 @@ static void test_live_rate_confirmation(void) {
     assert(aurora_rate_advance(&flow, reply).clear);
 }
 
+static void test_video_profiles(void) {
+    // Exhaust all end-to-end capability subsets, including profiles omitted by
+    // a decoder even though the remote encoder advertises them.
+    const uint32_t modes[] = { AURORA_VF_H264_MAIN, AURORA_VF_H264_HIGH8_444,
+        AURORA_VF_H265_MAIN, AURORA_VF_H265_MAIN10, AURORA_VF_H265_REXT8_444, AURORA_VF_H265_REXT10_444,
+        AURORA_VF_AV1_MAIN8, AURORA_VF_AV1_MAIN10, AURORA_VF_AV1_HIGH8_444, AURORA_VF_AV1_HIGH10_444 };
+    for (unsigned subset = 0; subset < 1024; ++subset) {
+        uint32_t available = 0;
+        for (int bit = 0; bit < 10; ++bit)
+            if (subset & (1u << bit)) available |= modes[bit];
+        for (int request = 0; request < 8; ++request) {
+            const bool hdr = (request & 1) != 0, full = (request & 2) != 0, hdr_last = (request & 4) != 0;
+            const uint32_t exact = available & (hdr ? AURORA_VF_HDR : ~AURORA_VF_HDR) &
+                                   (full ? AURORA_VF_444 : ~AURORA_VF_444);
+            uint32_t expected = exact;
+            if (!exact && hdr && full)
+                expected = available & (hdr_last ? AURORA_VF_HDR : AURORA_VF_444);
+            for (int prior = -1; prior < 10; ++prior) {
+                uint32_t current = prior < 0 ? 0 : modes[prior];
+                uint32_t picked = aurora_video_pick_format(available, current, hdr, full ? 444 : 420, hdr_last);
+                assert(expected ? (picked && !(picked & (picked - 1)) && (picked & expected)) : !picked);
+                if (expected & current) assert(picked == current);
+            }
+        }
+    }
+    const uint32_t a = AURORA_VF_AV1_MAIN8, b = AURORA_VF_H265_REXT8_444;
+    const uint32_t c = AURORA_VF_AV1_MAIN10, d = AURORA_VF_H265_REXT10_444;
+    assert(aurora_video_formats_for_server(0x7f0301) == AURORA_VF_ALL);
+    assert(aurora_video_formats_for_server(0x080000) == b);
+    assert(!aurora_video_format_codec(3) && !aurora_video_base_format(3));
+    assert(!aurora_video_format_chroma(3) && !aurora_video_format_hdr(3));
+    assert(aurora_video_pick_format(a|b, a, false, 444, false) == b);
+    assert(aurora_video_pick_format(a|b|c, a, true, 444, true) == c);
+    assert(aurora_video_pick_format(a|b|c, c, true, 444, false) == b);
+    assert(aurora_video_pick_format(a|b|c|d, c, true, 444, false) == d);
+    assert(aurora_video_pick_format(a|b|c|d, b, true, 444, true) == d);
+    assert(aurora_video_pick_format(a|b|c|d, d, false, 444, true) == b);
+    assert(aurora_video_pick_format(a|b|c|d, d, true, 420, false) == c);
+    assert(aurora_video_pick_format(a|AURORA_VF_H265_MAIN, AURORA_VF_H265_MAIN, false, 420, false) == AURORA_VF_H265_MAIN);
+    assert(!aurora_video_pick_format(a, a, true, 444, true));
+    assert(!aurora_video_pick_format(a, a, false, 444, false));
+    assert(!aurora_video_pick_format(a, a, false, 422, false));
+    assert(!aurora_video_pick_format(0x80000000u, a, false, 420, true));
+    const aurora_video_plan_t plan = aurora_video_plan_build(AURORA_CODEC_AUTO, 0x90101, true, true, false, true);
+    assert(plan.codec == AURORA_CODEC_HEVC && plan.yuv444 && plan.formats == AURORA_VF_H265_MAIN);
+    for (uint32_t f = 1; f <= 0x10000; f <<= 1) {
+        aurora_display_query_t q;
+        const int chroma = aurora_video_format_chroma(f);
+        const bool valid = (f & AURORA_VF_ALL) != 0;
+        assert(aurora_display_query_build_format("configure", UINT32_MAX, 7680, 4320, 240, chroma, f, &q) == valid);
+        if (!valid) continue;
+        assert(aurora_video_pick_format(f, 0, aurora_video_format_hdr(f), chroma, false) == f);
+        aurora_display_command_t cmd;
+        assert(aurora_display_query_parse(q.query, strlen(q.query), &cmd) && cmd.format == f && cmd.chroma == (uint32_t)chroma);
+        assert(!aurora_display_query_build_format("configure", 1, 1920, 1080, 60, chroma == 420 ? 444 : 420, f, &q));
+        assert(!aurora_display_query_build_format("cadence", 1, 1920, 1080, 60, 0, f, &q));
+    }
+    aurora_display_command_t cmd;
+    const char *bad[] = {"operation=configure&id=42&width=1920&height=1080&fps=60&format=1&format=4",
+        "operation=configure&id=1&width=1920&height=1080&fps=60&format=5",
+        "operation=configure&id=1&width=1920&height=1080&fps=60&format=0",
+        "operation=list&format=1","operation=select&id=42&format=4"};
+    for (size_t i = 0; i < sizeof(bad)/sizeof(*bad); ++i)
+        assert(!aurora_display_query_parse(bad[i], strlen(bad[i]), &cmd));
+}
+
 static void test_video_negotiation(void) {
     const uint32_t all = 0x7f0301;
     aurora_video_plan_t p = aurora_video_plan_build(AURORA_CODEC_AUTO, all, true, true, true, true);
-    assert(p.codec == AURORA_CODEC_AV1 && p.formats == 0x3301 && p.hdr && p.yuv444);
+    assert(p.codec == AURORA_CODEC_HEVC && p.formats == AURORA_VF_H265_MAIN10 && p.hdr && p.yuv444);
     p = aurora_video_plan_build(AURORA_CODEC_AUTO, all, false, true, false, false);
     assert(p.codec == AURORA_CODEC_HEVC && p.formats == 0x101);
     p = aurora_video_plan_build(AURORA_CODEC_AUTO, 0x101, true, true, false, false);
@@ -684,13 +750,14 @@ static void test_video_negotiation(void) {
     p = aurora_video_plan_build(AURORA_CODEC_AV1, all, false, true, true, false);
     assert(p.codec == AURORA_CODEC_HEVC && p.formats == 0x301 && !p.yuv444);
     p = aurora_video_plan_build(AURORA_CODEC_AV1, 0xC0101, true, true, true, true);
-    assert(p.codec == AURORA_CODEC_HEVC && !p.hdr && p.yuv444 && p.formats == 0x101);
+    assert(p.codec == AURORA_CODEC_HEVC && !p.hdr && p.yuv444 && p.formats == AURORA_VF_H265_MAIN);
     p = aurora_video_plan_build(AURORA_CODEC_AV1, 0x10301, true, true, true, true);
-    assert(p.formats == 0x1101 && !p.hdr && !p.yuv444);
+    // HEVC Main10 can preserve HDR even if the old preferred AV1 path cannot.
+    assert(p.formats == 0x301 && p.codec == AURORA_CODEC_HEVC && p.hdr && !p.yuv444);
     p = aurora_video_plan_build(AURORA_CODEC_H264, all, true, true, true, true);
     assert(p.formats == 1 && !p.hdr && p.yuv444);
     assert(aurora_video_plan_build(0, 0, true, true, true, true).formats == 1);
-    assert(aurora_video_plan_build(0, all, true, false, true, true).formats == 0x3001);
+    assert(aurora_video_plan_build(0, all, true, false, true, true).formats == AURORA_VF_AV1_MAIN10);
     assert(aurora_video_plan_build(0, all, false, false, false, false).formats == 1);
     assert(aurora_video_offer(AURORA_CODEC_AUTO, false, true, true) == 0x1101);
     assert(aurora_video_features(0x40001) == AURORA_HOST_444);
@@ -948,6 +1015,7 @@ int main(void) {
     test_presence_catalog();
     test_route_planning();
     test_live_rate_confirmation();
+    test_video_profiles();
     test_video_negotiation();
     return 0;
 }

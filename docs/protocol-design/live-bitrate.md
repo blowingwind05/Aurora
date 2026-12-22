@@ -83,7 +83,7 @@
 
 丢帧率按接收端缺失的视频帧统计，与网络丢包率分开。没有新样本时不外推。
 
-## 三、显示器、分辨率、帧率与色度
+## 三、显示器、视频格式与会话内切换
 
 [显示控制协议](../../shared/protocol/aurora_display_wire.c)通过空体 `POST /aurora-session-displays` 传递查询参数。响应体最多 32 KiB。
 
@@ -92,7 +92,7 @@
 | `list` | 仅查询清单。 |
 | `select`、`remove` | 提供非零显示器 `id`，不携带画面参数。 |
 | `create` | 不携带 `id`。带请求编号 `request` 时使用 `/aurora-session-displays-v2`，只有经固定证书验证的 404 才回退到 `operation=create`。 |
-| `configure`、`cadence` | 提供非零 `id` 和完整的 `width`、`height`、`fps`。只有 `configure` 可带 `chroma`。 |
+| `configure`、`cadence` | 提供非零 `id` 和完整的 `width`、`height`、`fps`。只有 `configure` 可带 `chroma` 和 `format`。 |
 
 宽度为 320–7680，高度为 200–4320，宽高均为偶数。帧率为 30–240 的整数。主控根据清单中的 `canConfigure`、`canSetFps` 和 `canConfigureChroma` 判断支持的操作。
 
@@ -103,7 +103,21 @@
 | Windows 其他帧率调整和分辨率调整 | 在现有采集对象上试编码。未残留测试帧的候选可以接手，更新采集节奏与输入映射。无法复用时仍可重建本地视频管线。 |
 | macOS | 在可用的 ScreenCaptureKit 路径上准备新采集与编码器。VideoToolbox 限 SDR 4:2:0，软件编码的色度能力按 H.264 SDR 路径单独判断。 |
 
-主控保留协商的编码格式。H.264、HEVC 8/10 位和 AV1 Main 8/10 位均要求解码器能确认实际呈现。
+### 完整格式协商
+
+`ServerCodecModeSupport` 使用宿主 SCM 编号。启动时通过 `aurora_video_formats_for_server` 转换为视频格式集合，与主控可用的解码及呈现路径求交集。播放期间使用已认证显示器清单内的 `videoFormats`，不直接复用初始 SCM 值。主控不要求用户指定编码器或解码器。
+
+首发 4:4:4 时，主控只提供与已确认档位对应的基础编码格式，在 SDP 中发送 `x-ss-video[0].chromaSamplingType=1`。能力尚未确认时先以 4:2:0 起播，待取得双方可用格式后再尝试会话内切换。解码器按实际协商的完整格式初始化。
+
+| 编码 | 8 位 4:2:0 | 8 位 4:4:4 | 10 位 4:2:0 | 10 位 4:4:4 |
+| --- | ---: | ---: | ---: | ---: |
+| H.264 | 1 | 4 | — | — |
+| HEVC | 256 | 1024 | 512 | 2048 |
+| AV1 | 4096 | 16384 | 8192 | 32768 |
+
+各单元格为一个完整 VF 位，见 [aurora_display_wire.h](../../shared/protocol/aurora_display_wire.h)。`videoFormat` 为当前输出的一个 VF，`videoFormats` 为宿主支持的各 VF 按位或。位深与色度分别表示，不能从独立的 10 位和 4:4:4 能力推断 10 位 4:4:4。HDR 的实际呈现还需要采集、元数据和输出路径支持。
+
+优先选择满足目标色度和动态范围的完整组合，同等条件下优先复用当前编码。若两者不能同时满足，优先保留用户最后明确开启的功能，关闭其中一项不能自动开启另一项。不存在满足本次操作的候选时保留原画面。能力未上报时可试用本机可验证的路径，未知状态不作为永久拒绝依据。
 
 ### 1. 只调帧率
 
@@ -115,18 +129,18 @@ POST /aurora-session-displays?operation=cadence&id=10&width=1920&height=1080&fps
 
 宿主发送新模式首个真实关键帧后确认帧率。若先收到 pending，主控通过 list 查询结果，确认后仅通知播放器调整帧队列节奏。此过程无需暂停鼠标、重建解码器或等待回传呈现帧号。主控等待 5 秒后仍未确认则短暂提示，继续播放。后台显示器查询正在进行时，先等查询完成再使用最新能力。刷新率未知或低于目标时允许尝试，内容实际更新速度仍取决于屏幕和采集源。
 
-### 2. 会话内色度采样与分辨率切换
+### 2. 会话内跨格式交接
 
-主控和被控通过同一个显示器接口切换 4:2:0 与 4:4:4。例如，保持当前屏幕、分辨率、帧率和编码格式，切换为 4:4:4 时发送
+在同一条已认证连接中，通过 `configure` 指定完整目标。下面的请求将当前显示器切至 HEVC 8 位 4:4:4。
 
 ```http
-POST /aurora-session-displays?operation=configure&id=10&width=1920&height=1080&fps=60&chroma=444
+POST /aurora-session-displays?operation=configure&id=10&width=1920&height=1080&fps=60&chroma=444&format=1024
 ```
 
-- `chroma` 只允许出现在 `configure` 中。可选值为 `420` 和 `444`。省略时保留已确认的色度，避免调整帧率或尺寸时退回 4:2:0。
-- 清单的 `videoChroma` 是当前实际色度，`canConfigureChroma` 是本次编码会话支持的切换能力。主控还需要确认本地解码与呈现能力。相同宽高和帧率不能替代色度确认。
-- 宿主预备新编码器，检查目标关键帧后交接。主控以新帧呈现和宿主状态确认结果，成功后保存设备偏好。失败保留原值，必要时在当前连接内请求恢复，不能为切色度重启播放进程。
-- 桌面主控当前的 4:4:4 路径使用 8 位 SDR 软件解码和 D3D11 或 Metal 呈现。强制硬解及 HDR 不开放。Windows 宿主按编码器实际探测结果开放，macOS 宿主仅在支持的 H.264 SDR 软件编码路径开放。手机按平台解码器能力判断。
+- `format` 是十进制非零单个位。多位、未知值、重复字段或与 `chroma` 矛盾的请求均无效。只传 `format` 时可从中得到色度。缺省 `format` 保持原编码与位深；同时省略 `chroma` 时保持色度。目标不在当前清单内时不强行提交。旧宿主无完整格式字段时只执行其原有能力允许的同格式操作。
+- 尺寸相同但格式改变也产生新的切换代次。宿主优先原地更新，无法复用时准备替代编码器。新代次的第一个实际关键帧起，视频短帧头偏移 6、7 以小端序携带完整 VF，后续帧重复该标记。未协商时保留原短帧头语义。
+- 主控先通过 `LiPrepareAuroraVideoFormat` 登记目标，收到宿主回复后用 `LiCommitAuroraVideoFormat` 对齐首帧号。接收端按帧保留格式，只在已准备的目标关键帧上切换解包方式。首帧先于 HTTP 应答到达时可暂存，收到错误代次或缺失关键帧时丢弃失效数据并请求新关键帧。
+- 解码器可复用时保留原实例，其次交接解码器；像素布局、位深或渲染目标不兼容时重建视频管线。只有实际呈现和被控端确认均符合目标后才保存设备设置。播放尝试、传输连接、音频和会话授权保持不变。
 
 #### 画面切换时序
 
@@ -139,9 +153,9 @@ POST /aurora-session-displays?operation=configure&id=10&width=1920&height=1080&f
      若目标与当前一致 → 立即完成并返回
   2. 发送 aurora-display/1,pause ───────────► 暂停转发本地鼠标输入
      ◄─────────────────── aurora-display/1,paused (2.2s 超时)
-  3. 发送 aurora-video-format-prepare,<w,h,fps[,chroma]> ► 预备解码/渲染目标格式
+  3. 发送 aurora-video-format-prepare,<w,h,fps[,chroma[,format]]> ► 预备解码/渲染目标格式
      ◄─────────── aurora-video-format-prepared (2.2s 超时)
-  4. 经配对 HTTPS 调用 /aurora-session-displays?operation=configure ──────────► 预检目标尺寸、帧率与色度
+  4. 经配对 HTTPS 调用 /aurora-session-displays?operation=configure ──────────► 预检目标尺寸、帧率和完整格式
                                                                                 原地调整或交接编码器
      ◄────────────────────────────── 返回切换代号 (generation) 与首帧号 ───────┘  (保留码率与音频)
   5. 发送 aurora-display/1,present,<gen>,<frame> ► 等待新帧真正渲染呈现
@@ -157,7 +171,7 @@ POST /aurora-session-displays?operation=configure&id=10&width=1920&height=1080&f
 改分辨率时，若已确认新画面和输入映射，宿主实际帧率低于请求值不会导致重连。主控使用宿主回报的有效帧率。
 
 - **明确拒绝**：如果播放组件回复 `aurora-video-format-prepare-denied`，或宿主明确不支持该组合，且原画面和输入映射仍然有效，控制器释放输入，保留原配置并提示原因，不自动重连。
-- **呈现状态未知时的恢复**：整个切换窗口总超时**18050 ms**，每次本地控制握手（pause / prepare / release）超时 **2.2 秒**。一旦新画面或鼠标坐标映射处于不确定状态，或 `aurora-display/1,release` 未收到播放进程的 `released` 确认（收到 `release-denied` 或超时），必要时可按原配置重连以恢复播放；无法安全恢复时直接终止串流，绝不把失步的鼠标输入留给用户。
+- **回退**：目标未提交时撤销准备。宿主已切换而新帧无法呈现时，在同一会话内重新配置上一次确认的格式并等待其关键帧。旧代次应答不得覆盖新状态。未恢复输入映射前不向错误屏幕转发操作。画质操作不触发 `/launch`、`/resume`、播放器重启或换路。真实传输中断由独立的恢复流程处理。
 - **音频声道**：Aurora 固定请求立体声。Windows 和 macOS 在解析启动参数后覆盖旧声道偏好，控制中心不触发声道重协商。采集音量和被控端静音独立控制。
 
 核心实现：[SessionBitrate.cpp](../../desktop/app/src/session/SessionBitrate.cpp) · [SessionVideo.cpp](../../desktop/app/src/session/SessionVideo.cpp) · [DisplaySessionController.cpp](../../desktop/runtime/stream/session-control/DisplaySessionController.cpp) · [NativeDesktopSessions.cpp](../../desktop/app/src/desktop/NativeDesktopSessions.cpp)

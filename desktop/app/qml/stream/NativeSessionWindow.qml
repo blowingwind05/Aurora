@@ -77,13 +77,17 @@ Window {
         ignoreUnknownSignals: true
         function onTopBarRevealRequested() { chrome.revealTopBarFromShortcut() }
     }
+    property bool hdrAvailable: false
     property bool chromaAvailable: false
     onControlStateChanged: {
-        if (!controlState.videoSettingsPending && !controlState.bitratePending)
+        if (!controlState.videoSettingsPending && !controlState.bitratePending) {
             chromaAvailable = controlState.canConfigureChroma === true
+            hdrAvailable = controlState.canConfigureHdr === true
+        }
     }
     StreamControlPreferences {
         id: controlPreferences
+        hdrWritable: window.hdrAvailable
         chromaWritable: window.chromaAvailable
         values: Object.assign({}, window.controlState.preferences || {}, window.desktopControls ? {
             "auto-unlock": window.companion.autoUnlockEnabled ? "on" : "off",
@@ -336,6 +340,7 @@ Window {
         onDisconnectRequested: session.requestStop()
         onFullScreenRequested: function(enabled) { session.setFullScreen(enabled) }
         onResolutionRequested: function(value) { window.requestPictureSetting("resolution", value) }
+        onHdrRequested: function(value) { window.requestPictureSetting("hdr", value) }
         onChromaRequested: function(value) { window.requestPictureSetting("chroma", value) }
         onFrameRateRequested: function(value) { window.requestPictureSetting("fps", value) }
         onBitrateRequested: function(value) { window.requestPictureSetting("bitrate", value) }

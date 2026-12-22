@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "StreamProcess.h"
+#include "aurora_video.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -227,6 +228,14 @@ void checkCommands(const QDir &root)
             CHECK(result.command && result.command->arguments.join('|').endsWith(
                 QStringLiteral("|configure|4|1728|1080|60|") + QString::number(chroma)));
         }
+        display.display.format = AURORA_VF_H265_REXT10_444;
+        result = makeCommand(program, display, platform);
+        CHECK(result.command && result.command->arguments.join('|').endsWith("|configure|4|1728|1080|60|444|2048"));
+        display.display.chroma = 420;
+        CHECK(makeCommand(program, display, platform).error == CommandError::InvalidArguments);
+        display.display.format = AURORA_VF_H265_MAIN | AURORA_VF_H264_MAIN;
+        CHECK(makeCommand(program, display, platform).error == CommandError::InvalidArguments);
+        display.display.format = 0;
         display.display.chroma = 422;
         CHECK(makeCommand(program, display, platform).error == CommandError::InvalidArguments);
         display.display.chroma = 444;

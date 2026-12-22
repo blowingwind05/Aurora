@@ -26,7 +26,7 @@ class MobilePreferencesTest {
         assertTrue(StreamPreferences["video-codec"].launch)
         assertFalse(StreamPreferences["chroma"].launch)
         assertEquals(listOf("4:2:0", "4:4:4"), StreamPreferences.chromaOptions.map { it.chromaText() })
-        assertEquals(VideoCodecOption.entries.toSet(), StreamPreferences.codecs.toSet())
+        assertEquals(listOf("auto"), StreamPreferences["video-codec"].choices)
         val first = AuroraUiState().profileFor(AuroraDevice("new", "New", online = true))
         assertEquals(HostResolutionMode.FollowHost, first.resolutionMode)
         assertEquals(60, first.fps)

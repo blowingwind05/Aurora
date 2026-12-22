@@ -411,6 +411,7 @@ void SessionSupervisor::launchWorker(const Stream::Command &command, bool probin
     probing_ = probing;
     decoderChromaAvailable_ = false;
     confirmedChroma_.clear();
+    confirmedFormat_ = 0;
     initialChromaPending_ = !probing && platform_ == Stream::RuntimePlatform::Windows;
     if (initialChromaPending_)
         controls_.display().reset();
@@ -612,6 +613,23 @@ void SessionSupervisor::handleLine(QByteArray line)
             // playback exit should hide the owner before the child destroys its video.
             if (!videoChange_ && view_.owner && phase_ == Phase::Streaming)
                 view_.owner->hide();
+            return;
+        }
+        if (line.startsWith(StreamSession::VideoFormatsAvailable)) {
+            const auto fields = line.mid(sizeof(StreamSession::VideoFormatsAvailable) - 1).split(',');
+            if (fields.size() != 2) return;
+            const auto actual = fields[0].toUInt();
+            const auto mask = fields[1].toUInt();
+            if (fields[0] != QByteArray::number(actual) || fields[1] != QByteArray::number(mask) ||
+                !aurora_video_base_format(actual) || !(mask & actual))
+                return;
+            if (!controls_.display().switchActive() && !videoChange_) {
+                confirmedFormat_ = actual;
+                confirmedChroma_ = QString::number(aurora_video_format_chroma(actual));
+            }
+            controls_.display().setPresentedVideoFormat(actual);
+            controls_.display().setVideoFormats(mask);
+            updateVideoChroma();
             return;
         }
         if (line == StreamSession::VideoChromaAvailable) {
@@ -934,6 +952,7 @@ void SessionSupervisor::completeFinish()
     switchState_ = SwitchState::Unavailable;
     confirmedVideoSettings_ = {};
     confirmedChroma_.clear();
+    confirmedFormat_ = 0;
     initialChromaPending_ = decoderChromaAvailable_ = false;
     videoOption_.clear();
     videoMessage_.clear();

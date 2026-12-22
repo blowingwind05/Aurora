@@ -13,7 +13,7 @@ public struct DecodedPresencePacket: Equatable, Sendable {
 
 public protocol AuroraMoonlightSessionDelegate: AnyObject {
     func onVideoSetup(videoFormat: Int32, width: Int32, height: Int32, fps: Int32)
-    func onVideoFrame(annexB: Data, frameNumber: Int32, isIdr: Bool, ptsMs: UInt64, hostLatencyTenthMs: UInt16, hdrActive: Bool) -> Int32
+    func onVideoFrame(annexB: Data, frameNumber: Int32, isIdr: Bool, ptsMs: UInt64, hostLatencyTenthMs: UInt16, hdrActive: Bool, videoFormat: UInt32) -> Int32
     func onAudioSetup(sampleRate: Int32, channels: Int32, samplesPerFrame: Int32, opusHead19: Data)
     func onAudioPacket(opusPayload: Data)
     func onStageStatus(stage: Int32, errorCode: Int32, stageName: String)
@@ -553,7 +553,8 @@ private let auroraIosVideoFrameCb: aurora_ml_video_frame_fn = { userData, dataPt
         isIdr: isIdr,
         ptsMs: UInt64(ptsMs),
         hostLatencyTenthMs: hostLat,
-        hdrActive: hdrActive
+        hdrActive: hdrActive,
+        videoFormat: aurora_ml_current_video_format()
     ) } ?? 0
 }
 

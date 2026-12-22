@@ -81,6 +81,8 @@ fun AuroraAppRoot(
 ) {
     val state by vm.uiState.collectAsState()
     val context = LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.SideEffect { vm.streamEngine.outputDisplay = view.display }
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
     val maxScreenPx = with(density) { maxOf(configuration.screenWidthDp, configuration.screenHeightDp).dp.roundToPx() }
@@ -152,8 +154,8 @@ fun AuroraAppRoot(
                 onSelectDisplay = { vm.selectStreamDisplay(activeSession, it) },
                 onAddDisplay = { vm.addStreamDisplay(activeSession) },
                 onRemoveDisplay = { vm.removeStreamDisplay(activeSession, it) },
-                onUpdateHostVideo = { mode, fps, chroma ->
-                    vm.updateHostVideoConfig(activeSession, maxScreenPx, minScreenPx, mode, fps, chroma)
+                onUpdateHostVideo = { mode, fps, chroma, hdr ->
+                    vm.updateHostVideoConfig(activeSession, maxScreenPx, minScreenPx, mode, fps, chroma, hdr)
                 },
                 onUpdateHostBitrate = { vm.updateHostBitrateKbps(activeSession.streamEpoch, it) },
                 onAdaptiveBitrate = { vm.setAdaptiveBitrate(activeSession.streamEpoch, it) },

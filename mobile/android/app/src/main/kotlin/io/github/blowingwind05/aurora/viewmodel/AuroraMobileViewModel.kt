@@ -51,7 +51,7 @@ import io.github.blowingwind05.aurora.model.ConnectionPhase
 import io.github.blowingwind05.aurora.model.TerminalLineItem
 import io.github.blowingwind05.aurora.model.TouchInputMode
 import io.github.blowingwind05.aurora.model.TransferQueueItem
-import io.github.blowingwind05.aurora.model.VideoCodecOption
+import io.github.blowingwind05.aurora.media.VideoFormat
 import io.github.blowingwind05.aurora.model.VkPlanPreset
 import io.github.blowingwind05.aurora.model.WallpaperChoice
 import io.github.blowingwind05.aurora.network.AuroraTailnetClient
@@ -326,7 +326,6 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             vkPresets = vkPresets,
             keyboardLayouts = keyboards,
             defaultVideo = VideoDefaults(
-                codec = VideoCodecOption.fromBadgeOrLabel(prefs.getString("default_codec", StreamPreferences.defaultCodec.badge)),
                 hdr = prefs.getBoolean("default_hdr", StreamPreferences.defaultHdr),
             ),
         )
@@ -433,9 +432,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         val video = defaults.defaultVideo
         val defaultInput = defaults.defaultInputMode
         return prefs.readHostPicture(hostKey).copy(
-            codec = if (prefs.contains("default_codec")) video.codec else
-                VideoCodecOption.fromBadgeOrLabel(prefs.getString("${prefix}codec", video.codec.badge)),
-            hdrEnabled = if (prefs.contains("default_hdr")) video.hdr else prefs.getBoolean("${prefix}hdr", video.hdr),
+            hdrEnabled = prefs.getBoolean("${prefix}hdr", video.hdr),
             playAudioOnPhone = prefs.getBoolean("${prefix}phone_audio", true),
             muteHostSpeakers = prefs.getBoolean("${prefix}mute_host", false),
             inputMode = TouchInputMode.fromLabel(prefs.getString("${prefix}input", defaultInput.label)),
@@ -1061,7 +1058,6 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     fun setDefaultVideo(video: VideoDefaults) {
         val old = _uiState.value.defaultVideo
         prefs.edit().apply {
-            if (video.codec != old.codec) putString("default_codec", video.codec.badge)
             if (video.hdr != old.hdr) putBoolean("default_hdr", video.hdr)
         }.apply()
         _uiState.update { state ->
@@ -1095,6 +1091,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         resolutionMode: HostResolutionMode? = null,
         fps: Int? = null,
         chroma: Int? = null,
+        hdr: Boolean? = null,
     ) {
         val active = _uiState.value.activeSession ?: return
         if (source.streamEpoch != active.streamEpoch || source.activeDisplayId != active.activeDisplayId) return
@@ -1104,7 +1101,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             resolutionMode != null && active.canResize -> q.copy(resolution = resolutionMode,
                 screenWidth = screenWidth, screenHeight = screenHeight)
             fps != null && active.canSetFps && fps in StreamPreferences.fpsOptions -> q.copy(fps = fps)
-            chroma != null && active.canConfigureChroma && chroma in StreamPreferences.chromaOptions -> q.copy(chroma = chroma)
+            chroma != null && active.canConfigureChroma && chroma in StreamPreferences.chromaOptions -> q.copy(chroma = chroma, hdrLast = false)
+            hdr != null && active.canConfigureHdr -> q.copy(hdr = hdr, hdrLast = true)
             else -> return
         })
     }
@@ -1148,7 +1146,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             val remaining = when {
                 q.resolution != null -> q.copy(resolution = null)
                 q.fps != null -> q.copy(fps = null)
-                q.chroma != null -> q.copy(chroma = null)
+                q.chroma != null || q.hdr != null -> q.copy(chroma = null, hdr = null)
                 q.bitrate != null -> q.copy(bitrate = null)
                 else -> q.copy(adaptive = null)
             }
@@ -1158,7 +1156,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             when {
                 q.resolution != null -> displaySession?.resize(source, q.resolution, q.screenWidth, q.screenHeight)
                 q.fps != null -> displaySession?.request(source, "cadence", fps = q.fps)
-                q.chroma != null -> displaySession?.chroma(source, q.chroma)
+                q.chroma != null || q.hdr != null -> displaySession?.quality(source, q.hdr, q.chroma, q.hdrLast)
                 q.bitrate != null -> sendBitrate(source, q.bitrate)
                 q.adaptive != null -> sendAdaptive(source, q.adaptive)
             }
@@ -1508,13 +1506,20 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             screenLandscapeH = screenLandscapeH,
         )
 
-        val (av1, hevc) = AuroraStreamEngine.detectHardwareCodecs()
-        val video = AuroraNative.videoPlan(hostProfile.codec.coreCode, probed.serverCodecModeSupport,
-            av1, hevc, hostProfile.hdrEnabled, false)
+        val decoders = withContext(Dispatchers.IO) {
+            streamEngine.decoderFormats(streamW, streamH, hostProfile.fps)
+        }
+        val selected = decoders.launch(probed.serverCodecModeSupport, hostProfile.hdrEnabled,
+            if (hostProfile.yuv444Enabled) 444 else 420, prefs.getBoolean("hp_${hostProfile.hostKey}_hdr_last", true))
+        if (selected == null) {
+            showToast("当前分辨率和帧率没有可用的解码格式")
+            return
+        }
+        val video = selected.plan
         streamEngine.prepareVideo(video)
         val effectiveHdr = video.hdr
         val effectiveYuv444 = video.yuv444
-        val chosenCodecBadge = VideoCodecOption.entries.first { it.coreCode == video.codec }.badge
+        val chosenCodecBadge = selected.label
         streamEngine.setAudioMuted(!hostProfile.playAudioOnPhone)
 
         clipboardKey = accountBinding(_uiState.value.activeAccount)?.takeIf { eligible }?.let {
@@ -1688,10 +1693,24 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 _uiState.value.activeSession?.let { saveHostProfile(it.hostProfile.copy(fps = fps)) }
             },
             present = streamEngine::armDisplaySwitchBarrier,
+            localFormats = streamEngine::decoderFormats,
+            prepareFormat = streamEngine::prepareFormat,
+            formatFailed = streamEngine::formatFailed,
+            rendered = { streamEngine.hasRenderedFrame },
+            hasPresentedFormat = streamEngine::hasPresentedFormat,
+            saveFormat = { format, hdrLast ->
+                currentStream()?.let {
+                    val profile = it.hostProfile.copy(hdrEnabled = format.hdr, yuv444Enabled = format.chroma == 444)
+                    prefs.edit().putBoolean("hp_${profile.hostKey}_hdr", format.hdr)
+                        .putBoolean("hp_${profile.hostKey}_hdr_last", hdrLast).apply()
+                    saveHostProfile(profile, format.chroma)
+                }
+            },
             prepareResize = streamEngine::prepareResize,
             armResize = streamEngine::armResize,
             finishResize = streamEngine::finishResize,
-            initialChroma = prefs.savedChroma(session.hostProfile.hostKey),
+            initialChroma = if (continuing) null else prefs.savedChroma(session.hostProfile.hostKey),
+            initialHdrLast = prefs.getBoolean("hp_${session.hostProfile.hostKey}_hdr_last", true),
             supports444 = streamEngine::supports444,
             saveChroma = { value ->
                 currentStream()?.let { saveHostProfile(it.hostProfile.copy(yuv444Enabled = value == 444), value) }
@@ -2034,9 +2053,10 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                         resume = { target ->
                             val snapshot = requireNotNull(info)
                             val m = before.metrics
+                            val resumeVideo = VideoFormat.of(before.videoFormat)?.plan ?: video
                             val launch = protocolClient.launchOrResumeApp(
                                 target.host, target.port, owner.pin, before.activeApp.id,
-                                m.width, m.height, m.fps, video.hdr, video.yuv444,
+                                m.width, m.height, m.fps, resumeVideo.hdr, resumeVideo.yuv444,
                                 muteHostSpeakers = before.hostProfile.muteHostSpeakers,
                                 resume = true, safetySessionId = safety?.id,
                                 rtspBatchAdvertised = snapshot.rtspBatch,
@@ -2048,7 +2068,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                                 streamEngine.startRealMoonlightConnection(
                                     target.host, launch.sessionUrl0, before.device.platform, snapshot.appVersion,
                                     snapshot.serverCodecModeSupport, target.relayPort, m.width, m.height,
-                                    m.fps, m.bitrateKbps, video, watchOnly = before.watchOnly,
+                                    m.fps, m.bitrateKbps, resumeVideo, watchOnly = before.watchOnly,
                                     riAesKey16 = launch.riKey16, riAesIv16 = launch.riIv16,
                                     remoteStream = target.route.kind != 1,
                                 )
@@ -2367,18 +2387,28 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         val delta = AuroraNative.touchpadStep(deltaDpX, deltaDpY, dtMs, remoteW, stageWidthDp)
         if (delta.dx == 0 && delta.dy == 0) return
 
-        streamEngine.sendRelativeMouse(delta.dx, delta.dy)
+        if (sess.hostProfile.inputMode != TouchInputMode.Touchpad) {
+            streamEngine.sendRelativeMouse(delta.dx, delta.dy)
+            return
+        }
+        val nx = (sess.cursor.normalizedX + delta.dx.toFloat() / remoteW).coerceIn(0f, 1f)
+        val ny = (sess.cursor.normalizedY + delta.dy.toFloat() / remoteH).coerceIn(0f, 1f)
+        if (!streamEngine.pointer.trackpad(sess.streamEpoch, nx, ny)) return
         _uiState.update { st ->
             val active = st.activeSession ?: return@update st
-            val nx = (active.cursor.normalizedX + delta.dx.toFloat() / remoteW.toFloat()).coerceIn(0f, 1f)
-            val ny = (active.cursor.normalizedY + delta.dy.toFloat() / remoteH.toFloat()).coerceIn(0f, 1f)
+            if (active.streamEpoch != sess.streamEpoch) return@update st
             st.copy(activeSession = active.copy(cursor = active.cursor.copy(normalizedX = nx, normalizedY = ny)))
         }
     }
 
+    private fun alignTrackpad(session: ActiveStreamSession): Boolean =
+        session.hostProfile.inputMode != TouchInputMode.Touchpad ||
+            streamEngine.pointer.trackpad(session.streamEpoch, session.cursor.normalizedX, session.cursor.normalizedY)
+
     fun onTouchpadClick(rightButton: Boolean = false) {
         val sess = _uiState.value.activeSession ?: return
         if (sess.watchOnly || sess.pendingResolution != null) return
+        if (!alignTrackpad(sess)) return
         val btn = if (rightButton) 3 else 1
         streamEngine.sendMouseButton(btn, true)
         streamEngine.sendMouseButton(btn, false)
@@ -2388,7 +2418,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         val sess = _uiState.value.activeSession ?: return
         if (sess.watchOnly || sess.pendingResolution != null) return
         val units = AuroraNative.touchpadScroll(deltaDpY, naturalScroll = true)
-        if (units != 0) streamEngine.sendHighResScroll(units)
+        if (units != 0 && alignTrackpad(sess)) streamEngine.sendHighResScroll(units)
     }
 
     fun onViewportTransform(zoomFactor: Float, panDx: Float, panDy: Float) {

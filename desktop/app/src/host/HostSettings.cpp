@@ -318,12 +318,16 @@ QJsonObject configForQml(const QJsonObject &current, bool managed, const std::op
     for (const auto &option : catalog()) {
         const auto fixed = managedOptions().constFind(option.key);
         const bool isManaged = managed && fixed != managedOptions().cend();
-        options.append(QJsonObject{
-            {QStringLiteral("key"), option.key}, {QStringLiteral("label"), option.label},
-            {QStringLiteral("default"), option.defaultValue}, {QStringLiteral("kind"), option.kind},
-            {QStringLiteral("group"), option.group}, {QStringLiteral("category"), option.category()},
-            {QStringLiteral("choices"), option.choices}, {QStringLiteral("managed"), isManaged}
-        });
+        // Preserve the raw configuration for unrelated saves, without exposing
+        // obsolete encoder overrides as editable settings.
+        if (option.key != "encoder" && option.key != "hevc_mode" && option.key != "av1_mode") {
+            options.append(QJsonObject{
+                {QStringLiteral("key"), option.key}, {QStringLiteral("label"), option.label},
+                {QStringLiteral("default"), option.defaultValue}, {QStringLiteral("kind"), option.kind},
+                {QStringLiteral("group"), option.group}, {QStringLiteral("category"), option.category()},
+                {QStringLiteral("choices"), option.choices}, {QStringLiteral("managed"), isManaged}
+            });
+        }
         if (preferences.contains(option.key)) {
             values.insert(option.key, preferences.value(option.key));
             continue;

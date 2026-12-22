@@ -3,5 +3,6 @@
 #define AURORA_IOS_CORE_SHIM_H
 
 #include "../../../../core/include/aurora_core.h"
+#include "aurora_ios_av1.h"
 
 #endif /* AURORA_IOS_CORE_SHIM_H */

@@ -21,7 +21,6 @@ Item {
         readonly property var state: ({generalSettings: page.preferences})
     }
     Component { id: sessionWindow; Stream.NativeSessionWindow { session: null } }
-    SignalSpy { id: pictures; target: page; signalName: "pictureRequested" }
     SignalSpy { id: revealRequests; target: page; signalName: "fullScreenTopBarRevealRequested" }
     SignalSpy { id: floatingBallRequests; target: page; signalName: "fullScreenFloatingBallRequested" }
 
@@ -38,21 +37,9 @@ Item {
             floatingBallRequests.clear()
         }
 
-        function test_advancedVideoPreferences() {
-            pictures.clear()
-            const codec = findChild(page, "videoCodecChoice")
-            const decoder = findChild(page, "videoDecoderChoice")
-            compare(codec.selectedIndex, 0)
-            codec.selectionRequested(2)
-            compare(Array.from(pictures.signalArguments[0]), ["video-codec", "HEVC"])
-            page.preferences = Object.assign({}, page.preferences,
-                {videoCodec: "HEVC", videoDecoder: "software", hdrEnabled: true})
-            compare(codec.selectedIndex, 2)
-            compare(decoder.selectedIndex, 0)
-            verify(!decoder.enabled)
-            page.preferences = Object.assign({}, page.preferences, {hdrEnabled: false})
-            compare(decoder.selectedIndex, 2)
-            verify(decoder.enabled)
+        function test_videoChoicesRemoved() {
+            for (const name of ["videoCodecChoice", "videoDecoderChoice", "videoHdrSwitch"])
+                verify(!findChild(page, name))
         }
 
         function test_actionErrorAndStartupNoticeExpire() {

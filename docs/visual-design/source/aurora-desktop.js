@@ -657,15 +657,6 @@
   const shortcutScope = find("[data-shortcut-scope]");
   shortcuts.addEventListener("change", () => { shortcutScope.disabled = !shortcuts.checked; });
 
-  const hdr = find("[data-stream-hdr]");
-  const decoder = find("[data-stream-decoder]");
-  let decoderBeforeHdr = decoder.value;
-  hdr.addEventListener("change", () => {
-    if (hdr.checked) decoderBeforeHdr = decoder.value;
-    decoder.value = hdr.checked ? "auto" : decoderBeforeHdr;
-    decoder.disabled = hdr.checked;
-  });
-
   const refreshActions = {
     device: {
       label: "正在刷新设备列表",
@@ -940,8 +931,6 @@ document.querySelector('[data-export-logs]').addEventListener('click', () => {
     bitrate.dispatchEvent(new Event("input"));
     framePacing.disabled = !vsync.checked;
     shortcutScope.disabled = !shortcuts.checked;
-    decoder.disabled = hdr.checked;
-    decoderBeforeHdr = decoder.value;
     const feedback = find("[data-settings-reset-notice]");
     clearTimeout(feedbackTimers.get(feedback));
     feedback.textContent = "已恢复默认设置";

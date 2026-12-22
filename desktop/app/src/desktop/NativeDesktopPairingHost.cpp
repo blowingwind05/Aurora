@@ -32,23 +32,30 @@ bool samePending(const Aurora::Host::PendingPairing &a, const Aurora::Host::Pend
         a.sourceIpv4 == b.sourceIpv4 && a.sourcePort == b.sourcePort;
 }
 
-template <class Host>
-void startPairingHostWhenReady(Host &listener, QElapsedTimer &retry, bool forceRetry)
-{
-    using Phase = typename Host::Phase;
-    if (listener.phase() == Phase::Failed && (forceRetry || retry.hasExpired(15000)))
-        listener.stop();
-    if (listener.phase() == Phase::Stopped) {
-        retry.start();
-        listener.start();
-    }
 }
+
+bool NativeDesktop::pairingHostReady() const
+{
+    if (!host || exitAfterSession || !pairingHostContext ||
+        pairingHostContext->enrollment != EnrollmentResult::Approved ||
+        !pendingHostGrantExpiration.isEmpty() || tailnetStatus.state != BackendState::Connected ||
+        !tailnetStatus.account || !(pairingHostContext->account == *tailnetStatus.account) ||
+        pairingHostContext->localAddress != tailnetStatus.localAddress)
+        return false;
+#ifdef Q_OS_WIN
+    if (!embeddedSelected)
+        return systemPairingHost && systemPairingHost->listening();
+#endif
+    return embeddedSelected && embeddedPairingHost && embeddedPairingHost->listening();
 }
 
 void NativeDesktop::initializePairingHost()
 {
     if (!host)
         return;
+    connect(&pairingHostRetry.timer, &QTimer::timeout, this, [this] {
+        refreshPairingHost(false, true);
+    });
     hostGrantExpirationRetry.setSingleShot(true);
     connect(&hostGrantExpirationRetry, &QTimer::timeout, this, &NativeDesktop::expireHostClientGrants);
     if (tailnet && tailnet->isAvailable()) {
@@ -75,7 +82,7 @@ void NativeDesktop::initializePairingHost()
 #endif
 }
 
-void NativeDesktop::refreshPairingHost(bool confirmed)
+void NativeDesktop::refreshPairingHost(bool confirmed, bool retryDue)
 {
     const bool useEmbedded = embeddedSelected && bool(embeddedPairingHost);
 #ifdef Q_OS_WIN
@@ -83,8 +90,10 @@ void NativeDesktop::refreshPairingHost(bool confirmed)
 #else
     constexpr bool useSystem = false;
 #endif
-    if (!useEmbedded && !useSystem)
+    if (!useEmbedded && !useSystem) {
+        if (pairingHostContext) retirePairingHost();
         return;
+    }
     const auto state = host->state();
     if (exitAfterSession || tailnetStatus.state != BackendState::Connected || !tailnetStatus.account ||
         tailnetStatus.localAddress.isNull() ||
@@ -113,7 +122,9 @@ void NativeDesktop::refreshPairingHost(bool confirmed)
          Aurora::Pairing::approvalId(pairingHostContext->scope) != Aurora::Pairing::approvalId(next.scope))) {
         scheduleHostGrantExpiration(next.sunshineSession);
     }
-    next.enrollment = same && !confirmed ? pairingHostContext->enrollment
+    if (!same || confirmed) pairingHostRetry.reset();
+    next.enrollment = same && !confirmed && !(retryDue && pairingHostContext->enrollment == EnrollmentResult::Unavailable)
+        ? pairingHostContext->enrollment
         : Aurora::Pairing::enrollLocalHost(directory, next.scope, confirmed);
     pairingHostContext = std::move(next);
     if (embeddedPairingHost)
@@ -123,20 +134,28 @@ void NativeDesktop::refreshPairingHost(bool confirmed)
         systemPairingHost->contextChanged();
 #endif
 
-    if (pairingHostContext->enrollment != EnrollmentResult::Approved || !pendingHostGrantExpiration.isEmpty() ||
-        tailnetBusy || pendingAdvertisement ||
-        (connection && !connection->launched))
+    if (pairingHostContext->enrollment == EnrollmentResult::NeedsConfirmation) {
+        pairingHostRetry.reset();
         return;
+    }
+    if (pairingHostContext->enrollment == EnrollmentResult::Unavailable) {
+        pairingHostRetry.schedule();
+        return;
+    }
+    if (!pendingHostGrantExpiration.isEmpty()) return;
+    // The embedded listener retries a busy RPC on its own tick. It can check
+    // the local host while the discovery broadcast or an outbound session starts.
     if (useEmbedded)
-        startPairingHostWhenReady(*embeddedPairingHost, pairingHostRetry, !same || confirmed);
+        pairingHostRetry.ensure(*embeddedPairingHost, retryDue || !same || confirmed);
 #ifdef Q_OS_WIN
     if (useSystem)
-        startPairingHostWhenReady(*systemPairingHost, pairingHostRetry, !same || confirmed);
+        pairingHostRetry.ensure(*systemPairingHost, retryDue || !same || confirmed);
 #endif
 }
 
 void NativeDesktop::retirePairingHost(bool expireGrants)
 {
+    pairingHostRetry.reset();
     const auto previous = std::exchange(pairingHostContext, std::nullopt);
     if (embeddedPairingHost && embeddedPairingHost->phase() != EmbeddedPairingHost::Phase::Stopped)
         embeddedPairingHost->stop();

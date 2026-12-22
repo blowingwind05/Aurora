@@ -230,7 +230,7 @@ class AuroraMainPagesTest {
             "127.0.0.1", 55000, canResize = true))
         ui.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                VideoSettings(active, {}, {}, {}, { _, _, _ -> }, {}, {})
+                VideoSettings(active, {}, {}, {}, { _, _, _, _ -> }, {}, {})
             }
         }
         fun checkFill(title: String, selected: Boolean) {
@@ -248,13 +248,38 @@ class AuroraMainPagesTest {
     }
 
     @Test
+    fun qualityPanelOrdersPictureControlsAndTogglesSessionHdr() {
+        var active by mutableStateOf(ActiveStreamSession(host, HostStreamProfile(host.id),
+            "127.0.0.1", 55000, safetySessionId = "test", canConfigureHdr = true))
+        ui.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                VideoSettings(active, {}, {}, {}, { mode, fps, chroma, hdr ->
+                    assertNull(mode)
+                    assertNull(fps)
+                    assertNull(chroma)
+                    active = active.copy(choices = active.choices.copy(hdr = hdr))
+                }, {}, {})
+            }
+        }
+        val order = listOf("色度采样", "视频码率", "自适应码率", "HDR")
+        val positions = order.map { ui.onNodeWithText(it).getUnclippedBoundsInRoot().top }
+        positions.zipWithNext().forEach { (above, below) -> check(above < below) }
+        ui.onNodeWithText("HDR 10-bit").assertDoesNotExist()
+        val hdr = ui.onNodeWithText("HDR").performScrollTo().assertIsOff()
+        hdr.performClick().assertIsOn()
+        hdr.performClick().assertIsOff()
+        ui.runOnIdle { active = active.copy(watchOnly = true) }
+        hdr.assertIsNotEnabled()
+    }
+
+    @Test
     fun streamControlsShowLatestChoiceAndAllowReversalWhileWaiting() {
         var active by mutableStateOf(ActiveStreamSession(host, HostStreamProfile(host.id),
             "127.0.0.1", 55000, safetySessionId = "test", videoChroma = 420))
         var requested: Boolean? = null
         ui.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                VideoSettings(active, {}, {}, {}, { _, _, chroma ->
+                VideoSettings(active, {}, {}, {}, { _, _, chroma, _ ->
                     active = active.copy(choices = active.choices.copy(chroma = chroma))
                 }, {}, {
                     requested = it
@@ -330,14 +355,12 @@ class AuroraMainPagesTest {
         listOf("默认分辨率", "默认帧率", "默认码率", "色度采样", "自适应码率").forEach {
             ui.onNodeWithText(it).assertDoesNotExist()
         }
-        ui.onNodeWithText("编码格式").assertExists()
-        ui.onNodeWithText("HDR 10-bit").performScrollTo().performClick().assertIsOn()
+        ui.onNodeWithText("编码格式").assertDoesNotExist()
         ui.onNodeWithText("默认输入方式").performScrollTo().performClick()
         ui.onNodeWithText("游戏键位").performScrollTo().performClick()
         ui.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
         ui.onNodeWithText("显示性能统计").assertDoesNotExist()
         ui.runOnIdle {
-            assertEquals(true, state.defaultVideo.hdr)
             assertEquals(TouchInputMode.GamingVkPlan, state.defaultInputMode)
         }
     }

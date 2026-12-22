@@ -449,13 +449,35 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_launchUrl(
     return url ? env->NewStringUTF(url) : nullptr;
 }
 
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_pickVideoFormat(
+    JNIEnv *, jobject, jint available, jint current, jboolean hdr, jint chroma, jboolean hdrLast) {
+    return aurora_video_pick_format(available, current, hdr, chroma, hdrLast);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_serverFormats(JNIEnv *, jobject, jint server) {
+    return aurora_video_formats_for_server(server);
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_formatDetails(JNIEnv *env, jobject, jint format) {
+    const auto base = aurora_video_base_format(format);
+    if (!base) return nullptr;
+    const jint data[] = {static_cast<jint>(base), static_cast<jint>(aurora_video_format_codec(format)),
+        aurora_video_format_hdr(format), static_cast<jint>(aurora_video_format_chroma(format))};
+    auto result = env->NewIntArray(4);
+    if (result) env->SetIntArrayRegion(result, 0, 4, data);
+    return result;
+}
+
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_io_github_blowingwind05_aurora_core_AuroraNative_displayQuery(
-    JNIEnv *env, jobject, jstring operation, jint id, jint width, jint height, jint fps, jint chroma) {
+    JNIEnv *env, jobject, jstring operation, jint id, jint width, jint height, jint fps, jint chroma, jint format) {
     const char *name = env->GetStringUTFChars(operation, nullptr);
     if (!name) return nullptr;
     aurora_display_query_t request{};
-    const bool valid = aurora_display_query_build_chroma(name, id, width, height, fps, chroma, &request);
+    const bool valid = aurora_display_query_build_format(name, id, width, height, fps, chroma, format, &request);
     env->ReleaseStringUTFChars(operation, name);
     if (!valid) return nullptr;
     auto cls = env->FindClass("java/lang/String");

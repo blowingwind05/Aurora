@@ -169,6 +169,10 @@ private slots:
     void displaySwitchAcceptsAlreadyCommittedReply();
     void displayHotFormat();
     void displayChroma();
+    void displayVideoFormats();
+    void formatRetryAndResize();
+    void formatPriorityAndRelease();
+    void formatHostRejection();
     void displaySelectionSupersedesCadence();
     void displayCadence_data();
     void displayCadence();
@@ -918,6 +922,226 @@ void SessionControlTests::displayHotFormat()
     QCOMPARE(finished.last().at(1).toBool(), true);
 }
 
+void SessionControlTests::formatHostRejection()
+{
+    FakeTransport transport;
+    transport.releaseNeedsReply = true;
+    auto &display = transport.core.display();
+    QSignalSpy finished(&display, &DisplaySessionController::formatChangeFinished);
+    auto state = displaySnapshot();
+    state.insert("videoFormat", AURORA_VF_H264_MAIN);
+    state.insert("videoFormats", AURORA_VF_H264_MAIN | AURORA_VF_H265_MAIN10 | AURORA_VF_AV1_MAIN10);
+    prepareDisplay(transport, state);
+    display.setVideoFormats(AURORA_VF_ALL);
+    const auto plan = display.planVideoFormat({}, {{"hdr", "on"}}, {}, "hdr");
+    QVERIFY(plan && display.beginDisplaySwitch("1", plan->format));
+    auto rejection = state;
+    rejection.insert("status", "mode-unavailable");
+    QSet<quint32> attempted;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayPause));
+        display.beginPausedDisplaySwitch(true);
+        display.beginPreparedVideoFormat(true);
+        const auto vf = transport.request(Channel::Display).display.format;
+        QVERIFY(vf && !attempted.contains(vf));
+        attempted.insert(vf);
+        replyDisplay(transport, rejection);
+        QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayRelease));
+        QVERIFY(!transport.busy(Channel::Display));
+        display.confirmDisplayRelease(true);
+        if (!attempt) {
+            QVERIFY(finished.isEmpty());
+            QVERIFY(transport.busy(Channel::Display));
+            QCOMPARE(transport.request(Channel::Display).display.operation, QString("list"));
+            replyDisplay(transport, state);
+        }
+    }
+    QCOMPARE(finished.size(), 1);
+    QVERIFY(!finished.first()[0].toBool());
+    QVERIFY(!display.switchActive());
+    QCOMPARE(transport.restoreAttempts, 0);
+}
+
+void SessionControlTests::formatPriorityAndRelease()
+{
+    for (const bool hdrLast : {false, true}) {
+        FakeTransport transport;
+        transport.releaseNeedsReply = true;
+        auto &display = transport.core.display();
+        QSignalSpy stopped(&display, &DisplaySessionController::stopRequested);
+        QSignalSpy finished(&display, &DisplaySessionController::formatChangeFinished);
+        auto state = displaySnapshot();
+        state.insert("videoFormat", AURORA_VF_H264_MAIN);
+        state.insert("videoFormats", AURORA_VF_H264_MAIN | AURORA_VF_H265_MAIN10 |
+                     AURORA_VF_H265_REXT10_444 | AURORA_VF_H264_HIGH8_444);
+        prepareDisplay(transport, state);
+        display.setVideoFormats(AURORA_VF_ALL);
+        const auto plan = display.planVideoFormat({}, {{"hdr", "on"}, {"chroma", "444"}}, {},
+                                                  hdrLast ? "hdr" : "chroma");
+        QVERIFY(plan && display.beginDisplaySwitch("1", plan->format));
+        display.beginPausedDisplaySwitch(true);
+        display.beginPreparedVideoFormat(false);
+        display.beginPreparedVideoFormat(true);
+        const auto actual = transport.request(Channel::Display).display;
+        QCOMPARE(actual.format, quint32(hdrLast ? AURORA_VF_H265_MAIN10 : AURORA_VF_H264_HIGH8_444));
+        QCOMPARE(actual.chroma, hdrLast ? 420 : 444);
+        state.insert("status", "mode-unavailable");
+        replyDisplay(transport, state);
+        display.confirmDisplayRelease(false);
+        QVERIFY(finished.isEmpty());
+        display.confirmDisplayRelease(false);
+        QCOMPARE(finished.size(), 1);
+        QVERIFY(!finished.first()[0].toBool());
+        QCOMPARE(transport.commands.count(QByteArray(StreamSession::DisplayRelease)), 2);
+        QVERIFY(!display.state().value("canConfigure").toBool());
+        QVERIFY(!display.requestDisplay("select", "2"));
+        QVERIFY(stopped.isEmpty());
+        QCOMPARE(transport.restoreAttempts, 0);
+    }
+    FakeTransport transport;
+    auto &display = transport.core.display();
+    auto state = displaySnapshot();
+    state.insert("videoFormat", AURORA_VF_H265_REXT10_444);
+    state.insert("videoFormats", AURORA_VF_H265_REXT10_444 | AURORA_VF_H264_MAIN);
+    prepareDisplay(transport, state);
+    display.setVideoFormats(AURORA_VF_ALL);
+    const auto down = display.planVideoFormat({{"chroma", "444"}}, {{"chroma", "420"}}, {}, "chroma");
+    QVERIFY(down && !down->alreadyCurrent);
+    QCOMPARE(down->format.format, quint32(AURORA_VF_H264_MAIN));
+    QCOMPARE(down->format.chroma, 420);
+}
+
+void SessionControlTests::formatRetryAndResize()
+{
+    FakeTransport transport;
+    auto &display = transport.core.display();
+    auto state = displaySnapshot();
+    state.insert("videoFormat", AURORA_VF_H264_MAIN);
+    state.insert("videoFormats", AURORA_VF_H264_MAIN | AURORA_VF_H265_MAIN10 | AURORA_VF_AV1_MAIN10);
+    prepareDisplay(transport, state);
+    display.setVideoFormats(AURORA_VF_ALL);
+    display.setPresentedVideoFormat(AURORA_VF_H265_MAIN10);
+    QVERIFY(!display.availableVideoFormats());
+    display.setPresentedVideoFormat(AURORA_VF_H264_MAIN);
+    const auto plan = display.planVideoFormat({}, {{"hdr", "on"}}, {}, "hdr");
+    QVERIFY(plan && plan->format.format);
+    QVERIFY(display.beginDisplaySwitch("1", plan->format));
+    display.beginPausedDisplaySwitch(true);
+    const auto first = transport.commands.last();
+    display.beginPreparedVideoFormat(false);
+    QVERIFY(transport.commands.last() != first);
+    QVERIFY(transport.commands.last().startsWith(QByteArray(StreamSession::VideoFormatPrepare) + "1920,1080,60,420,"));
+    QVERIFY(!transport.busy(Channel::Display));
+    display.beginPreparedVideoFormat(false);
+    QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayRelease));
+    QVERIFY(display.beginDisplaySwitch("1", plan->format));
+    display.beginPausedDisplaySwitch(true);
+    QCOMPARE(transport.commands.last(), first);
+    display.reset();
+    QVERIFY(display.requestDisplay("list"));
+    replyDisplay(transport, state);
+    display.setVideoFormats(AURORA_VF_ALL);
+    QVERIFY(display.beginDisplaySwitch("1", {2560, 1440, 60}));
+    display.beginPausedDisplaySwitch(true);
+    QCOMPARE(transport.commands.last(), QByteArray(StreamSession::VideoFormatPrepare) + "2560,1440,60,420,1\n");
+    display.beginPreparedVideoFormat(true);
+    QCOMPARE(transport.request(Channel::Display).display.format, quint32(AURORA_VF_H264_MAIN));
+    auto pending = state;
+    pending.insert("status", "pending");
+    pending.insert("pendingDisplayId", 1);
+    pending.insert("switchGeneration", 45);
+    pending.insert("firstFrame", 70);
+    replyDisplay(transport, pending);
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1500);
+    // A contradictory commit must restore the old size and VF behind the barrier.
+    state.insert("switchGeneration", 45);
+    replyDisplay(transport, state);
+    QCOMPARE(transport.commands.last(), QByteArray(StreamSession::VideoFormatPrepare) + "1920,1080,60,420,1\n");
+    display.beginPreparedVideoFormat(true);
+    QCOMPARE(transport.request(Channel::Display).display.width, 1920);
+    QCOMPARE(transport.request(Channel::Display).display.format, quint32(AURORA_VF_H264_MAIN));
+    QCOMPARE(transport.restoreAttempts, 0);
+}
+
+void SessionControlTests::displayVideoFormats()
+{
+    for (bool success : {true, false}) {
+        FakeTransport transport;
+        transport.releaseNeedsReply = true;
+        auto &display = transport.core.display();
+        QSignalSpy finished(&display, &DisplaySessionController::formatChangeFinished);
+        QSignalSpy stopped(&display, &DisplaySessionController::stopRequested);
+        auto inventory = displaySnapshot();
+        inventory.insert("videoFormat", AURORA_VF_H264_HIGH8_444);
+        prepareDisplay(transport, inventory);
+        const QVariantMap current{{"hdr", "off"}, {"chroma", "444"}};
+        const QVariantMap requested{{"hdr", "on"}, {"chroma", "444"}};
+        const auto plan = [&](const QString &key) { return display.planVideoFormat(current, requested, {}, key); };
+        QVERIFY(!plan("hdr"));
+        inventory.insert("videoFormats", AURORA_VF_H264_HIGH8_444 | AURORA_VF_H265_MAIN10 | AURORA_VF_AV1_HIGH10_444);
+        QVERIFY(display.requestDisplay("list"));
+        replyDisplay(transport, inventory);
+        QVERIFY(!plan("hdr"));
+        display.setVideoFormats(AURORA_VF_H264_HIGH8_444 | AURORA_VF_H265_MAIN10);
+        QVERIFY(plan("hdr") && plan("chroma"));
+        QCOMPARE(plan("hdr")->format.format, quint32(AURORA_VF_H265_MAIN10));
+        QCOMPARE(plan("chroma")->format.format, quint32(AURORA_VF_H264_HIGH8_444));
+        display.setVideoFormats(AURORA_VF_ALL);
+        const auto target = plan("hdr");
+        QVERIFY(target && !target->alreadyCurrent);
+        QCOMPARE(target->format.format, quint32(AURORA_VF_AV1_HIGH10_444));
+        QVERIFY(display.beginDisplaySwitch(target->displayId, target->format));
+        display.beginPausedDisplaySwitch(true);
+        const auto present = [&](quint32 vf, int generation) {
+            QCOMPARE(transport.commands.last(), QByteArray(StreamSession::VideoFormatPrepare) +
+                     "1920,1080,60,444," + QByteArray::number(vf) + '\n');
+            display.beginPreparedVideoFormat(true);
+            const auto change = transport.request(Channel::Display).display;
+            QCOMPARE(change.operation, QString("configure"));
+            QCOMPARE(change.format, vf);
+            QCOMPARE(change.chroma, 444);
+            auto pending = inventory;
+            pending.insert("status", "pending");
+            pending.insert("pendingDisplayId", 1);
+            pending.insert("switchGeneration", generation);
+            pending.insert("firstFrame", 42);
+            replyDisplay(transport, pending);
+            QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayPresent) +
+                     QByteArray::number(generation) + ",42\n");
+            QVERIFY(finished.isEmpty());
+            QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1500);
+        };
+        present(AURORA_VF_AV1_HIGH10_444, 12);
+        inventory.insert("switchGeneration", 12);
+        if (success) inventory.insert("videoFormat", AURORA_VF_AV1_HIGH10_444);
+        replyDisplay(transport, inventory);
+        if (!success) {
+            // Same geometry and sampling, but the wrong codec must roll back.
+            present(AURORA_VF_H264_HIGH8_444, 13);
+            inventory.insert("switchGeneration", 13);
+            replyDisplay(transport, inventory);
+        }
+        QVERIFY(finished.isEmpty());
+        display.confirmDisplayRelease(true);
+        if (!success) {
+            // The previous generation has been presented and released. Only
+            // now may the next candidate be staged, after a fresh inventory.
+            QVERIFY(finished.isEmpty());
+            QCOMPARE(transport.request(Channel::Display).display.operation, QString("list"));
+            replyDisplay(transport, inventory);
+            QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayPause));
+            display.beginPausedDisplaySwitch(true);
+            QCOMPARE(transport.commands.last(), QByteArray(StreamSession::VideoFormatPrepare) + "1920,1080,60,420,512\n");
+            display.beginPreparedVideoFormat(false);
+            display.confirmDisplayRelease(true);
+        }
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(finished.first()[0].toBool(), success);
+        QCOMPARE(transport.restoreAttempts, 0);
+        QVERIFY(stopped.isEmpty());
+    }
+}
+
 void SessionControlTests::displayChroma()
 {
     for (const int target : {420, 444}) {
@@ -1101,9 +1325,11 @@ void SessionControlTests::displayRestoresFormatWhenPresentationFails()
     pending.insert("switchGeneration", 12);
     pending.insert("firstFrame", 0);
     replyDisplay(transport, pending);
-    QCOMPARE(transport.restoreAttempts, 1);
+    QCOMPARE(transport.restoreAttempts, 0);
     QCOMPARE(stopped.size(), 0);
-    QCOMPARE(finished.size(), 0);
+    QCOMPARE(finished.size(), 1);
+    QVERIFY(!finished.first()[0].toBool());
+    QVERIFY(!display.state().value("canConfigure").toBool());
     QVERIFY(!display.switchActive());
 }
 

@@ -39,6 +39,11 @@ int main(void) {
     CHECK(aurora_video_format_action(true, true, false, false, false) == AURORA_VIDEO_FORMAT_BLOCKED);
     CHECK(aurora_video_format_action(true, true, false, true, true) == AURORA_VIDEO_FORMAT_BLOCKED);
 
+    const char *format_keys[] = {"hdr", "chroma", "format", "video-codec", "video-decoder"};
+    for (size_t i = 0; i < sizeof(format_keys) / sizeof(*format_keys); ++i) {
+        CHECK(aurora_video_replacement_action(format_keys[i], true, false, true, false, false) == AURORA_VIDEO_KEEP_CURRENT);
+        CHECK(aurora_video_replacement_action(format_keys[i], false, false, true, false, false) == AURORA_VIDEO_KEEP_CURRENT);
+    }
     CHECK(aurora_video_replacement_action("fps", false, true, false, true, true) == AURORA_VIDEO_KEEP_CURRENT);
     CHECK(aurora_video_replacement_action("resolution", true, false, true, false, false) == AURORA_VIDEO_KEEP_CURRENT);
     CHECK(aurora_video_replacement_action("bitrate", false, false, true, false, false) == AURORA_VIDEO_KEEP_CURRENT);

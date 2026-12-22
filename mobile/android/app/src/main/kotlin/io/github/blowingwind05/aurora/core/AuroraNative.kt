@@ -155,6 +155,7 @@ object AuroraNative {
             ptsMs: Long,
             hostLatencyTenthMs: Int,
             hdrActive: Boolean,
+            videoFormat: Int,
         ): Int
         fun onAudioSetup(sampleRate: Int, channels: Int, samplesPerFrame: Int, opusHead19: ByteArray)
         fun onAudioOpus(opusPacket: ByteArray)
@@ -220,7 +221,11 @@ object AuroraNative {
     external fun beginTopology(state: ByteArray?, previous: Int, off: Boolean, timing: IntArray): ByteArray
     external fun observeTopology(state: ByteArray, rows: IntArray, active: Int, settled: Boolean, select: Boolean): Int
     external fun launchUrl(status: String, resume: Boolean, children: Array<String>): String?
-    external fun displayQuery(operation: String, id: Int, width: Int, height: Int, fps: Int, chroma: Int): Array<String>?
+    external fun pickVideoFormat(available: Int, current: Int, hdr: Boolean, chroma: Int, hdrLast: Boolean): Int
+    external fun serverFormats(server: Int): Int
+    external fun formatDetails(format: Int): IntArray?
+    external fun displayQuery(operation: String, id: Int, width: Int, height: Int, fps: Int,
+                              chroma: Int, format: Int = 0): Array<String>?
     external fun cadenceFollowup(requested: Int, actual: Int, supported: Boolean): Int
     external fun advanceDisplay(state: IntArray, active: Int, pending: Int, generation: Int, affected: Int,
         frame: Boolean, settled: Boolean, present: Boolean, virtual: Boolean, ready: Boolean, removable: Boolean,
@@ -602,6 +607,9 @@ object AuroraNative {
     fun interruptMoonlightSession() {
         if (jniLoaded) nativeInterruptMoonlightSession()
     }
+
+    external fun prepareVideoFormat(format: Int): Int
+    external fun commitVideoFormat(format: Int, firstFrame: Int): Int
 
     fun requestIdrFrame() {
         if (jniLoaded) nativeRequestIdr()

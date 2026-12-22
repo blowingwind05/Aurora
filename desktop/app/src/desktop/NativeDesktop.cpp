@@ -181,17 +181,23 @@ void NativeDesktop::start(bool packaged)
                         tailnetFeedback = tr("无法退出 Tailscale，请刷新状态后重试。");
                     readTailnet();
                 });
+        advertisementRetry.setSingleShot(true);
+        advertisementRetry.setInterval(500);
+        connect(&advertisementRetry, &QTimer::timeout, this, &NativeDesktop::syncEmbeddedHost);
         connect(tailnet.get(), &EmbeddedStatusClient::hostFinished, this,
                 [this](quint64 generation, StatusError error) {
                     if (!pendingAdvertisement)
                         return;
-                    const auto next = *pendingAdvertisement;
+                    auto &next = *pendingAdvertisement;
                     if (error == StatusError::None)
-                        embeddedHostBound = next.hosting;
+                        embeddedHostBound = next.bindRelay;
+                    next.hosting = next.bindRelay && embeddedSelected && next.account == tailnetStatus.account &&
+                        pairingHostReady();
                     if (error != StatusError::None || generation != tailnetGeneration ||
                         !tailnet->requestPublish(generation, next.account.has_value(), next.account,
                             next.account && localPresence ? localPresence->announcementPacket(next.hosting) : QByteArray{})) {
                         pendingAdvertisement.reset();
+                        advertisementRetry.start();
                         resumeTailnetAfterRetirement();
                     }
                 });
@@ -204,6 +210,9 @@ void NativeDesktop::start(bool packaged)
                     if (error == StatusError::None && generation == tailnetGeneration) {
                         advertisedHost = completed;
                         publishHostState();
+                    } else {
+                        advertisedHost = {};
+                        advertisementRetry.start();
                     }
                     resumeTailnetAfterRetirement();
                 });
@@ -497,7 +506,7 @@ void NativeDesktop::publishHostState()
     snapshot.insert(QStringLiteral("host"), hostState);
     sleepPrevention.setHostActive(ready);
     if (localPresence)
-        localPresence->setHosting(ready);
+        localPresence->setHosting(ready && pairingHostReady());
     refreshHostWallpaper();
     syncEmbeddedHost();
     emit stateChanged(snapshot);
@@ -1060,17 +1069,25 @@ void NativeDesktop::applyTailnetStatus(quint64 generation, const aurora::tailsca
 
 void NativeDesktop::syncEmbeddedHost()
 {
-    if (!tailnet || !localPresence || pendingAdvertisement || tailnetBusy || (connection && !connection->launched))
+    if (!tailnet || !localPresence || pendingAdvertisement)
         return;
     EmbeddedAdvertisement next;
-    if (embeddedSelected && tailnetStatus.account) {
+    if (embeddedSelected && tailnetStatus.account && tailnetStatus.state == BackendState::Connected) {
         next.account = tailnetStatus.account;
-        next.hosting = host && host->state().phase == LifecycleController::Phase::Ready;
+        next.bindRelay = host && host->state().phase == LifecycleController::Phase::Ready;
+        next.hosting = next.bindRelay && pairingHostReady();
     }
-    if (next == advertisedHost && embeddedHostBound == next.hosting)
+    if (next == advertisedHost && embeddedHostBound == next.bindRelay) {
+        advertisementRetry.stop();
         return;
-    if (tailnet->requestHost(tailnetGeneration, next.hosting))
+    }
+    // A listener outage withdraws the offer without closing active media relays.
+    if (!tailnetBusy && tailnet->requestHost(tailnetGeneration, next.bindRelay)) {
+        advertisementRetry.stop();
         pendingAdvertisement = next;
+    } else if (!exitAfterSession && !advertisementRetry.isActive()) {
+        advertisementRetry.start();
+    }
 }
 
 void NativeDesktop::resumeTailnetAfterRetirement()
@@ -1750,16 +1767,12 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
     QString floatingBallFeedback;
     QString fullScreenTopBarRevealFeedback;
     QString adaptiveFeedback;
-    QString pictureFeedback;
     if (action == QLatin1String("set-close-to-tray")) {
         if (!trayAvailable || !value.isBool() || !preferences.setCloseToTray(value.toBool()))
             closeFeedback = tr("无法更改关闭窗口的设置。");
     } else if (action == QLatin1String("set-fullscreen-floating-ball")) {
         if (!value.isBool() || !preferences.setFullScreenFloatingBall(value.toBool()))
             floatingBallFeedback = tr("无法保存悬浮球设置。");
-    } else if (action == "set-video-codec" || action == "set-video-decoder" || action == "set-hdr") {
-        if (!value.isString() || !streamPreferences.set(action.mid(4), value.toString()))
-            pictureFeedback = tr("无法保存画面设置。");
     } else if (action == QLatin1String("set-adaptive-bitrate")) {
         if (!value.isBool() || !preferences.setAdaptiveBitrateEnabled(value.toBool()))
             adaptiveFeedback = tr("无法保存自适应码率设置。");
@@ -1807,7 +1820,6 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
     }
 
     preferenceRequestId = id;
-    const auto picture = streamPreferences.read();
     tray.setVisible(trayAvailable && preferences.closeToTray());
     snapshot.insert(QStringLiteral("generalSettings"), QVariantMap{
         {QStringLiteral("acknowledgedRequestId"), id},
@@ -1817,10 +1829,6 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
         {QStringLiteral("fullScreenTopBarReveal"), preferences.fullScreenTopBarReveal()},
         {QStringLiteral("adaptiveBitrateEnabled"), preferences.adaptiveBitrateEnabled()},
         {QStringLiteral("adaptiveFeedback"), adaptiveFeedback},
-        {QStringLiteral("videoCodec"), picture.value(QStringLiteral("video-codec"))},
-        {QStringLiteral("videoDecoder"), picture.value(QStringLiteral("video-decoder"))},
-        {QStringLiteral("hdrEnabled"), picture.value(QStringLiteral("hdr")) == "on"},
-        {QStringLiteral("pictureFeedback"), pictureFeedback},
         {QStringLiteral("fullScreenTopBarRevealFeedback"), fullScreenTopBarRevealFeedback},
         {QStringLiteral("trayAvailable"), trayAvailable},
         {QStringLiteral("startupEnabled"), startupEnabled},

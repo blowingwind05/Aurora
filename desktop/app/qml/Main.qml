@@ -120,7 +120,6 @@ AuroraMainWindow {
             onSleepModeRequested: function(mode) { shell.requestPreference("set-sleep-mode", mode) }
             onFullScreenFloatingBallRequested: function(enabled) { shell.requestPreference("set-fullscreen-floating-ball", enabled) }
             onFullScreenTopBarRevealRequested: function(enabled) { shell.requestPreference("set-fullscreen-top-bar-reveal", enabled) }
-            onPictureRequested: function(key, value) { shell.requestPreference("set-" + key, value) }
         }
     }
 

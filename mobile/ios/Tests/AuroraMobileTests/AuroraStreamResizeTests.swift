@@ -64,6 +64,51 @@ final class AuroraStreamResizeTests: XCTestCase {
         XCTAssertEqual(VideoChroma.output(try XCTUnwrap(image)), .c420)
     }
 
+    @MainActor func testExplicitFormatCommitGatesDecoderAndRollback() async throws {
+        let video = AuroraStreamVideo()
+        let avc = try XCTUnwrap(Data(base64Encoded: Self.key))
+        let delta = try XCTUnwrap(Data(base64Encoded: Self.delta))
+        video.begin()
+        defer { video.stop() }
+        video.setup(format: 1, fps: 60, width: 128, height: 96)
+        XCTAssertFalse(video.prepareResize(width: 128, height: 96, fps: 60, chroma: .c444, format: 512))
+        XCTAssertTrue(video.prepareResize(width: 128, height: 96, fps: 60, chroma: .c420, format: 512))
+        XCTAssertNotEqual(video.submit(avc, number: 5, isIDR: true, ptsMs: 0, wire: 512), 0)
+        XCTAssertFalse(video.armResize(generation: 8, firstFrame: 6, width: 128, height: 96, fps: 60,
+                                       commit: { _ in false }))
+        XCTAssertEqual(video.liveCodec, .h264)
+        XCTAssertTrue(video.armResize(generation: 8, firstFrame: 6, width: 128, height: 96, fps: 60,
+                                      commit: { $0 == 512 }))
+        XCTAssertEqual(video.liveCodec, .hevc)
+        XCTAssertEqual(video.submit(avc, number: 5, isIDR: true, ptsMs: 0, wire: 1), 0)
+        XCTAssertNotEqual(video.submit(avc, number: 6, isIDR: true, ptsMs: 1, wire: 1), 0)
+        XCTAssertNotEqual(video.submit(delta, number: 7, isIDR: false, ptsMs: 2, wire: 512), 0)
+        XCTAssertFalse(video.confirmedChromaFrame)
+        XCTAssertTrue(video.finishResize(applied: false))
+        XCTAssertEqual(video.liveCodec, .h264)
+        XCTAssertTrue(video.prepareResize(width: 128, height: 96, fps: 60, chroma: .c420, format: 1))
+        XCTAssertTrue(video.armResize(generation: 9, firstFrame: 10, width: 128, height: 96, fps: 60,
+                                      commit: { $0 == 1 }))
+        XCTAssertNotEqual(video.submit(avc, number: 10, isIDR: true, ptsMs: 3, wire: 512), 0)
+        XCTAssertEqual(video.submit(avc, number: 11, isIDR: true, ptsMs: 4, wire: 1), 0)
+    }
+
+    @MainActor func testFullSetupAcceptsOnlyNegotiatedFullSampling() async throws {
+        let video = AuroraStreamVideo()
+        let key = try XCTUnwrap(Data(base64Encoded: ChromaSupport.av1Probes[2].1))
+        video.begin()
+        defer { video.stop() }
+        video.setup(format: 0x4000, fps: 60, width: 256, height: 144)
+        XCTAssertEqual(video.liveCodec, .av1)
+        XCTAssertNotEqual(video.submit(key, number: 1, isIDR: true, ptsMs: 0, wire: 0x8000), 0)
+        XCTAssertEqual(video.submit(key, number: 2, isIDR: true, ptsMs: 1, wire: 0x4000), 0)
+        XCTAssertNotEqual(video.submit(key, number: 3, isIDR: true, ptsMs: 2, wire: 0x1000), 0)
+        video.stop()
+        video.begin()
+        video.setup(format: 0x1000, fps: 60, width: 256, height: 144)
+        XCTAssertNotEqual(video.submit(key, number: 4, isIDR: true, ptsMs: 3, wire: 0x4000), 0)
+    }
+
     func testBothDecodedDimensionsMustMatch() throws {
         let format = AuroraResizeFormat(width: 128, height: 96, fps: 60)
         for (width, height) in [(128, 96), (128, 98), (130, 96)] {

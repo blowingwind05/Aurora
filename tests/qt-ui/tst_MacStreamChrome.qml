@@ -65,7 +65,7 @@ Item {
             startSettings()
             settings.clear()
             verify(!findChild(menu, "codecSelect"))
-            verify(!findChild(menu, "hdr"))
+            verify(!findChild(menu, "hdr").enabled)
             click(menu, "adaptiveBitrate")
             compare(Array.from(settings.signalArguments[0]), ["adaptive-bitrate", "off"])
             menu.controlState = Object.assign({}, menu.controlState, {companion: {adaptiveBitrateEnabled: false}})
@@ -194,6 +194,26 @@ Item {
                 compare(slider.value, 20500)
             }
             menu.bitrateRequested.disconnect(receive)
+            finishSettings()
+        }
+
+        function test_hdrIndependentOfChroma() {
+            startSettings()
+            const initial = menu.controlState
+            const hdr = findChild(menu, "hdr")
+            verify(hdr && !hdr.enabled)
+            menu.controlState = Object.assign({}, initial, {canConfigureHdr: true, canConfigureChroma: false})
+            tryCompare(hdr, "enabled", true)
+            verify(!findChild(menu, "chroma:444").enabled)
+            settings.clear()
+            tryVerify(() => hdr.mapToItem(menu, 0, hdr.height).y <= menu.height && hdr.y > 0)
+            waitForRendering(menu)
+            click(menu, "hdr")
+            tryCompare(settings, "count", 1)
+            compare(Array.from(settings.signalArguments[0]), ["hdr", "on"])
+            menu.controlState = Object.assign({}, menu.controlState,
+                {preferences: Object.assign({}, initial.preferences, {hdr: "on"})})
+            tryVerify(() => hdr.Accessible.checked)
             finishSettings()
         }
 

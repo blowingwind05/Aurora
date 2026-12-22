@@ -74,7 +74,7 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     }
 
     public static func detectHardwareCodecs() -> (av1: Bool, hevc: Bool) {
-        (false, VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC))
+        (AuroraVideoCodec.hardwareAV1, VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC))
     }
 
     private func prepareHaptics() {
@@ -114,6 +114,7 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         riAesKey16: Data,
         riAesIv16: Data,
         epoch: UUID = UUID(),
+        av1Failure: (@MainActor @Sendable (UInt32) -> Void)? = nil,
         firstPresentation: (@MainActor @Sendable () -> Void)? = nil,
         connectionChanged: (@MainActor @Sendable (Bool) -> Void)? = nil
     ) {
@@ -129,9 +130,11 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         self.watchOnly = watchOnly
         streamAudio.beginSession(watchOnly: watchOnly)
         video.begin()
+        video.av1Failure = av1Failure
         video.onFirstPresentation = firstPresentation
         let mask = plan.formats
         let hdr = plan.hdr
+        let wide = plan.yuv444
 
         let bridge = AuroraNativeBridge.shared
         playbackCookie = bridge.playback.start({ [weak self] cookie in
@@ -149,7 +152,7 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
                 bitrateKbps: bitrateKbps,
                 supportedFormats: mask,
                 hdrEnabled: hdr,
-                yuv444Enabled: false,
+                yuv444Enabled: wide,
                 surround51: surround51,
                 remoteStream: relayBasePort > 0 || MobileAddressKind(address) == .publicIPv6,
                 riAesKey16: riAesKey16,
@@ -212,9 +215,10 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         isIdr: Bool,
         ptsMs: UInt64,
         hostLatencyTenthMs: UInt16,
-        hdrActive: Bool
+        hdrActive: Bool,
+        videoFormat: UInt32
     ) -> Int32 {
-        video.submit(annexB, number: frameNumber, isIDR: isIdr, ptsMs: ptsMs)
+        video.submit(annexB, number: frameNumber, isIDR: isIdr, ptsMs: ptsMs, wire: videoFormat, hdr: hdrActive)
     }
 
     public func onAudioSetup(sampleRate: Int32, channels: Int32, samplesPerFrame: Int32, opusHead19: Data) {
@@ -251,7 +255,9 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         #endif
     }
 
-    public func onHdrMode(enabled: Bool) {}
+    public func onHdrMode(enabled: Bool) {
+        if video.setHDR(enabled) { aurora_ml_request_idr() }
+    }
 
     public func onMotionState(controllerNumber: UInt16, motionType: UInt8, rateHz: UInt16) {
         updateMotionUpdates(shouldRun: rateHz > 0 || gyroEnabled)
@@ -265,12 +271,20 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         prepareResize(width: width, height: height, fps: fps, chroma: nil)
     }
 
+    @MainActor var presentedHDR: Bool { video.presentedHDR }
+    @MainActor var presentedFormat: UInt32? { video.presentedFormat }
     var liveCodec: VideoCodecOption? { video.liveCodec }
     var confirmedChromaFrame: Bool { video.confirmedChromaFrame }
 
-    func prepareResize(width: Int32, height: Int32, fps: Int32, chroma: VideoChroma?) -> Bool {
+    func prepareResize(width: Int32, height: Int32, fps: Int32, chroma: VideoChroma?, format: UInt32 = 0) -> Bool {
         connectionLock.withLock {
-            connectedStream != nil && video.prepareResize(width: width, height: height, fps: fps, chroma: chroma)
+            guard connectedStream != nil,
+                  video.prepareResize(width: width, height: height, fps: fps, chroma: chroma, format: format) else { return false }
+            if format != 0 && aurora_ml_prepare_video_format(format) != 0 {
+                _ = video.finishResize(applied: false)
+                return false
+            }
+            return true
         }
     }
 
@@ -279,7 +293,8 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         connectionLock.withLock {
             guard connectedStream != nil,
                   video.armResize(generation: generation, firstFrame: firstFrame,
-                                  width: width, height: height, fps: fps) else { return false }
+                                  width: width, height: height, fps: fps,
+                                  commit: { aurora_ml_commit_video_format($0, firstFrame) == 0 }) else { return false }
             // The first IDR may have beaten the control reply on a static desktop.
             aurora_ml_request_idr()
             return true
@@ -288,7 +303,12 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
 
     public func finishResize(applied: Bool) {
         connectionLock.withLock {
-            if video.finishResize(applied: applied), connectedStream != nil { aurora_ml_request_idr() }
+            let explicit = video.preparedFormat != 0
+            let needsIDR = video.finishResize(applied: applied)
+            if connectedStream != nil {
+                if explicit && !applied { _ = aurora_ml_prepare_video_format(0) }
+                if needsIDR { aurora_ml_request_idr() }
+            }
         }
     }
 
@@ -304,9 +324,9 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     func sendAbsoluteMouse(x: Float, y: Float) {
         guard !watchOnly else { return }
         func coordinate(_ value: Float) -> Int16 {
-            Int16((min(1, max(0, value)) * 10000).rounded())
+            Int16((min(1, max(0, value)) * 32766).rounded())
         }
-        _ = aurora_ml_send_mouse_position(coordinate(x), coordinate(y), 10000, 10000)
+        _ = aurora_ml_send_mouse_position(coordinate(x), coordinate(y), 32767, 32767)
     }
 
     public func sendMouseButton(button: UInt8, pressed: Bool) {
@@ -472,6 +492,7 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         onStreamTerminated()
         streamAudio.stop()
         updateMotionUpdates(shouldRun: false)
+        video.av1Failure = nil
         video.onFirstPresentation = nil
         video.stop()
     }

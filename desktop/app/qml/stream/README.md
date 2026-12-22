@@ -35,15 +35,16 @@ Stream.StreamSessionChrome {
 
 ### 控制中心的画质设置
 
-画质区只保留分辨率、帧率、码率和自适应码率开关。编码、解码和 HDR 在主设置中配置。自适应码率以用户设定的码率为恢复上限，临时下调不覆盖用户偏好。
+画质页提供分辨率、帧率、色度采样和码率。自适应码率和 HDR 在独立开关区。系统自动选择编解码路径。自适应码率以用户设定的码率为恢复上限，临时下调不覆盖用户偏好。
 
-Windows NVENC 原地调整码率。Windows QSV、AMF、MF 和软件编码器，以及 macOS VideoToolbox 和软件编码器，均由候选编码器等待 IDR 帧后接手。等待可跨多个输入帧，界面以宿主确认为准。普通拒绝时恢复已确认值并继续播放，不重连。若分辨率或帧率切换后无法确认新画面是否已呈现，控制器仍可能按原配置重连以恢复播放。详见[即时码率与实时画质协议](../../../../docs/protocol-design/live-bitrate.md)。各编码器仍待真机验收。
+Windows NVENC 原地调整码率。Windows QSV、AMF、MF 和软件编码器，以及 macOS VideoToolbox 和软件编码器，均由候选编码器等待 IDR 帧后接手。等待可跨多个输入帧，界面以宿主确认为准。普通拒绝时恢复已确认值并继续播放，不重连。格式切换失败时在原会话内恢复上一组已确认参数。重新配置视频管线不重新启动播放器。详见[即时码率与实时画质协议](../../../../docs/protocol-design/live-bitrate.md)。各编码器仍待真机验收。
 
 ### 设置与请求信号
 
 | 输入 | 请求信号 | 生效时机 |
 | --- | --- | --- |
 | `preferences.resolution`、`frameRate`、`bitrate` | `resolutionRequested(string resolution)`、`frameRateRequested(int fps)`、`bitrateRequested(int kbps)` | 当前会话，等待热调确认 |
+| `preferences.hdr` | `hdrRequested(string value)` | on / off，与色度共同选择编解码格式 |
 | `preferences.chroma` | `chromaRequested(string value)` | 4:2:0 / 4:4:4，会话内提交并等待呈现确认 |
 | `adaptiveBitrateEnabled` | `adaptiveBitrateEnabledRequested(bool enabled)` | 当前会话，自动调整依赖宿主码率控制能力 |
 | `remoteAudioMuted` | `remoteAudioMutedRequested(bool muted)` | 播放固定为立体声；兼容静音在下次连接生效 |

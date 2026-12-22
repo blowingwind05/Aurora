@@ -2,6 +2,7 @@
 package io.github.blowingwind05.aurora.protocol
 
 import io.github.blowingwind05.aurora.model.RemoteDisplay
+import io.github.blowingwind05.aurora.media.VideoFormat
 import io.github.blowingwind05.aurora.core.AuroraNative
 import kotlinx.serialization.json.*
 
@@ -40,6 +41,8 @@ internal data class DisplayInventory(
     val failedId: String? = null,
     val videoChroma: Int? = null,
     val canConfigureChroma: Boolean = false,
+    val videoFormat: Int = 0,
+    val videoFormats: Int = 0,
 ) {
     val active get() = displays.firstOrNull { it.id == activeId && it.ready }
     val available get() = settled && pendingId == null
@@ -84,11 +87,12 @@ internal data class DisplayInventory(
     }
 
     companion object {
-        fun parse(raw: String): DisplayInventory? = runCatching {
+        fun parse(raw: String, modeRejection: Boolean = false): DisplayInventory? = runCatching {
             val root = Json.parseToJsonElement(raw).jsonObject
             val status = root.getValue("status").jsonPrimitive.content
             val notReady = status == "not-ready"
-            require(status == "ok" || status == "pending" || notReady)
+            if (modeRejection) require(status == "mode-unavailable")
+            else require(status == "ok" || status == "pending" || notReady)
             fun JsonObject.id(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
                 ?.toUIntOrNull()?.takeIf { it > 0u }?.toString()
             val canSelect = !notReady && root["canSelect"]?.jsonPrimitive?.booleanOrNull == true
@@ -125,6 +129,8 @@ internal data class DisplayInventory(
                 hasPending, rawFrame != null && frame == null, canSelect,
                 root["canConfigure"]?.jsonPrimitive?.booleanOrNull == true,
                 root["canSetFps"]?.jsonPrimitive?.booleanOrNull == true, width, height, fps))
+            fun positiveBits(key: String) = (root[key] as? JsonPrimitive)?.takeUnless { it.isString }
+                ?.content?.takeIf { it.matches(Regex("[1-9][0-9]{0,9}")) }?.toUIntOrNull()?.toInt() ?: 0
             val confirmed = !notReady && caps[1] == 0
             // An incomplete switch still carries a useful inventory, but never a frame barrier.
             DisplayInventory(
@@ -135,7 +141,9 @@ internal data class DisplayInventory(
                 canSelect = caps[2] != 0, canConfigure = caps[3] != 0, canSetFps = caps[4] != 0,
                 pendingId = pending.takeIf { confirmed }, generation = generation.takeIf { confirmed },
                 firstFrame = frame.takeIf { confirmed && hasPending }, affectedId = root.id("displayId"),
-                settled = confirmed && status == "ok", failedId = root.id("failedDisplayId"),
+                settled = confirmed && (status == "ok" || modeRejection), failedId = root.id("failedDisplayId"),
+                videoFormat = VideoFormat.of(positiveBits("videoFormat"))?.bit ?: 0,
+                videoFormats = positiveBits("videoFormats") and VideoFormat.mask,
                 videoChroma = (root["videoChroma"] as? JsonPrimitive)?.takeUnless { it.isString }
                     ?.intOrNull?.takeIf { it == 420 || it == 444 },
                 canConfigureChroma = (root["canConfigureChroma"] as? JsonPrimitive)

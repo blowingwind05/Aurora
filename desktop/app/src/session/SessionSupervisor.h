@@ -245,10 +245,11 @@ private:
     void playbackFailed(SessionResult result);
     void updateVideoChroma();
     bool canConfigureChroma() const;
+    bool canConfigureHdr() const;
+    bool canChangeFormat() const;
     bool applyVideoSettings(SessionPlaybackSettings settings, bool allowHotFormat);
     bool beginVideoReplacement();
     void finishVideoFormatChange(bool applied, bool fallback, const QString &message);
-    bool restoreVideoFormat();
     void stopPlaybackWorker();
     bool hasWindowsVideo() const;
     bool canKeepApplication() const;
@@ -320,12 +321,13 @@ private:
     QString safetySessionId_;
     bool finishSafetyOnStop_ = false;
     std::array<std::unique_ptr<Stream::Control::Adapter>, static_cast<std::size_t>(SessionControl::Channel::Count)> controlAdapters_;
-    SessionControl::SessionControlCore controls_{*this, [this] { return restoreVideoFormat(); }, this};
+    SessionControl::SessionControlCore controls_{*this, {}, this};
     std::optional<SessionResult> pendingFinish_;
     SessionView view_;
     std::optional<VideoChange> videoChange_;
     QJsonObject confirmedVideoSettings_;
     QString confirmedChroma_;
+    quint32 confirmedFormat_ = 0;
     bool decoderChromaAvailable_ = false;
     bool initialChromaPending_ = false;
     QString videoOption_;

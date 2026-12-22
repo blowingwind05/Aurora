@@ -79,6 +79,7 @@ struct Fixture
         qunsetenv("AURORA_TEST_BITRATE_REJECT");
         qunsetenv("AURORA_TEST_BITRATE_STATUS");
         qunsetenv("AURORA_TEST_PINNED_CONTROL");
+        qunsetenv("AURORA_TEST_FORMATS");
         qunsetenv("AURORA_TEST_PAIRED_PLAYBACK_CONTROL");
         qunsetenv("AURORA_TEST_DISPLAY_RELEASE");
         qunsetenv("AURORA_TEST_STREAM_PIN");
@@ -146,6 +147,14 @@ SessionPlaybackSettings picture(QString fps, bool quit = false)
     return {{{"fps", fps}, {"quit-after", quit ? "on" : "off"}}, {{"fps", fps}}};
 }
 
+SessionPlaybackSettings audioChange(const QString &layout)
+{
+    auto settings = picture("30");
+    settings.launchOptions.insert("audio-config", layout);
+    settings.sessionPreferences.insert("audio-config", layout);
+    return settings;
+}
+
 SessionView pictureView(QWindow &owner, bool quit = false)
 {
     auto view = makeView(owner);
@@ -206,6 +215,7 @@ private slots:
     void videoRestartsInSameWindowAndLease();
     void videoFormatWaitsForCommit_data();
     void videoFormatWaitsForCommit();
+    void videoHdr();
     void videoChroma_data();
     void videoChroma();
     void combinedVideoChange_data();
@@ -565,7 +575,7 @@ void SupervisorTests::macPlaybackReconfiguration_data()
 {
     QTest::addColumn<QByteArray>("mode");
     QTest::newRow("surround-resume") << QByteArray("mac-reconfigure-clean");
-    QTest::newRow("planned-bitrate-resume") << QByteArray("mac-reconfigure-bitrate");
+    QTest::newRow("no-bitrate-resume") << QByteArray("mac-reconfigure-bitrate");
     QTest::newRow("legacy-host-speaker-resume") << QByteArray("mac-reconfigure-host-audio");
     QTest::newRow("privacy-denial") << QByteArray("mac-reconfigure-denied");
     QTest::newRow("parent-denial-before-stop") << QByteArray("mac-reconfigure-parent-denial");
@@ -636,7 +646,7 @@ void SupervisorTests::macPlaybackReconfiguration()
     const auto denials = [&] { return Fixture::records(fixture.videoLog + ".denied").size(); };
     const bool legacy = mode == "mac-reconfigure-legacy";
     const bool parentDenial = mode == "mac-reconfigure-parent-denial";
-    if (legacy || parentDenial) {
+    if (legacy || parentDenial || mode == "mac-reconfigure-bitrate") {
         QTRY_COMPARE_WITH_TIMEOUT(denials(), 2, 3000);
         QCOMPARE(session.phase(), SessionSupervisor::Phase::Streaming);
         QCOMPARE(settingsRequests.size(), legacy ? 0 : 2);
@@ -983,8 +993,8 @@ void SupervisorTests::videoFormatWaitsForCommit_data()
     QTest::newRow("retain-worker-if-no-format-boundary") << QByteArray("already-current") << false << QByteArray();
     QTest::newRow("retain-worker-above-live-bitrate-limit") << QByteArray("over-limit") << false << QByteArray();
     QTest::newRow("reuse-playback-worker-for-display-control") << QByteArray() << true << QByteArray();
-    QTest::newRow("restore-original-after-release-denied") << QByteArray() << false << QByteArray("deny");
-    QTest::newRow("restore-original-after-release-timeout") << QByteArray() << false << QByteArray("timeout");
+    QTest::newRow("keep-player-after-release-denied") << QByteArray() << false << QByteArray("deny");
+    QTest::newRow("keep-player-after-release-timeout") << QByteArray() << false << QByteArray("timeout");
 }
 
 void SupervisorTests::videoFormatWaitsForCommit()
@@ -1062,8 +1072,14 @@ void SupervisorTests::videoFormatWaitsForCommit()
     } else {
         QList<QByteArray> events{"start 30", "ready 30", "pause 30", "prepare 30", "present 30"};
         events.append("release 30");
-        if (!appliedFormat)
-            events.append(QList<QByteArray>{"exit 30", "start 30", "ready 30"});
+        if (!appliedFormat) {
+            events.append("release 30");
+            QVERIFY(finished.isEmpty());
+            QCOMPARE(session.phase(), SessionSupervisor::Phase::Streaming);
+            QVERIFY(session.videoReady());
+            QVERIFY(!session.displayState().value("canConfigure").toBool());
+            QVERIFY(!session.requestDisplay("select", "10"));
+        }
         QTRY_COMPARE_WITH_TIMEOUT(fixture.videoEvents(), events, 2000);
     }
     QCOMPARE(session.videoSettings().value("fps").toString(),
@@ -1071,6 +1087,47 @@ void SupervisorTests::videoFormatWaitsForCommit()
     QCOMPARE(session.videoSettings().value("resolution").toString(), QString(appliedFormat ? "2560x1440" : "1920x1080"));
     QCOMPARE(session.videoSettings().value("bitrate").toString(), QString("20000"));
     QCOMPARE(owner.winId(), window);
+    session.requestStop();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+}
+
+void SupervisorTests::videoHdr()
+{
+    Fixture fixture;
+    QVERIFY(fixture.install("video-format"));
+    qputenv("AURORA_TEST_PAIRED_PLAYBACK_CONTROL", "1");
+    qputenv("AURORA_TEST_FORMATS", "1");
+    QWindow owner;
+    SessionSupervisor session(fixture.program);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy applied(&session, &SessionSupervisor::videoSettingsApplied);
+    QSignalSpy finished(&session, &SessionSupervisor::finished);
+    const auto attempt = session.prepare(directCandidate());
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 5000);
+    auto view = pictureView(owner);
+    view.sessionPreferences.insert("hdr", "off");
+    view.sessionPreferences.insert("chroma", "420");
+    QVERIFY(session.start({attempt, generation, privacyRoute(preparedAt(prepared)), QByteArray(32, 'f')},
+                          std::move(view)));
+    QTRY_VERIFY_WITH_TIMEOUT(session.controlState().value("canConfigureHdr").toBool(), 4000);
+    QVERIFY(!session.controlState().value("canConfigureChroma").toBool());
+    auto requested = picture("30");
+    requested.sessionPreferences.insert("hdr", "on");
+    requested.sessionPreferences.insert("chroma", "420");
+    QVERIFY(session.reconfigureVideo(requested, "hdr"));
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("present 30"), 4000);
+    QVERIFY(applied.isEmpty());
+    QCOMPARE(session.videoSettings().value("hdr").toString(), QString("off"));
+    QFile gate(fixture.videoReadyGate);
+    QVERIFY(gate.open(QIODevice::WriteOnly));
+    gate.close();
+    QTRY_COMPARE_WITH_TIMEOUT(applied.size(), 1, 4000);
+    QVERIFY(applied.first().first().toBool());
+    QCOMPARE(session.videoSettings().value("hdr").toString(), QString("on"));
+    QCOMPARE(session.videoSettings().value("videoFormat").toUInt(), 512u);
+    QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30", "pause 30", "prepare 30",
+                                                     "present 30", "release 30"}));
+    QVERIFY(finished.isEmpty());
     session.requestStop();
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
 }
@@ -1250,20 +1307,21 @@ void SupervisorTests::videoRestartsInSameWindowAndLease()
     QCOMPARE(requested.size(), 1);
     QCOMPARE(requested.first(), QVariantList({QString("fps"), QString("120")}));
 
-    QVERIFY(session.reconfigureVideo(picture("120")));
+    QVERIFY(session.reconfigureVideo(audioChange("5.1-surround"), "audio-config"));
     QVERIFY(session.videoSettingsPending());
     QVERIFY(!session.videoReady());
     QVERIFY(!session.reconfigureVideo(picture("60")));
-    QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("start 120"), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("start 5.1-surround"), 3000);
     QCOMPARE(session.videoSettings().value("fps").toString(), QString("30"));
     QVERIFY(applied.isEmpty());
-    QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30", "exit 30", "start 120"}));
+    QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30", "exit 30", "start 5.1-surround"}));
     QFile releaseReady(fixture.videoReadyGate);
     QVERIFY(releaseReady.open(QIODevice::WriteOnly));
     releaseReady.close();
     QTRY_COMPARE_WITH_TIMEOUT(applied.size(), 1, 3000);
     QCOMPARE(applied.first().first().toBool(), true);
-    QCOMPARE(session.videoSettings().value("fps").toString(), QString("120"));
+    QCOMPARE(session.videoSettings().value("fps").toString(), QString("30"));
+    QCOMPARE(session.videoSettings().value("audio-config").toString(), QString("5.1-surround"));
     QVERIFY(session.videoReady());
     QVERIFY(!session.videoSettingsPending());
     QCOMPARE(owner.winId(), window);
@@ -1290,11 +1348,11 @@ void SupervisorTests::videoRestoresPreviousSettings()
     QVERIFY(session.start({attempt, generation}, pictureView(owner)));
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Streaming, 3000);
     const auto window = owner.winId();
-    QVERIFY(session.reconfigureVideo(picture("144")));
+    QVERIFY(session.reconfigureVideo(audioChange("7.1-surround"), "audio-config"));
     QTRY_COMPARE_WITH_TIMEOUT(applied.size(), 1, 4000);
     QCOMPARE(applied.first().first().toBool(), false);
     QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30", "exit 30",
-        "start 144", "failed 144", "start 30", "ready 30"}));
+        "start 7.1-surround", "failed 7.1-surround", "start 30", "ready 30"}));
     QCOMPARE(session.videoSettings().value("fps").toString(), QString("30"));
     QVERIFY(session.videoReady());
     QVERIFY(!session.videoSettingsPending());
@@ -1338,13 +1396,13 @@ void SupervisorTests::videoRespectsSafetyGuards()
     session.synchronizePlaybackPreferences(picture("30", guard != "quit-current"), "quit-after");
     QCOMPARE(session.canChangeRoute(), guard != "quit-current");
     if (privacy) {
-        auto replacement = picture("60");
+        auto replacement = audioChange("stereo");
         replacement.sessionPreferences.insert("privacy-mode", "screensaver");
         QVERIFY(session.reconfigureVideo(replacement));
         QTRY_COMPARE_WITH_TIMEOUT(applied.size(), 1, 6000);
         QVERIFY(applied.first().first().toBool());
         QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, true), 3000);
-        QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30", "exit 30", "start 60", "ready 60"}));
+        QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30", "exit 30", "start stereo", "ready stereo"}));
         QVERIFY(fixture.privacyRequests().last().startsWith("on "));
     } else {
         QVERIFY(!session.reconfigureVideo(picture("120", guard == "quit-replacement")));
@@ -1371,11 +1429,12 @@ void SupervisorTests::videoCancelDuringTeardown()
     QVERIFY(session.start({attempt, generation}, pictureView(owner)));
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Streaming, 3000);
     QVERIFY(!session.reconfigureVideo(picture("120"), "fps"));
+    QVERIFY(!session.reconfigureVideo(picture("120")));
     QVERIFY(!session.videoSettingsMessage().isEmpty());
     QVERIFY(session.videoReady());
     QVERIFY(applied.isEmpty());
     QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30"}));
-    QVERIFY(session.reconfigureVideo(picture("120")));
+    QVERIFY(session.reconfigureVideo(audioChange("5.1-surround"), "audio-config"));
     QVERIFY(session.cancel(attempt));
     QVERIFY(!owner.isVisible());
     QVERIFY(!session.videoSettingsPending());
@@ -1401,7 +1460,7 @@ void SupervisorTests::videoForcedOldWorkerCannotRestart()
     QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
     QVERIFY(session.start({attempt, generation}, pictureView(owner)));
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Streaming, 3000);
-    QVERIFY(session.reconfigureVideo(picture("120")));
+    QVERIFY(session.reconfigureVideo(audioChange("5.1-surround"), "audio-config"));
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 9000);
     QCOMPARE(outcome(finished).reason, SessionEnd::WorkerStartFailed);
     QVERIFY(outcome(finished).forced);
@@ -1434,8 +1493,8 @@ void SupervisorTests::videoLeaseRevokedBeforeReadiness()
     QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
     QVERIFY(session.start({attempt, generation}, pictureView(owner)));
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Streaming, 3000);
-    QVERIFY(session.reconfigureVideo(picture("120")));
-    QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("start 120"), 3000);
+    QVERIFY(session.reconfigureVideo(audioChange("5.1-surround"), "audio-config"));
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("start 5.1-surround"), 3000);
     QVERIFY(other->close());
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 4000);
     QCOMPARE(outcome(finished).reason, SessionEnd::RelayLost);
@@ -1645,7 +1704,7 @@ void SupervisorTests::audioGainCoalescesAndReconciles()
     QCOMPARE(requests().count("gain-41" + suffix), 1);
     QTRY_VERIFY_WITH_TIMEOUT(session.canChangeRoute(), 3000);
     QSignalSpy videoApplied(&session, &SessionSupervisor::videoSettingsApplied);
-    QVERIFY(session.reconfigureVideo(picture("60")));
+    QVERIFY(session.reconfigureVideo(audioChange("stereo"), "audio-config"));
     QTRY_COMPARE_WITH_TIMEOUT(videoApplied.size(), 1, 4000);
     QVERIFY(videoApplied.first().first().toBool());
     QTRY_VERIFY_WITH_TIMEOUT(session.audioGain().value("available").toBool(), 3000);
@@ -1671,7 +1730,7 @@ void SupervisorTests::sessionSafetyFollowsLogicalConnection()
     QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
     QVERIFY(session.start({startAttempt, generation, privacyRoute(preparedAt(prepared)), pin, false, id}, pictureView(owner)));
     QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, false), 3000);
-    QVERIFY(session.reconfigureVideo(picture("60")));
+    QVERIFY(session.reconfigureVideo(audioChange("stereo"), "audio-config"));
     QTRY_VERIFY_WITH_TIMEOUT(session.videoReady() && !session.videoSettingsPending(), 4000);
     QCOMPARE(Fixture::records(fixture.safetyLog).count(launch), 2);
     QVERIFY(!Fixture::records(fixture.safetyLog).contains(finish));

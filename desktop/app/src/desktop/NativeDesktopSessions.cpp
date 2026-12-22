@@ -565,7 +565,10 @@ void NativeDesktop::launchPreparedSession()
 {
     const auto &attempt = *connection->prepared;
     SessionView view;
-    auto selection = streamPreferences.read().withHostOverrides(deviceStreamPreferences().read().overrides);
+    auto defaults = streamPreferences.read();
+    // The old global experimental switch must not override per-device HDR.
+    defaults.overrides.remove("hdr");
+    auto selection = defaults.withHostOverrides(deviceStreamPreferences().read().overrides);
     selection.overrides.insert(QStringLiteral("display-mode"), QStringLiteral("windowed"));
     connection->playbackPreferences = std::move(selection);
     sessionWindow.showProgress(tr("正在启动远程桌面…"));

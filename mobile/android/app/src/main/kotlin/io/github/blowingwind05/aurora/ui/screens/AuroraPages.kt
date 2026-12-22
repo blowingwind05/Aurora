@@ -22,10 +22,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import io.github.blowingwind05.aurora.media.AuroraStreamEngine
 import io.github.blowingwind05.aurora.model.VideoDefaults
-import io.github.blowingwind05.aurora.model.VideoCodecOption
-import io.github.blowingwind05.aurora.model.StreamPreferences
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -516,7 +513,7 @@ fun MorePage(
 }
 
 private enum class Preference(val title: String) {
-    Input("默认输入方式"), Codec("编码格式")
+    Input("默认输入方式")
 }
 
 @Composable
@@ -543,9 +540,6 @@ fun SettingsPage(
         }
         GroupHeading("默认画面")
         AuroraCard {
-            AuroraSettingRow(Preference.Codec.title, valueText = video.codec.badge, showChevron = true) {
-                preference = Preference.Codec
-            }
             PreferenceSwitch("HDR 10-bit", video.hdr) { choose(video.copy(hdr = it)) }
         }
         GroupHeading("高级设置")
@@ -557,13 +551,6 @@ fun SettingsPage(
         AuroraModalSheet(page.title, onDismiss = { preference = null }) {
             Column(Modifier.selectableGroup()) {
                 when (page) {
-                    Preference.Codec -> {
-                        val (av1, hevc) = remember { AuroraStreamEngine.detectHardwareCodecs() }
-                        StreamPreferences.codecs.forEach { codec ->
-                            if ((codec != VideoCodecOption.AV1 || av1) && (codec != VideoCodecOption.HEVC || hevc))
-                                AuroraChoiceRow(codec.label, video.codec == codec) { choose(video.copy(codec = codec)) }
-                        }
-                    }
                     Preference.Input -> TouchInputMode.entries.forEach { mode ->
                         AuroraChoiceRow(mode.label, state.defaultInputMode == mode) {
                             onInput(mode)

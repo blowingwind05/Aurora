@@ -68,6 +68,7 @@ public:
     void contextChanged();
     void stop();
 
+    bool listening() const;
     Phase phase() const { return phase_; }
     const QString &error() const { return error_; }
 
@@ -79,7 +80,6 @@ private:
 
     bool adminIsCurrent(const EmbeddedHostContext &context) const;
     bool contextIsCurrent() const;
-    bool listening() const;
     bool active(const Attempt *attempt) const;
     void setState(Phase phase, QString error = {});
     void reset();

@@ -66,7 +66,7 @@ void compareCatalog(const QJsonArray &source, const QJsonObject &fixture)
     const auto bundledValues = bundled.value(QStringLiteral("values")).toObject();
     const auto installedValues = installed.value(QStringLiteral("values")).toObject();
     expect(int(source.size()), 96, QStringLiteral("Baseline catalog size"));
-    expect(int(bundledOptions.size()), int(source.size()), QStringLiteral("Embedded catalog size"));
+    expect(int(bundledOptions.size()), int(source.size()) - 3, QStringLiteral("Embedded catalog size"));
 
     QJsonArray managedKeys;
     QJsonArray expectedBundled;
@@ -82,6 +82,8 @@ void compareCatalog(const QJsonArray &source, const QJsonObject &fixture)
             ? group : QStringLiteral("显示与编码"));
         option.insert(QStringLiteral("choices"), option.value(QStringLiteral("choices")).toArray());
         option.insert(managedKey, isManaged);
+        if (key == "encoder" || key == "hevc_mode" || key == "av1_mode")
+            continue;
         expectedBundled.append(option);
         option.insert(managedKey, false);
         expectedInstalled.append(option);
@@ -89,7 +91,7 @@ void compareCatalog(const QJsonArray &source, const QJsonObject &fixture)
                QStringLiteral("Bundled default ") + key);
         expect(installedValues.value(key), option.value(QStringLiteral("default")), QStringLiteral("Installed default ") + key);
     }
-    for (int i = 0; i < source.size(); ++i)
+    for (int i = 0; i < expectedBundled.size(); ++i)
         expect(bundledOptions.at(i), expectedBundled.at(i), QStringLiteral("Bundled option ") + QString::number(i));
     expect(installed.value(QStringLiteral("options")), expectedInstalled, QStringLiteral("Installed options in order"));
     expect(managedKeys, fixture.value(QStringLiteral("managedKeysInOrder")), QStringLiteral("Catalog managed key order"));

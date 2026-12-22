@@ -47,6 +47,7 @@ struct DisplayInventory: Decodable, Equatable, Sendable {
     let canCreate, canSelect: Bool
     let activeDisplayId, pendingDisplayId, displayId, failedDisplayId: UInt32?
     let switchGeneration, firstFrame: UInt32?
+    let videoFormat, videoFormats: UInt32?
     let videoChroma: VideoChroma?
     let canConfigureChroma: Bool
     let canConfigure, canSetFps: Bool?
@@ -58,6 +59,7 @@ struct DisplayInventory: Decodable, Equatable, Sendable {
 
     private enum CodingKeys: CodingKey {
         case status, canCreate, canSelect, activeDisplayId, pendingDisplayId, displayId, failedDisplayId
+        case videoFormat, videoFormats
         case videoChroma, canConfigureChroma, switchGeneration, firstFrame, canConfigure, canSetFps, videoWidth, videoHeight, videoFps, displays
     }
 
@@ -95,7 +97,12 @@ struct DisplayInventory: Decodable, Equatable, Sendable {
         switchGeneration = request.generation == 0 ? nil : request.generation
         firstFrame = caps.unconfirmed || pending == nil ? nil : frame
         canSelect = caps.can_select
-        videoChroma = (try? c.decode(UInt32.self, forKey: .videoChroma)).flatMap(VideoChroma.init(rawValue:))
+        let reported = try? c.decode(UInt32.self, forKey: .videoFormat)
+        let sampling = (try? c.decode(UInt32.self, forKey: .videoChroma)).flatMap(VideoChroma.init(rawValue:))
+        let derived = reported.flatMap { VideoChroma(rawValue: UInt32(aurora_video_format_chroma($0))) }
+        videoFormat = derived != nil && (sampling == nil || sampling == derived) ? reported : nil
+        videoFormats = try? c.decode(UInt32.self, forKey: .videoFormats)
+        videoChroma = sampling ?? derived
         canConfigureChroma = (try? c.decode(Bool.self, forKey: .canConfigureChroma)) == true
         canConfigure = caps.can_configure
         canSetFps = caps.can_set_fps
@@ -180,6 +187,40 @@ struct DisplayInventory: Decodable, Equatable, Sendable {
         let width, height, fps: Int32
         let requiresWrite: Bool
         var chroma: VideoChroma? = nil
+        var format: UInt32 = 0
+        var previousFormat: UInt32 = 0
+        var intent: VideoIntent?
+        var restoring = false
+
+        var rollback: Self? {
+            guard !restoring, format != 0, previousFormat != 0,
+                  let old = VideoChroma(rawValue: UInt32(aurora_video_format_chroma(previousFormat))) else { return nil }
+            return Self(mode: mode, id: id, width: width, height: height, fps: fps, requiresWrite: true,
+                        chroma: old, format: previousFormat, previousFormat: format, restoring: true)
+        }
+    }
+
+    func formatChange(_ intent: VideoIntent, mode: HostResolutionMode, local: UInt32) -> Resize? {
+        guard settled, canConfigure == true, let current = videoFormat, let advertised = videoFormats,
+              let id = active?.id, let width = videoWidth, let height = videoHeight, let fps = videoFps,
+              aurora_video_format_valid(width, height, fps),
+              AuroraVideoCodec(format: Int32(current)) != nil else { return nil }
+        let target = intent.pick(available: advertised & local, current: current)
+        guard target != 0, target != current,
+              let chroma = VideoChroma(rawValue: UInt32(aurora_video_format_chroma(target))) else { return nil }
+        return Resize(mode: mode, id: id, width: width, height: height, fps: fps, requiresWrite: true,
+                      chroma: chroma, format: target, previousFormat: current, intent: intent)
+    }
+
+    func av1Fallback(failed: UInt32, mode: HostResolutionMode, local: UInt32) -> Resize? {
+        guard videoFormat == failed, AuroraVideoCodec(format: Int32(bitPattern: failed)) == .av1,
+              let videoChroma else { return nil }
+        let alternatives = local & ~AuroraVideoCodec.av1Mask
+        let original = VideoIntent(hdr: aurora_video_format_hdr(failed), chroma: videoChroma, hdrLast: true)
+        var plan = formatChange(original, mode: mode, local: alternatives) ??
+            formatChange(VideoIntent(hdr: false, chroma: .c420, hdrLast: true), mode: mode, local: alternatives)
+        plan?.intent = nil // Recovery never changes saved preferences.
+        return plan
     }
 
     func chromaChange(_ target: VideoChroma, mode: HostResolutionMode, supports444: Bool) -> Resize? {
@@ -271,7 +312,8 @@ struct DisplayInventory: Decodable, Equatable, Sendable {
                                                  reply?.videoWidth ?? 0, reply?.videoHeight ?? 0,
                                                  reply?.failedDisplayId ?? 0)
                 if !step.busy {
-                    // Same dimensions and FPS cannot prove a chroma-only change.
+                    // Matching dimensions do not prove a codec/depth handoff.
+                    if resize.format != 0 && reply?.videoFormat != resize.format { step.failed = true }
                     if let target = resize.chroma, !chromaPresented || reply?.videoChroma != target ||
                         reply?.failedDisplayId == resize.id || reply?.videoFps != resize.fps {
                         step.failed = true
@@ -330,8 +372,9 @@ struct DisplayInventory: Decodable, Equatable, Sendable {
             case .remove(let id): valid = aurora_display_query_build("remove", id, 0, 0, 0, &request)
             case .configure(let plan):
                 guard plan.requiresWrite else { return nil }
-                valid = aurora_display_query_build_chroma("configure", plan.id, plan.width, plan.height,
-                                                          plan.fps, plan.chroma?.rawValue ?? 0, &request)
+                guard plan.format == 0 || plan.chroma != nil else { return nil }
+                valid = aurora_display_query_build_format("configure", plan.id, plan.width, plan.height,
+                    plan.fps, plan.chroma?.rawValue ?? 0, plan.format, &request)
             case .cadence(let id, let w, let h, let fps):
                 valid = aurora_display_query_build("cadence", id, w, h, fps, &request)
             }

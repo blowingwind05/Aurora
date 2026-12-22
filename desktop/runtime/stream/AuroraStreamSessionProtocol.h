@@ -46,6 +46,7 @@ constexpr char DisplayReleased[] = "aurora-display/1,released";
 constexpr char DisplayReleaseDenied[] = "aurora-display/1,release-denied";
 constexpr char VideoFormatPrepare[] = "aurora-video-format-prepare,";
 constexpr char VideoCadence[] = "aurora-video-cadence,";
+constexpr char VideoFormatsAvailable[] = "aurora-video-formats/1,";
 constexpr char VideoChromaAvailable[] = "aurora-video-chroma/1,available";
 constexpr char VideoFormatPrepared[] = "aurora-video-format-prepared";
 constexpr char VideoFormatPrepareDenied[] = "aurora-video-format-prepare-denied";

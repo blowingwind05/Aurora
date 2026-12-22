@@ -7,6 +7,8 @@ import io.github.blowingwind05.aurora.model.HostResolutionMode
 import io.github.blowingwind05.aurora.model.PrivacyProtectionMode
 import io.github.blowingwind05.aurora.model.StreamPreferences
 import io.github.blowingwind05.aurora.model.chromaText
+import io.github.blowingwind05.aurora.media.DecoderFormats
+import io.github.blowingwind05.aurora.media.VideoFormat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -32,6 +34,13 @@ internal class DisplaySession(
     private var initialChroma: Int? = null,
     private val saveResolution: (HostResolutionMode) -> Unit = {},
     private val onIdle: () -> Unit = {},
+    private val localFormats: (Int, Int, Int) -> DecoderFormats = { _, _, _ -> DecoderFormats(0) },
+    private val prepareFormat: (Int, Int, Int, Int) -> Boolean = { _, _, _, _ -> false },
+    private val formatFailed: () -> Boolean = { false },
+    private val saveFormat: (VideoFormat, Boolean) -> Unit = { _, _ -> },
+    private val rendered: () -> Boolean = { true },
+    private val hasPresentedFormat: (Int) -> Boolean = { true },
+    private val initialHdrLast: Boolean = false,
 ) {
     private var job: Job? = null
     private var inventory: DisplayInventory? = null
@@ -107,13 +116,84 @@ internal class DisplaySession(
         configure(active, snapshot, width, height, mode, null)
     }
 
-    private fun canChange(snapshot: DisplayInventory): Boolean =
-        snapshot.available && snapshot.active != null && snapshot.canConfigure && snapshot.canConfigureChroma &&
+    private data class Change(
+        val original: DisplayInventory, val target: VideoFormat, val hdrLast: Boolean,
+        val wantedHdr: Boolean, val wantedChroma: Int, val revision: Long,
+        val tried: Int = target.bit, val restoring: Boolean = false,
+    )
+    private var change: Change? = null
+    private var rejectedFormat = 0
+
+    private fun pick(snapshot: DisplayInventory, hdr: Boolean, chroma: Int, hdrLast: Boolean,
+                     excluded: Int = 0): VideoFormat? {
+        val current = VideoFormat.of(snapshot.videoFormat) ?: return null
+        if (!snapshot.available || !snapshot.canConfigure || snapshot.active == null ||
+            snapshot.videoFormats and current.bit == 0 || current.bit == rejectedFormat || !hasPresentedFormat(current.bit) ||
+            snapshot.videoChroma?.let { it != current.chroma } == true) return null
+        val local = localFormats(snapshot.videoWidth, snapshot.videoHeight, snapshot.videoFps)
+        val target = local.pick(snapshot.videoFormats and excluded.inv(), current.bit, hdr, chroma, hdrLast) ?: return null
+        return target.takeUnless { it.bit == current.bit }
+    }
+
+    private fun canChangeHdr(snapshot: DisplayInventory): Boolean {
+        val current = VideoFormat.of(snapshot.videoFormat) ?: return false
+        return pick(snapshot, !current.hdr, current.chroma, true) != null
+    }
+
+    fun quality(source: ActiveStreamSession, hdr: Boolean?, chroma: Int?, hdrLast: Boolean) {
+        val active = session() ?: return
+        val snapshot = inventory ?: return
+        if (source.streamEpoch != epoch || active.watchOnly || active.changingAdaptive || active.switchingDisplay ||
+            active.pendingFps != null || active.pendingBitrateKbps != null || source.activeDisplayId != snapshot.activeId ||
+            active.activeDisplayId != snapshot.activeId || !rendered()) return
+        if (snapshot.videoFormats == 0 || snapshot.videoFormat == 0) {
+            if (hdr == null && chroma != null) legacyChroma(source, chroma)
+            return
+        }
+        val current = VideoFormat.of(snapshot.videoFormat) ?: return
+        val wantedHdr = hdr ?: current.hdr
+        val wantedChroma = chroma ?: current.chroma
+        if (wantedHdr == current.hdr && wantedChroma == current.chroma) return
+        val target = pick(snapshot, wantedHdr, wantedChroma, hdrLast)
+        initialChroma = null
+        if (target == null) {
+            notice("当前设备无法使用所选画质组合")
+            return
+        }
+        configure(active, snapshot, snapshot.videoWidth, snapshot.videoHeight, null, target.chroma,
+            Change(snapshot, target, hdrLast, wantedHdr, wantedChroma, revision))
+    }
+
+    // Keep the entire negotiation in one quality slot. Each candidate consumes
+    // a distinct bit. Restoring the old stream never consumes a candidate.
+    private fun tryAnother(active: ActiveStreamSession, change: Change, proof: DisplayInventory): Boolean {
+        val old = change.original
+        if (change.revision != revision || active.watchOnly || !rendered() ||
+            active.choices.hdr != null || active.choices.chroma != null ||
+            active.activeDisplayId != old.activeId || proof.activeId != old.activeId ||
+            proof.videoFormat != old.videoFormat || proof.videoWidth != old.videoWidth ||
+            proof.videoHeight != old.videoHeight || proof.videoFps != old.videoFps) return false
+        val target = pick(proof, change.wantedHdr, change.wantedChroma, change.hdrLast,
+            excluded = change.tried) ?: return false
+        val next = change.copy(original = proof, target = target, tried = change.tried or target.bit, restoring = false)
+        configure(active, proof, proof.videoWidth, proof.videoHeight, null, target.chroma, next)
+        return true
+    }
+
+    private fun canChange(snapshot: DisplayInventory): Boolean {
+        if (snapshot.videoFormats != 0 && snapshot.videoFormat != 0) {
+            val current = VideoFormat.of(snapshot.videoFormat) ?: return false
+            return pick(snapshot, current.hdr, if (current.chroma == 444) 420 else 444, false) != null
+        }
+        return snapshot.available && snapshot.active != null && snapshot.canConfigure && snapshot.canConfigureChroma &&
             snapshot.videoChroma != rejectedChroma &&
             snapshot.videoChroma != null && (snapshot.videoChroma == 444 ||
                 supports444(snapshot.videoWidth, snapshot.videoHeight, snapshot.videoFps))
+    }
 
-    fun chroma(source: ActiveStreamSession, value: Int) {
+    fun chroma(source: ActiveStreamSession, value: Int) = quality(source, null, value, false)
+
+    private fun legacyChroma(source: ActiveStreamSession, value: Int) {
         val active = session() ?: return
         val snapshot = inventory ?: return
         if (source.streamEpoch != epoch || active.watchOnly || active.changingAdaptive || active.switchingDisplay ||
@@ -125,17 +205,33 @@ internal class DisplaySession(
     }
 
     private fun configure(active: ActiveStreamSession, snapshot: DisplayInventory, width: Int, height: Int,
-                          mode: HostResolutionMode?, chroma: Int?) {
+                          mode: HostResolutionMode?, chroma: Int?, nextFormat: Change? = null) {
         val display = snapshot.active ?: return
         val fps = snapshot.videoFps
         val command = DisplayQuery.build("configure", display.id, fps = fps, width = width,
-            height = height, chroma = chroma ?: 0) ?: return
-        if (!prepareResize(width, height, fps)) {
-            notice(if (chroma != null) "当前播放器无法切换色度采样，串流继续" else "当前播放器无法切换分辨率，串流继续")
+            height = height, chroma = chroma ?: 0, format = nextFormat?.target?.bit ?: 0) ?: return
+        val prepared = if (nextFormat == null) prepareResize(width, height, fps)
+            else prepareFormat(width, height, fps, nextFormat.target.bit)
+        if (!prepared) {
+            if (nextFormat != null) {
+                // No write was sent. A local prepare failure leaves the old decoder intact.
+                if (!nextFormat.restoring && tryAnother(active, nextFormat, snapshot)) return
+                if (active.switchingDisplay) {
+                    finishFormat(active, nextFormat, null)
+                    return
+                }
+            }
+            notice(when {
+                nextFormat != null -> "当前设备无法切换到所选画质，串流继续"
+                chroma != null -> "当前播放器无法切换色度采样，串流继续"
+                else -> "当前播放器无法切换分辨率，串流继续"
+            })
             return
         }
         job?.cancel()
-        publish(active.copy(switchingDisplay = true, pendingResolution = mode, pendingChroma = chroma))
+        change = nextFormat
+        publish(active.copy(switchingDisplay = true, pendingResolution = mode, pendingChroma = chroma,
+            pendingHdr = nextFormat?.target?.hdr))
         resizeDeadline = scope.launch {
             delay(25_000)
             job?.cancel()
@@ -148,9 +244,9 @@ internal class DisplaySession(
                 val requestedRevision = revision
                 val response = try {
                     post(next)
-                } catch (_: ResizeRejected) {
+                } catch (error: ResizeRejected) {
                     ensureActive()
-                    completeResize(null)
+                    completeResize(null, rejected = true, unchanged = error.unchanged)
                     return@launch
                 }
                 ensureActive()
@@ -159,10 +255,18 @@ internal class DisplaySession(
                 flow.advance(reply)
                 if (flow.present && reply?.generation != null && reply.firstFrame != null)
                     armResize(reply.generation, reply.firstFrame, width, height, fps)
+                if (nextFormat != null && formatFailed()) {
+                    completeResize(null)
+                    return@launch
+                }
                 if (!flow.busy) {
                     completeResize(reply?.takeIf {
-                        !flow.failed && (chroma == null || (it.videoChroma == chroma &&
-                            it.failedId != display.id && it.videoFps == fps))
+                        !flow.failed && it.failedId != display.id && when {
+                            nextFormat != null -> it.videoFormat == nextFormat.target.bit && it.videoFps == fps &&
+                                (it.videoChroma == null || it.videoChroma == chroma)
+                            chroma != null -> it.videoChroma == chroma && it.videoFps == fps
+                            else -> true
+                        }
                     })
                     return@launch
                 }
@@ -172,7 +276,24 @@ internal class DisplaySession(
         }
     }
 
-    private fun completeResize(reply: DisplayInventory?) {
+    private fun finishFormat(active: ActiveStreamSession, transaction: Change, applied: DisplayInventory?) {
+        val actual = if (applied != null) transaction.target else VideoFormat.of(transaction.original.videoFormat)!!
+        val failed = applied == null || transaction.restoring
+        if (failed) notice(if (applied == null && transaction.restoring) "画质恢复未确认" else "画质切换失败，保留原设置")
+        inventory = applied
+        publish(active.copy(switchingDisplay = false, pendingChroma = null, pendingHdr = null,
+            videoChroma = actual.chroma, videoFormat = actual.bit,
+            canConfigureHdr = applied?.let(::canChangeHdr) == true,
+            canConfigureChroma = applied?.let(::canChange) == true,
+            metrics = active.metrics.copy(codecLabel = actual.label, chromaLabel = actual.chroma.chromaText(),
+                hdrActive = actual.hdr)))
+        if (!failed) saveFormat(actual, transaction.hdrLast)
+        observe("list", list)
+        if (applied != null) onIdle()
+    }
+
+    private fun completeResize(reply: DisplayInventory?, rejected: Boolean = false,
+                               unchanged: DisplayInventory? = null) {
         resizeDeadline?.cancel()
         resizeDeadline = null
         val active = session()
@@ -181,6 +302,27 @@ internal class DisplaySession(
         val presented = finishResize(reply != null && (mode != null || chroma != null))
         if (active == null || (mode == null && chroma == null)) return
         val applied = reply.takeIf { presented }
+        val transaction = change
+        change = null
+        if (transaction != null) {
+            // A transport error is ambiguous. Never probe another format until
+            // the rollback's own IDR, local presentation and host receipt agree.
+            val proof = if (transaction.restoring) applied else unchanged
+            if (proof != null && tryAnother(active, transaction, proof)) return
+            if (applied == null && !transaction.restoring) {
+                rejectedFormat = transaction.target.bit
+                val old = transaction.original
+                if (!rejected && !active.watchOnly && active.activeDisplayId == old.activeId) {
+                    val prior = requireNotNull(VideoFormat.of(old.videoFormat))
+                    configure(active, old, old.videoWidth, old.videoHeight, null, prior.chroma,
+                        transaction.copy(target = prior, restoring = true))
+                    return
+                }
+            }
+            if (applied != null && !transaction.restoring) rejectedFormat = 0
+            finishFormat(active, transaction, applied)
+            return
+        }
         if (chroma != null) rejectedChroma = chroma.takeIf { applied == null }
         inventory = applied
         publish(active.copy(
@@ -315,12 +457,20 @@ internal class DisplaySession(
                 inventory = if (flow.cadence && reply?.available != true) inventory else reply
                 val snapshot = inventory
                 val available = snapshot?.available == true
-                val sampling = snapshot?.videoChroma?.takeIf { available && it != rejectedChroma }
+                val actual = snapshot?.videoFormat?.let(VideoFormat::of)?.takeIf {
+                    available && rendered() && it.bit != rejectedFormat && hasPresentedFormat(it.bit)
+                }
+                val sampling = (actual?.chroma ?: snapshot?.videoChroma)?.takeIf {
+                    available && it != rejectedChroma && (snapshot.videoFormat == 0 || actual != null)
+                }
                 if (sampling != null) rejectedChroma = null
                 val supported = snapshot?.let(::canChange) == true && !active.watchOnly
                 val waiting = flow.cadence && flow.busy && !available
                 publish(active.copy(
+                    videoFormat = actual?.bit ?: active.videoFormat,
                     videoChroma = sampling ?: active.videoChroma,
+                    canConfigureHdr = if (waiting) active.canConfigureHdr else !active.watchOnly &&
+                        actual != null && canChangeHdr(snapshot),
                     canConfigureChroma = if (waiting) active.canConfigureChroma else supported,
                     activeDisplay = snapshot?.active?.takeIf { available } ?: active.activeDisplay,
                     activeDisplayId = if (snapshot != null && snapshot.activeId == null) null
@@ -332,17 +482,24 @@ internal class DisplaySession(
                     pendingFps = intent.takeIf { flow.cadence || flow.selecting },
                     switchingDisplay = flow.busy && !flow.cadence,
                     metrics = active.metrics.copy(fps = confirmed ?: active.metrics.fps,
+                        codecLabel = actual?.label ?: active.metrics.codecLabel,
+                        hdrActive = actual?.hdr ?: active.metrics.hdrActive,
                         chromaLabel = sampling?.chromaText() ?: active.metrics.chromaLabel),
                 ))
                 if (confirmed != null) confirm(confirmed)
                 // Apply once after negotiation. Never replay a rejected mutation.
+                if (active.choices.chroma != null || active.choices.hdr != null) initialChroma = null
                 val preferred = initialChroma
                 if (!flow.busy) onIdle()
-                if (active.choices.chroma != null) initialChroma = null
-                if (active.choices.empty && preferred != null && supported && !active.changingAdaptive && !flow.busy && sampling != null && active.pendingBitrateKbps == null) {
-                    initialChroma = null
-                    if (preferred != sampling) {
-                        session()?.let { chroma(it, preferred) }
+                if (preferred != null && active.choices.empty && !active.watchOnly && !active.changingAdaptive &&
+                    !flow.busy && sampling != null && active.pendingBitrateKbps == null && rendered()) {
+                    if (preferred == sampling) initialChroma = null
+                    else if (supported) {
+                        initialChroma = null
+                        session()?.let {
+                            if (actual == null || snapshot.videoFormats == 0) chroma(it, preferred)
+                            else quality(it, active.hostProfile.hdrEnabled, preferred, initialHdrLast)
+                        }
                         if (resizeDeadline != null) return@launch
                     }
                 }

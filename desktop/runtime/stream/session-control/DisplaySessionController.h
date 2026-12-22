@@ -28,6 +28,9 @@ public:
     QVariantMap state() const;
     std::optional<VideoFormatChange> planVideoFormat(QVariantMap current, QVariantMap requested,
                                                    const QSize &reportedVideoSize, const QString &option = {}) const;
+    void setVideoFormats(quint32 formats);
+    void setPresentedVideoFormat(quint32 format) { presentedFormat_ = format; }
+    quint32 availableVideoFormats() const;
     bool switchActive() const { return displaySwitch_.active(); }
     bool busy() const { return !displayRequest_.isNull() || switchActive(); }
     bool needsService() const;
@@ -56,20 +59,28 @@ private:
     void finishDisplaySwitch(const QString &message, bool uncertain = false, bool applied = false, bool fallback = false);
     void settleDisplaySwitch(const QString &message, bool uncertain, bool applied, bool fallback);
     void armSwitchTimeout();
+    std::optional<AuroraDisplayControls::VideoFormat> nextCandidate() const;
     void refreshPrivacyDisplay();
     void setDisplayMessage(const QString &message, bool inProgress = false);
 
     SessionControlTransport &transport_;
     std::function<bool()> privacyAllowsChanges_;
-    std::function<bool()> restoreVideoFormat_;
     QUuid displayRequest_;
     bool displayPausePending_ = false;
     bool cadenceOnly_ = false;
     int fpsAfterSelection_ = 0;
     QString queuedSelection_;
     bool waitingForInventory_ = false;
-    int previousChroma_ = 0;
-    quint32 supersededChromaGeneration_ = 0;
+    quint32 presentedFormat_ = 0;
+    quint32 localVideoFormats_ = 0;
+    AuroraDisplayControls::VideoFormat previousFormat_;
+    std::optional<AuroraDisplayControls::VideoFormat> nextCandidate_;
+    bool retryAfterRelease_ = false;
+    bool releaseRetried_ = false;
+    bool releaseBlocked_ = false;
+    bool restoringFormat_ = false;
+    bool submittedFormat_ = false;
+    quint32 supersededGeneration_ = 0;
     bool formatPreparationPending_ = false;
     struct ReleaseOutcome
     {

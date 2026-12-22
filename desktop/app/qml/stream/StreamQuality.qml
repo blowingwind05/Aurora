@@ -44,6 +44,7 @@ QtObject {
         if (value === undefined && current && current.key === key) value = current.value
         if (value === undefined) value = (session.pendingPreferences || {})[key]
         if (value === undefined) value = base.value
+        if (key === "hdr") value = value === true || value === "on"
         if (key === "fps" || key === "bitrate") value = Number(value)
         return Object.assign({}, base, {value: value})
     }
@@ -52,6 +53,8 @@ QtObject {
         const base = owner && confirmed(key)
         if (!base || base.writable !== true) return
         const next = Object.assign({}, queued)
+        // A repeated choice is the latest explicit action in the queue.
+        delete next[key]
         next[key] = value
         queued = next
         drain()
@@ -83,6 +86,7 @@ QtObject {
             switch (key) {
             case "resolution": session.resolutionRequested(value); break
             case "fps": session.frameRateRequested(value); break
+            case "hdr": session.hdrRequested(value ? "on" : "off"); break
             case "chroma": session.chromaRequested(value); break
             case "bitrate": session.bitrateRequested(value); break
             case "adaptive":

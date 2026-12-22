@@ -254,6 +254,7 @@ button:focus-visible, .control-choices label:has(input:focus-visible) { outline:
 .control-actions { padding: 5px 6px 6px; }
 .control-fields { display: grid; gap: 8px; padding: 10px 14px 13px; min-width: 0; }
 .control-group { display: grid; gap: 6px; min-width: 0; }
+.control-group.video-switches { border-top: 1px solid var(--selected); padding-top: 6px; gap: 2px; }
 .control-group h3 { margin: 0 0 2px; color: var(--ink); font-size: 13px; font-weight: 650; }
 .control-timing { color: var(--muted); font-size: 11px; line-height: 1.4; }
 .control-fields fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }

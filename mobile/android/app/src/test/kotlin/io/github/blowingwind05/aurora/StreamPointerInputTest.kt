@@ -25,6 +25,22 @@ class StreamPointerInputTest {
             TouchInputMode.GamingVkPlan, TouchInputMode.VirtualGamepad), TouchInputMode.sessionModes(false))
     }
 
+    @Test fun trackpadTargetsTheDrawnTipWithoutAccumulatingHostMotion() {
+        input.bind(5)
+        assertFalse(input.trackpad(5, .5f, .5f))
+        input.confirm(false)
+        assertTrue(input.trackpad(5, .5f, .5f))
+        assertTrue(input.trackpad(5, .8f, 0f))
+        assertTrue(input.trackpad(5, 1.1f, -.1f))
+        assertTrue(input.trackpad(5, .8f, 0f))
+        input.bind(6)
+        assertFalse(input.trackpad(5, .4f, .7f))
+        assertFalse(input.trackpad(6, Float.NaN, 0f))
+        assertTrue(input.trackpad(6, 0f, 1f))
+        assertEquals(listOf("move 16383 16383", "move 26213 0", "move 32766 0",
+            "move 26213 0", "move 0 32766"), events)
+    }
+
     @Test fun directDragIgnoresOtherFingersAndReleasesOnce() {
         input.bind(5)
         input.confirm(true)

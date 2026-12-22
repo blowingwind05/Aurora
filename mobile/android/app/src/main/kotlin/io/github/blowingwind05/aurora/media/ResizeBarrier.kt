@@ -19,6 +19,9 @@ internal class ResizeBarrier {
 
     var target: VideoSize? = null
         private set
+    var format: VideoFormat? = null
+        private set
+    val rejected get() = failed
     private var generation = 0
     private var first: Int? = null
     private var firstIdr: Int? = null
@@ -28,9 +31,10 @@ internal class ResizeBarrier {
     var switched = false
         private set
 
-    fun prepare(size: VideoSize): Boolean {
+    fun prepare(size: VideoSize, nextFormat: VideoFormat? = null): Boolean {
         if (target != null || !size.valid()) return false
         target = size
+        format = nextFormat
         return true
     }
 
@@ -42,7 +46,14 @@ internal class ResizeBarrier {
         return true
     }
 
-    fun input(number: Int, idr: Boolean): Input {
+    fun input(number: Int, idr: Boolean, actual: Int = 0, current: Boolean = false): Input {
+        // A tagged IDR can beat the authenticated HTTP reply. Do not feed it
+        // to the old decoder, or let a later old-format frame cross the fence.
+        if (format != null) {
+            if (failed) return Input.DROP
+            if (first == null) return if (current) Input.ACCEPT else Input.DROP
+            if (actual != format?.bit) return Input.DROP
+        }
         val boundary = first ?: return Input.ACCEPT
         val previous = latest
         if (number - boundary < 0 || (previous != null && number - previous <= 0)) return Input.DROP
@@ -52,6 +63,16 @@ internal class ResizeBarrier {
         firstIdr = number
         switched = true
         return Input.RESTART
+    }
+
+    // An adaptive codec may consume the new SPS without producing a frame.
+    // Bound each attempt by incoming video, not a sleep on the control path.
+    fun stalled(number: Int, inPlace: Boolean): Boolean {
+        val start = firstIdr ?: return false
+        val size = target ?: return false
+        if (format == null || sent || number - start < size.fps) return false
+        if (inPlace) decoderLost() else restartFailed()
+        return true
     }
 
     fun decoderLost() {
@@ -78,6 +99,7 @@ internal class ResizeBarrier {
     fun finish(applied: Boolean): VideoSize? {
         val confirmed = target.takeIf { applied && sent && !failed }
         target = null
+        format = null
         first = null
         decoderLost()
         switched = false

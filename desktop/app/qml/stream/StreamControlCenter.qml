@@ -320,6 +320,14 @@ Column {
                 setting: center.quality.setting("adaptive")
                 onChangeRequested: checked => center.quality.submit("adaptive", checked)
             }
+            StreamToggle {
+                width: parent.width
+                objectName: "hdr"
+                text: qsTr("HDR")
+                setting: center.quality.setting("hdr")
+                onChangeRequested: checked => center.quality.submit("hdr", checked)
+            }
+            SettingError { key: "hdr" }
         }
     }
 

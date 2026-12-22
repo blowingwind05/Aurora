@@ -189,13 +189,16 @@ QList<Device> merge(const QList<Device> &peers, const LanSnapshot *lan, const Ta
     };
     if (lan) {
         for (const auto &item : lan->devices)
-            append(item.id, lanRoutes.value(addressKey(item.address)), false, !item.address.isNull());
+            append(item.id, item.hosting ? lanRoutes.value(addressKey(item.address)) : nullptr, false, !item.address.isNull());
     }
     const int offset = candidates.size();
     if (tailnet) {
         QSet<QString> present;
-        for (const auto &item : tailnet->devices)
+        QSet<QString> unavailable;
+        for (const auto &item : tailnet->devices) {
             present.insert(addressKey(item.address));
+            if (!item.hosting) unavailable.insert(addressKey(item.address));
+        }
         for (const auto &peer : peers) {
             const auto id = tailnet->known.value(peer.id);
             if (id.isNull()) continue;
@@ -203,7 +206,7 @@ QList<Device> merge(const QList<Device> &peers, const LanSnapshot *lan, const Ta
             const StreamHost *route = nullptr;
             for (const auto &address : tailnetAddresses(peer)) {
                 const auto key = addressKey(address);
-                if (!route) route = tailnetRoutes.value(key);
+                if (!route && !unavailable.contains(key)) route = tailnetRoutes.value(key);
                 live |= present.contains(key);
             }
             mesh.append(&peer);

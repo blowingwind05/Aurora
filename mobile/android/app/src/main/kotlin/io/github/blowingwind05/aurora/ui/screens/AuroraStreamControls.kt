@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -29,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Slider
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -201,7 +203,10 @@ private fun RowScope.Choice(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) Glyph(icon, if (active) color else AuroraColors.choiceForeground(AuroraColors.Muted, enabled), 16)
-        Text(label, color = color, fontSize = 13.sp, textAlign = TextAlign.Center,
+        // Input modes share a four-character label slot, independent of selection.
+        val labelSlot = if (icon == null) Modifier else Modifier.width(with(LocalDensity.current) { 52.sp.toDp() })
+        Text(label, modifier = labelSlot, color = color, fontSize = 13.sp,
+            textAlign = if (icon == null) TextAlign.Center else TextAlign.Start,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
     }
 }
@@ -286,7 +291,7 @@ internal fun VideoSettings(
     selectDisplay: (RemoteDisplay) -> Unit,
     addDisplay: () -> Unit,
     removeDisplay: (RemoteDisplay) -> Unit,
-    video: (HostResolutionMode?, Int?, Int?) -> Unit,
+    video: (HostResolutionMode?, Int?, Int?, Boolean?) -> Unit,
     bitrate: (Int) -> Unit,
     adaptive: (Boolean) -> Unit,
 ) {
@@ -322,7 +327,7 @@ internal fun VideoSettings(
         options.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 row.forEach { mode ->
-                    Choice(mode.shortName, mode == resolution, canResize) { video(mode, null, null) }
+                    Choice(mode.shortName, mode == resolution, canResize) { video(mode, null, null, null) }
                 }
             }
         }
@@ -331,7 +336,16 @@ internal fun VideoSettings(
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             StreamPreferences.fpsOptions.forEach { fps ->
                 Choice(fps.toString(), fps == session.selectedFps, editable && session.canSetFps) {
-                    video(null, fps, null)
+                    video(null, fps, null, null)
+                }
+            }
+        }
+    }
+    Group("色度采样") {
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            StreamPreferences.chromaOptions.forEach { value ->
+                Choice(value.chromaText(), session.selectedChroma == value, editable && session.canConfigureChroma) {
+                    if (value != session.selectedChroma) video(null, null, value, null)
                 }
             }
         }
@@ -339,20 +353,15 @@ internal fun VideoSettings(
     StreamSlider(session.streamEpoch, "视频码率", session.selectedBitrate,
         StreamPreferences.bitrateSteps, enabled = editable && session.safetySessionId != null,
         format = { if (it % 1000 == 0) "${it / 1000} Mbps" else "${it / 1000f} Mbps" }, commit = bitrate)
+    HorizontalDivider(color = AuroraColors.Line)
     Setting("自适应码率", Symbol.Sliders,
         enabled = editable && session.safetySessionId != null,
         checked = session.selectedAdaptive) { adaptive(!session.selectedAdaptive) }
     if (session.changingAdaptive && !session.selectedAdaptive) StreamHint("正在恢复手动码率…")
-    Group("色度采样") {
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            StreamPreferences.chromaOptions.forEach { value ->
-                Choice(value.chromaText(), session.selectedChroma == value, editable && session.canConfigureChroma) {
-                    if (value != session.selectedChroma) video(null, null, value)
-                }
-            }
-        }
+    Setting("HDR", Symbol.Monitor,
+        enabled = editable && session.canConfigureHdr, checked = session.selectedHdr) {
+        video(null, null, null, !session.selectedHdr)
     }
-
 }
 
 @Composable
@@ -410,6 +419,7 @@ internal fun InputSettings(
                     }
                     Choice(mode.label, enabled && mode == p.inputMode.effective(nativeAvailable), enabled, icon) { onMode(mode) }
                 }
+                if (modes.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }

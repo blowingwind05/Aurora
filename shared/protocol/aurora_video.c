@@ -117,7 +117,9 @@ aurora_video_format_action_t aurora_video_format_action(bool current, bool contr
 
 aurora_video_replacement_action_t aurora_video_replacement_action(const char *option, bool handoff,
     bool current_quits, bool replacement_allowed, bool requested_quits, bool audio_pending) {
-    if (option && (!strcmp(option, "resolution") || !strcmp(option, "fps") || !strcmp(option, "bitrate")))
+    if (option && (!strcmp(option, "resolution") || !strcmp(option, "fps") || !strcmp(option, "bitrate") ||
+                   !strcmp(option, "chroma") || !strcmp(option, "hdr") || !strcmp(option, "video-codec") ||
+                   !strcmp(option, "video-decoder") || !strcmp(option, "format")))
         return AURORA_VIDEO_KEEP_CURRENT;
     if (!handoff) {
         if (current_quits) return AURORA_VIDEO_QUITS_APP;
@@ -465,32 +467,37 @@ enum {
 aurora_video_plan_t aurora_video_plan_build(int32_t preference, uint32_t server,
     bool av1, bool hevc, bool hdr, bool yuv444) {
     aurora_video_plan_t plan = {0};
-    const int32_t features = aurora_video_features(server);
-    int32_t mask = aurora_video_offer(preference, hdr,
-        av1 && (features & AURORA_HOST_AV1), hevc && (features & AURORA_HOST_HEVC));
-    const int32_t matched = aurora_video_matching_hdr(mask, server);
-    mask = (mask & ~(AURORA_VF_AV1_MAIN10 | AURORA_VF_H265_MAIN10)) | matched;
-    // Auto should preserve requested HDR when only HEVC can carry it.
-    if (preference == AURORA_CODEC_AUTO && hdr &&
-        (matched & AURORA_VF_H265_MAIN10) && !(matched & AURORA_VF_AV1_MAIN10))
-        mask &= ~(AURORA_VF_AV1_MAIN8 | AURORA_VF_AV1_MAIN10);
-
-    // Only the preferred family can enable launch-wide options.
-    if (mask & AURORA_VF_AV1_MAIN8) {
-        plan.codec = AURORA_CODEC_AV1;
-        plan.hdr = (mask & AURORA_VF_AV1_MAIN10) != 0;
-        plan.yuv444 = yuv444 && (server & (plan.hdr ? HOST_444_AV110 : HOST_444_AV1));
-    } else if (mask & AURORA_VF_H265_MAIN) {
-        plan.codec = AURORA_CODEC_HEVC;
-        plan.hdr = (mask & AURORA_VF_H265_MAIN10) != 0;
-        plan.yuv444 = yuv444 && (server & (plan.hdr ? HOST_444_HEVC10 : HOST_444_HEVC));
-    } else {
-        plan.codec = AURORA_CODEC_H264;
-        plan.yuv444 = yuv444 && (server & HOST_444_H264);
+    // Intersect profiles before choosing a family. An AV1 420 path must not
+    // displace HEVC 444, and two independent HDR/444 bits do not imply HDR 444.
+    const uint32_t local = (uint32_t)aurora_video_decoder_formats(AURORA_CODEC_AUTO, true, true, av1, hevc);
+    uint32_t available = local & aurora_video_formats_for_server(server);
+    if (!server) available = AURORA_VF_H264_MAIN;
+    if (preference == AURORA_CODEC_H264)
+        available &= AURORA_VF_H264_MAIN | AURORA_VF_H264_HIGH8_444;
+    else if (preference == AURORA_CODEC_HEVC)
+        available &= ~(AURORA_VF_AV1_MAIN8 | AURORA_VF_AV1_MAIN10 | AURORA_VF_AV1_HIGH8_444 | AURORA_VF_AV1_HIGH10_444);
+    // No user action ordering at first launch. Prefer HDR on a real conflict,
+    // then try SDR 444, then the baseline. Live changes never silently fall back.
+    uint32_t chosen = aurora_video_pick_format(available, 0, hdr, yuv444 ? 444 : 420, true);
+    if (!chosen && yuv444) chosen = aurora_video_pick_format(available, 0, false, 444, false);
+    if (!chosen) chosen = aurora_video_pick_format(available, 0, false, 420, false);
+    if (!chosen) return plan;
+    plan.codec = aurora_video_format_codec(chosen);
+    plan.hdr = aurora_video_format_hdr(chosen);
+    plan.yuv444 = aurora_video_format_chroma(chosen) == 444;
+    // The SDP sampling attribute applies to the entire offer. Do not let
+    // DESCRIBE select a fallback family with a different 444 profile.
+    if (plan.yuv444) {
+        plan.formats = (int32_t)aurora_video_base_format(chosen);
+        return plan;
     }
-    if (!plan.hdr) mask &= ~(AURORA_VF_AV1_MAIN10 | AURORA_VF_H265_MAIN10);
-    // The linked RTSP client negotiates base/Main10 VF bits only.
-    plan.formats = mask;
+    // Legacy RTSP advertises base profiles. Do not offer a higher-priority
+    // family than the selected one or it can silently defeat the selection.
+    plan.formats = aurora_video_offer(plan.codec, plan.hdr,
+        (available & (AURORA_VF_AV1_MAIN8 | AURORA_VF_AV1_MAIN10 | AURORA_VF_AV1_HIGH8_444 | AURORA_VF_AV1_HIGH10_444)) != 0,
+        (available & (AURORA_VF_H265_MAIN | AURORA_VF_H265_MAIN10 | AURORA_VF_H265_REXT8_444 | AURORA_VF_H265_REXT10_444)) != 0);
+    if (!(available & (AURORA_VF_H265_MAIN10 | AURORA_VF_H265_REXT10_444))) plan.formats &= ~AURORA_VF_H265_MAIN10;
+    if (!(available & (AURORA_VF_AV1_MAIN10 | AURORA_VF_AV1_HIGH10_444))) plan.formats &= ~AURORA_VF_AV1_MAIN10;
     return plan;
 }
 

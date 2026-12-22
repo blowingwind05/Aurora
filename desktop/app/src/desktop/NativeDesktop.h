@@ -7,6 +7,7 @@
 #include "pairing/client/TailnetExchange.h"
 #include "pairing/client/ClientGrantCache.h"
 #include "pairing/host/EmbeddedPairingHost.h"
+#include "pairing/host/PairingHostRetry.h"
 #include "preferences/DesktopPreferences.h"
 #include "platform/DesktopTray.h"
 #include "platform/HostSleepPrevention.h"
@@ -82,7 +83,8 @@ private:
     void finishWallpaperPreview(Aurora::Wallpaper::FetchResult result);
     bool wallpaperRouteCurrent() const;
     void initializePairingHost();
-    void refreshPairingHost(bool confirmed = false);
+    void refreshPairingHost(bool confirmed = false, bool retryDue = false);
+    bool pairingHostReady() const;
     void retirePairingHost(bool expireGrants = true);
     void scheduleHostGrantExpiration(const QString &session);
     void expireHostClientGrants();
@@ -317,7 +319,8 @@ private:
     std::unique_ptr<aurora::tailscale::EmbeddedStatusClient> tailnet;
     std::optional<Aurora::Pairing::EmbeddedHostContext> pairingHostContext;
     std::unique_ptr<Aurora::Pairing::EmbeddedPairingHost> embeddedPairingHost;
-    QElapsedTimer pairingHostRetry;
+    Aurora::Pairing::PairingHostRetry pairingHostRetry;
+    QTimer advertisementRetry;
     QTimer hostGrantExpirationRetry;
     QString pendingHostGrantExpiration;
     bool hostGrantExpirationInFlight = false;
@@ -355,9 +358,10 @@ private:
     struct EmbeddedAdvertisement {
         std::optional<aurora::tailscale::AccountIdentity> account;
         bool hosting = false;
+        bool bindRelay = false;
         bool operator==(const EmbeddedAdvertisement &other) const
         {
-            return account == other.account && hosting == other.hosting;
+            return account == other.account && hosting == other.hosting && bindRelay == other.bindRelay;
         }
     };
     EmbeddedAdvertisement advertisedHost;

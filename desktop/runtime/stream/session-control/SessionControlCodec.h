@@ -92,13 +92,15 @@ inline std::optional<DisplayArguments> displayArguments(const DisplayChange &d)
         d.operation.contains(QChar::Null)) return {};
     const auto id = create ? d.createRequest : d.id;
     aurora_display_query_t query{};
-    if (!aurora_display_query_build_chroma(d.operation.toLatin1().constData(), id, d.width, d.height,
-                                           d.fps, d.chroma, &query))
+    if (!aurora_display_query_build_format(d.operation.toLatin1().constData(), id, d.width, d.height,
+                                           d.fps, d.chroma, d.format, &query))
         return {};
     DisplayArguments args;
     if (id) args.id = QString::number(id);
     if (configure) args.format = QStringList{QString::number(d.width), QString::number(d.height), QString::number(d.fps)};
-    if (d.chroma) args.format.append(QString::number(d.chroma));
+    if (d.chroma || d.format)
+        args.format.append(QString::number(d.chroma ? d.chroma : aurora_video_format_chroma(d.format)));
+    if (d.format) args.format.append(QString::number(d.format));
     return args;
 }
 

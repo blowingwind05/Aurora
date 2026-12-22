@@ -104,7 +104,7 @@ fun AuroraStreamScreen(
     onSelectDisplay: (RemoteDisplay) -> Unit,
     onAddDisplay: () -> Unit,
     onRemoveDisplay: (RemoteDisplay) -> Unit,
-    onUpdateHostVideo: (HostResolutionMode?, Int?, Int?) -> Unit,
+    onUpdateHostVideo: (HostResolutionMode?, Int?, Int?, Boolean?) -> Unit,
     onUpdateHostBitrate: (kbps: Int) -> Unit,
     onAdaptiveBitrate: (Boolean) -> Unit,
     onSessionSafety: (SafetyOption, Int) -> Unit,
@@ -394,6 +394,7 @@ fun AuroraStreamScreen(
                         SurfaceView(ctx).apply {
                             holder.addCallback(object : SurfaceHolder.Callback {
                                 override fun surfaceCreated(h: SurfaceHolder) {
+                                    streamEngine.outputDisplay = display
                                     streamEngine.attachVideoSurface(
                                         surface = h.surface,
                                         width = surfaceMetrics.width,

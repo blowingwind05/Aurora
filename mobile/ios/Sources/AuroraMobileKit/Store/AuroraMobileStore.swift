@@ -55,14 +55,14 @@ public final class AuroraMobileStore: ObservableObject {
     @Published public var defaultInputMode: TouchInputMode = .touchpad {
         didSet { UserDefaults.standard.set(defaultInputMode.rawValue, forKey: "aurora.defaultInput") }
     }
-    @Published var defaultCodec: VideoCodecOption = .auto {
-        didSet { UserDefaults.standard.set(defaultCodec.rawValue, forKey: "aurora.defaultCodec") }
-    }
     @Published var defaultHDR = false {
         didSet { UserDefaults.standard.set(defaultHDR, forKey: "aurora.defaultHDR") }
     }
     private var chromaSupport: ChromaSupport?
-    private var applyInitialChroma = false
+    private var applyInitialVideoIntent = false
+    private var failedAV1: UInt32?
+    private var attemptedAV1Recovery = false
+    private var formatOperation: DisplayInventory.Resize?
     @Published public var lowLatencyDecode: Bool = true
 
     // `vkplan` & Extended Keyboards
@@ -118,6 +118,7 @@ public final class AuroraMobileStore: ObservableObject {
     private var streamEpoch = UUID() {
         didSet {
             log.resetStreamPolls()
+            failedAV1 = nil
             startupTask?.cancel()
             startupTask = nil
             grantMonitor?.cancel()
@@ -196,7 +197,6 @@ public final class AuroraMobileStore: ObservableObject {
         if defaults.object(forKey: "aurora.lowLatencyDecode") != nil {
             lowLatencyDecode = defaults.bool(forKey: "aurora.lowLatencyDecode")
         }
-        defaultCodec = VideoCodecOption(rawValue: defaults.string(forKey: "aurora.defaultCodec") ?? "") ?? .auto
         defaultHDR = defaults.bool(forKey: "aurora.defaultHDR")
 
         let supportDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -237,9 +237,9 @@ public final class AuroraMobileStore: ObservableObject {
         let key = device.hostUuid.isEmpty ? device.id : device.hostUuid
         var profile = HostStreamProfile.load(key: key, cached: hostProfiles[key], input: defaultInputMode,
                                              defaults: .standard)
-        // Preserve legacy launch options until the user sets a global value.
-        if UserDefaults.standard.object(forKey: "aurora.defaultCodec") != nil { profile.codec = defaultCodec }
-        if UserDefaults.standard.object(forKey: "aurora.defaultHDR") != nil { profile.hdrEnabled = defaultHDR }
+        if profile.hdrLast == nil, UserDefaults.standard.object(forKey: "aurora.defaultHDR") != nil {
+            profile.hdrEnabled = defaultHDR
+        }
         return profile
     }
 
@@ -894,68 +894,58 @@ public final class AuroraMobileStore: ObservableObject {
             case .adaptive(let value): setAdaptiveBitrate(value, from: session)
             case .resolution(let value): updateHostVideo(resolutionMode: value, from: session)
             case .fps(let value): updateHostVideo(fps: value, from: session)
+            case .video(let intent): applyVideo(intent, to: session)
             case .chroma(let value): updateHostVideo(yuv444Enabled: value == .c444, from: session)
             }
         }
     }
 
+    private var localFormats: UInt32 {
+        (chromaSupport ?? ChromaSupport()).formats(hardwareHEVC: AuroraAppleStreamEngine.detectHardwareCodecs().hevc)
+    }
+
+    private func applyVideo(_ intent: VideoIntent, to session: ActiveStreamSession) {
+        guard let plan = session.videoPlan(intent, mode: profile(for: session.device).resolutionMode) else { return }
+        monitorDisplays(.configure(plan))
+    }
+
     public func updateHostVideo(
         resolutionMode: HostResolutionMode? = nil,
         fps: Int? = nil,
-        codec: VideoCodecOption? = nil,
         hdrEnabled: Bool? = nil,
         yuv444Enabled: Bool? = nil,
-        muteHostSpeakers: Bool? = nil,
         from source: ActiveStreamSession? = nil
     ) {
         guard let sess = activeSession, sess.displayEpoch == streamEpoch,
-              (source ?? sess).displayEpoch == streamEpoch, !sess.watchOnly else { return }
-        if !sess.canRunAdaptiveBitrate, sess.qualityPreview.canRunAdaptiveBitrate,
-           codec == nil, hdrEnabled == nil, muteHostSpeakers == nil {
-            if let resolutionMode, sess.qualityPreview.resizePlan(resolutionMode) != nil {
-                activeSession?.choices.resolution = resolutionMode
-            } else if let fps, sess.offersFps(fps) {
-                activeSession?.choices.fps = fps
-            } else if let yuv444Enabled {
-                let target: VideoChroma = yuv444Enabled ? .c444 : .c420
-                if sess.offersChroma(target, mode: profile(for: sess.device).resolutionMode) {
-                    applyInitialChroma = false
-                    activeSession?.choices.chroma = target
-                }
+              (source ?? sess).displayEpoch == streamEpoch, !sess.watchOnly,
+              sess.qualityPreview.canRunAdaptiveBitrate else { return }
+        let queued = !sess.canRunAdaptiveBitrate
+        if let resolutionMode {
+            guard let plan = sess.qualityPreview.resizePlan(resolutionMode) else { return }
+            if queued { activeSession?.choices.resolution = resolutionMode; return }
+            guard sess.acceptsDisplayAction(from: source ?? sess) else { return }
+            if plan.requiresWrite { monitorDisplays(.configure(plan)) }
+            else { saveResolution(resolutionMode, for: sess.device) }
+        } else if let fps {
+            if queued {
+                if sess.offersFps(fps) { activeSession?.choices.fps = fps }
+                return
             }
-            return
-        }
-        if let yuv444Enabled {
-            guard resolutionMode == nil, fps == nil, codec == nil, hdrEnabled == nil, muteHostSpeakers == nil,
-                  sess.acceptsDisplayAction(from: source ?? sess),
-                  let plan = sess.chromaPlan(yuv444Enabled ? .c444 : .c420,
-                                              mode: profile(for: sess.device).resolutionMode) else { return }
-            applyInitialChroma = false
-            monitorDisplays(.configure(plan))
-            return
-        }
-        if let resolutionMode, fps == nil, codec == nil, hdrEnabled == nil, yuv444Enabled == nil, muteHostSpeakers == nil {
-            guard sess.acceptsDisplayAction(from: source ?? sess), let plan = sess.resizePlan(resolutionMode) else { return }
-            if !plan.requiresWrite {
-                saveResolution(resolutionMode, for: sess.device)
-            } else {
-                monitorDisplays(.configure(plan))
-            }
-            return
-        }
-        if let fps, resolutionMode == nil, codec == nil, hdrEnabled == nil, yuv444Enabled == nil, muteHostSpeakers == nil {
             guard sess.acceptsDisplayAction(from: source ?? sess), let command = sess.cadenceCommand(fps) else { return }
             monitorDisplays(command)
-            return
+        } else if hdrEnabled != nil || yuv444Enabled != nil {
+            let chroma: VideoChroma? = yuv444Enabled.map { $0 ? .c444 : .c420 }
+            let intent = sess.videoIntent(hdr: hdrEnabled, chroma: chroma)
+            let mode = profile(for: sess.device).resolutionMode
+            guard sess.qualityPreview.videoPlan(intent, mode: mode) != nil ||
+                    (queued && (sess.pendingChroma != nil || sess.choices.video != nil)) else { return }
+            applyInitialVideoIntent = false
+            if queued {
+                activeSession?.choices.video = intent
+            } else if sess.acceptsDisplayAction(from: source ?? sess) {
+                applyVideo(intent, to: sess)
+            }
         }
-        var hp = profile(for: sess.device)
-        if let resolutionMode { hp.resolutionMode = resolutionMode }
-        if let fps { hp.fps = fps }
-        if let codec { hp.codec = codec }
-        if let hdrEnabled { hp.hdrEnabled = hdrEnabled }
-        if let muteHostSpeakers { hp.muteHostSpeakers = muteHostSpeakers }
-        saveHostProfile(hp)
-        enterStream(device: sess.device, watchOnly: sess.watchOnly, app: sess.activeApp)
     }
 
     private func saveResolution(_ mode: HostResolutionMode, for device: AuroraDevice) {
@@ -1393,7 +1383,7 @@ public final class AuroraMobileStore: ObservableObject {
             activeApp: targetApp,
             watchOnly: watchOnly,
             resolutionLabel: "\(dims.width)×\(dims.height)",
-            codecLabel: hp.codec.rawValue,
+            codecLabel: "—",
             chromaLabel: "4:2:0",
             hdrActive: false,
             fps: hp.fps,
@@ -1486,12 +1476,13 @@ public final class AuroraMobileStore: ObservableObject {
                 SessionSafetyBinding(account: account, device: device.hostUuid, app: targetApp.id,
                                      host: host, fingerprint: cert, continuing: $0)
             }
-            let video = AuroraVideoCodec.plan(preference: hp.codec.coreCode, server: info.codecSupport,
-                                              hdr: hp.hdrEnabled, hevc: AuroraAppleStreamEngine.detectHardwareCodecs().hevc)
-            let codec = VideoCodecOption.allCases.first { Int32($0.coreCode) == video.codec } ?? .h264
+            let video = AuroraVideoCodec.automatic(server: info.codecSupport, local: localFormats, intent: hp.videoIntent)
             activeSession?.device.serverCodecModeSupport = info.codecSupport
-            activeSession?.codecLabel = codec.rawValue
-            activeSession?.hdrActive = video.hdr
+            guard video.formats != 0 else {
+                failStream(epoch, "当前设备与被控端没有共同的视频格式", stage: "probe", reason: "no_video_format")
+                return
+            }
+            activeSession?.localFormats = localFormats
             activeSession?.rttMs = info.rttMs
             guard let route = await MobileMediaRoute.open(host) else {
                 failStream(epoch, "串流通道暂不可用", stage: "open", reason: "route_unavailable")
@@ -1552,6 +1543,8 @@ public final class AuroraMobileStore: ObservableObject {
         activeSession?.receiveStats = nil
         let attempt = UUID()
         playbackAttempt = attempt
+        attemptedAV1Recovery = false
+        failedAV1 = nil
         activeSession?.mediaPathLabel = route.initialPathLabel
         // Pass the validated URL through unchanged. Only its exact suffix confirms batching.
         log.record("stream.playback", .started, .route(host), .init("batchAdvertised", info.rtspBatch ? 1 : 0),
@@ -1574,9 +1567,29 @@ public final class AuroraMobileStore: ObservableObject {
             riAesKey16: launch.riKey16,
             riAesIv16: launch.riIv16,
             epoch: epoch,
+            av1Failure: { [weak self] wire in
+                guard let self, self.streamEpoch == epoch, self.companionEpoch == accountEpoch,
+                      self.playbackAttempt == attempt, self.activeSession?.controlHost == host else { return }
+                guard self.activeSession?.watchOnly == false else {
+                    self.showToast("AV1 解码失败，观看模式无法调整远端格式")
+                    return
+                }
+                if let change = self.formatOperation, change.format == wire, change.rollback != nil {
+                    self.restoreVideo(change)
+                    return
+                }
+                guard !self.attemptedAV1Recovery else { return }
+                self.failedAV1 = wire
+                self.applyInitialVideoIntent = false
+                if !self.tryAV1Fallback() { self.displayPause?.cancel() }
+            },
             firstPresentation: { [weak self] in
                 guard let self, self.streamEpoch == epoch, self.companionEpoch == accountEpoch,
-                      self.playbackAttempt == attempt, self.activeSession?.connectionPhase == .receive else { return }
+                      self.playbackAttempt == attempt else { return }
+                self.failedAV1 = nil
+                if let actual = self.streamEngine.presentedFormat {
+                    self.activeSession?.confirmVideoFormat(actual, hdrSignal: self.streamEngine.presentedHDR)
+                }
                 self.activeSession?.advanceConnection(to: nil)
             },
             connectionChanged: { [weak self] connected in
@@ -1586,7 +1599,6 @@ public final class AuroraMobileStore: ObservableObject {
             }
         )
         activeSession?.device.serverCodecModeSupport = info.codecSupport
-        activeSession?.hdrActive = video.hdr
         activeSession?.device.supportsPrivacy = info.privacy
         activeSession?.privacyDisplayOff = info.privacyDisplayOff
     }
@@ -1594,7 +1606,7 @@ public final class AuroraMobileStore: ObservableObject {
     private func activateControls(_ binding: SessionSafetyBinding?, appID: Int,
                                   restoring mode: PrivacyProtectionMode = .off) {
         activeSession?.displayEpoch = streamEpoch
-        applyInitialChroma = true
+        applyInitialVideoIntent = true
         requestPrivacy(mode == .off ? Int32(AURORA_PRIVACY_STATUS) : mode.protocolMode)
         monitorDisplays()
         restartAdaptiveBitrate()
@@ -1741,9 +1753,9 @@ public final class AuroraMobileStore: ObservableObject {
                     if current() { log.record("route.handoff", .failed("not_verified"), .init("stage", "probe")) }
                     continue
                 }
-                let video = AuroraVideoCodec.plan(preference: hp.codec.coreCode, server: info.codecSupport,
-                    hdr: hp.hdrEnabled, hevc: AuroraAppleStreamEngine.detectHardwareCodecs().hevc)
-                guard let launch = await AuroraProtocolService.launchOrResumeApp(
+                let video = AuroraVideoCodec.automatic(server: info.codecSupport, local: localFormats,
+                                                       intent: hp.videoIntent)
+                guard video.formats != 0, let launch = await AuroraProtocolService.launchOrResumeApp(
                     host: address, certSha256Hex: previous.scope.fingerprint, appId: appID,
                     width: session.frameWidth, height: session.frameHeight, fps: session.fps,
                     hdrEnabled: video.hdr, yuv444Enabled: video.yuv444,
@@ -1944,7 +1956,27 @@ public final class AuroraMobileStore: ObservableObject {
         }
     }
 
+    @discardableResult
+    private func tryAV1Fallback() -> Bool {
+        guard let failedAV1, let session = activeSession, session.displayEpoch == streamEpoch,
+              session.canRunAdaptiveBitrate, session.canEditDisplays, !session.watchOnly,
+              let inventory = session.displayInventory, inventory.settled else { return false }
+        guard let plan = inventory.av1Fallback(failed: failedAV1, mode: profile(for: session.device).resolutionMode,
+                                                local: localFormats) else {
+            self.failedAV1 = nil
+            showToast("AV1 解码失败，未找到可切换的视频格式")
+            return false
+        }
+        monitorDisplays(.configure(plan))
+        guard formatOperation == plan else { return false }
+        attemptedAV1Recovery = true
+        self.failedAV1 = nil
+        showToast("AV1 解码失败，正在切换视频格式")
+        return true
+    }
+
     private func cancelDisplayMonitoring() {
+        formatOperation = nil
         resizeTimeout?.cancel()
         resizeTimeout = nil
         displayTask?.cancel()
@@ -1953,7 +1985,28 @@ public final class AuroraMobileStore: ObservableObject {
             streamEngine.finishResize(applied: false)
             activeSession?.pendingResolution = nil
             activeSession?.pendingChroma = nil
+            activeSession?.pendingVideo = nil
         }
+    }
+
+    // A target IDR can beat the control reply. Re-authorize the old VF on the
+    // same pinned endpoint and wait for its own generation, never replay the
+    // failed request or replace the transport. A rollback cannot recurse.
+    private func restoreVideo(_ failed: DisplayInventory.Resize) {
+        cancelDisplayMonitoring()
+        activeSession?.switchingDisplay = false
+        applyInitialVideoIntent = false
+        if let old = failed.rollback, let session = activeSession,
+           session.displayEpoch == streamEpoch, session.canSwitchDisplay, session.playbackActive,
+           session.displayInventory?.active?.id == old.id, !session.watchOnly {
+            showToast("视频格式切换失败，正在恢复原画质")
+            monitorDisplays(.configure(old))
+            return
+        }
+        activeSession?.displayInventory = nil
+        monitorDisplays()
+        restartAdaptiveBitrate()
+        showToast("未能确认视频格式，正在核对远端状态")
     }
 
     private func monitorDisplays(_ initial: DisplayInventory.Command = .list, removeAfterSwitch: UInt32? = nil) {
@@ -1961,12 +2014,25 @@ public final class AuroraMobileStore: ObservableObject {
               let cert = session.device.certSha256Hex, session.displayEpoch == streamEpoch,
               session.pendingResolution == nil, initial == .list || session.canSwitchDisplay else { return }
         if case .configure(let plan) = initial {
-            guard streamEngine.prepareResize(width: plan.width, height: plan.height, fps: plan.fps, chroma: plan.chroma) else {
+            // A stale inventory must never choose the decoder used for rollback.
+            guard plan.format == 0 || plan.restoring || failedAV1 == plan.previousFormat ||
+                    streamEngine.presentedFormat == plan.previousFormat else {
+                log.record("display.change", .failed("stale_format"), .display(initial))
+                displayPause?.cancel()
+                return
+            }
+            guard streamEngine.prepareResize(width: plan.width, height: plan.height, fps: plan.fps, chroma: plan.chroma, format: plan.format) else {
                 log.record("display.change", .failed("prepare_failed"), .display(initial))
-                showToast(plan.chroma == nil ? "当前串流无法调整分辨率" : "当前串流无法调整色度采样")
+                if plan.restoring {
+                    restoreVideo(plan)
+                } else {
+                    showToast(plan.chroma == nil ? "当前串流无法调整分辨率" : "当前串流无法调整视频格式")
+                }
                 return
             }
             bridge.resetTouchpad()
+            formatOperation = plan
+            activeSession?.pendingVideo = plan.intent
             activeSession?.pendingResolution = plan.mode
             activeSession?.pendingChroma = plan.chroma
         }
@@ -1986,6 +2052,7 @@ public final class AuroraMobileStore: ObservableObject {
                 guard !Task.isCancelled, let self, self.streamEpoch == epoch,
                       self.activeSession?.displayEpoch == epoch, self.activeSession?.pendingResolution != nil else { return }
                 self.log.record("display.change", .failed("timeout"), .display(initial))
+                if let plan = operation.resize, plan.format != 0 { self.restoreVideo(plan); return }
                 self.cancelDisplayMonitoring()
                 self.activeSession?.displayInventory = nil
                 self.activeSession?.switchingDisplay = false
@@ -2045,13 +2112,15 @@ public final class AuroraMobileStore: ObservableObject {
                     if result?.rejected != true { result = nil }
                 }
                 let resize = flow.resize
-                let presented = resize?.chroma != nil && self.streamEngine.confirmedChromaFrame
+                let presented = resize?.chroma != nil && self.streamEngine.confirmedChromaFrame &&
+                    (resize?.format == 0 || self.streamEngine.presentedFormat == resize?.format)
                 let (step, next) = flow.advance(result, chromaPresented: presented)
                 if let resize {
                     if step.present, let gen = result?.switchGeneration, let frame = result?.firstFrame {
                         guard self.streamEngine.armResize(generation: gen, firstFrame: frame, width: resize.width,
                                                           height: resize.height, fps: resize.fps) else {
                             self.log.record("display.change", .failed("decoder_resize"), .display(change))
+                            if resize.format != 0 { self.restoreVideo(resize); return }
                             self.cancelDisplayMonitoring()
                             self.activeSession?.switchingDisplay = false
                             self.activeSession?.displayInventory = nil
@@ -2063,9 +2132,24 @@ public final class AuroraMobileStore: ObservableObject {
                     if !step.busy {
                         self.resizeTimeout?.cancel()
                         self.resizeTimeout = nil
+                        if step.failed && resize.format != 0 {
+                            self.log.record("display.change", .failed("format_unconfirmed"), .display(change))
+                            self.restoreVideo(resize)
+                            return
+                        }
+                        self.formatOperation = nil
                         self.streamEngine.finishResize(applied: !step.failed)
                         if !step.failed {
-                            if let chroma = resize.chroma {
+                            if resize.format != 0 {
+                                current.confirmVideoFormat(resize.format, hdrSignal: self.streamEngine.presentedHDR)
+                                if let intent = resize.intent {
+                                    var profile = self.profile(for: current.device)
+                                    profile.hdrEnabled = intent.hdr
+                                    profile.hdrLast = intent.hdrLast
+                                    profile.yuv444Enabled = intent.chroma == .c444
+                                    self.saveHostProfile(profile)
+                                }
+                            } else if let chroma = resize.chroma {
                                 var profile = self.profile(for: current.device)
                                 profile.yuv444Enabled = chroma == .c444
                                 self.saveHostProfile(profile)
@@ -2097,24 +2181,30 @@ public final class AuroraMobileStore: ObservableObject {
                     profile.fps = current.fps
                     self.saveHostProfile(profile)
                 }
+                if !step.busy, result?.settled == true, let actual = self.streamEngine.presentedFormat,
+                   result?.videoFormat == actual {
+                    current.confirmVideoFormat(actual, hdrSignal: self.streamEngine.presentedHDR)
+                }
+                current.localFormats = self.localFormats
                 let codec = self.streamEngine.liveCodec
                 current.supports444 = codec.map {
                     self.chromaSupport?.available($0, hdr: current.hdrActive) == true &&
                         aurora_video_plan_build(Int32($0.coreCode), UInt32(bitPattern: current.device.serverCodecModeSupport),
-                                                false, true, current.hdrActive, true).yuv444
+                                                $0 == .av1, $0 == .hevc, current.hdrActive, true).yuv444
                 } ?? false
                 if current != self.activeSession { self.activeSession = current }
                 if !step.busy && next == .list {
+                    if self.tryAV1Fallback() { return }
                     self.drainQuality()
                     if Task.isCancelled { return }
                 }
-                if self.applyInitialChroma, self.activeSession?.canRunAdaptiveBitrate == true,
-                   codec != nil, self.chromaSupport != nil, current.canEditDisplays, result?.videoChroma != nil, !step.failed {
-                    self.applyInitialChroma = false
+                if self.applyInitialVideoIntent, self.activeSession?.canRunAdaptiveBitrate == true,
+                   codec != nil, self.streamEngine.hasVideo, self.chromaSupport != nil, current.canEditDisplays, result?.videoChroma != nil, !step.failed {
+                    self.applyInitialVideoIntent = false
                     let profile = self.profile(for: current.device)
-                    if let plan = current.chromaPlan(profile.yuv444Enabled ? .c444 : .c420, mode: profile.resolutionMode) {
+                    if let plan = current.videoPlan(profile.videoIntent, mode: profile.resolutionMode) {
                         self.monitorDisplays(.configure(plan))
-                        return
+                        if Task.isCancelled { return }
                     }
                 }
                 if step.failed && resize?.chroma != nil {
@@ -2230,14 +2320,21 @@ public final class AuroraMobileStore: ObservableObject {
             stageWidthPt: stageWidth
         )
         guard step.dx != 0 || step.dy != 0 else { return }
-        streamEngine.sendRelativeMouse(dx: step.dx, dy: step.dy)
+        guard profile(for: s.device).inputMode == .touchpad else {
+            streamEngine.sendRelativeMouse(dx: step.dx, dy: step.dy)
+            return
+        }
+        guard s.playbackActive, s.displayEpoch != nil else { return }
         s.cursorX = min(1, max(0, s.cursorX + CGFloat(step.dx) / CGFloat(max(1, s.frameWidth))))
         s.cursorY = min(1, max(0, s.cursorY + CGFloat(step.dy) / CGFloat(max(1, s.frameHeight))))
+        streamEngine.sendAbsoluteMouse(x: Float(s.cursorX), y: Float(s.cursorY))
         activeSession = s
     }
 
     public func handleTouchpadClick(right: Bool = false) {
         guard let s = activeSession, !s.watchOnly, s.pendingResolution == nil else { return }
+        guard s.playbackActive, s.displayEpoch != nil else { return }
+        streamEngine.sendAbsoluteMouse(x: Float(s.cursorX), y: Float(s.cursorY))
         streamEngine.sendMouseClick(rightButton: right)
     }
 
@@ -2245,6 +2342,10 @@ public final class AuroraMobileStore: ObservableObject {
         guard let s = activeSession, !s.watchOnly, s.pendingResolution == nil else { return }
         let units = bridge.scrollTouchpad(deltaPtY: deltaY, naturalScroll: true)
         if units != 0 {
+            if profile(for: s.device).inputMode == .touchpad {
+                guard s.playbackActive, s.displayEpoch != nil else { return }
+                streamEngine.sendAbsoluteMouse(x: Float(s.cursorX), y: Float(s.cursorY))
+            }
             streamEngine.sendHighResScroll(units: units)
         }
     }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "EmbeddedPairingHost.h"
+#include "PairingHostRetry.h"
 #include "LifecycleController.h"
 #include "PairingWire.h"
 #include "../../../host/tests/LoopbackFixture.h"
@@ -195,7 +196,8 @@ struct Fixture
     void start()
     {
         require(host.start(), QStringLiteral("Enrolled fixture host start was refused."));
-        await([&] { return host.phase() == Phase::Listening; }, QStringLiteral("Pairing host never acquired a lease."));
+        require(!host.listening(), QStringLiteral("Checking must not advertise remote control."));
+        await([&] { return host.listening(); }, QStringLiteral("Pairing host never acquired a lease."));
     }
 
     void hello(QTcpSocket &socket, bool valid = true, RequestKind kind = RequestKind::Pair)
@@ -240,6 +242,34 @@ struct Fixture
 
     QByteArray proofs() const { return read(dir.filePath("proofs")); }
 };
+
+void testListenerRecovery(const QString &executable)
+{
+    Fixture test(executable);
+    PairingHostRetry retry;
+    QObject::connect(&retry.timer, &QTimer::timeout, &test.host, [&] { retry.ensure(test.host, true); });
+    test.start();
+    test.helper.leasesInvalidated();
+    require(!test.host.listening() && test.host.phase() == Phase::Failed,
+            QStringLiteral("A lost lease continued advertising availability."));
+    retry.ensure(test.host, false);
+    require(retry.timer.isActive() && retry.timer.interval() == 250, QStringLiteral("Missing quick retry."));
+    retry.ensure(test.host, false);
+    require(retry.timer.interval() == 250, QStringLiteral("Duplicate status delayed recovery."));
+    await([&] { return test.host.listening(); }, QStringLiteral("No automatic recovery after a lost lease."));
+    retry.ensure(test.host, false);
+    test.helper.leasesInvalidated();
+    retry.ensure(test.host, false);
+    require(retry.timer.interval() == 250, QStringLiteral("Successful bind did not reset retry delay."));
+    retry.reset();
+    test.host.stop();
+    require(!retry.timer.isActive() && !test.host.listening(), QStringLiteral("Stopped host was still ready."));
+    for (const int expected : {250, 500, 1000, 2000, 2000}) {
+        retry.schedule();
+        require(retry.timer.interval() == expected, QStringLiteral("Unexpected retry delay."));
+        retry.timer.stop();
+    }
+}
 
 void testApproved(const QString &executable)
 {
@@ -557,6 +587,7 @@ int main(int argc, char **argv)
     require(app.arguments().size() == 3 && QFileInfo(app.arguments().at(1)).isExecutable(),
             QStringLiteral("Expected the offline helper executable."));
     const auto helper = app.arguments().at(1);
+    testListenerRecovery(helper);
     testApproved(helper);
     testClientGrant(helper);
     for (const auto &reason : {"port", "changed", "changed-port", "peer", "duplicate", "duplicate-id", "address", "marker"})

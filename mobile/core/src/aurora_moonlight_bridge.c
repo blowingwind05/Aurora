@@ -23,6 +23,7 @@ static void unlock_stats(void) { pthread_mutex_unlock(&receive_lock); }
 
 static aurora_receive_window_t receive_window;
 static bool collecting;
+static uint32_t submitted_format;
 static bool have_rtt;
 static uint32_t latest_rtt, latest_variance;
 static struct {
@@ -41,6 +42,7 @@ static struct {
 static void reset_stats(bool enabled) {
     lock_stats();
     collecting = enabled;
+    if (!enabled) submitted_format = 0;
     have_rtt = false;
     aurora_adaptive_destroy(network.policy);
     memset(&network, 0, sizeof(network));
@@ -209,6 +211,9 @@ static int cb_video_setup(int videoFormat, int width, int height, int redrawRate
         g_frame_buf = next;
         g_frame_cap = 1024 * 1024;
     }
+    lock_stats();
+    submitted_format = (uint32_t)videoFormat;
+    unlock_stats();
     if (g_callbacks.on_video_setup) {
         g_callbacks.on_video_setup(g_user_ctx, videoFormat, width, height, redrawRate);
     }
@@ -284,6 +289,9 @@ static int cb_video_submit(PDECODE_UNIT du) {
     }
 
     if (g_callbacks.on_video_frame) {
+        lock_stats();
+        submitted_format = du->videoFormat;
+        unlock_stats();
         int rc = g_callbacks.on_video_frame(
             g_user_ctx,
             g_frame_buf,
@@ -391,6 +399,13 @@ int aurora_ml_start_session(
     if (!cfg || !cfg->address || cfg->width <= 0 || cfg->height <= 0 || cfg->fps <= 0) {
         return -1;
     }
+    // An explicit 444 plan names exactly one base profile. Do not promote
+    // the legacy AVC default, a fallback mask or a mismatched bit depth.
+    if (cfg->yuv444_enabled && (!cfg->supported_video_formats ||
+            aurora_video_base_format(cfg->supported_video_formats) != (uint32_t)cfg->supported_video_formats ||
+            aurora_video_format_hdr(cfg->supported_video_formats) != cfg->hdr_enabled)) {
+        return -1;
+    }
     if (g_session_on) {
         aurora_ml_stop_session();
     }
@@ -421,6 +436,7 @@ int aurora_ml_start_session(
     stream_cfg.streamingRemotely     = cfg->remote_stream ? STREAM_CFG_REMOTE : STREAM_CFG_AUTO;
     stream_cfg.audioConfiguration    = cfg->surround_51 ? AUDIO_CONFIGURATION_51_SURROUND : AUDIO_CONFIGURATION_STEREO;
     stream_cfg.supportedVideoFormats = cfg->supported_video_formats != 0 ? cfg->supported_video_formats : VIDEO_FORMAT_H264;
+    stream_cfg.auroraYuv444 = cfg->yuv444_enabled;
     stream_cfg.clientRefreshRateX100 = cfg->client_refresh_x100 > 0 ? cfg->client_refresh_x100 : (cfg->fps * 100);
     stream_cfg.colorSpace            = cfg->hdr_enabled ? COLORSPACE_REC_2020 : COLORSPACE_REC_709;
     stream_cfg.colorRange            = cfg->full_color_range ? COLOR_RANGE_FULL : COLOR_RANGE_LIMITED;
@@ -588,6 +604,21 @@ int aurora_ml_send_gamepad_motion(
 
 int aurora_ml_send_display_barrier(uint32_t generation, uint32_t presented_frame) {
     return LiSendAuroraDisplayBarrier(generation, presented_frame);
+}
+
+int aurora_ml_prepare_video_format(uint32_t format) {
+    return LiPrepareAuroraVideoFormat(format);
+}
+
+int aurora_ml_commit_video_format(uint32_t format, uint32_t first_frame) {
+    return LiCommitAuroraVideoFormat(format, first_frame);
+}
+
+uint32_t aurora_ml_current_video_format(void) {
+    lock_stats();
+    uint32_t format = submitted_format;
+    unlock_stats();
+    return format;
 }
 
 bool aurora_ml_get_rtt_info(uint32_t* out_rtt_ms, uint32_t* out_variance_ms) {

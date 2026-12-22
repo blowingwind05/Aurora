@@ -12,24 +12,42 @@ final class AuroraStreamVideoTests: XCTestCase {
     private static let hevcDelta = "AAAAAQIB0Al4gRyVgCeg"
 
     func testCodecNegotiationAndUnsupportedSetup() {
-        XCTAssertFalse(AuroraAppleStreamEngine.detectHardwareCodecs().av1)
-        for preference in UInt8(0)...3 {
-            for hardware in [false, true] {
-                let mask = AuroraVideoCodec.plan(preference: preference, server: 0x7F0301, hdr: true, hevc: hardware).formats
-                XCTAssertNotEqual(mask, 0)
-                XCTAssertEqual(mask & ~0x0301, 0)
-                if !hardware || preference == 1 { XCTAssertEqual(mask, 1) }
-            }
+        XCTAssertEqual(AuroraAppleStreamEngine.detectHardwareCodecs().av1, AuroraVideoCodec.hardwareAV1)
+        let hdr = VideoIntent(hdr: true, chroma: .c420, hdrLast: true)
+        let cases: [(UInt32, Int32)] = [(1, 1), (0x301, 0x200), (0x3301, 0x2000)]
+        for (local, expected) in cases {
+            let plan = AuroraVideoCodec.automatic(server: 0x7F0301, local: local, intent: hdr)
+            XCTAssertEqual(plan.formats, expected)
+            XCTAssertEqual(plan.hdr, expected != 1)
         }
-        let fallback = AuroraVideoCodec.plan(preference: 3, server: 0x70101, hdr: true, hevc: true)
-        XCTAssertEqual(fallback.formats, 0x0101)
+        let fallback = AuroraVideoCodec.automatic(server: 0x101, local: 0x3301, intent: hdr)
+        XCTAssertEqual(fallback.formats, 0x100)
         XCTAssertFalse(fallback.hdr)
         XCTAssertFalse(fallback.yuv444)
-        XCTAssertEqual(AuroraVideoCodec.plan(preference: 0, server: 1, hdr: true, hevc: true).formats, 1)
         XCTAssertEqual(HostResolutionMode.p1080.resolveDimensions(hostWidth: 3440, hostHeight: 1440).width, 2580)
-        XCTAssertNil(AuroraVideoCodec(format: 0x1000))
-        XCTAssertNil(AuroraVideoCodec(format: 0x0004))
+        XCTAssertEqual(AuroraVideoCodec(format: 0x1000), .av1)
+        XCTAssertEqual(AuroraVideoCodec(format: 0x8000), .av1)
+        XCTAssertEqual(AuroraVideoCodec(format: 0x0004), .h264)
+        XCTAssertEqual(AuroraVideoCodec(format: 0x0800), .hevc)
+        XCTAssertNil(AuroraVideoCodec(format: 0x0300))
         XCTAssertEqual(AuroraVideoCodec(format: 0x0200), .hevc)
+    }
+
+    func testAutomaticLaunchUsesBaseVFAndSeparateChroma() {
+        let intent = VideoIntent(hdr: true, chroma: .c444, hdrLast: false)
+        let capabilities = ChromaSupport(h264: true, hevc: true, hevc10: true)
+        let full = AuroraVideoCodec.automatic(server: 0x7F0301, local: capabilities.formats(hardwareHEVC: true),
+                                               intent: intent)
+        XCTAssertEqual(full.formats, 0x200)
+        XCTAssertTrue(full.hdr && full.yuv444)
+        let limited = AuroraVideoCodec.automatic(server: 0x7F0301, local: capabilities.formats(hardwareHEVC: false),
+                                                  intent: intent)
+        XCTAssertEqual(limited.formats, 1)
+        XCTAssertTrue(limited.yuv444)
+        XCTAssertFalse(limited.hdr)
+        XCTAssertEqual(capabilities.formats(hardwareHEVC: true) & 0xF000, 0)
+        XCTAssertEqual(AuroraVideoCodec.automatic(server: 0x10000, local: 1, intent: intent).formats, 0)
+        XCTAssertEqual(AuroraVideoCodec.automatic(server: 0, local: 1, intent: intent).formats, 1)
     }
 
     func testAnnexBConvertsMultipleSlicesAndPreservesEscapes() throws {
@@ -54,6 +72,77 @@ final class AuroraStreamVideoTests: XCTestCase {
             XCTAssertNil(AuroraVideoAccessUnit(Data(bytes), codec: .h264), "\(bytes)")
         }
         XCTAssertNil(AuroraVideoAccessUnit(Data([0,0,1,2,0,1]), codec: .hevc))
+    }
+
+    func testAV1ConfigurationAndSamplesMatchMuxedOBUs() throws {
+        let flags: [UInt8] = [0x0c, 0x4c, 0, 0x40]
+        for (index, probe) in ChromaSupport.av1Probes.enumerated() {
+            let key = try XCTUnwrap(Data(base64Encoded: probe.1))
+            let unit = try XCTUnwrap(AuroraVideoAccessUnit(Data([0x12, 0]) + key, codec: .av1))
+            let sequenceSize = Int(key[1]) + 2
+            var config = Data([0x81, index < 2 ? 0 : 0x20, flags[index], 0])
+            config.append(contentsOf: key.prefix(sequenceSize))
+            XCTAssertEqual(unit.parameters, [config])
+            XCTAssertTrue(unit.randomAccess)
+            XCTAssertEqual(unit.picture, key)
+            for length in 0..<key.count {
+                XCTAssertNil(AuroraVideoAccessUnit(Data(key.prefix(length)), codec: .av1))
+            }
+            if #available(iOS 17, macOS 14, *) {
+                let description = try XCTUnwrap(unit.description(for: .av1))
+                XCTAssertEqual(CMFormatDescriptionGetMediaSubType(description), kCMVideoCodecType_AV1)
+                let dims = CMVideoFormatDescriptionGetDimensions(description)
+                XCTAssertEqual(dims.width, 256)
+                XCTAssertEqual(dims.height, 144)
+                let timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 60),
+                                                presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+                let sample = try XCTUnwrap(unit.sample(format: description, timing: timing))
+                XCTAssertEqual(CMSampleBufferGetTotalSampleSize(sample), key.count)
+            }
+        }
+        let malformed: [[UInt8]] = [[0x32, 0xff], [0x32, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80],
+                              [0x32, 1, 16, 0x32, 1, 16], [0x1a, 1, 16], [0x0a, 1, 0], [0xb2, 1, 16]]
+        for bad in malformed {
+            XCTAssertNil(AuroraVideoAccessUnit(Data(bad), codec: .av1))
+        }
+    }
+
+    func testAV1HardwareDecodeKeyAndDelta() throws {
+        try XCTSkipUnless(AuroraVideoCodec.hardwareAV1, "Requires an AV1 hardware decoder")
+        let supported = ChromaSupport.probe().av1Formats
+        XCTAssertNotEqual(supported & 0x1000, 0)
+        for (vf, fixture) in ChromaSupport.av1Probes where supported & vf != 0 {
+            let decoder = AuroraVideoDecoder(codec: .av1)
+            let key = try XCTUnwrap(Data(base64Encoded: fixture))
+            let ten = vf & 0xA000 != 0
+            let delta = try XCTUnwrap(Data(base64Encoded: ten ? "MhkwA4CA/fgGkAAkkkkKBBCAAJeCMDsiVnwg" :
+                                                               "MhkwA4CA/fgGkAAWWWWKBBCAAJeCMDsiVnwg"))
+            var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 60),
+                                            presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+            XCTAssertNil(decoder.decode(delta, isIDR: false, timing: timing))
+            let image = try XCTUnwrap(decoder.decode(key, isIDR: true, timing: timing))
+            XCTAssertEqual(CVPixelBufferGetWidth(image), 256)
+            XCTAssertEqual(CVPixelBufferGetHeight(image), 144)
+            XCTAssertEqual(VideoChroma.tenBit(image), ten)
+            XCTAssertEqual(VideoChroma.output(image), vf & 0xc000 == 0 ? .c420 : .c444)
+            timing.presentationTimeStamp = timing.duration
+            XCTAssertNotNil(decoder.decode(delta, isIDR: false, timing: timing))
+        }
+    }
+
+    func testAV1LaunchRequiresMatchingProfileProof() {
+        let intent = VideoIntent(hdr: false, chroma: .c444, hdrLast: false)
+        let local = ChromaSupport(av1Formats: 0x5000).formats(hardwareHEVC: true)
+        let wide = AuroraVideoCodec.automatic(server: 0x210101, local: local, intent: intent)
+        XCTAssertEqual(wide.formats, 0x1000)
+        XCTAssertTrue(wide.yuv444)
+        let unknownHost = AuroraVideoCodec.automatic(server: 0x10101, local: local, intent: intent)
+        XCTAssertFalse(unknownHost.yuv444)
+        let unknownLocal = AuroraVideoCodec.automatic(server: 0x210101, local: 0x1101, intent: intent)
+        XCTAssertFalse(unknownLocal.yuv444)
+        let fallback = AuroraVideoCodec.automatic(server: 0x210101, local: 0x101, intent: intent)
+        XCTAssertEqual(fallback.formats, 0x100)
+        XCTAssertFalse(fallback.yuv444)
     }
 
     func testH264VideoToolboxOutput() throws {
@@ -130,7 +219,7 @@ final class AuroraStreamVideoTests: XCTestCase {
         let key = try XCTUnwrap(Data(base64Encoded: Self.avc))
         let delta = try XCTUnwrap(Data(base64Encoded: Self.avcDelta))
         video.begin()
-        video.setup(format: 0x1000, fps: 60)
+        video.setup(format: 0x3000, fps: 60)
         XCTAssertNotEqual(video.submit(key, number: 300, isIDR: true, ptsMs: 0), 0)
         video.setup(format: 1, fps: 60)
         XCTAssertNotEqual(video.submit(delta, number: 301, isIDR: false, ptsMs: 5), 0)

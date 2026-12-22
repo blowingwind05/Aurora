@@ -99,6 +99,7 @@ Item {
     signal fullScreenRequested(bool enabled)
     signal resolutionRequested(string resolution)
     signal frameRateRequested(int fps)
+    signal hdrRequested(string value)
     signal chromaRequested(string value)
     signal bitrateRequested(int kbps)
     property bool adaptiveBitrateEnabled: true

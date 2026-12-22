@@ -115,6 +115,14 @@ void catalog()
     CHECK(devices[0].online && devices[0].canConnect() && devices[0].lan && devices[0].tailnet);
     CHECK(devices[0].lanAddress == Near && devices[0].tailnet->endpoint.address == Far);
 
+    // A negative presence reply supersedes cached serverinfo immediately.
+    auto noLan = lan;
+    auto noMesh = tailnet;
+    for (auto &entry : noLan.devices) entry.hosting = false;
+    for (auto &entry : noMesh.devices) entry.hosting = false;
+    const auto waiting = merge({studio}, &noLan, &noMesh);
+    CHECK(waiting.size() == 1 && waiting[0].online && !waiting[0].canConnect());
+
     auto embedded = host(Far6, "host-a");
     embedded.viaEmbeddedTailnet = true;
     embedded.supportsSessionPrivacy = true;

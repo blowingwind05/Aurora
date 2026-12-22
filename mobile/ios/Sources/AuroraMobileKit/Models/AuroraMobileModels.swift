@@ -99,6 +99,16 @@ enum VideoChroma: UInt32, CaseIterable, Sendable {
     var title: String { self == .c444 ? "4:4:4" : "4:2:0" }
 }
 
+struct VideoIntent: Equatable, Sendable {
+    var hdr: Bool
+    var chroma: VideoChroma
+    var hdrLast: Bool
+
+    func pick(available: UInt32, current: UInt32) -> UInt32 {
+        aurora_video_pick_format(available, current, hdr, Int32(chroma.rawValue), hdrLast)
+    }
+}
+
 enum StreamPreferences {
     static let frameRates: [Int] = {
         let spec = aurora_preference_find("fps")!.pointee
@@ -130,9 +140,12 @@ public struct HostStreamProfile: Equatable, Codable, Sendable {
             bitrateOverrideKbps = min(max(newValue, range.lowerBound), range.upperBound)
         }
     }
-    public var codec: VideoCodecOption = .auto
+    var hdrLast: Bool?
     public var hdrEnabled: Bool = false
     public var yuv444Enabled: Bool = false
+    var videoIntent: VideoIntent {
+        VideoIntent(hdr: hdrEnabled, chroma: yuv444Enabled ? .c444 : .c420, hdrLast: hdrLast ?? true)
+    }
     public var playAudioOnPhone: Bool = true
     public var muteHostSpeakers: Bool = false
     public var inputMode: TouchInputMode = .touchpad
@@ -161,7 +174,7 @@ public struct HostStreamProfile: Equatable, Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case hostKey, resolutionMode, fps, codec, hdrEnabled, yuv444Enabled
+        case hostKey, resolutionMode, fps, hdrLast, hdrEnabled, yuv444Enabled
         case adaptiveBitrate
         case bitrateOverrideKbps = "bitrateKbps"
         case playAudioOnPhone, muteHostSpeakers, inputMode, activeVkPresetId
@@ -178,7 +191,7 @@ public struct HostStreamProfile: Equatable, Codable, Sendable {
         if let kbps = try c.decodeIfPresent(Int.self, forKey: .bitrateOverrideKbps) {
             bitrateKbps = kbps
         }
-        codec = try c.decodeIfPresent(VideoCodecOption.self, forKey: .codec) ?? codec
+        hdrLast = try c.decodeIfPresent(Bool.self, forKey: .hdrLast)
         hdrEnabled = try c.decodeIfPresent(Bool.self, forKey: .hdrEnabled) ?? hdrEnabled
         yuv444Enabled = try c.decodeIfPresent(Bool.self, forKey: .yuv444Enabled) ?? yuv444Enabled
         playAudioOnPhone = try c.decodeIfPresent(Bool.self, forKey: .playAudioOnPhone) ?? playAudioOnPhone
@@ -781,11 +794,12 @@ public struct ActiveStreamSession: Equatable, Sendable {
         var resolution: HostResolutionMode?
         var fps: Int?
         var chroma: VideoChroma?
+        var video: VideoIntent?
         var bitrate: Int?
         var adaptive: Bool?
 
         enum Change: Equatable {
-            case bitrate(Int), adaptive(Bool), resolution(HostResolutionMode), fps(Int), chroma(VideoChroma)
+            case bitrate(Int), adaptive(Bool), resolution(HostResolutionMode), fps(Int), chroma(VideoChroma), video(VideoIntent)
         }
 
         mutating func takeNext(settled: Bool) -> Change? {
@@ -794,6 +808,7 @@ public struct ActiveStreamSession: Equatable, Sendable {
             guard settled else { return nil }
             if let resolution { self.resolution = nil; return .resolution(resolution) }
             if let fps { self.fps = nil; return .fps(fps) }
+            if let video { self.video = nil; return .video(video) }
             if let chroma { self.chroma = nil; return .chroma(chroma) }
             return nil
         }
@@ -828,9 +843,13 @@ public struct ActiveStreamSession: Equatable, Sendable {
         safety = .init()
     }
 
+    var localFormats: UInt32 = 0
+    var pendingVideo: VideoIntent?
+    var selectedHDR: Bool { choices.video?.hdr ?? pendingVideo?.hdr ?? hdrActive }
     var confirmedChroma: VideoChroma?
     var selectedChroma: VideoChroma? {
-        choices.chroma ?? pendingChroma ?? displayInventory?.videoChroma ?? confirmedChroma
+        if let choice = choices.video?.chroma ?? choices.chroma { return choice }
+        return pendingChroma ?? confirmedChroma ?? displayInventory?.videoChroma
     }
 
     // Preview against the current capabilities without the in-flight quality gates.
@@ -840,6 +859,7 @@ public struct ActiveStreamSession: Equatable, Sendable {
         if pendingResolution != nil { copy.switchingDisplay = false }
         copy.pendingResolution = nil
         copy.pendingChroma = nil
+        copy.pendingVideo = nil
         copy.pendingFps = nil
         copy.pendingBitrateKbps = nil
         copy.restoringBitrate = false
@@ -853,8 +873,36 @@ public struct ActiveStreamSession: Equatable, Sendable {
              displayInventory?.canSetFps == true && displayInventory?.videoFps == Int32(exactly: value))
     }
 
+    func videoIntent(hdr: Bool? = nil, chroma: VideoChroma? = nil) -> VideoIntent {
+        let pending = choices.video ?? pendingVideo
+        return VideoIntent(hdr: hdr ?? pending?.hdr ?? hdrActive,
+                           chroma: chroma ?? pending?.chroma ?? selectedChroma ?? .c420, hdrLast: hdr != nil)
+    }
+
+    func videoPlan(_ intent: VideoIntent, mode: HostResolutionMode) -> DisplayInventory.Resize? {
+        guard canRunAdaptiveBitrate, canEditDisplays, let inventory = displayInventory,
+              inventory.active?.id == UInt32(activeDisplay.id) else { return nil }
+        if inventory.videoFormats != nil {
+            return inventory.formatChange(intent, mode: mode, local: localFormats)
+        }
+        guard intent.hdr == hdrActive else { return nil }
+        return inventory.chromaChange(intent.chroma, mode: mode, supports444: supports444)
+    }
+
+    func offersHDR(_ value: Bool, mode: HostResolutionMode) -> Bool {
+        let preview = qualityPreview
+        guard preview.canRunAdaptiveBitrate, preview.canEditDisplays, displayInventory?.videoFormats != nil else { return false }
+        return preview.videoPlan(videoIntent(hdr: value), mode: mode) != nil ||
+            ((pendingVideo != nil || choices.video != nil) && hdrActive == value)
+    }
+
     func offersChroma(_ value: VideoChroma, mode: HostResolutionMode) -> Bool {
         let preview = qualityPreview
+        if displayInventory?.videoFormats != nil {
+            return preview.videoPlan(videoIntent(chroma: value), mode: mode) != nil ||
+                ((pendingVideo != nil || choices.video != nil) && preview.canRunAdaptiveBitrate &&
+                    preview.canEditDisplays && displayInventory?.videoChroma == value)
+        }
         return preview.chromaPlan(value, mode: mode) != nil ||
             ((pendingChroma != nil || choices.chroma != nil) && preview.canRunAdaptiveBitrate &&
              preview.canEditDisplays && displayInventory?.canConfigureChroma == true &&
@@ -912,7 +960,17 @@ public struct ActiveStreamSession: Equatable, Sendable {
             displayInventory == source.displayInventory
     }
 
+    mutating func confirmVideoFormat(_ format: UInt32, hdrSignal: Bool) {
+        guard let codec = AuroraVideoCodec(format: Int32(bitPattern: format)),
+              let chroma = VideoChroma(rawValue: UInt32(aurora_video_format_chroma(format))) else { return }
+        codecLabel = codec.option.rawValue
+        confirmedChroma = chroma
+        chromaLabel = chroma.title
+        hdrActive = hdrSignal && aurora_video_format_hdr(format)
+    }
+
     mutating func updateDisplays(_ result: DisplayInventory?, flow: DisplayInventory.Flow, busy: Bool) {
+        pendingVideo = flow.resize?.intent
         pendingChroma = flow.resize?.chroma
         pendingResolution = flow.resize?.mode
         pendingFps = flow.pendingFps.map { Int($0) }
@@ -920,13 +978,13 @@ public struct ActiveStreamSession: Equatable, Sendable {
         // A pending cadence list can have status "ok" but no selectable rows.
         // Keep the last actionable inventory until a settled reply replaces it.
         if flow.resize != nil || (flow.waitingForCadence && result?.settled != true) { return }
-        if result?.settled == true { confirmedChroma = result?.videoChroma }
+        if result?.settled == true && result?.videoFormat == nil { confirmedChroma = result?.videoChroma }
         displayInventory = result
         guard let result else { return }
         sessionDisplays = result.displays.map { $0.display(canSelect: result.canSelect) }
         canCreateDisplay = result.canCreate && result.settled
         if let active = result.active, result.settled {
-            if let chroma = result.videoChroma { chromaLabel = chroma.title }
+            if result.videoFormat == nil, let chroma = result.videoChroma { chromaLabel = chroma.title }
             activeDisplay = active.display(canSelect: result.canSelect)
             if let w = result.videoWidth, let h = result.videoHeight, let rate = result.videoFps,
                aurora_video_format_valid(w, h, rate) {

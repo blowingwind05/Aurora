@@ -11,6 +11,11 @@ QVariantMap SessionSupervisor::videoSettings() const
     auto settings = confirmedVideoSettings_.toVariantMap();
     if (platform_ == Stream::RuntimePlatform::Windows) {
         settings.remove("chroma");
+        settings.remove("hdr");
+        if (confirmedFormat_) {
+            settings.insert("videoFormat", confirmedFormat_);
+            settings.insert("hdr", aurora_video_format_hdr(confirmedFormat_) ? "on" : "off");
+        }
         if (!confirmedChroma_.isEmpty())
             settings.insert("chroma", confirmedChroma_);
     }
@@ -23,7 +28,8 @@ QVariantMap SessionSupervisor::controlState() const
     const auto settings = videoSettings();
     auto preferences = confirmedVideoSettings_.toVariantMap();
     preferences.remove("chroma");
-    for (const auto *key : {"fps", "bitrate", "chroma"})
+    preferences.remove("hdr");
+    for (const auto *key : {"fps", "bitrate", "chroma", "hdr", "videoFormat"})
         if (settings.contains(key))
             preferences.insert(key, settings.value(key));
     QVariantMap pending;
@@ -37,6 +43,7 @@ QVariantMap SessionSupervisor::controlState() const
     return {{"preferences", preferences}, {"pendingPreferences", pending},
             {"qualityWritable", canRestartVideo() && (videoChange_ || hasWindowsVideo()) && phase_ != Phase::Stopping},
             {"canConfigureChroma", canConfigureChroma()},
+            {"canConfigureHdr", canConfigureHdr()},
             {"videoSettingsPending", videoSettingsPending() && phase_ != Phase::Stopping},
             {"bitratePending", pending.contains("bitrate") || controls_.bitrate().busy() || controls_.bitrate().changing()},
             {"bitrateError", videoOption_ == "bitrate" ? error : QString()},

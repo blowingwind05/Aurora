@@ -146,7 +146,7 @@ void migrated(const QString &directory)
     CHECK(saved.value("fps") == "30");
     CHECK(saved.value("bitrate") == "20000");
     CHECK(saved.value("display-mode") == "borderless");
-    CHECK(saved.value("video-codec") == "AV1");
+    CHECK(saved.value("video-codec") == "auto");
     CHECK(saved.value("audio-on-host") == "off");
     CHECK(!saved.overrides.contains("unknown") && !saved.overrides.contains("bitrate"));
     CHECK(readFile(profile.filePath("stream-preferences.json")) == legacyStream);
@@ -279,16 +279,16 @@ void arguments(const QString &directory)
     const auto base = stream.read();
     const auto baseArgs = args(base, true, true).join('|');
     CHECK(baseArgs == "--absolute-mouse|--display-mode|borderless|--fps|30|--no-frame-pacing|--hdr|"
-                       "--no-keep-awake|--no-quit-after|--resolution|3840x2160|--video-codec|HEVC|--video-decoder|auto|--no-vsync");
+                       "--no-keep-awake|--no-quit-after|--resolution|3840x2160|--video-codec|auto|--video-decoder|auto|--no-vsync");
     CHECK(base.value("bitrate") == "40000");
-    CHECK(base.value("video-decoder") == "software" && base.value("frame-pacing") == "on");
+    CHECK(base.value("video-decoder") == "auto" && base.value("frame-pacing") == "on");
     CHECK(args(base).contains("--no-frame-pacing"));
 
     const auto host = base.withHostOverrides({{"resolution", "host"}, {"vsync", "on"}, {"hdr", "off"},
         {"fps", "060"}, {"bitrate", "+500"}, {"video-codec", "--untrusted"}, {"unknown", "off"}});
     const auto hostArgs = args(host, true, false).join('|');
     CHECK(hostArgs == "--absolute-mouse|--display-mode|borderless|--fps|30|--frame-pacing|--no-hdr|"
-                      "--no-keep-awake|--no-quit-after|--video-codec|HEVC|--video-decoder|software|--vsync");
+                      "--no-keep-awake|--no-quit-after|--vsync");
     CHECK(host.value("bitrate") == "5000");
     CHECK(base.value("resolution") == "3840x2160" && base.value("vsync") == "off");
     CHECK(args(base, true, true).join('|') == baseArgs);
@@ -398,6 +398,13 @@ void deviceVideoSettings(const QString &directory)
     const auto anotherTailnet = StreamPreferences::forDevice(directory, "other-tailnet", 25, "host-a");
     CHECK(global.set("bitrate", "25000"));
     CHECK(first.applySessionControlChange({"bitrate", "16000"}) == SessionControlSaveResult::Saved);
+    CHECK(first.applySessionControlChange({"hdr", "on"}) == SessionControlSaveResult::Saved);
+    CHECK(first.applySessionControlChange({"chroma", "444"}) == SessionControlSaveResult::Saved);
+    CHECK(sameDevice.read().sessionControlSnapshot().value("hdr") == "on");
+    CHECK(sameDevice.read().value("chroma") == "444");
+    CHECK(second.read().value("hdr") == "off" && anotherOwner.read().value("hdr") == "off");
+    CHECK(first.applySessionControlChange({"hdr", "off"}) == SessionControlSaveResult::Saved);
+    CHECK(sameDevice.read().value("chroma") == "444");
     CHECK(first.applySessionControlChange({"absolute-mouse", "off"}) == SessionControlSaveResult::Ignored);
     CHECK(global.read().withHostOverrides({{"absolute-mouse", "off"}}).sessionControlSnapshot().value("absolute-mouse") == "on");
     for (const auto &setting : {SessionControlChange{"audio-config", "5.1-surround"},
@@ -422,7 +429,7 @@ void deviceVideoSettings(const QString &directory)
     CHECK((SessionControlChange{"resolution", "host"}.isVideoSetting()));
     CHECK(!(SessionControlChange{"fps", "not-a-number"}.isVideoSetting()));
     CHECK(!(SessionControlChange{"audio-on-host", "on"}.isVideoSetting()));
-    for (const auto &field : {"resolution\t1920x1080", "fps\t30", "bitrate\t15000", "video-codec\tHEVC",
+    for (const auto &field : {"resolution\t1920x1080", "fps\t30", "bitrate\t15000", "video-codec\tauto",
                               "hdr\ton", "audio-config\t5.1-surround", "audio-on-host\toff", "absolute-mouse\ton"}) {
         const auto line = QStringLiteral("aurora-stream-reconfigure/1\t") + QString::fromLatin1(field);
         const auto reconfigure = SessionControlChange::fromReconfigureLine(line);

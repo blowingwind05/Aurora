@@ -71,7 +71,7 @@ const wallpapers = [
 ];
 const sheetTitles = {
   feedback: '反馈', 'device-copy-ip': '复制 IP 地址', 'device-unlock': '自动解锁',
-  codec: '编码格式', input: '默认输入方式', 'add-account': '添加 Tailscale 账户', logout: '退出登录'
+  input: '默认输入方式', 'add-account': '添加 Tailscale 账户', logout: '退出登录'
 };
 
 let signedIn = true;
@@ -96,10 +96,14 @@ let streamRes = '1080p';
 let streamFps = '60';
 let streamBitrate = 25;
 let streamInput = '触控板';
+let virtualControls = '关闭';
 const previewHost = new URLSearchParams(location.hash.slice(1));
 const nativeTouch = (previewHost.get('host') || 'windows').toLowerCase() === 'windows' &&
   previewHost.get('touch') !== '0';
 app.querySelector('[data-stream-input="原生触控"]').hidden = !nativeTouch;
+if (previewHost.get('host') === 'mac') {
+  app.querySelectorAll('[data-key^="Win+"], [data-key="Ctrl+Alt+Del"]').forEach(key => { key.hidden = true; });
+}
 let streamPrivacy = '关闭';
 let drawerPage = 'main';
 let drawerCloseTimer;
@@ -617,7 +621,7 @@ streamStage.addEventListener('pointerdown', event => {
     spawnRipple(point.x, point.y);
     return;
   }
-  if (!event.isPrimary || event.button !== 0 || streamInput === '游戏键位' || streamInput === '虚拟手柄') return;
+  if (!event.isPrimary || event.button !== 0) return;
   streamStage.setPointerCapture(event.pointerId);
   const point = streamPoint(event, streamStage);
   stageTouch = { id: event.pointerId, ...point, startX: point.x, startY: point.y, moved: false };
@@ -691,7 +695,7 @@ app.querySelectorAll('.stick-ring').forEach(ring => {
 });
 
 const drawerPageTitles = {
-  video: '画面', input: '输入', audio: '声音', privacy: '隐私', safety: '安全', stats: '性能统计',
+  video: '画面', input: '输入', audio: '声音', safety: '安全', stats: '性能统计',
   screensaver: '设置隐私屏保'
 };
 
@@ -699,19 +703,17 @@ function updateMenuSummaries() {
   const sVideo = app.querySelector('[data-summary-video]');
   const sInput = app.querySelector('[data-summary-input]');
   const sAudio = app.querySelector('[data-summary-audio]');
-  const sPrivacy = app.querySelector('[data-summary-privacy]');
   const sSafety = app.querySelector('[data-summary-safety]');
   if (sVideo) sVideo.textContent = streamRes + ' · ' + streamFps + ' FPS';
-  if (sInput) sInput.textContent = streamInput;
+  if (sInput) sInput.textContent = virtualControls === '关闭' ? streamInput : streamInput + ' · ' + virtualControls;
   const audible = audioSync.checked;
   const playback = remoteMute.checked ? '远端静音' : '同步播放';
   const silent = remoteMute.checked ? '全部静音' : '仅远端播放';
   sAudio.textContent = audible ? playback : silent;
-  if (sPrivacy) sPrivacy.textContent = streamPrivacy === '关闭' ? '已关闭' : streamPrivacy;
   if (sSafety) {
     const auto = app.querySelector('[data-auto-unlock]')?.checked;
     const lock = app.querySelector('[data-lock-on-end]')?.checked;
-    sSafety.textContent = auto ? '自动解锁已开' : (lock ? '结束时锁屏' : '自动解锁已关');
+    sSafety.textContent = streamPrivacy !== '关闭' ? streamPrivacy : auto ? '自动解锁已开' : lock ? '结束时锁屏' : '';
   }
 }
 
@@ -730,7 +732,20 @@ function syncDrawerPage() {
   drawer.querySelector('[data-drawer-page]:not([hidden])')?.scrollTo(0, 0);
 }
 
+if (previewHost.get('displays') === 'demo') {
+  streamDisplays[0].name = 'Q24T09';
+  streamDisplays[1].name = 'Dell UltraSharp 32 4K Thunderbolt Hub Monitor';
+  streamDisplays.push({ id: 'v1', name: 'Aurora Virtual Display 1', virtual: true, photo: 'assets/wallpapers/default/blossom-grove.webp' });
+  virtualSeq = 1;
+}
+const displayNameObserver = new ResizeObserver(entries => {
+  for (const {target} of entries) {
+    target.toggleAttribute('data-fade', target.scrollWidth > target.clientWidth);
+  }
+});
+
 function renderDisplayChips() {
+  displayNameObserver.disconnect();
   const addBtn = app.querySelector('[data-add-virtual]');
   const locked = streamPrivacy === '关闭显示器';
   addBtn.disabled = locked || streamDisplays.filter(d => d.virtual).length >= 2;
@@ -743,7 +758,15 @@ function renderDisplayChips() {
     btn.className = 'chip';
     const isActive = locked || d.id === activeDisplayId;
     btn.setAttribute('aria-pressed', String(isActive));
-    btn.textContent = d.name;
+    const icon = document.createElement('i');
+    icon.className = 'icon monitor';
+    icon.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span');
+    label.className = 'display-name';
+    label.textContent = d.name;
+    btn.title = d.name;
+    btn.append(icon, label);
+    displayNameObserver.observe(label);
     const choice = document.createElement('div');
     choice.className = 'display-choice';
     choice.append(btn);
@@ -785,25 +808,33 @@ drawer.querySelector('[data-trend-fill]').setAttribute('d', trend + 'V58H0Z');
 function updatePerfText() {
   const slider = drawer.querySelector('[data-bitrate-slider]');
   slider.style.setProperty('--fill', (streamBitrate - slider.min) / (slider.max - slider.min) * 100 + '%');
-  const sizes = { '跟随主机':'2560 × 1440', '720p':'1280 × 720', '1080p':'1920 × 1080', '2K':'2560 × 1440', '4K':'3840 × 2160', '铺满全屏':'2340 × 1080' };
+  const sizes = { '跟随主机':'2560 × 1440', '720p':'1280 × 720', '1080p':'1920 × 1080', '2K':'2560 × 1440' };
   drawer.querySelector('[data-stat-size]').textContent = sizes[streamRes];
   drawer.querySelector('[data-stat-fps]').textContent = (streamFps * .999).toFixed(1);
   drawer.querySelector('[data-stat-rate]').textContent = (streamBitrate * .768).toFixed(1);
-  drawer.querySelector('[data-stat-chroma]').textContent = drawer.querySelector('[data-live-chroma][aria-pressed="true"]')?.dataset.liveChroma || '—';
 }
 
 function setStreamInputMode(mode) {
   if (mode === '原生触控' && !nativeTouch) mode = '直接触控';
+  if (!['触控板', '直接触控', '原生触控'].includes(mode)) return;
   streamInput = mode;
-  stream.toggleAttribute('data-game-controls', mode === '游戏键位' || mode === '虚拟手柄');
+  stream.toggleAttribute('data-native-touch', mode === '原生触控');
+  app.querySelectorAll('[data-stream-input]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.streamInput === mode)));
+  updateMenuSummaries();
+}
+
+function setVirtualControls(mode) {
+  if (!['关闭', '游戏键位', '虚拟手柄'].includes(mode)) return;
+  virtualControls = mode;
+  stream.toggleAttribute('data-game-controls', mode !== '关闭');
+  app.querySelectorAll('[data-stream-controls]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.streamControls === mode)));
+  app.querySelector('[data-overlay="gaming"]').hidden = mode !== '游戏键位';
+  app.querySelector('[data-overlay="gamepad"]').hidden = mode !== '虚拟手柄';
   if (app.dataset.view === 'stream') {
     if (orb.dataset.dock) parkOrb();
     else resetOrbPosition();
   }
-  app.querySelectorAll('[data-stream-input]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.streamInput === mode)));
-
-  app.querySelector('[data-overlay="gaming"]').hidden = mode !== '游戏键位';
-  app.querySelector('[data-overlay="gamepad"]').hidden = mode !== '虚拟手柄';
+  updateMenuSummaries();
 }
 
 function toggleKeyboardDock(force) {
@@ -991,16 +1022,12 @@ app.querySelector('[data-check-update]').addEventListener('click', event => {
   setTimeout(() => { label.textContent = '检查更新'; icon.classList.remove('is-refreshing'); button.disabled = false; message('当前已是最新版本', 3000); }, 600);
 });
 
-for (const kind of ['input', 'codec']) {
-  sheet.querySelectorAll('[data-' + kind + ']').forEach(button => button.addEventListener('click', () => {
-    const val = button.dataset[kind];
-    sheet.querySelectorAll('[data-' + kind + ']').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
-    app.querySelectorAll('[data-' + kind + '-value]').forEach(el => { el.textContent = val; });
-    if (kind === 'input') setStreamInputMode(val);
-    closeSheet();
-  }));
-}
-
+sheet.querySelectorAll('[data-input]').forEach(button => button.addEventListener('click', () => {
+  sheet.querySelectorAll('[data-input]').forEach(option => option.setAttribute('aria-pressed', String(option === button)));
+  app.querySelector('[data-input-value]').textContent = button.dataset.input;
+  setStreamInputMode(button.dataset.input);
+  closeSheet();
+}));
 
 // Stream Drawer Events
 document.addEventListener('keydown', event => {
@@ -1015,7 +1042,7 @@ document.addEventListener('keydown', event => {
 });
 drawerBackdrop.addEventListener('click', event => { if (event.target === drawerBackdrop) closeDrawer(); });
 function goBackDrawer() {
-  drawerPage = drawerPage === 'screensaver' ? 'privacy' : 'menu';
+  drawerPage = drawerPage === 'screensaver' ? 'safety' : 'menu';
   syncDrawerPage();
 }
 app.querySelectorAll('[data-drawer-back]').forEach(btn => btn.addEventListener('click', goBackDrawer));
@@ -1039,10 +1066,6 @@ app.querySelectorAll('[data-res]').forEach(btn => btn.addEventListener('click', 
   app.querySelectorAll('[data-res]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
   updatePerfText(); updateMenuSummaries();
 }));
-function selectChroma(value) {
-  drawer.querySelectorAll('[data-live-chroma]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.liveChroma === value)));
-}
-drawer.querySelectorAll('[data-live-chroma]').forEach(b => b.addEventListener('click', () => selectChroma(b.dataset.liveChroma)));
 app.querySelectorAll('[data-fps]').forEach(btn => btn.addEventListener('click', () => {
   streamFps = btn.dataset.fps;
   app.querySelectorAll('[data-fps]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
@@ -1055,12 +1078,9 @@ app.querySelector('[data-bitrate-slider]').addEventListener('input', event => {
 });
 app.querySelectorAll('[data-stream-input]').forEach(btn => btn.addEventListener('click', () => {
   setStreamInputMode(btn.dataset.streamInput);
-  updateMenuSummaries();
-  message('操控模式：' + streamInput);
-  if (streamInput === '游戏键位' || streamInput === '虚拟手柄') {
-    toggleKeyboardDock(false);
-    closeDrawer();
-  }
+}));
+app.querySelectorAll('[data-stream-controls]').forEach(btn => btn.addEventListener('click', () => {
+  setVirtualControls(btn.dataset.streamControls);
 }));
 app.querySelectorAll('[data-toggle-keyboard]').forEach(btn => btn.addEventListener('click', () => toggleKeyboardDock()));
 app.querySelector('[data-close-keyboard]').addEventListener('click', () => toggleKeyboardDock(false));
@@ -1138,7 +1158,6 @@ app.querySelector('[data-kbd-ime]').addEventListener('click', () => message('唤
 app.querySelectorAll('.kbd-key.sticky').forEach(btn => btn.addEventListener('click', () => {
   btn.setAttribute('aria-pressed', String(btn.getAttribute('aria-pressed') !== 'true'));
 }));
-app.querySelectorAll('[data-key]').forEach(btn => btn.addEventListener('click', () => message('已发送：' + btn.dataset.key, 1100)));
 
 // Initialize
 renderVolume();
@@ -1167,11 +1186,15 @@ function applyHash() {
     parkOrb();
   }
   if (params.get('drawer')) {
-    const target = params.get('tab') || params.get('drawer');
+    const requested = params.get('tab') || params.get('drawer');
+    const target = requested === 'privacy' ? 'safety' : requested;
     openDrawer(drawerPages.some(panel => panel.dataset.drawerPage === target) ? target : 'menu', true);
   }
   if (params.get('kbd') === '1') toggleKeyboardDock(true);
-  if (params.get('mode')) setStreamInputMode(params.get('mode'));
+  const mode = params.get('mode');
+  if (mode === '游戏键位' || mode === '虚拟手柄') setVirtualControls(mode);
+  else if (mode) setStreamInputMode(mode);
+  if (params.has('controls')) setVirtualControls(params.get('controls'));
   if (params.get('sheet') && sheetPanels.some(panel => panel.dataset.sheetPanel === params.get('sheet'))) showSheet(params.get('sheet'));
 }
 applyHash();

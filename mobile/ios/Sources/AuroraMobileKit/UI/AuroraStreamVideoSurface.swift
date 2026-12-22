@@ -47,8 +47,8 @@ struct StreamVideoSurface: View {
                                                    style: StrokeStyle(lineWidth: 1.3, lineJoin: .round)))
                     .frame(width: 13, height: 17)
                     .shadow(color: AuroraPalette.cursorShadow, radius: 2, y: 2)
-                    .offset(x: (session.cursorX - 0.5) * video.width + 6,
-                            y: (session.cursorY - 0.5) * video.height + 8)
+                    .offset(x: (session.cursorX - 0.5) * video.width + 6.5,
+                            y: (session.cursorY - 0.5) * video.height + 8.5)
                     .allowsHitTesting(false)
             }
         }

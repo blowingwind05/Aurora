@@ -18,6 +18,11 @@ bool sample_rtt(uint32_t *r, uint32_t *v) {
 }
 
 static int number;
+static int check_format(void* ctx, const uint8_t* data, int len, int index, bool idr,
+                        uint32_t pts, uint16_t latency_ms, bool hdr) {
+    assert(aurora_ml_current_video_format() == AURORA_VF_AV1_HIGH10_444);
+    return 0;
+}
 static void deliver(uint64_t ms, int skip) {
     now = ms;
     number += skip + 1;
@@ -34,6 +39,16 @@ static void next_second(int skip) {
 }
 
 int main(void) {
+    assert(cb_video_setup(AURORA_VF_H264_MAIN, 1920, 1080, 60, NULL, 0) == 0);
+    assert(aurora_ml_current_video_format() == AURORA_VF_H264_MAIN);
+    g_callbacks.on_video_frame = check_format;
+    DECODE_UNIT unit = {0};
+    unit.fullLength = 1;
+    unit.videoFormat = AURORA_VF_AV1_HIGH10_444;
+    assert(cb_video_submit(&unit) == DR_OK);
+    g_callbacks.on_video_frame = NULL;
+    cb_video_cleanup();
+    assert(aurora_ml_current_video_format() == 0);
     const char status[] = "status abcdef0123456789abcdef0123456789 20000 16000 25000 4";
     const char reduced[] = "status abcdef0123456789abcdef0123456789 13500 10800 25000 5";
     int fps, rate;

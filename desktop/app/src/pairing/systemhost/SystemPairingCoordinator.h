@@ -46,6 +46,7 @@ public:
     void contextChanged();
     void stop();
 
+    bool listening() const { return phase_ == Phase::Listening && host_ && contextIsCurrent(); }
     Phase phase() const { return phase_; }
     const QString &error() const { return error_; }
 

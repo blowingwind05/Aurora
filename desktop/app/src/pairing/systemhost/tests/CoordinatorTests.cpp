@@ -4,6 +4,7 @@
 #include "LifecycleController.h"
 #include "PairingWire.h"
 #include "SystemPairingCoordinator.h"
+#include "../../host/PairingHostRetry.h"
 #include "WindowsTransport.h"
 #include "../../../host/tests/LoopbackFixture.h"
 
@@ -306,7 +307,12 @@ void approved(const QString &cli, const QDir &tls)
     CHECK(!QFile::exists(test.path("relay-port")));
     test.probe.incompatible = false;
     test.probe.pendingTransportInterrupted = true;
-    test.start();
+    CHECK(!test.coordinator->listening());
+    PairingHostRetry retry;
+    QObject::connect(&retry.timer, &QTimer::timeout, test.coordinator.get(), [&] { retry.ensure(*test.coordinator, true); });
+    retry.ensure(*test.coordinator, false);
+    CHECK(retry.timer.isActive() && retry.timer.interval() == 250);
+    CHECK(waitFor([&] { return test.coordinator->listening(); }));
     CHECK(!test.probe.pendingTransportInterrupted);
 
     for (const auto &source : {ipv4, ipv6}) {

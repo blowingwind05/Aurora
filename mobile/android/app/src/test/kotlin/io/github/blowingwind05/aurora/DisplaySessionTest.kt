@@ -2,6 +2,7 @@
 package io.github.blowingwind05.aurora
 
 import io.github.blowingwind05.aurora.model.*
+import io.github.blowingwind05.aurora.media.DecoderFormats
 import io.github.blowingwind05.aurora.protocol.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -40,6 +41,10 @@ class DisplaySessionTest {
         var supported = true
         var supports444 = true
         var rendered = true
+        var formats = 0
+        var confirmedFormats: Int? = null
+        val preparedFormats = mutableListOf<Int>()
+        val savedFormats = mutableListOf<Int>()
         val sampling = mutableListOf<Int>()
         private val requests = Channel<CompletableDeferred<DisplayInventory?>>(Channel.UNLIMITED)
         val controller = DisplaySession(1, scope, { state }, { request ->
@@ -52,6 +57,9 @@ class DisplaySessionTest {
             prepareResize = { w, h, fps -> prepared += Triple(w, h, fps); supported },
             armResize = { gen, frame, w, h, fps -> armed += listOf(gen.toLong(), frame, w.toLong(), h.toLong(), fps.toLong()) },
             finishResize = { finished += it; it && rendered }, saveResolution = { modes += it },
+            localFormats = { _, _, _ -> DecoderFormats(formats, confirmedFormats ?: formats) },
+            prepareFormat = { _, _, _, bit -> preparedFormats += bit; supported },
+            saveFormat = { format, _ -> savedFormats += format.bit },
             supports444 = { _, _, _ -> supports444 }, saveChroma = { sampling += it }, initialChroma = initial)
 
         suspend fun next(query: String): CompletableDeferred<DisplayInventory?> {
@@ -63,6 +71,169 @@ class DisplaySessionTest {
         suspend fun reply(query: String, snapshot: DisplayInventory?) {
             next(query).complete(snapshot)
             yield()
+        }
+    }
+
+    private val av1 = wide.copy(videoFormat = 4096, videoFormats = 4096 or 16384 or 1024, videoChroma = 420,
+        videoFps = 144)
+    private val change444 = "operation=configure&id=7&width=1920&height=1080&fps=144&chroma=444&format="
+    private val rollback420 = "operation=configure&id=7&width=1920&height=1080&fps=144&chroma=420&format=4096"
+
+    private suspend fun kotlinx.coroutines.test.TestScope.beginUnknown444(): Fixture {
+        val f = Fixture(backgroundScope)
+        f.formats = av1.videoFormats
+        f.confirmedFormats = av1.videoFormat
+        f.controller.start()
+        advanceTimeBy(801)
+        f.reply("operation=list", av1)
+        runCurrent()
+        f.controller.chroma(f.state, 444)
+        assertEquals(listOf(16384), f.preparedFormats)
+        return f
+    }
+
+    @Test fun savedUnknown444IsTriedOnlyOnceAfterTheFirstVisibleFrame() = runTest {
+        val f = Fixture(backgroundScope, initial = 444)
+        f.formats = av1.videoFormats
+        f.confirmedFormats = av1.videoFormat
+        f.controller.start()
+        advanceTimeBy(801)
+        f.reply("operation=list", av1)
+        f.next(change444 + 16384).completeExceptionally(ResizeRejected(av1))
+        f.next(change444 + 1024).completeExceptionally(ResizeRejected(av1))
+        f.reply("operation=list", av1)
+        runCurrent()
+        assertEquals(listOf(16384, 1024), f.preparedFormats)
+        assertTrue(f.savedFormats.isEmpty())
+        f.controller.close()
+    }
+
+    @Test fun refusalTriesEachUnknownFormatOnlyOnceAndDoesNotBlacklistTheNextOperation() = runTest {
+        val f = beginUnknown444()
+        for (bit in listOf(16384, 1024)) {
+            f.next(change444 + bit).completeExceptionally(ResizeRejected(av1))
+            runCurrent()
+        }
+        assertEquals(listOf(16384, 1024), f.preparedFormats)
+        assertTrue(f.savedFormats.isEmpty())
+        assertFalse(f.state.switchingDisplay)
+        assertEquals(1, f.notices.size)
+        f.reply("operation=list", av1)
+        runCurrent()
+        f.controller.chroma(f.state, 444)
+        assertEquals(listOf(16384, 1024, 16384), f.preparedFormats)
+        f.next(change444 + 16384).completeExceptionally(ResizeRejected())
+        runCurrent()
+        assertFalse(f.state.switchingDisplay)
+        f.controller.close()
+    }
+
+    @Test fun nextCandidateRequiresConfirmedRollbackAndUsesItsOwnGeneration() = runTest {
+        for (restored in listOf(false, true)) {
+            val f = beginUnknown444()
+            fun pending(id: Int) = av1.copy(settled = false, pendingId = "7", generation = id, firstFrame = id * 10L)
+            f.reply(change444 + 16384, pending(5))
+            advanceTimeBy(351)
+            f.rendered = false
+            f.reply("operation=list", av1.copy(videoFormat = 16384, videoChroma = 444))
+            runCurrent()
+            assertEquals(listOf(16384, 4096), f.preparedFormats)
+            f.reply(rollback420, pending(6))
+            advanceTimeBy(351)
+            assertEquals(listOf(16384, 4096), f.preparedFormats)
+            assertTrue(f.state.switchingDisplay)
+            f.rendered = restored
+            f.reply("operation=list", av1)
+            runCurrent()
+            if (restored) {
+                assertEquals(listOf(16384, 4096, 1024), f.preparedFormats)
+                assertTrue(f.savedFormats.isEmpty())
+                f.reply(change444 + 1024, pending(7))
+                advanceTimeBy(351)
+                f.reply("operation=list", av1.copy(videoFormat = 1024, videoChroma = 444))
+                runCurrent()
+                assertEquals(listOf(5L, 6L, 7L), f.armed.map { it.first() })
+                assertEquals(listOf(1024), f.savedFormats)
+                assertEquals("HEVC", f.state.metrics.codecLabel)
+                assertTrue(f.notices.isEmpty())
+            } else {
+                assertEquals(listOf(16384, 4096), f.preparedFormats)
+                assertTrue(f.savedFormats.isEmpty())
+            }
+            assertEquals(1L, f.state.streamEpoch)
+            assertFalse(f.state.switchingDisplay)
+            f.controller.close()
+        }
+    }
+
+    @Test fun staleProofOrANewerChoiceStopsFurtherCandidates() = runTest {
+        for (proof in listOf(av1.copy(activeId = "9"), av1.copy(videoFormats = 0),
+            av1.copy(videoFps = 60), av1.copy(pendingId = "7"), av1)) {
+            val f = beginUnknown444()
+            if (proof == av1) f.state = f.state.copy(choices = QualityChoices(chroma = 420))
+            f.next(change444 + 16384).completeExceptionally(ResizeRejected(proof))
+            runCurrent()
+            assertEquals(listOf(16384), f.preparedFormats)
+            assertFalse(f.state.switchingDisplay)
+            f.controller.close()
+        }
+    }
+
+    @Test fun fullFormatCommitsAfterRenderingOrNegotiatesPreviousFormatAgain() = runTest {
+        val original = wide.copy(videoFormat = 1, videoFormats = 513, videoChroma = 420)
+        val query = "operation=configure&id=7&width=1920&height=1080&fps=60&chroma=420&format="
+        for (success in listOf(true, false)) {
+            val f = Fixture(backgroundScope)
+            f.formats = 513
+            f.controller.start()
+            advanceTimeBy(801)
+            f.reply("operation=list", original)
+            runCurrent()
+            assertTrue(f.state.canConfigureHdr)
+            f.controller.quality(f.state, true, null, true)
+            assertFalse(f.state.metrics.hdrActive)
+            assertTrue(f.state.switchingDisplay)
+            assertEquals(listOf(512), f.preparedFormats)
+            f.reply(query + 512, original.copy(settled = false, pendingId = "7", generation = 5, firstFrame = 40L))
+            advanceTimeBy(351)
+            assertTrue(f.savedFormats.isEmpty())
+            f.rendered = success
+            f.reply("operation=list", original.copy(videoFormat = 512))
+            runCurrent()
+            if (!success) {
+                assertEquals(listOf(512, 1), f.preparedFormats)
+                assertTrue(f.state.switchingDisplay)
+                f.rendered = true
+                f.reply(query + 1, original.copy(settled = false, pendingId = "7", generation = 6, firstFrame = 55L))
+                advanceTimeBy(351)
+                f.reply("operation=list", original)
+                runCurrent()
+            }
+            assertFalse(f.state.switchingDisplay)
+            assertEquals(success, f.state.metrics.hdrActive)
+            assertEquals(if (success) listOf(512) else emptyList<Int>(), f.savedFormats)
+            assertEquals(if (success) 512 else 1, f.state.videoFormat)
+            assertEquals(1L, f.state.streamEpoch)
+            assertNull(f.state.pendingChroma)
+            assertNull(f.state.pendingHdr)
+            f.controller.close()
+        }
+    }
+
+    @Test fun missingMaskAndWatchOnlyNeverRequestAFormat() = runTest {
+        for (watch in listOf(true, false)) {
+            val f = Fixture(backgroundScope)
+            f.state = f.state.copy(watchOnly = watch)
+            f.formats = 513
+            f.controller.start()
+            advanceTimeBy(801)
+            f.reply("operation=list", wide.copy(videoFormat = 1, videoFormats = if (watch) 513 else 0))
+            runCurrent()
+            assertFalse(f.state.canConfigureHdr)
+            f.controller.quality(f.state, true, null, true)
+            assertTrue(f.preparedFormats.isEmpty())
+            assertEquals(listOf("operation=list"), f.writes)
+            f.controller.close()
         }
     }
 

@@ -25,24 +25,42 @@ struct VideoFormat {
     int height = 0;
     int fps = 0;
     int chroma = 0;
+    quint32 format = 0;
+    // Local negotiation metadata, never serialized to the player or host.
+    bool hdrLast = false;
+    quint32 rejected = 0;
 
     bool valid() const
     {
-        return (!chroma || chroma == 420 || chroma == 444) && aurora_video_format_valid(width, height, fps);
+        return (!format || (aurora_video_base_format(format) &&
+                (!chroma || aurora_video_format_chroma(format) == chroma))) &&
+            (!chroma || chroma == 420 || chroma == 444) && aurora_video_format_valid(width, height, fps);
     }
 
     bool operator==(const VideoFormat& other) const
     {
-        return width == other.width && height == other.height && fps == other.fps && chroma == other.chroma;
+        return width == other.width && height == other.height && fps == other.fps && chroma == other.chroma && format == other.format;
     }
 
     QStringList arguments() const
     {
         QStringList args{QString::number(width), QString::number(height), QString::number(fps)};
-        if (chroma) args.append(QString::number(chroma));
+        if (chroma || format) args.append(QString::number(chroma ? chroma : aurora_video_format_chroma(format)));
+        if (format) args.append(QString::number(format));
         return args;
     }
 };
+
+inline quint32 pickFormat(quint32 available, quint32 current, bool hdr, int chroma, bool hdrLast)
+{
+    const auto exact = aurora_video_pick_format(available, current, hdr, chroma, hdrLast);
+    if (exact) return exact;
+    if (!hdrLast && hdr && chroma == 420)
+        return aurora_video_pick_format(available, current, false, 420, false);
+    if (hdrLast && !hdr && chroma == 444)
+        return aurora_video_pick_format(available, current, false, 420, true);
+    return 0;
+}
 
 inline VideoFormat videoFormat(const QVariantMap& state)
 {
@@ -176,8 +194,16 @@ inline QVariantMap snapshot(const QByteArray& response)
                        {QStringLiteral("canCreate"), object.value(QStringLiteral("canCreate")).toBool()},
                        {QStringLiteral("canSetFps"), caps.can_set_fps},
                        {QStringLiteral("canConfigure"), caps.can_configure}};
+    const int actual = object.value("videoFormat").toInt();
+    const int available = object.value("videoFormats").toInt();
+    if (actual > 0 && aurora_video_base_format(actual)) {
+        result.insert("videoFormat", actual);
+        result.insert("videoChroma", aurora_video_format_chroma(actual));
+    }
+    if (available > 0)
+        result.insert("videoFormats", quint32(available) & AURORA_VF_ALL);
     const int chroma = object.value(QStringLiteral("videoChroma")).toInt();
-    if (chroma == 420 || chroma == 444)
+    if (!result.contains("videoFormat") && (chroma == 420 || chroma == 444))
         result.insert(QStringLiteral("videoChroma"), chroma);
     result.insert(QStringLiteral("canConfigureChroma"), object.value(QStringLiteral("canConfigureChroma")).toBool());
     const QStringList formatKeys{QStringLiteral("videoWidth"), QStringLiteral("videoHeight"), QStringLiteral("videoFps")};
@@ -296,6 +322,8 @@ public:
             firstFrame_ = state.value("firstFrame").toUInt();
             return SwitchProgress::Present;
         case AURORA_DISPLAY_APPLIED:
+            if (format_.format && state.value("videoFormat").toUInt() != format_.format)
+                return SwitchProgress::Rejected;
             if (format_.chroma && state.value("videoChroma").toInt() != format_.chroma)
                 return SwitchProgress::Rejected;
             return SwitchProgress::Applied;

@@ -7,6 +7,7 @@ QtObject {
     property bool inputWritable: writable
     property bool qualityWritable: writable
     property bool bitrateWritable: qualityWritable
+    property bool hdrWritable: false
     property bool chromaWritable: false
     property string currentChroma: String(values.chroma || "420")
     property int bitrateMaximum: 150000
@@ -39,6 +40,7 @@ QtObject {
             {value: 30, label: "30 FPS"}, {value: 60, label: "60 FPS"},
             {value: 120, label: "120 FPS"}, {value: 144, label: "144 FPS"}
         ]},
+        hdr: {value: values.hdr === "on" || values.hdr === true, writable: qualityWritable && hdrWritable},
         chroma: {value: currentChroma, writable: qualityWritable && chromaWritable, options: [
             {value: "420", label: "4:2:0"}, {value: "444", label: "4:4:4"}
         ]},

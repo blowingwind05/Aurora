@@ -525,7 +525,6 @@
             <input class="field" type="search" data-setting-search aria-label="搜索配置项" placeholder="搜索设置名称或配置键">
           </div>
           <section class="panel settings" aria-label="Sunshine 配置示例">
-            <label class="setting-row" data-option="display" data-key="encoder"><span>编码器</span><select class="field"><option>自动选择</option><option>NVIDIA NVENC</option><option>软件编码</option></select></label>
             <label class="setting-row" data-option="display" data-key="capture"><span>采集方式</span><select class="field"><option>自动选择</option><option>Desktop Duplication</option></select></label>
             <label class="setting-row" data-option="input" data-key="controller" hidden><span>游戏手柄输入</span><input type="checkbox" class="switch" role="switch" checked></label>
             <label class="setting-row" data-option="network" data-key="port" hidden><span>服务基准端口</span><input class="field" value="48989" inputmode="numeric"></label>
@@ -616,9 +615,6 @@
           <div class="stream-settings-list" role="tabpanel" id="aurora-panel-advanced" aria-labelledby="aurora-tab-advanced" hidden>
             <section class="panel stream-section" aria-labelledby="aurora-stream-advanced">
               <div class="group-head"><h3 id="aurora-stream-advanced">视频与性能</h3></div>
-              <label class="setting-row"><span>视频解码方式</span><select class="field" data-stream-decoder><option value="auto" selected>自动（推荐）</option><option>强制硬件解码</option><option>强制软件解码</option></select></label>
-              <label class="setting-row"><span>视频编码格式</span><select class="field"><option selected>自动（推荐）</option><option>H.264</option><option>HEVC（H.265）</option><option>AV1（实验）</option></select></label>
-              <label class="setting-row"><span>启用 HDR（实验）</span><input class="switch" type="checkbox" role="switch" data-stream-hdr></label>
               <label class="setting-row"><span>串流时显示性能统计</span><input class="switch" type="checkbox" role="switch"></label>
             </section>
             <section class="panel stream-section" aria-labelledby="aurora-stream-group-network">

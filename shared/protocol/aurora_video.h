@@ -216,25 +216,6 @@ aurora_display_progress_t aurora_display_observe(
     uint32_t generation, uint32_t expected_generation,
     bool has_first_frame, bool presentation_requested, bool settled);
 
-typedef enum aurora_codec_pref_e {
-    AURORA_CODEC_AUTO = 0,
-    AURORA_CODEC_H264 = 1,
-    AURORA_CODEC_HEVC = 2,
-    AURORA_CODEC_AV1  = 3
-} aurora_codec_pref_t;
-
-/* Sunshine YUV 4:4:4 & 10-bit video format bitmasks aligned with Limelight.h / Sunshine */
-#define AURORA_VF_H264_MAIN       0x0001
-#define AURORA_VF_H264_HIGH8_444  0x0004
-#define AURORA_VF_H265_MAIN       0x0100
-#define AURORA_VF_H265_MAIN10     0x0200
-#define AURORA_VF_H265_REXT8_444  0x0400
-#define AURORA_VF_H265_REXT10_444 0x0800
-#define AURORA_VF_AV1_MAIN8       0x1000
-#define AURORA_VF_AV1_MAIN10      0x2000
-#define AURORA_VF_AV1_HIGH8_444   0x4000
-#define AURORA_VF_AV1_HIGH10_444  0x8000
-
 typedef struct aurora_video_plan {
     int32_t formats, codec;
     bool hdr, yuv444;

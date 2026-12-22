@@ -56,7 +56,11 @@ int main(void)
     CHECK(!aurora_preference_valid("mute-on-focus-loss", "on"));
     CHECK(aurora_preference_valid("mute-on-focus-loss", "off"));
     CHECK(!aurora_preference_valid("video-codec", "hevc"));
-    CHECK(aurora_preference_valid("video-codec", "H.264"));
+    CHECK(!aurora_preference_valid("video-codec", "H.264"));
+    CHECK(!aurora_preference_valid("video-codec", "AV1"));
+    CHECK(!aurora_preference_valid("video-decoder", "software"));
+    CHECK(aurora_preference_valid("video-codec", "auto"));
+    CHECK(aurora_preference_valid("video-decoder", "auto"));
     CHECK(aurora_preference_valid("privacy-mode", "screensaver"));
     CHECK(!aurora_preference_find("privacy-mode")->launch_option);
     CHECK(!aurora_preference_find("clipboard-sync")->launch_option);

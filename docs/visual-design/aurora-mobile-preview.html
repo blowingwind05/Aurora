@@ -6,6 +6,7 @@
   <title>Aurora 手机端原型</title>
   <link rel="stylesheet" href="source/aurora-mobile.css">
   <script src="source/aurora-mobile.js" defer></script>
+  <script src="source/aurora-video-preview.js" defer></script>
   <link rel="stylesheet" href="source/aurora-export-preview.css">
   <script src="source/aurora-export-preview.js" defer></script>
 </head>
@@ -70,10 +71,6 @@
         <header class="page-header"><div class="page-title-group"><button class="icon-button back" type="button" data-back-to-more="settings" aria-label="返回更多"><i class="icon next" aria-hidden="true"></i></button><h1>设置</h1></div></header>
         <h2 class="group-heading">串流</h2>
         <div class="settings-card">
-          <button class="setting-row" type="button" data-open="codec">
-            <span>编码格式</span><span class="row-value" data-codec-value>自动</span><i class="icon next" aria-hidden="true"></i>
-          </button>
-          <label class="setting-row"><span>HDR</span><input class="switch" type="checkbox" role="switch"></label>
           <button class="setting-row" type="button" data-open="input">
             <span>默认输入方式</span><span class="row-value" data-input-value>触控板</span><i class="icon next" aria-hidden="true"></i>
           </button>
@@ -224,6 +221,7 @@
             <button type="button" class="kbd-key combo" data-key="Ctrl+V">粘贴</button>
             <button type="button" class="kbd-key combo" data-key="Ctrl+Z">撤销</button>
             <button type="button" class="kbd-key combo" data-key="Alt+Tab">切换窗口</button>
+            <button type="button" class="kbd-key combo" data-key="Win+Tab">任务视图</button>
             <button type="button" class="kbd-key combo" data-key="Win+D">显示桌面</button>
             <button type="button" class="kbd-key combo" data-key="Ctrl+Alt+Del">Ctrl+Alt+Del</button>
           </div>
@@ -318,12 +316,6 @@
                 <span class="menu-summary" data-summary-audio>同步播放</span>
                 <i class="icon next" aria-hidden="true"></i>
               </button>
-              <button type="button" class="drawer-menu-item" data-drawer-go="privacy">
-                <i class="icon eye-off" aria-hidden="true"></i>
-                <span class="menu-name">隐私</span>
-                <span class="menu-summary" data-summary-privacy>已关闭</span>
-                <i class="icon next" aria-hidden="true"></i>
-              </button>
               <button type="button" class="drawer-menu-item" data-drawer-go="safety">
                 <i class="icon shield" aria-hidden="true"></i>
                 <span class="menu-name">安全</span>
@@ -366,7 +358,7 @@
               <div><dt>网络丢帧</dt><dd>0.0%</dd></div>
               <div><dt>画面分辨率</dt><dd data-stat-size></dd></div>
               <div><dt>接收帧率</dt><dd><span data-stat-fps></span> FPS</dd></div>
-              <div><dt>视频编码</dt><dd>HEVC · <span data-stat-chroma>4:2:0</span></dd></div>
+              <div><dt>视频编码</dt><dd><span data-video-result>AV1 · 4:2:0</span></dd></div>
               <div><dt>平均解码耗时</dt><dd>2.1 ms</dd></div>
             </dl>
           </section>
@@ -377,7 +369,7 @@
                 <span class="drawer-label">远端显示器</span>
                 <button type="button" class="drawer-inline-action" data-add-virtual><i class="icon plus" aria-hidden="true"></i><span>新增虚拟屏</span></button>
               </div>
-              <div class="chip-grid" data-display-chips></div>
+              <div class="display-list" data-display-chips role="group" aria-label="远端显示器"></div>
             </div>
             <div class="drawer-group">
               <span class="drawer-label">分辨率</span>
@@ -386,8 +378,6 @@
                 <button type="button" class="chip" data-res="720p" aria-pressed="false">720p</button>
                 <button type="button" class="chip" data-res="1080p" aria-pressed="true">1080p</button>
                 <button type="button" class="chip" data-res="2K" aria-pressed="false">2K</button>
-                <button type="button" class="chip" data-res="4K" aria-pressed="false">4K</button>
-                <button type="button" class="chip" data-res="铺满全屏" aria-pressed="false">铺满全屏</button>
               </div>
             </div>
             <div class="drawer-group">
@@ -412,7 +402,10 @@
                 <strong class="drawer-slider-value" data-bitrate-value>25 Mbps</strong>
               </div>
               <input class="drawer-range" type="range" id="stream-bitrate" data-bitrate-slider min="0.5" max="150" step="0.5" value="25">
+            </div>
+            <div class="drawer-card video-switches">
               <label class="setting-row"><span>自适应码率</span><input type="checkbox" class="switch" role="switch" data-stream-adaptive checked></label>
+              <label class="setting-row"><span>HDR</span><input type="checkbox" class="switch" role="switch" data-live-hdr></label>
             </div>
           </section>
 
@@ -420,13 +413,20 @@
           <section class="drawer-subpage" data-drawer-page="input" hidden>
             <div class="drawer-group">
               <span class="drawer-label">操控模式</span>
-              <div class="chip-grid two-col">
+              <div class="chip-grid input-grid" role="group" aria-label="操控模式">
                 <button type="button" class="chip" data-stream-input="触控板" aria-pressed="true"><i class="icon pointer" aria-hidden="true"></i><span>触控板</span></button>
                 <button type="button" class="chip" data-stream-input="直接触控" aria-pressed="false"><i class="icon touch" aria-hidden="true"></i><span>直接触控</span></button>
-                <button type="button" class="chip" data-stream-input="原生触控" aria-pressed="false"><i class="icon native-pen" aria-hidden="true"></i><span>原生触控</span></button>
-                <button type="button" class="chip" data-stream-input="游戏键位" aria-pressed="false"><i class="icon grid" aria-hidden="true"></i><span>游戏键位</span></button>
-                <button type="button" class="chip" data-stream-input="虚拟手柄" aria-pressed="false"><i class="icon gamepad" aria-hidden="true"></i><span>虚拟手柄</span></button>
+                <button type="button" class="chip" data-stream-input="原生触控" aria-pressed="false"><i class="icon native-windows" aria-hidden="true"></i><span>原生触控</span></button>
               </div>
+            </div>
+            <div class="drawer-group">
+              <span class="drawer-label">虚拟控件</span>
+              <div class="chip-grid input-grid" role="group" aria-label="虚拟控件" aria-describedby="controls-unavailable">
+                <button type="button" class="chip" disabled data-stream-controls="关闭" aria-pressed="true"><span>关闭</span></button>
+                <button type="button" class="chip" disabled data-stream-controls="游戏键位" aria-pressed="false"><span>游戏键位</span></button>
+                <button type="button" class="chip" disabled data-stream-controls="虚拟手柄" aria-pressed="false"><span>虚拟手柄</span></button>
+              </div>
+              <span id="controls-unavailable">暂不可用</span>
             </div>
             <div class="drawer-card">
               <button type="button" class="drawer-row" data-toggle-keyboard>
@@ -471,26 +471,6 @@
             </div>
           </section>
 
-          <!-- Level-2: Privacy -->
-          <section class="drawer-subpage" data-drawer-page="privacy" hidden>
-            <div class="drawer-group">
-              <span class="drawer-label">隐私模式</span>
-              <div class="chip-grid">
-                <button type="button" class="chip" data-privacy="关闭" aria-pressed="true">关闭</button>
-                <button type="button" class="chip" data-privacy="隐私屏保" aria-pressed="false">隐私屏保</button>
-                <button type="button" class="chip" data-privacy="关闭显示器" aria-pressed="false">关闭显示器</button>
-              </div>
-            </div>
-            <div class="drawer-card">
-              <button type="button" class="drawer-row" data-drawer-go="screensaver">
-                <i class="icon image" aria-hidden="true"></i>
-                <span class="drawer-row-text"><strong>设置隐私屏保</strong></span>
-                <span class="drawer-row-val" data-screensaver-summary>极光默认</span>
-                <i class="icon next" aria-hidden="true"></i>
-              </button>
-            </div>
-          </section>
-
           <!-- Level-2: Safety -->
           <section class="drawer-subpage" data-drawer-page="safety" hidden>
             <div class="drawer-card">
@@ -509,6 +489,22 @@
                 <span class="drawer-row-text"><strong>结束后锁定电脑</strong></span>
                 <input class="switch" data-lock-on-end type="checkbox" role="switch">
               </label>
+            </div>
+            <div class="drawer-group">
+              <span class="drawer-label">隐私保护</span>
+              <div class="chip-grid">
+                <button type="button" class="chip" data-privacy="关闭" aria-pressed="true">关闭</button>
+                <button type="button" class="chip" data-privacy="隐私屏保" aria-pressed="false">隐私屏保</button>
+                <button type="button" class="chip" data-privacy="关闭显示器" aria-pressed="false">关闭显示器</button>
+              </div>
+            </div>
+            <div class="drawer-card">
+              <button type="button" class="drawer-row" data-drawer-go="screensaver">
+                <i class="icon image" aria-hidden="true"></i>
+                <span class="drawer-row-text"><strong>设置隐私屏保</strong></span>
+                <span class="drawer-row-val" data-screensaver-summary>极光默认</span>
+                <i class="icon next" aria-hidden="true"></i>
+              </button>
             </div>
           </section>
 
@@ -599,18 +595,10 @@
           <div class="sheet-actions"><button class="secondary" type="button" data-cancel>取消</button><button class="danger" type="button" data-power-confirm></button></div>
         </section>
 
-        <section data-sheet-panel="codec" hidden>
-          <button type="button" class="setting-row choice" data-codec="自动" aria-pressed="true">自动</button>
-          <button type="button" class="setting-row choice" data-codec="H.264" aria-pressed="false">H.264</button>
-          <button type="button" class="setting-row choice" data-codec="HEVC" aria-pressed="false">HEVC</button>
-          <button type="button" class="setting-row choice" data-codec="AV1" aria-pressed="false">AV1</button>
-        </section>
         <section data-sheet-panel="input" hidden>
           <button class="setting-row choice" type="button" data-input="触控板" aria-pressed="true">触控板</button>
           <button class="setting-row choice" type="button" data-input="直接触控" aria-pressed="false">直接触控</button>
           <button class="setting-row choice" type="button" data-input="原生触控" aria-pressed="false">原生触控</button>
-          <button class="setting-row choice" type="button" data-input="游戏键位" aria-pressed="false">游戏键位</button>
-          <button class="setting-row choice" type="button" data-input="虚拟手柄" aria-pressed="false">虚拟手柄</button>
         </section>
 
         <section data-sheet-panel="add-account" hidden>

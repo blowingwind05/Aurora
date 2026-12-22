@@ -112,7 +112,8 @@ int jni_on_video_frame(void*, const uint8_t* data, int length, int frame_number,
     jint rc = se.env->CallIntMethod(
         g_mlListener, g_midVideoFrame,
         arr, (jint)frame_number, is_idr ? JNI_TRUE : JNI_FALSE,
-        (jlong)pts_ms, (jint)host_latency, hdr_active ? JNI_TRUE : JNI_FALSE);
+        (jlong)pts_ms, (jint)host_latency, hdr_active ? JNI_TRUE : JNI_FALSE,
+        (jint)aurora_ml_current_video_format());
     se.env->DeleteLocalRef(arr);
     return (int)rc;
 }
@@ -292,6 +293,16 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeTouchpadScroll(
 
 /* --- Moonlight + WOL + vkplan JNI Exports --- */
 
+JNIEXPORT jint JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_prepareVideoFormat(JNIEnv*, jobject, jint format) {
+    return aurora_ml_prepare_video_format(static_cast<uint32_t>(format));
+}
+
+JNIEXPORT jint JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_commitVideoFormat(JNIEnv*, jobject, jint format, jint frame) {
+    return aurora_ml_commit_video_format(static_cast<uint32_t>(format), static_cast<uint32_t>(frame));
+}
+
 JNIEXPORT jstring JNICALL
 Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeGetLaunchQueryParams(
     JNIEnv* env, jobject
@@ -357,7 +368,7 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeStartMoonlightSessio
         g_mlListener = env->NewGlobalRef(listener);
         jclass cls = env->GetObjectClass(listener);
         g_midVideoSetup  = env->GetMethodID(cls, "onVideoSetup", "(IIII)V");
-        g_midVideoFrame  = env->GetMethodID(cls, "onVideoFrame", "([BIZJIZ)I");
+        g_midVideoFrame  = env->GetMethodID(cls, "onVideoFrame", "([BIZJIZI)I");
         g_midAudioSetup  = env->GetMethodID(cls, "onAudioSetup", "(III[B)V");
         g_midAudioOpus   = env->GetMethodID(cls, "onAudioOpus", "([B)V");
         g_midStage       = env->GetMethodID(cls, "onStageEvent", "(ILjava/lang/String;IZ)V");

@@ -115,6 +115,8 @@ typedef struct aurora_ml_session_config_s {
     uint8_t     ri_aes_iv[16];
 } aurora_ml_session_config_t;
 
+// video_format is the negotiated full AURORA_VF_* bit, including sampling.
+// Use it directly, without reapplying the launch preference.
 typedef void (*aurora_ml_video_setup_fn)(void* ctx, int video_format, int width, int height, int fps);
 typedef int  (*aurora_ml_video_frame_fn)(void* ctx, const uint8_t* data, int length,
                                          int frame_number, bool is_idr, uint32_t pts_ms,
@@ -221,6 +223,12 @@ int aurora_ml_send_gamepad_motion(
     float   z);
 
 int      aurora_ml_send_display_barrier(uint32_t generation, uint32_t presented_frame);
+// Full AURORA_VF_* bit, including chroma. Prepare before configure (0 cancels).
+// Commit with firstFrame from the host. Both calls return zero on success.
+int      aurora_ml_prepare_video_format(uint32_t format);
+int      aurora_ml_commit_video_format(uint32_t format, uint32_t first_frame);
+// In on_video_frame this is the submitted frame's format, not a presentation ACK.
+uint32_t aurora_ml_current_video_format(void);
 bool     aurora_ml_get_rtt_info(uint32_t* out_rtt_ms, uint32_t* out_variance_ms);
 bool     aurora_ml_get_receive_stats(int *fps_hundredths, int *received_kbps);
 // Atomic snapshot of the last complete window, with optional oldest-to-newest

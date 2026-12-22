@@ -10,22 +10,36 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-internal class ResizeRejected : Exception()
+// Only a pinned, explicit mode refusal can carry proof of the unchanged display.
+internal class ResizeRejected(val unchanged: DisplayInventory? = null) : Exception()
 
 internal data class DisplayQuery(val path: String, val query: String, val legacy: String) {
     companion object {
         fun build(operation: String, target: String? = null, inventory: DisplayInventory? = null, fps: Int = 0,
-            width: Int = inventory?.videoWidth ?: 0, height: Int = inventory?.videoHeight ?: 0, chroma: Int = 0): DisplayQuery? {
+            width: Int = inventory?.videoWidth ?: 0, height: Int = inventory?.videoHeight ?: 0,
+            chroma: Int = 0, format: Int = 0): DisplayQuery? {
             val id = when {
                 target != null -> target.toUIntOrNull()?.takeIf { it != 0u }?.toInt() ?: return null
                 operation == "create" -> kotlin.random.Random.nextInt().let { if (it == 0) 1 else it }
                 else -> 0
             }
             val (path, query, legacy) = AuroraNative.displayQuery(operation, id,
-                width, height, fps, chroma) ?: return null
+                width, height, fps, chroma, format) ?: return null
             return DisplayQuery(path, query, legacy)
         }
     }
+}
+
+private fun java.io.InputStream.readDisplayReply(): String? {
+    val bytes = ByteArray(32 * 1024 + 1)
+    var size = 0
+    while (size < bytes.size) {
+        val count = read(bytes, size, bytes.size - size)
+        if (count <= 0) break
+        size += count
+    }
+    if (size == 0 || size == bytes.size) return null
+    return bytes.decodeToString(endIndex = size, throwOnInvalidSequence = true)
 }
 
 // Keep the launch identity and relay endpoint for the lifetime of this stream.
@@ -71,9 +85,13 @@ internal class DisplayTransport(
                         return null
                     }
                     if (status !in listOf(200, 202)) record("response")
-                    // An authenticated command rejection is final, unlike a dropped response.
-                    if (query.startsWith("operation=configure&") && (status in 400..499 || status == 503))
-                        throw ResizeRejected()
+                    if (query.startsWith("operation=configure&") && (status in 400..499 || status == 503)) {
+                        val unchanged = if (status == 409 && "&format=" in query) runCatching {
+                            val body = conn.errorStream?.use { it.readDisplayReply() } ?: return@runCatching null
+                            DisplayInventory.parse(body, modeRejection = true)
+                        }.getOrNull() else null
+                        throw ResizeRejected(unchanged)
+                    }
                     val stream = when (status) {
                         404 -> {
                             if (resource == "$legacyPath-v2" && legacyQuery.isNotEmpty()) continue
@@ -83,17 +101,7 @@ internal class DisplayTransport(
                         409, 503 -> conn.errorStream ?: return@withContext null
                         else -> return@withContext null
                     }
-                    val bytes = ByteArray(32 * 1024 + 1)
-                    var size = 0
-                    stream.use {
-                        while (size < bytes.size) {
-                            val count = it.read(bytes, size, bytes.size - size)
-                            if (count <= 0) break
-                            size += count
-                        }
-                    }
-                    if (size == 0 || size == bytes.size) return@withContext record("invalid_reply")
-                    val snapshot = bytes.decodeToString(endIndex = size, throwOnInvalidSequence = true)
+                    val snapshot = stream.use { it.readDisplayReply() } ?: return@withContext record("invalid_reply")
                     if ('\u0000' in snapshot) return@withContext record("invalid_reply")
                     val inventory = DisplayInventory.parse(snapshot) ?: return@withContext record("invalid_reply")
                     if (status == 200 || status == 202) record("response")

@@ -43,7 +43,8 @@ Item {
     SignalSpy { id: cancelSpy; target: chrome; signalName: "cancelRequested" }
     SignalSpy { id: disconnectSpy; target: chrome; signalName: "disconnectRequested" }
     SignalSpy { id: fpsSpy; target: chrome; signalName: "frameRateRequested" }
-    SignalSpy { id: hdrSpy; target: chrome; signalName: "adaptiveBitrateEnabledRequested" }
+    SignalSpy { id: hdrSpy; target: chrome; signalName: "hdrRequested" }
+    SignalSpy { id: adaptiveSpy; target: chrome; signalName: "adaptiveBitrateEnabledRequested" }
     SignalSpy { id: bitrateSpy; target: chrome; signalName: "bitrateRequested" }
     SignalSpy { id: privacySpy; target: chrome; signalName: "privacyModeRequested" }
     SignalSpy { id: safetySpy; target: chrome; signalName: "sessionSafetyRequested" }
@@ -133,10 +134,26 @@ Item {
             chrome.creatingDisplay = false
             chrome.canCreateDisplay = true
             chrome.displayActionError = ""
-            var spies = [selectSpy, createSpy, removeSpy, cancelSpy, disconnectSpy, fpsSpy, hdrSpy,
+            var spies = [selectSpy, createSpy, removeSpy, cancelSpy, disconnectSpy, fpsSpy, hdrSpy, adaptiveSpy,
               bitrateSpy, privacySpy, safetySpy, remoteAudioSpy, fullscreenSpy]
             spies.forEach(function(spy) { spy.clear() })
             wait(20)
+        }
+
+        function test_hdrOnShortWindow() {
+            chrome.height = 300
+            menu("quality")
+            const hdr = lookup("hdr")
+            const adaptive = lookup("adaptiveBitrate")
+            verify(hdr.y > adaptive.y)
+            hdr.forceActiveFocus(Qt.TabFocusReason)
+            tryVerify(() => hdr.activeFocus && hdr.mapToItem(chrome, 0, hdr.height).y <= chrome.height)
+            keyClick(Qt.Key_Space)
+            tryCompare(hdrSpy, "count", 1)
+            compare(hdrSpy.signalArguments[0][0], "on")
+            compare(adaptiveSpy.count, 0)
+            chrome.preferences = Object.assign({}, chrome.preferences, {hdr: {value: true, writable: true}})
+            tryVerify(() => hdr.Accessible.checked)
         }
 
         function test_nativeWindowOwnsCornerClipping() {
@@ -348,7 +365,7 @@ Item {
                 compare(bitrateSpy.count, 0)
                 click("adaptiveBitrate")
                 verify(!lookup("adaptiveBitrate").Accessible.checked)
-                compare(hdrSpy.count, 0)
+                compare(adaptiveSpy.count, 0)
                 chrome.closePanel(false)
                 chrome.preferences = Object.assign({}, chrome.preferences, {
                     frameRate: Object.assign({}, chrome.preferences.frameRate, {value: 30})})
@@ -364,7 +381,7 @@ Item {
                 chrome.videoSettingsPending = false
                 tryCompare(bitrateSpy, "count", 1)
                 compare(bitrateSpy.signalArguments[0][0], 21000)
-                tryCompare(hdrSpy, "count", 1)
+                tryCompare(adaptiveSpy, "count", 1)
                 verify(lookup("frameRate:30").selected)
                 tryCompare(lookup("bitrateSlider"), "value", 20000)
             } finally {
@@ -450,7 +467,7 @@ Item {
             verify(hdr.down)
             compare(hdr.background.color, hdr.idleFill)
             mouseRelease(hdr, 12, hdr.height / 2)
-            compare(hdrSpy.signalArguments[0][0], false)
+            compare(adaptiveSpy.signalArguments[0][0], false)
             tryCompare(hdr.Accessible, "checked", true)
             lookup("controlBack").forceActiveFocus(Qt.TabFocusReason)
             hdr.forceActiveFocus(Qt.TabFocusReason)

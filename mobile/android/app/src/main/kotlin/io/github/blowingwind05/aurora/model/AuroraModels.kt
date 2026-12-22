@@ -76,18 +76,6 @@ enum class HostResolutionMode(val wireKey: String, val label: String) {
     }
 }
 
-enum class VideoCodecOption(val label: String, val coreCode: Int, val badge: String) {
-    Auto("自动", 0, "自动"),
-    HEVC("HEVC (H.265)", 2, "HEVC"),
-    AV1("AV1", 3, "AV1"),
-    H264("H.264", 1, "H.264");
-
-    companion object {
-        fun fromBadgeOrLabel(raw: String?): VideoCodecOption =
-            entries.firstOrNull { it.badge == raw || it.label == raw } ?: Auto
-    }
-}
-
 enum class TouchInputMode(val label: String, val shortLabel: String, val subtitle: String) {
     Touchpad("触控板", "指针", "单指移动点击 · 双指轻点右键 · 双指滑动滚轮"),
     DirectTouch("直接触控", "触屏", "单指点击或拖动鼠标"),
@@ -116,7 +104,6 @@ data class HostStreamProfile(
     val resolutionMode: HostResolutionMode = StreamPreferences.defaultResolution,
     val fps: Int = StreamPreferences.defaultFps,
     val bitrateOverrideKbps: Int? = null,
-    val codec: VideoCodecOption = StreamPreferences.defaultCodec,
     val hdrEnabled: Boolean = StreamPreferences.defaultHdr,
     val yuv444Enabled: Boolean = false,
     val adaptiveBitrate: Boolean = true,
@@ -318,10 +305,12 @@ data class QualityChoices(
     val screenHeight: Int = 0,
     val fps: Int? = null,
     val chroma: Int? = null,
+    val hdr: Boolean? = null,
+    val hdrLast: Boolean = false,
     val bitrate: Int? = null,
     val adaptive: Boolean? = null,
 ) {
-    val empty get() = resolution == null && fps == null && chroma == null && bitrate == null && adaptive == null
+    val empty get() = resolution == null && fps == null && chroma == null && hdr == null && bitrate == null && adaptive == null
 }
 
 data class ActiveStreamSession(
@@ -351,6 +340,9 @@ data class ActiveStreamSession(
     val changingAdaptive: Boolean = false,
     val videoChroma: Int? = null,
     val pendingChroma: Int? = null,
+    val videoFormat: Int = 0,
+    val pendingHdr: Boolean? = null,
+    val canConfigureHdr: Boolean = false,
     val canConfigureChroma: Boolean = false,
     val canResize: Boolean = false,
     val pendingResolution: HostResolutionMode? = null,
@@ -383,12 +375,14 @@ data class ActiveStreamSession(
         resolution = requested.resolution?.takeUnless { it == pendingResolution },
         fps = requested.fps?.takeUnless { it == pendingFps },
         chroma = requested.chroma?.takeUnless { it == pendingChroma },
+        hdr = requested.hdr?.takeUnless { it == pendingHdr },
         bitrate = requested.bitrate?.takeUnless { it == pendingBitrateKbps },
         adaptive = requested.adaptive?.takeUnless { changingAdaptive && it != hostProfile.adaptiveBitrate },
     )
 
     val selectedResolution get() = choices.resolution ?: pendingResolution ?: hostProfile.resolutionMode
     val selectedFps get() = choices.fps ?: pendingFps ?: hostProfile.fps
+    val selectedHdr get() = choices.hdr ?: pendingHdr ?: metrics.hdrActive
     val selectedChroma get() = choices.chroma ?: pendingChroma ?: videoChroma
     val selectedAdaptive get() = choices.adaptive ?: (hostProfile.adaptiveBitrate != changingAdaptive)
     val selectedBitrate get() = choices.bitrate ?: pendingBitrateKbps ?: metrics.bitrateKbps
@@ -473,7 +467,7 @@ data class AuroraUiState(
         val profile = hostProfiles[key] ?: HostStreamProfile(
             hostKey = key,
             inputMode = defaultInputMode,
-            codec = defaultVideo.codec, hdrEnabled = defaultVideo.hdr,
+            hdrEnabled = defaultVideo.hdr,
         )
         val unlock = deviceUnlockPreferences[device.id] ?: return profile
         return profile.copy(hasSavedPassword = unlock.hasSavedPassword, autoUnlockEnabled = unlock.autoUnlockEnabled)

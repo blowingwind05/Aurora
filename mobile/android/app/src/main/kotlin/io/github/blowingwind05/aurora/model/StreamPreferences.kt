@@ -21,8 +21,6 @@ internal object StreamPreferences {
     val defaultFps = requireNotNull(get("fps").default).toInt()
     val bitrateRange = get("bitrate").range
     val bitrateSteps = bitrateRange step bitrateRange.first
-    val codecs = get("video-codec").choices.map(VideoCodecOption::fromBadgeOrLabel).distinct()
-    val defaultCodec = VideoCodecOption.fromBadgeOrLabel(get("video-codec").default)
     val defaultHdr = get("hdr").default == "on"
 
     fun sharedResolution(key: String?): HostResolutionMode? {
@@ -48,7 +46,6 @@ internal object StreamPreferences {
 }
 
 data class VideoDefaults(
-    val codec: VideoCodecOption = StreamPreferences.defaultCodec,
     val hdr: Boolean = StreamPreferences.defaultHdr,
 )
 

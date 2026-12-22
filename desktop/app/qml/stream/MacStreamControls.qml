@@ -63,10 +63,12 @@ StreamPanel {
             && state.bitrateWritable === false && state.liveVideoBitrateLimit > 0
             && qualityAccess.bitrateWritable === true
         qualityAccess = {settingsWritable: state.settingsWritable, canConfigureChroma: state.canConfigureChroma,
+            canConfigureHdr: state.canConfigureHdr,
             bitrateWritable: state.bitrateWritable || encoderBusy, encoderBusy: encoderBusy}
     }
     StreamControlPreferences {
         id: controlPreferences
+        hdrWritable: menu.qualityAccess.canConfigureHdr === true
         chromaWritable: menu.qualityAccess.canConfigureChroma === true
         values: Object.assign({}, menu.controlState.preferences || {}, menu.controlState.companion ? {
             "auto-unlock": menu.controlState.companion.autoUnlockEnabled ? "on" : "off",
@@ -121,6 +123,7 @@ StreamPanel {
         function fullScreenRequested(enabled) { menu.toggleFullscreenRequested() }
         function disconnectRequested() { menu.disconnectRequested() }
         function resolutionRequested(value) { menu.settingRequested("resolution", value) }
+        function hdrRequested(value) { menu.settingRequested("hdr", value) }
         function chromaRequested(value) { menu.settingRequested("chroma", value) }
         function frameRateRequested(value) { menu.settingRequested("fps", String(value)) }
         function bitrateRequested(value) { menu.bitrateRequested(value) }

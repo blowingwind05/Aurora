@@ -35,8 +35,8 @@ constexpr const char *rates[] = {"60", "30", "120", "144"};
 constexpr const char *display[] = {"windowed", "fullscreen", "borderless"};
 constexpr const char *audio[] = {"stereo", "5.1-surround", "7.1-surround"};
 constexpr const char *keys[] = {"never", "fullscreen", "always"};
-constexpr const char *decoders[] = {"auto", "hardware", "software"};
-constexpr const char *codecs[] = {"auto", "H.264", "HEVC", "AV1"};
+// Keep the internal flags to override stale preferences in standalone players.
+constexpr const char *automatic[] = {"auto"};
 constexpr const char *privacy[] = {"off", "screensaver", "display-off"};
 
 template<size_t N>
@@ -76,8 +76,8 @@ constexpr aurora_preference_spec_t specs[] = {
     option("reverse-scroll-direction", disabled, AURORA_PREF_SESSION),
     option("swap-gamepad-buttons", disabled),
     option("background-gamepad", disabled),
-    option("video-decoder", decoders),
-    option("video-codec", codecs, AURORA_PREF_VIDEO),
+    option("video-decoder", automatic),
+    option("video-codec", automatic, AURORA_PREF_VIDEO),
     option("hdr", disabled, AURORA_PREF_VIDEO),
     option("performance-overlay", disabled, AURORA_PREF_SESSION),
     option("game-optimization", enabled),

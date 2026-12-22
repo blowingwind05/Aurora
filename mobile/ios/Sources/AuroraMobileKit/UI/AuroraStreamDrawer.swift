@@ -314,18 +314,16 @@ struct StreamDrawer: View {
                         .disabled(!enabled).opacity(enabled || selected ? 1 : AuroraPalette.disabledControlOpacity)
                     }
                 }
-                if let pending = session.choices.chroma ?? session.pendingChroma {
+                if session.choices.video != nil || session.pendingVideo != nil {
+                    hint("正在调整视频格式…")
+                } else if let pending = session.choices.chroma ?? session.pendingChroma {
                     hint("正在切换至 \(pending.title)…")
-                } else if session.displayInventory?.videoChroma == nil {
-                    hint("远端未报告当前色度采样。")
-                } else if session.displayInventory?.canConfigureChroma != true ||
-                            (!session.supports444 && session.displayInventory?.videoChroma == .c420) {
-                    hint("当前设备或编码配置不支持切换色度采样。")
                 }
             }
             StreamSlider(title: "视频码率", value: session.choices.bitrate ?? session.pendingBitrateKbps ?? session.bitrateKbps, range: StreamPreferences.bitrateRange, step: 500,
                          format: { "\(streamMbps($0)) Mbps" }, commit: store.updateHostBitrateKbps)
                 .disabled(!session.qualityPreview.canAdjustBitrate)
+            AuroraPalette.line.frame(height: 1)
             Toggle(isOn: Binding(get: { session.choices.adaptive ?? (!session.restoringBitrate && profile.adaptiveBitrate) }, set: { enabled in
                 store.setAdaptiveBitrate(enabled, from: session)
             })) {
@@ -334,6 +332,12 @@ struct StreamDrawer: View {
             .toggleStyle(.switch).frame(minHeight: 44)
             .disabled(!session.qualityPreview.canRunAdaptiveBitrate)
             if session.restoringBitrate { hint("正在恢复手动码率…") }
+            Toggle("HDR", isOn: Binding(get: { session.selectedHDR }, set: { value in
+                store.updateHostVideo(hdrEnabled: value, from: session)
+            }))
+            .font(.system(size: 13, weight: .semibold))
+            .toggleStyle(.switch).frame(minHeight: 44)
+            .disabled(!session.offersHDR(!session.selectedHDR, mode: profile.resolutionMode))
         }
     }
 
@@ -378,6 +382,9 @@ struct StreamDrawer: View {
                                 chip(modeName(mode), icon: modeIcon(mode), selected: currentMode == mode) {
                                     selectMode(mode)
                                 }
+                            }
+                            if row.count == 1 {
+                                AuroraPalette.clear.frame(height: 44).frame(maxWidth: .infinity).accessibilityHidden(true)
                             }
                         }
                     }
@@ -549,6 +556,7 @@ struct StreamDrawer: View {
             HStack(spacing: 6) {
                 if let icon { StreamIcon(icon, size: 16) }
                 Text(title).lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(width: icon == nil ? nil : 52, alignment: .leading)
             }
             .font(.system(size: 13, weight: selected ? .semibold : .regular))
             .foregroundColor(selected ? AuroraPalette.strongBlue : AuroraPalette.ink)

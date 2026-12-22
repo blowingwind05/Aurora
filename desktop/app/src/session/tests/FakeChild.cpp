@@ -363,6 +363,11 @@ FakePlaybackReply videoFormatReply(const QList<QByteArray> &args)
         if (args.mid(4) != QList<QByteArray>{"10", "1920", "1080", "120"}) return {25, {}};
         return reportState(R"("status":"ok","videoWidth":1920,"videoHeight":1080,"videoFps":120)");
     }
+    if (operation == "configure" && args.mid(4) == QList<QByteArray>{"10", "1920", "1080", "30", "420", "512"}) {
+        if (!configured.open(QIODevice::WriteOnly | QIODevice::NewOnly) || configured.write("hdr") != 3)
+            return {25, {}};
+        return reportState(R"("status":"pending","pendingDisplayId":10,"switchGeneration":7,"firstFrame":49)");
+    }
     if (operation == "configure" && args.mid(4) == QList<QByteArray>{"10", "1920", "1080", "30", "444"}) {
         if (!configured.open(QIODevice::WriteOnly | QIODevice::NewOnly) || configured.write("444") != 3)
             return {25, {}};
@@ -379,12 +384,16 @@ FakePlaybackReply videoFormatReply(const QList<QByteArray> &args)
     }
     if (args.size() != 4 || operation != "list")
         return {24, {}};
+    if (qEnvironmentVariableIsSet("AURORA_TEST_FORMATS") && !configured.exists())
+        return reportState(R"("status":"ok","videoWidth":1920,"videoHeight":1080,"videoFps":30,"videoFormat":1,"videoFormats":8705)");
     if (!configured.exists())
         return reportState(R"("status":"ok","videoWidth":1920,"videoHeight":1080,"videoFps":30,"videoChroma":420,"canConfigureChroma":true)");
     if (replyMode == "already-current")
         return reportState(current);
     if (!commit.isOpen() || !QFile::exists(gate + QStringLiteral(".presented")))
         return reportState(R"("status":"pending","pendingDisplayId":10,"switchGeneration":7,"firstFrame":49)");
+    if (qEnvironmentVariableIsSet("AURORA_TEST_FORMATS"))
+        return reportState(R"("status":"ok","videoWidth":1920,"videoHeight":1080,"videoFps":30,"switchGeneration":7,"videoFormat":512,"videoFormats":8705)");
     if (configured.open(QIODevice::ReadOnly) && configured.readAll() == "444")
         return reportState(R"("status":"ok","videoWidth":1920,"videoHeight":1080,"videoFps":30,"videoChroma":444,"canConfigureChroma":true)");
     return reportState(replyMode == "wrong-fps" ?
@@ -527,6 +536,9 @@ int main(int argc, char **argv)
     if (recordPlayback) {
         const auto options = QJsonDocument::fromJson(qgetenv("AURORA_STREAM_OPTIONS")).object();
         fps = options.value("fps").toString().toLatin1();
+        // Playback lifecycle cases use audio changes. FPS changes cannot restart playback.
+        if (!formatPlayback && options.contains("audio-config"))
+            fps = options.value("audio-config").toString().toLatin1();
         if (formatPlayback && fps == "144" && options.contains("bitrate")) {
             QFile resumed(qEnvironmentVariable("AURORA_TEST_VIDEO_LOG") + ".resumed-bitrate");
             const auto kbps = options.value("bitrate").toString().toLatin1();
@@ -543,7 +555,7 @@ int main(int argc, char **argv)
         }
         if (!recordVideo("start", fps))
             return 76;
-        if (!formatPlayback && fps == "144") {
+        if (!formatPlayback && fps == "7.1-surround") {
             recordVideo("failed", fps);
             return 74;
         }
@@ -577,7 +589,9 @@ int main(int argc, char **argv)
     if (!stage || GetParent(stage) != host)
         return 74;
     report("aurora-connection-stage/1,qt");
-    if (formatPlayback && usePairedPlaybackControl)
+    if (formatPlayback && qEnvironmentVariableIsSet("AURORA_TEST_FORMATS"))
+        report((QByteArray(Aurora::StreamSession::VideoFormatsAvailable) + "1,513").constData());
+    else if (formatPlayback && usePairedPlaybackControl)
         report(Aurora::StreamSession::VideoChromaAvailable);
     if (qEnvironmentVariableIsSet("AURORA_TEST_PINNED_CONTROL"))
         report(Aurora::StreamSession::PinnedControlAvailable);
@@ -600,7 +614,7 @@ int main(int argc, char **argv)
             recordVideo("ready", fps);
         SetEvent(ready);
     };
-    const bool deferReady = recordPlayback && !formatPlayback && fps == "120";
+    const bool deferReady = recordPlayback && !formatPlayback && (fps == "120" || fps == "5.1-surround");
     if (supervisor) {
         if (!deferReady)
             QTimer::singleShot(40, &app, showVideo);
@@ -722,11 +736,14 @@ int main(int argc, char **argv)
                     recordVideo("pause", fps);
                     report(DisplayPaused);
                 } else if (command == QByteArray(VideoFormatPrepare) + "2560,1440,144" ||
+                           command == QByteArray(VideoFormatPrepare) + "1920,1080,30,420,512" ||
                            command == QByteArray(VideoFormatPrepare) + "1920,1080,30,444") {
                     recordVideo("prepare", fps);
                     report(VideoFormatPrepared);
                 } else if (command == QByteArray(DisplayPresent) + "7,49") {
                     recordVideo("present", fps);
+                    if (qEnvironmentVariableIsSet("AURORA_TEST_FORMATS"))
+                        report((QByteArray(VideoFormatsAvailable) + "512,513").constData());
                     QFile presented(qEnvironmentVariable("AURORA_TEST_VIDEO_READY") + QStringLiteral(".presented"));
                     presented.open(QIODevice::WriteOnly | QIODevice::NewOnly);
                 } else if (command == QByteArray(DisplayRelease).trimmed()) {

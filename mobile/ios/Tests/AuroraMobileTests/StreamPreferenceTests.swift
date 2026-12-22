@@ -128,6 +128,77 @@ final class StreamPreferenceTests: XCTestCase {
         XCTAssertNil(session.selectedPrivacy)
     }
 
+    func testFormatSelectionUsesIntersectionAndLastExplicitChoice() throws {
+        let host = try wideDisplay(extra: #""videoFormat":1,"videoFormats":2565,"#)
+        let hdr = VideoIntent(hdr: true, chroma: .c444, hdrLast: true)
+        let wide = VideoIntent(hdr: true, chroma: .c444, hdrLast: false)
+        XCTAssertEqual(host.videoChroma, .c420)
+        XCTAssertEqual(host.formatChange(hdr, mode: .p720, local: 0xF05)?.format, 0x800)
+        XCTAssertEqual(host.formatChange(wide, mode: .p720, local: 0xF05)?.format, 0x800)
+        XCTAssertEqual(host.formatChange(hdr, mode: .p720, local: 0x205)?.format, 0x200)
+        XCTAssertEqual(host.formatChange(wide, mode: .p720, local: 0x205)?.format, 4)
+        XCTAssertNil(host.formatChange(hdr, mode: .p720, local: 5))
+        XCTAssertNil(host.formatChange(wide, mode: .p720, local: 0x201))
+        for extra in [#""videoFormat":1,"#, #""videoFormats":513,"#,
+                      #""videoFormat":3,"videoFormats":513,"#,
+                      #""videoFormat":1,"videoChroma":444,"videoFormats":513,"#] {
+            XCTAssertNil(try wideDisplay(extra: extra).formatChange(hdr, mode: .p720, local: 0xF05))
+        }
+        var session = ActiveStreamSession(device: AuroraDevice(id: "pc", name: "PC", online: true))
+        session.localFormats = 0x205
+        session.displayEpoch = UUID()
+        session.playbackActive = true
+        session.updateDisplays(host, flow: .init(.list), busy: false)
+        session.confirmVideoFormat(512, hdrSignal: false)
+        XCTAssertFalse(session.hdrActive)
+        session.confirmVideoFormat(512, hdrSignal: true)
+        XCTAssertTrue(session.hdrActive)
+        session.confirmVideoFormat(1, hdrSignal: true)
+        session.choices.video = session.videoIntent(hdr: true)
+        XCTAssertEqual(session.videoIntent(chroma: .c444), wide)
+        session.choices.video = wide
+        XCTAssertEqual(session.videoIntent(hdr: true), hdr)
+        XCTAssertFalse(session.hdrActive)
+        XCTAssertEqual(session.codecLabel, "H.264")
+        session.watchOnly = true
+        XCTAssertNil(session.videoPlan(wide, mode: .p720))
+    }
+
+    func testFormatNeedsPresentationAndExactSettledVFAndRestoresOnce() throws {
+        let old = try wideDisplay(extra: #""videoFormat":1,"videoFormats":513,"#)
+        let pending = try wideDisplay(extra: #""pendingDisplayId":42,"switchGeneration":8,"firstFrame":0,"videoFormat":1,"#)
+        let applied = try wideDisplay(extra: #""switchGeneration":8,"videoFormat":512,"#)
+        let intent = VideoIntent(hdr: true, chroma: .c420, hdrLast: true)
+        let change = try XCTUnwrap(old.formatChange(intent, mode: .p720, local: 513))
+        let request = try XCTUnwrap(DisplayInventory.Command.configure(change).requestFields())
+        XCTAssertTrue(request.query.hasSuffix("&chroma=420&format=512"))
+        XCTAssertTrue(request.legacy.isEmpty)
+        let restore = try XCTUnwrap(change.rollback)
+        XCTAssertNil(restore.rollback)
+        XCTAssertTrue(try XCTUnwrap(DisplayInventory.Command.configure(restore).requestFields())
+            .query.hasSuffix("&chroma=420&format=1"))
+        for (reply, presented, success) in [(old, true, false), (applied, false, false), (applied, true, true)] {
+            var flow = DisplayInventory.Flow(.configure(change))
+            XCTAssertTrue(flow.advance(pending).0.present)
+            XCTAssertFalse(flow.advance(pending).0.present)
+            let step = flow.advance(reply, chromaPresented: presented).0
+            XCTAssertFalse(step.busy)
+            XCTAssertEqual(step.failed, !success)
+        }
+    }
+
+    func testAV1FailureHandsOffWithoutChangingSavedIntent() throws {
+        let display = try wideDisplay(extra: #""videoFormat":8192,"videoFormats":8961,"#)
+        let hevc = try XCTUnwrap(display.av1Fallback(failed: 8192, mode: .p720, local: 0xf301))
+        XCTAssertEqual(hevc.format, 512)
+        XCTAssertEqual(hevc.previousFormat, 8192)
+        XCTAssertNil(hevc.intent)
+        XCTAssertEqual(display.av1Fallback(failed: 8192, mode: .p720, local: 1)?.format, 1)
+        XCTAssertNil(display.av1Fallback(failed: 4096, mode: .p720, local: 1))
+        XCTAssertNil(display.av1Fallback(failed: 8192, mode: .p720, local: 0xf000))
+        XCTAssertNil(try wideDisplay().av1Fallback(failed: 8192, mode: .p720, local: 1))
+    }
+
     func testChromaRequiresKnownModeAndBothCapabilities() throws {
         let current = try wideDisplay(width: 1920, height: 1080, extra: #""videoChroma":420,"canConfigureChroma":true,"#)
         XCTAssertNil(current.chromaChange(.c420, mode: .followHost, supports444: true))

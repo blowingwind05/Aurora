@@ -44,7 +44,8 @@ class AuroraMobileProtocolAndTouchTest {
         val auto = AuroraNative.videoPlan(0, 0x30301, true, true, true, true)
         assertEquals(AuroraNative.VideoPlan(0x3301, 3, true, false), auto)
         val fallback = AuroraNative.videoPlan(3, 0xC0101, true, true, true, true)
-        assertEquals(AuroraNative.VideoPlan(0x101, 2, false, true), fallback)
+        // Sampling is session-wide. A 444 offer must name a single base family.
+        assertEquals(AuroraNative.VideoPlan(AuroraNative.VF_H265_MAIN, 2, false, true), fallback)
         val fields = requireNotNull(AuroraNative.launchFields(2580, 1080, 120, fallback.hdr, fallback.yuv444, true, false))
         assertTrue(fields.startsWith("&mode=2580x1080x120&hdrMode=0&chromaSamplingType=1&"))
         assertTrue(fields.contains("&localAudioPlayMode=0&surroundAudioInfo=196610"))

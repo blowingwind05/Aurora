@@ -52,13 +52,25 @@ internal class StreamPointerInput(
         penDown = false
     }
 
+    // Moonlight transmits reference dimensions minus one. Use the video
+    // coordinates of the rendered tip, independent of the host's previous position.
+    private fun position(x: Float, y: Float) {
+        mouse((x.coerceIn(0f, 1f) * 32766).roundToInt(), (y.coerceIn(0f, 1f) * 32766).roundToInt())
+    }
+
+    @Synchronized fun trackpad(epoch: Long, x: Float, y: Float): Boolean {
+        if (state.value?.epoch != epoch || !x.isFinite() || !y.isFinite()) return false
+        position(x, y)
+        return true
+    }
+
     @Synchronized fun direct(epoch: Long, type: Int, id: Int, x: Float, y: Float) {
         if (state.value?.epoch != epoch) return
         if (type == AuroraNative.TOUCH_EVENT_DOWN) {
             if (drag != null) return
             drag = id
         } else if (drag != id || type !in listOf(AuroraNative.TOUCH_EVENT_UP, AuroraNative.TOUCH_EVENT_MOVE)) return
-        mouse((x.coerceIn(0f, 1f) * 32766).roundToInt(), (y.coerceIn(0f, 1f) * 32766).roundToInt())
+        position(x, y)
         when (type) {
             AuroraNative.TOUCH_EVENT_DOWN -> left(true)
             AuroraNative.TOUCH_EVENT_UP -> {
