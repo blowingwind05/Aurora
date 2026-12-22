@@ -96,7 +96,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/aurora-windows-runtimes/Moonlight
-          key: windows-2025-x64-streamer-v1-qt-${{ env.AURORA_QT_VERSION }}-${{ steps.runtime-keys.outputs.moonlight }}-${{ steps.runtime-keys.outputs.qml-imports }}-${{ hashFiles('shared/protocol/**', 'shared/session/**', 'shared/*.cmake', 'shared/CMakeLists.txt', 'desktop/runtime/stream/**', 'desktop/app/qml/stream/ConnectionStage.qml', 'desktop/app/qml/common/AuroraTheme.qml', 'desktop/Assets/Aurora.ico', 'desktop/packaging/Build-Windows-Streamer.ps1', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
+          key: windows-2025-x64-streamer-v26-qt-${{ env.AURORA_QT_VERSION }}-${{ steps.runtime-keys.outputs.moonlight }}-${{ steps.runtime-keys.outputs.qml-imports }}-${{ hashFiles('shared/protocol/**', 'shared/session/**', 'shared/*.cmake', 'shared/CMakeLists.txt', 'desktop/runtime/stream/**', 'desktop/app/qml/stream/ConnectionStage.qml', 'desktop/app/qml/common/AuroraTheme.qml', 'desktop/Assets/Aurora.ico', 'desktop/packaging/Build-Windows-Streamer.ps1', 'desktop/packaging/WindowsStreamerDeps.py', 'desktop/licenses/moonlight-v26/**', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
 
       - name: Restore AuroraHost runtime
         id: host-cache
@@ -134,6 +134,10 @@ jobs:
             if ($ready -and $runtime.engine) {
               python desktop/upstream/Prepare-EngineSource.py verify $runtime.engine $manifest
               $ready = $LASTEXITCODE -eq 0
+              if ($ready -and $runtime.id -eq 'streamer') {
+                python desktop/packaging/WindowsStreamerDeps.py verify $dir
+                $ready = $LASTEXITCODE -eq 0
+              }
               $global:LASTEXITCODE = 0
             } elseif ($ready) {
               $digest = (Get-FileHash -LiteralPath (Join-Path $dir $runtime.binary)).Hash

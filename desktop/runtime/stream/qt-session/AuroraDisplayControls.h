@@ -51,8 +51,16 @@ struct VideoFormat {
     }
 };
 
-inline quint32 pickFormat(quint32 available, quint32 current, bool hdr, int chroma, bool hdrLast)
+inline quint32 pickFormat(quint32 available, quint32 current, bool hdr, int chroma, bool hdrLast,
+                          quint32 hardware = 0)
 {
+    // Prefer native 444 only among exact matches. A software HDR path
+    // outranks any hardware path that drops depth or chroma.
+    if (chroma == 444) {
+        const auto native = aurora_video_pick_format(available & hardware, current, hdr, chroma, hdrLast);
+        if (native && aurora_video_format_chroma(native) == chroma && aurora_video_format_hdr(native) == hdr)
+            return native;
+    }
     const auto exact = aurora_video_pick_format(available, current, hdr, chroma, hdrLast);
     if (exact) return exact;
     if (!hdrLast && hdr && chroma == 420)

@@ -28,7 +28,7 @@ public:
     QVariantMap state() const;
     std::optional<VideoFormatChange> planVideoFormat(QVariantMap current, QVariantMap requested,
                                                    const QSize &reportedVideoSize, const QString &option = {}) const;
-    void setVideoFormats(quint32 formats);
+    void setVideoFormats(quint32 formats, quint32 hardware = 0);
     void setPresentedVideoFormat(quint32 format) { presentedFormat_ = format; }
     quint32 availableVideoFormats() const;
     bool switchActive() const { return displaySwitch_.active(); }
@@ -73,6 +73,7 @@ private:
     bool waitingForInventory_ = false;
     quint32 presentedFormat_ = 0;
     quint32 localVideoFormats_ = 0;
+    quint32 hardwareVideoFormats_ = 0;
     AuroraDisplayControls::VideoFormat previousFormat_;
     std::optional<AuroraDisplayControls::VideoFormat> nextCandidate_;
     bool retryAfterRelease_ = false;

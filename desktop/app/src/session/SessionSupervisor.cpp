@@ -617,7 +617,7 @@ void SessionSupervisor::handleLine(QByteArray line)
         }
         if (line.startsWith(StreamSession::VideoFormatsAvailable)) {
             const auto fields = line.mid(sizeof(StreamSession::VideoFormatsAvailable) - 1).split(',');
-            if (fields.size() != 2) return;
+            if (fields.size() != 2 && fields.size() != 3) return;
             const auto actual = fields[0].toUInt();
             const auto mask = fields[1].toUInt();
             if (fields[0] != QByteArray::number(actual) || fields[1] != QByteArray::number(mask) ||
@@ -628,7 +628,8 @@ void SessionSupervisor::handleLine(QByteArray line)
                 confirmedChroma_ = QString::number(aurora_video_format_chroma(actual));
             }
             controls_.display().setPresentedVideoFormat(actual);
-            controls_.display().setVideoFormats(mask);
+            const auto hardware = fields.size() == 3 ? fields[2].toUInt() : 0u;
+            controls_.display().setVideoFormats(mask, hardware);
             updateVideoChroma();
             return;
         }

@@ -48,6 +48,9 @@ $sourceArgs = @('checkout', 'moonlight', 'windows', $source)
 if ($SourceDirectory) { $sourceArgs += @('--origin', $SourceDirectory) }
 & python $sourceTool @sourceArgs
 if ($LASTEXITCODE -ne 0) { throw 'Preparing the Moonlight fork failed.' }
+$codecTool = Join-Path $PSScriptRoot 'WindowsStreamerDeps.py'
+& python $codecTool stage $source | Out-Host
+if ($LASTEXITCODE -ne 0) { throw 'Preparing the pinned Windows FFmpeg dependencies failed.' }
 $entrySources = Get-ChildItem -LiteralPath (Join-Path $desktop 'runtime/stream') -File -Filter 'AuroraStream*'
 Copy-Item -LiteralPath @($entrySources.FullName) -Destination (Join-Path $source 'app')
 $connectionViews = Join-Path $desktop 'runtime/stream/qt-session'
@@ -104,6 +107,8 @@ try {
     $launch.UseShellExecute = $false
     $launch.RedirectStandardOutput = $true
     $launch.CreateNoWindow = $true
+    $launch.WorkingDirectory = $deploy
+    $launch.Environment['PATH'] = "$deploy;$env:SystemRoot\System32;$env:SystemRoot"
     $launch.ArgumentList.Add('--aurora-runtime-info')
     $probe = [Diagnostics.Process]::Start($launch)
     try {
@@ -135,4 +140,6 @@ Get-ChildItem -LiteralPath $source -Recurse -File -Include 'LICENSE*', 'COPYING*
     Copy-Item -LiteralPath $_.FullName -Destination $target
 }
 Get-ChildItem -Path (Join-Path $qtBin '../LICENSE*') -ErrorAction SilentlyContinue | Copy-Item -Destination $notices -Recurse
+& python $codecTool seal $deploy | Out-Host
+if ($LASTEXITCODE -ne 0) { throw 'Verifying Windows streamer dependencies failed.' }
 Get-Item -LiteralPath $deploy

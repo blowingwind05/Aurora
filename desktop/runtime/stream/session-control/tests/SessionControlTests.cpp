@@ -172,6 +172,7 @@ private slots:
     void displayVideoFormats();
     void formatRetryAndResize();
     void formatPriorityAndRelease();
+    void preferHardwareChroma();
     void formatHostRejection();
     void displaySelectionSupersedesCadence();
     void displayCadence_data();
@@ -920,6 +921,25 @@ void SessionControlTests::displayHotFormat()
     QCOMPARE(finished.size(), 2);
     QCOMPARE(finished.last().at(0).toBool(), false);
     QCOMPARE(finished.last().at(1).toBool(), true);
+}
+
+void SessionControlTests::preferHardwareChroma()
+{
+    FakeTransport transport;
+    auto &display = transport.core.display();
+    auto state = displaySnapshot();
+    state.insert("videoFormat", AURORA_VF_AV1_MAIN8);
+    state.insert("videoFormats", AURORA_VF_ALL);
+    prepareDisplay(transport, state);
+    const auto choose = [&](const QString &hdr) {
+        const auto plan = display.planVideoFormat({}, {{"chroma", "444"}, {"hdr", hdr}}, {}, "chroma");
+        return plan ? plan->format.format : 0u;
+    };
+    display.setVideoFormats(AURORA_VF_ALL, AURORA_VF_H265_REXT8_444);
+    QCOMPARE(choose("off"), quint32(AURORA_VF_H265_REXT8_444));
+    QCOMPARE(choose("on"), quint32(AURORA_VF_AV1_HIGH10_444));
+    display.setVideoFormats(AURORA_VF_ALL);
+    QCOMPARE(choose("off"), quint32(AURORA_VF_AV1_HIGH8_444));
 }
 
 void SessionControlTests::formatHostRejection()

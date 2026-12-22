@@ -93,10 +93,12 @@ bool DisplaySessionController::blocksPlaybackReplacement() const
     return releaseBlocked_ || displaySwitch_.active() || (!displayRequest_.isNull() && displayOperation_ != QLatin1String("list"));
 }
 
-void DisplaySessionController::setVideoFormats(quint32 formats)
+void DisplaySessionController::setVideoFormats(quint32 formats, quint32 hardware)
 {
     formats &= AURORA_VF_ALL;
-    if (localVideoFormats_ == formats) return;
+    hardware &= formats;
+    if (localVideoFormats_ == formats && hardwareVideoFormats_ == hardware) return;
+    hardwareVideoFormats_ = hardware;
     localVideoFormats_ = formats;
     emit changed();
 }
@@ -153,7 +155,7 @@ std::optional<DisplaySessionController::VideoFormatChange> DisplaySessionControl
         format.hdrLast = option == "hdr";
         format.format = AuroraDisplayControls::pickFormat(available, actual,
             hdr.isEmpty() ? aurora_video_format_hdr(actual) : hdr == "on",
-            chroma.isEmpty() ? aurora_video_format_chroma(actual) : chroma.toInt(), option == "hdr");
+            chroma.isEmpty() ? aurora_video_format_chroma(actual) : chroma.toInt(), option == "hdr", hardwareVideoFormats_);
         if (!format.format) return {};
         format.chroma = aurora_video_format_chroma(format.format);
         return VideoFormatChange{displaySnapshot_.value("activeDisplayId").toString(), format, actual == format.format};
@@ -392,7 +394,7 @@ std::optional<AuroraDisplayControls::VideoFormat> DisplaySessionController::next
     const auto candidates = localVideoFormats_ & displaySnapshot_.value("videoFormats").toUInt() &
         ~target.rejected & ~previousFormat_.format;
     const auto next = AuroraDisplayControls::pickFormat(candidates, previousFormat_.format,
-        aurora_video_format_hdr(target.format), target.chroma, target.hdrLast);
+        aurora_video_format_hdr(target.format), target.chroma, target.hdrLast, hardwareVideoFormats_);
     if (!next) return {};
     target.format = next;
     target.chroma = aurora_video_format_chroma(next);
@@ -822,6 +824,7 @@ void DisplaySessionController::reset()
     retryAfterRelease_ = releaseRetried_ = releaseBlocked_ = false;
     presentedFormat_ = 0;
     localVideoFormats_ = 0;
+    hardwareVideoFormats_ = 0;
     restoringFormat_ = submittedFormat_ = false;
     supersededGeneration_ = 0;
     privacyDisplayPoll_.stop();

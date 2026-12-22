@@ -77,6 +77,12 @@ Source: "{#AuroraSourceDir}\Components\ViGEmBus\{#ViGEmBusInstaller}"; DestDir: 
 Source: "{#AuroraSourceDir}\*"; DestDir: "{app}"; Excludes: "\Components\ViGEmBus\{#ViGEmBusInstaller},\Components\Host\portable-host-setup"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [InstallDelete]
+#if FileExists(AuroraSourceDir + "\Components\Stream\avcodec-63.dll")
+Type: files; Name: "{app}\avcodec-61.dll"
+Type: files; Name: "{app}\avutil-59.dll"
+Type: files; Name: "{app}\Components\Stream\avcodec-61.dll"
+Type: files; Name: "{app}\Components\Stream\avutil-59.dll"
+#endif
 Type: files; Name: "{app}\Components\Host\portable-host-setup"
 
 [Dirs]

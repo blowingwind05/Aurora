@@ -31,6 +31,8 @@ $TailscaleDirectory = (Resolve-Path -LiteralPath $TailscaleDirectory).Path
 $serviceBinary = Join-Path $SunshineDirectory 'AuroraHostService.exe'
 $includeHostService = Test-Path -LiteralPath $serviceBinary -PathType Leaf
 $python = (Get-Command python -CommandType Application -TotalCount 1).Source
+& $python (Join-Path $PSScriptRoot 'WindowsStreamerDeps.py') verify $StreamerDirectory
+if ($LASTEXITCODE -ne 0) { throw 'Rebuild the Windows streamer with Build-Windows-Streamer.ps1 before packaging.' }
 $cmake = (Get-Command cmake -CommandType Application -TotalCount 1).Source
 $ninja = Get-Command ninja.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 $generator = if ($ninja) { 'Ninja' } else { 'NMake Makefiles' }
@@ -145,6 +147,8 @@ $assembleArgs = @(
 if ($OpenSsl3BinDir) { $assembleArgs += @('--openssl3-bin-dir', $OpenSsl3BinDir) }
 & $python $assembler @assembleArgs
 if ($LASTEXITCODE -ne 0) { throw 'Assembling the native Aurora package failed.' }
+& $python (Join-Path $PSScriptRoot 'WindowsStreamerDeps.py') package $output
+if ($LASTEXITCODE -ne 0) { throw 'Packaged Windows streamer dependency verification failed.' }
 
 $gamepadDirectory = Join-Path $output 'Components/ViGEmBus'
 $null = New-Item -ItemType Directory -Force -Path $gamepadDirectory
