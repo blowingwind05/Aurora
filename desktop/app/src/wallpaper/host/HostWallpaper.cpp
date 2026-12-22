@@ -163,6 +163,35 @@ bool sameFilePath(const QString &left, const QString &right)
 #endif
 }
 
+#ifdef Q_OS_WIN
+QByteArray cachedPreview(const QString &output)
+{
+    const QFileInfo info(output);
+    const QFileInfo profile(info.absolutePath());
+    if (output.isEmpty() || profile.isSymLink() || info.isSymLink() || !info.isFile() ||
+        info.size() <= 0 || info.size() > Cache::maxPreviewBytes ||
+        !sameFilePath(info.canonicalFilePath(), QDir(profile.canonicalFilePath()).filePath(info.fileName())))
+        return {};
+
+    QFile file(output);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    auto bytes = file.read(Cache::maxPreviewBytes + 1);
+    if (file.error() != QFileDevice::NoError || bytes.size() != info.size() ||
+        !bytes.startsWith("\xff\xd8") || !bytes.endsWith("\xff\xd9"))
+        return {};
+
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer, "jpeg");
+    reader.setAutoDetectImageFormat(false);
+    const auto size = reader.size();
+    if (size.isEmpty() || size.width() > Cache::maxPreviewEdge || size.height() > Cache::maxPreviewEdge)
+        return {};
+    return bytes;
+}
+#endif
+
 } // namespace
 
 HostWallpaperCache::HostWallpaperCache(const QString &bundledProfileDirectory)
@@ -240,10 +269,10 @@ HostWallpaperUpdater::~HostWallpaperUpdater()
     worker_.waitForDone();
 }
 
-bool HostWallpaperUpdater::refreshIfAllowed(bool foregroundHostRunning)
+bool HostWallpaperUpdater::refreshIfAllowed(bool hostRunning)
 {
     Q_ASSERT(thread() == QThread::currentThread());
-    if (!foregroundHostRunning || !source_ || busy_ ||
+    if (!hostRunning || !source_ || busy_ ||
         (lastAttempt_.isValid() && lastAttempt_.elapsed() < updateIntervalMs)) {
         return false;
     }
@@ -253,7 +282,13 @@ bool HostWallpaperUpdater::refreshIfAllowed(bool foregroundHostRunning)
     const auto path = source_();
     worker_.start(QRunnable::create([this, path] {
         const auto result = cache_.refreshFromFile(path);
+#ifdef Q_OS_WIN
+        const auto jpeg = cachedPreview(cache_.wallpaperPath());
+        QMetaObject::invokeMethod(this, [this, result, jpeg] {
+            preview_ = jpeg;
+#else
         QMetaObject::invokeMethod(this, [this, result] {
+#endif
             busy_ = false;
             emit finished(result);
         }, Qt::QueuedConnection);

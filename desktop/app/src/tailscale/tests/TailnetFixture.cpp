@@ -88,7 +88,7 @@ int runRpcFixture(const QString &scenario)
                 return 13;
             if (method == "publish" && enabled.toBool()) {
                 const auto packet = QByteArray::fromBase64(params.value("packet").toString().toLatin1());
-                if (params.size() != 4 || params.value("nodeId") != QJsonValue("self")
+                if (params.size() != 5 || !params.value("notify").toBool() || params.value("nodeId") != QJsonValue("self")
                     || !line.contains("\"owner\":9223372036854775807") || packet.size() != 192
                     || !packet.startsWith("AURORA/PRESENCE/1") || packet.at(17) != 2) {
                     return 14;
@@ -104,6 +104,10 @@ int runRpcFixture(const QString &scenario)
                     responses += *probe;
                 deferredBatch = false;
                 probes.clear();
+            }
+            if (method == "publish" && enabled.toBool()) {
+                responses += R"({"event":"presence-inquiry","self":"self","peerId":"peer","address":"100.76.1.21"})" "\n";
+                responses += R"({"event":"presence-inquiry","self":"self","peerId":"peer","address":"100.76.1.20"})" "\n";
             }
             write(responses.left(10));
             write(responses.mid(10));

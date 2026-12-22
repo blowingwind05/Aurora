@@ -125,6 +125,14 @@ QByteArray probe(char nonce)
 SessionView makeView(QWindow &owner)
 {
     owner.resize(780, 480);
+#ifdef Q_OS_WIN
+    // StreamSurface needs a visible native owner. Keep the fixture out of
+    // the taskbar and prevent it from intercepting desktop input.
+    owner.setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus |
+                   Qt::WindowTransparentForInput);
+    owner.setOpacity(0);
+    owner.setPosition(GetSystemMetrics(SM_XVIRTUALSCREEN) - owner.width() - 100, 0);
+#endif
     owner.show();
     SessionView view;
     view.owner = &owner;
@@ -198,6 +206,8 @@ private slots:
     void videoRestartsInSameWindowAndLease();
     void videoFormatWaitsForCommit_data();
     void videoFormatWaitsForCommit();
+    void videoChroma_data();
+    void videoChroma();
     void combinedVideoChange_data();
     void combinedVideoChange();
     void videoRestoresPreviousSettings();
@@ -1065,6 +1075,70 @@ void SupervisorTests::videoFormatWaitsForCommit()
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
 }
 
+void SupervisorTests::videoChroma_data()
+{
+    QTest::addColumn<bool>("decoder");
+    QTest::addColumn<bool>("saved");
+    QTest::newRow("missing-decoder") << false << true;
+    QTest::newRow("apply-after-playback") << true << true;
+    QTest::newRow("manual") << true << false;
+}
+
+void SupervisorTests::videoChroma()
+{
+    QFETCH(bool, decoder);
+    QFETCH(bool, saved);
+    Fixture fixture;
+    QVERIFY(fixture.install("video-format"));
+    if (decoder)
+        qputenv("AURORA_TEST_PAIRED_PLAYBACK_CONTROL", "1");
+    QWindow owner;
+    SessionSupervisor session(fixture.program);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy applied(&session, &SessionSupervisor::videoSettingsApplied);
+    QSignalSpy finished(&session, &SessionSupervisor::finished);
+    const auto attempt = session.prepare(directCandidate());
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 5000);
+    auto view = pictureView(owner);
+    view.sessionPreferences.insert("chroma", saved ? "444" : "420");
+    QVERIFY(session.start({attempt, generation, privacyRoute(preparedAt(prepared)), QByteArray(32, 'f')},
+                          std::move(view)));
+    const auto value = [&] {
+        return session.controlState().value("preferences").toMap().value("chroma").toString();
+    };
+    QTRY_COMPARE_WITH_TIMEOUT(value(), QStringLiteral("420"), 4000);
+    auto requested = picture("30");
+    requested.sessionPreferences.insert("chroma", "444");
+    if (!decoder) {
+        QVERIFY(session.displayState().value("canConfigureChroma").toBool());
+        QVERIFY(!session.controlState().value("canConfigureChroma").toBool());
+        QVERIFY(!session.reconfigureVideo(requested, "chroma"));
+        QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30"}));
+    } else {
+        if (!saved) {
+            QVERIFY(session.controlState().value("canConfigureChroma").toBool());
+            QVERIFY(session.reconfigureVideo(requested, "chroma"));
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(fixture.videoEvents().contains("present 30"), 4000);
+        QVERIFY(applied.isEmpty());
+        QCOMPARE(value(), QStringLiteral("420"));
+        QCOMPARE(session.controlState().value("pendingPreferences").toMap().value("chroma").toString(),
+                 QStringLiteral("444"));
+        QFile gate(fixture.videoReadyGate);
+        QVERIFY(gate.open(QIODevice::WriteOnly));
+        gate.close();
+        QTRY_COMPARE_WITH_TIMEOUT(applied.size(), 1, 4000);
+        QVERIFY(applied.first().first().toBool());
+        QCOMPARE(value(), QStringLiteral("444"));
+        QCOMPARE(session.displayState().value("videoChroma").toInt(), 444);
+        QCOMPARE(fixture.videoEvents(), QList<QByteArray>({"start 30", "ready 30", "pause 30", "prepare 30",
+                                                         "present 30", "release 30"}));
+    }
+    QVERIFY(finished.isEmpty());
+    session.requestStop();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+}
+
 void SupervisorTests::combinedVideoChange_data()
 {
     QTest::addColumn<QByteArray>("mode");
@@ -1695,7 +1769,9 @@ void SupervisorTests::privacyTracksWorkerState()
     QVERIFY(fixture.privacyRequests().last().startsWith("status "));
 
     session.setPrivacyScreen(true);
-    QVERIFY(privacyValue(session, false, false)); // Keep the last confirmed state while changing.
+    // The last confirmed value stays visible while the next choice remains editable.
+    QVERIFY(privacyValue(session, false, true));
+    QCOMPARE(session.privacyScreen().toMap().value("requestedMode").toString(), QString("screensaver"));
     session.setPrivacyScreen(true);
     session.refreshPrivacyScreen();
     QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, true), 3000);
@@ -1708,7 +1784,8 @@ void SupervisorTests::privacyTracksWorkerState()
 
     qputenv("AURORA_TEST_PRIVACY_MODE", "failed");
     session.setPrivacyScreen(true);
-    QTRY_VERIFY_WITH_TIMEOUT(session.privacyScreenMessage().startsWith(QStringLiteral("\u672a\u6536\u5230\u88ab\u63a7\u7aef")), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(session.privacyScreenMessage(), QStringLiteral("隐私模式切换失败，请重试。"), 3000);
+    QCOMPARE(session.privacyScreen().toMap().value("fallbackMode").toString(), QString("off"));
     QVERIFY(session.privacyScreen().toMap().value("writable").toBool());
     QVERIFY(!session.privacyScreen().toMap().contains("mode"));
     QCOMPARE(fixture.privacyRequests().size(), 4);
@@ -1732,7 +1809,8 @@ void SupervisorTests::privacyTracksWorkerState()
     QTRY_COMPARE_WITH_TIMEOUT(session.privacyScreen().toMap().value("mode").toString(), QString("off"), 3000);
     qputenv("AURORA_TEST_PRIVACY_MODE", "no-virtual-display");
     session.setPrivacyMode("display-off");
-    QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, false), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(privacyValue(session, false) &&
+        !session.privacyScreen().toMap().contains("requestedMode"), 3000);
     QCOMPARE(session.privacyScreen().toMap().value("mode").toString(), QString("off"));
     QVERIFY(!session.privacyScreenMessage().isEmpty());
     session.requestStop();
@@ -1798,6 +1876,7 @@ void SupervisorTests::publicIpv6SessionControls_data()
 {
     QTest::addColumn<QByteArray>("scenario");
     QTest::newRow("authenticated-playback") << QByteArray("off");
+    QTest::newRow("pinned-lan") << QByteArray("lan");
     QTest::newRow("privacy-endpoint-absent") << QByteArray("unsupported");
     QTest::newRow("privacy-state-unconfirmed") << QByteArray("unavailable");
     QTest::newRow("old-worker") << QByteArray("legacy");
@@ -1811,12 +1890,13 @@ void SupervisorTests::publicIpv6SessionControls()
     QFETCH(QByteArray, scenario);
     Fixture fixture;
     QVERIFY(fixture.install("video"));
-    qputenv("AURORA_TEST_STREAM_ENDPOINT", "[2001:db8::17]:48989");
+    const bool lan = scenario == "lan";
+    qputenv("AURORA_TEST_STREAM_ENDPOINT", lan ? "192.168.1.17:48989" : "[2001:db8::17]:48989");
     const QByteArray pin = scenario == "no-pin" ? QByteArray{} : QByteArray(32, 'f');
     qputenv("AURORA_TEST_STREAM_PIN", pin.toHex());
     if (scenario != "legacy")
         qputenv("AURORA_TEST_PINNED_CONTROL", "1");
-    qputenv("AURORA_TEST_PRIVACY_MODE", scenario);
+    qputenv("AURORA_TEST_PRIVACY_MODE", lan ? QByteArray("off") : scenario);
 
     QWindow owner;
     SessionSupervisor session(fixture.program);
@@ -1824,19 +1904,19 @@ void SupervisorTests::publicIpv6SessionControls()
     QSignalSpy finished(&session, &SessionSupervisor::finished);
     QSignalSpy privacyChanged(&session, &SessionSupervisor::privacyScreenChanged);
     auto candidate = directCandidate();
-    const QHostAddress ipv6(QStringLiteral("2001:db8::17"));
+    const QHostAddress ipv6(lan ? QStringLiteral("192.168.1.17") : QStringLiteral("2001:db8::17"));
     candidate.route = DirectRoute{ipv6, BundledSunshinePort};
     const auto attempt = session.prepare(candidate);
     QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
     StreamHost selected{{ipv6, BundledSunshinePort}, hostId, "Synthetic"};
-    selected.publicIpv6 = true;
+    selected.publicIpv6 = !lan;
     if (scenario == "wrong-port")
         ++selected.endpoint.port;
     auto view = pictureView(owner);
     const auto settings = picture("120");
     view.launchOptions = settings.launchOptions;
     view.sessionPreferences = settings.sessionPreferences;
-    QVERIFY(session.start({attempt, generation, SessionControlRoute{selected, {}, {}}, pin}, std::move(view)));
+    QVERIFY(session.start({attempt, generation, SessionControlRoute{selected, {}, {}, lan}, pin}, std::move(view)));
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Connecting, 3000);
     session.refreshPrivacyScreen();
     session.refreshVideoBitrate();
@@ -1847,12 +1927,12 @@ void SupervisorTests::publicIpv6SessionControls()
     QVERIFY(ready.open(QIODevice::WriteOnly));
     ready.close();
     QTRY_COMPARE_WITH_TIMEOUT(session.phase(), SessionSupervisor::Phase::Streaming, 3000);
-    const bool controls = scenario == "off" || scenario == "unsupported" || scenario == "unavailable";
+    const bool controls = lan || scenario == "off" || scenario == "unsupported" || scenario == "unavailable";
     session.refreshVideoBitrate();
     if (controls) {
         QTRY_VERIFY_WITH_TIMEOUT(privacyChanged.size() >= 2, 3000);
         QTRY_COMPARE_WITH_TIMEOUT(session.videoSettings().value("bitrate").toString(), QStringLiteral("20000"), 3000);
-        QCOMPARE(session.privacyScreen().toMap().contains("mode"), scenario == "off");
+        QCOMPARE(session.privacyScreen().toMap().contains("mode"), lan || scenario == "off");
         QVERIFY(session.canChangeRoute());
     } else {
         QVERIFY(!session.privacyScreen().isValid());

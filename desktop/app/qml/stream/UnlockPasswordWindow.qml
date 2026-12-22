@@ -29,7 +29,6 @@ Window {
     AutoUnlockDialog {
         id: dialog
         modal: false
-        showDeviceName: false
         showToggle: false
         lookupError: editor.desktopControls ? editor.desktopControls.companionState.unlockPasswordError || "" : ""
         width: editor.width

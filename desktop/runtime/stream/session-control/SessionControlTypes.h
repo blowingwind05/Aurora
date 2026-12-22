@@ -26,6 +26,7 @@ struct DisplayChange
     int width = 0;
     int height = 0;
     int fps = 0;
+    int chroma = 0;
 };
 
 enum class SessionSafetyAction { Status, MuteOn, MuteOff, RestoreOn, RestoreOff, LockOn, LockOff, Finish, GainStatus, GainSet };

@@ -13,6 +13,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../../shared/tailnet/Source.ps1')
+$localRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../.local'))
+$localGo = Join-Path $localRoot 'toolchains/go/1.27.4/bin/go.exe'
+$localWindres = Join-Path $localRoot 'toolchains/msys64/ucrt64/bin/windres.exe'
+if ($IsWindows -and !$PSBoundParameters.ContainsKey('GoExecutable') -and (Test-Path -LiteralPath $localGo)) { $GoExecutable = $localGo }
+if ($IsWindows -and !$PSBoundParameters.ContainsKey('Windres') -and (Test-Path -LiteralPath $localWindres)) { $Windres = $localWindres }
+if (!$SourceDirectory -and (Test-Path -LiteralPath "$localRoot/deps/tailscale/.git")) { $SourceDirectory = "$localRoot/deps/tailscale" }
+$useLocalCache = !$PSBoundParameters.ContainsKey('BuildDirectory') -and (Test-Path -LiteralPath "$localRoot/cache/go/modules")
 $go = (Get-Command $GoExecutable -CommandType Application -TotalCount 1).Source
 if ((& $go version) -notmatch '^go version go1\.27\.4 ') { throw 'AuroraTailnet requires Go 1.27.4.' }
 
@@ -85,6 +92,10 @@ $settings = @{
     GOPROXY = 'https://proxy.golang.org'; GOSUMDB = 'sum.golang.org'; GOPRIVATE = $null
     GONOPROXY = $null; GONOSUMDB = $null; GOINSECURE = $null
     GOMODCACHE = (Join-Path $BuildDirectory 'modules'); GOCACHE = (Join-Path $BuildDirectory 'cache')
+}
+if ($useLocalCache) {
+    $settings.GOMODCACHE = Join-Path $localRoot 'cache/go/modules'
+    $settings.GOCACHE = Join-Path $localRoot 'cache/go/build'
 }
 if ($CachedModuleDownloads) {
     $settings.GOPROXY = ([Uri] (Resolve-Path -LiteralPath $CachedModuleDownloads).Path).AbsoluteUri

@@ -9,12 +9,14 @@
 
 #include <functional>
 
+namespace Aurora { class ClipboardEndpoint; }
 namespace Aurora::Session {
 
 struct LocalClipboardAdapter
 {
     std::function<QString(QString &text, bool &concealed)> readLocal;
     std::function<QString(const QString &text)> writeLocal;
+    std::function<std::shared_ptr<ClipboardEndpoint>()> endpoint;
 };
 
 struct RemoteClipboardTransport

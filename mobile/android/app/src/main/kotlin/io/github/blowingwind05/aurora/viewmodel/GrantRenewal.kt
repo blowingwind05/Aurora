@@ -2,6 +2,7 @@
 package io.github.blowingwind05.aurora.viewmodel
 
 import io.github.blowingwind05.aurora.core.AuroraNative
+import io.github.blowingwind05.aurora.diagnostics.TraceLog
 import io.github.blowingwind05.aurora.model.AccountProfile
 import io.github.blowingwind05.aurora.model.AuroraDevice
 import io.github.blowingwind05.aurora.network.AuroraTailnetClient
@@ -91,15 +92,42 @@ internal suspend fun confirmGrant(
     probe: suspend (String) -> AuroraProtocolClient.ServerInfoSnapshot?,
 ): GrantResult {
     if (!current() || uuid.isBlank()) return GrantResult.Stop
-    val reply = exchange() ?: return GrantResult.Retry
+    val exchangeStart = TraceLog.now()
+    val reply = exchange()
+    TraceLog.event("grant", "reply", "ms" to (TraceLog.now() - exchangeStart), "received" to (reply != null), "accepted" to reply?.accepted,
+        "terminal" to reply?.terminal)
+    if (reply == null) return GrantResult.Retry
     if (!current() || reply.terminal) return GrantResult.Stop
     if (!reply.accepted) return GrantResult.Retry
     val leaf = reply.hostCertSha256Hex
     if (!AuroraProtocolClient.isCertificatePin(leaf) || (pin != null && !pin.equals(leaf, true)))
         return GrantResult.Stop
-    val info = probe(pin ?: leaf) ?: return GrantResult.Retry
+    val verifyStart = TraceLog.now()
+    val info = probe(pin ?: leaf)
+    TraceLog.event("grant", "verify", "ms" to (TraceLog.now() - verifyStart), "received" to (info != null), "paired" to info?.paired,
+        "matches" to info?.uniqueId.equals(uuid, true))
+    if (info == null) return GrantResult.Retry
     if (!current() || !info.paired || !info.uniqueId.equals(uuid, true)) return GrantResult.Stop
     return GrantResult.Verified(pin ?: leaf, info, reply.publicIpv6Candidates)
+}
+
+internal suspend fun exchangeGrant(
+    tailnet: AuroraTailnetClient, protocol: AuroraProtocolClient, random: SecureRandom,
+    peer: GrantPeer, identity: AuroraIdentityStore.ClientIdentity, pin: String?, current: () -> Boolean,
+): AuroraProtocolClient.GrantExchangeResult? {
+    val key = ByteArray(32).also(random::nextBytes)
+    // Keep ownership across prompt cancellation on return from the IO dispatcher.
+    val bridgeStart = TraceLog.now()
+    val bridge = withContext(NonCancellable) { tailnet.openPairBridge(peer.id, peer.address, key) }
+    TraceLog.event("grant", "bridge", "ms" to (TraceLog.now() - bridgeStart), "opened" to (bridge != null))
+    return try {
+        currentCoroutineContext().ensureActive()
+        if (bridge == null || !current()) null else
+            protocol.performLoopbackClientGrant(bridge.localPort, key, bridge.scope, pin, identity, current)
+    } finally {
+        key.fill(0)
+        if (bridge != null) withContext(NonCancellable) { tailnet.closePairLease(bridge.leaseId) }
+    }
 }
 
 internal suspend fun requestGrant(
@@ -108,20 +136,13 @@ internal suspend fun requestGrant(
     host: String, port: Int, httpPort: Int, current: () -> Boolean,
 ): GrantResult {
     try {
-        peer.unavailable(tailnet.readStatus())?.let { return it }
+        peer.unavailable(tailnet.readStatus())?.let {
+            TraceLog.event("grant", "peer_unavailable", "state" to it.javaClass.simpleName)
+            return it
+        }
         var pinMismatch = false
         val result = confirmGrant(uuid, pin, current, exchange = {
-            val key = ByteArray(32).also(random::nextBytes)
-            // Keep ownership across prompt cancellation on return from the IO dispatcher.
-            val bridge = withContext(NonCancellable) { tailnet.openPairBridge(peer.id, peer.address, key) }
-            try {
-                currentCoroutineContext().ensureActive()
-                if (bridge == null || !current()) null else
-                    protocol.performLoopbackClientGrant(bridge.localPort, key, bridge.scope, pin, identity, current)
-            } finally {
-                key.fill(0)
-                if (bridge != null) withContext(NonCancellable) { tailnet.closePairLease(bridge.leaseId) }
-            }
+            exchangeGrant(tailnet, protocol, random, peer, identity, pin, current)
         }, probe = { leaf ->
             protocol.probePairedServerInfo(host, port, leaf, httpPort, boundIdentity = identity,
                 onPinMismatch = { pinMismatch = true })
@@ -134,7 +155,8 @@ internal suspend fun requestGrant(
         return result
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (_: Exception) {
+    } catch (error: Exception) {
+        TraceLog.fault("grant", "exchange", error)
         return GrantResult.Retry
     }
 }
@@ -155,6 +177,7 @@ internal class GrantRenewal {
         current: () -> Boolean, rendered: () -> Boolean, clock: () -> Long,
         renew: suspend () -> GrantResult,
     ) {
+        var retries = 0
         while (!stopped && current()) {
             if (!rendered()) {
                 delay(100)
@@ -165,10 +188,16 @@ internal class GrantRenewal {
                 delay(wait.toLong())
                 continue
             }
+            val started = clock()
             val result = renew()
             currentCoroutineContext().ensureActive()
             if (!current()) return
-            record(result, clock())
+            val finished = clock()
+            TraceLog.event("grant", "renew", "attempt" to (retries + 1), "ms" to (finished - started),
+                "ok" to (result is GrantResult.Verified), "result" to result.javaClass.simpleName,
+                "retryInMs" to if (result == GrantResult.Retry) AuroraNative.grantDelayMs(false, 0) else 0)
+            retries = if (result == GrantResult.Retry) retries + 1 else 0
+            record(result, finished)
         }
     }
 }

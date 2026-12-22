@@ -39,6 +39,8 @@ void NativeDesktop::initializeDevicePower(const QString &runtime)
             settleDevicePower(tr("无法建立设备电源操作的 Tailscale 通道。"), true);
     });
     powerAdapter = std::make_unique<Control::Adapter>();
+    connect(powerAdapter.get(), &Control::Adapter::controlResult, this,
+            [this](const Control::Diagnostic &result) { diagnostics.control(result); });
     connect(tailnet.get(), &EmbeddedStatusClient::openFinished, this, [this](quint64 generation, quint64 id, const auto &result) {
         if (!devicePower || devicePower->relayRequest != id)
             return;
@@ -63,7 +65,8 @@ void NativeDesktop::initializeDevicePower(const QString &runtime)
         }
 
         const auto &attempt = *devicePower;
-        const bool submitted = powerAdapter->start({attempt.token, attempt.operation, powerRuntime,
+        const bool submitted = powerAdapter->start({attempt.token,
+            attempt.action == "restart" ? Control::Operation::Restart : Control::Operation::Shutdown, powerRuntime,
             *attempt.selected, result, relayEndpoint(attempt.relay), attempt.relay, [this](const QUuid &token) {
                 return ownsDevicePower() && devicePower->token == token;
             }});
@@ -74,7 +77,7 @@ void NativeDesktop::initializeDevicePower(const QString &runtime)
         if (!devicePower || devicePower->token != token)
             return;
         if (result.status == Control::Status::Accepted) {
-            settleDevicePower(devicePower->operation == Control::Operation::Restart ? tr("被控端已确认重启请求。")
+            settleDevicePower(devicePower->action == "restart" ? tr("被控端已确认重启请求。")
                                                                                      : tr("被控端已确认关机请求。"));
         } else if (result.status == Control::Status::PairingRequired) {
             settleDevicePower(tr("请先连接并完成设备配对。"), true);
@@ -86,8 +89,9 @@ void NativeDesktop::initializeDevicePower(const QString &runtime)
 
 bool NativeDesktop::handleDevicePower(const QString &action, const QJsonObject &request)
 {
-    const bool restart = action == QLatin1String("device-power-restart");
-    if (!restart && action != QLatin1String("device-power-shutdown"))
+    const auto operation = action.mid(QStringLiteral("device-power-").size());
+    if (!action.startsWith(QLatin1String("device-power-")) ||
+        (operation != "lock" && operation != "restart" && operation != "shutdown"))
         return false;
     if (!powerAdapter || devicePower || (connection && !connection->launched) || !tailnetStatus.account ||
         tailnetSwitch || tailnetConfirmation || tailnetVerification || request.value(QStringLiteral("deviceEpoch")).toInt(-1) != deviceEpoch ||
@@ -103,14 +107,15 @@ bool NativeDesktop::handleDevicePower(const QString &action, const QJsonObject &
         return true;
 
     devicePower.emplace(DevicePowerAttempt{QUuid::createUuid(), id, *tailnetStatus.account, deviceEpoch,
-        restart ? Control::Operation::Restart : Control::Operation::Shutdown});
+        operation});
     for (const auto *route : {&selected->lan, &selected->tailnet}) {
         if (*route && (*route)->supportsPower)
             devicePower->routes.enqueue(**route);
     }
     refreshDeviceWallpapers();
     localPresence->setSessionActive(true);
-    if (selected->supportsPower())
+    // The legacy HTTPS endpoint knows only restart and shutdown.
+    if (operation != "lock" && selected->supportsPower())
         tryPowerRoute();
     else
         beginCompanionPower(*selected);
@@ -159,20 +164,20 @@ void NativeDesktop::sendCompanionPower()
     auto *client = new Aurora::CompanionClient(address.toString(), port, attempt.pin, *identity, this);
     attempt.client = client;
     const auto token = attempt.token;
-    const bool restart = attempt.operation == Control::Operation::Restart;
+    const auto action = attempt.action;
     connect(client, &Aurora::CompanionClient::connectionError, this, [this, token] {
         if (devicePower && devicePower->token == token)
             settleDevicePower(tr("未收到被控端确认，请检查设备状态。"), true);
     });
-    connect(client, &Aurora::CompanionClient::connected, this, [this, client, token, restart] {
+    connect(client, &Aurora::CompanionClient::connected, this, [this, client, token, action] {
         // Never replay a power command on reconnect, even when the acknowledgement was lost.
-        client->requestPower(restart, [this, token] {
+        client->requestPower(action, [this, token] {
             return ownsDevicePower() && devicePower->token == token &&
                    (!devicePower->relay || devicePower->relay->isValid());
-        }, [this, token, restart](bool accepted, QString error) {
+        }, [this, token, action](bool accepted, QString error) {
             if (!devicePower || devicePower->token != token) return;
             if (accepted)
-                settleDevicePower(restart ? tr("被控端已确认重启请求。") : tr("被控端已确认关机请求。"));
+                settleDevicePower(action == "lock" ? tr("被控端已确认锁屏请求。") : action == "restart" ? tr("被控端已确认重启请求。") : tr("被控端已确认关机请求。"));
             else
                 settleDevicePower(error == "unsupported" ? tr("被控端不支持远程电源操作。")
                                                          : tr("未收到被控端确认，请检查设备状态。"), true);
@@ -225,6 +230,11 @@ void NativeDesktop::settleDevicePower(const QString &message, bool failed)
     auto prior = std::exchange(devicePower, std::nullopt);
     if (!prior)
         return;
+    if (prior->client) {
+        const char *operation = prior->action == "lock" ? "Lock" : prior->action == "restart" ? "Restart" : "Shutdown";
+        diagnostics.control({operation, message.isEmpty() ? "Cancelled" : failed ? "Unconfirmed" : "Accepted",
+                             "companion", {}, false});
+    }
     if (prior->exchange) powerExchange->cancel(prior->exchange);
     if (prior->client) {
         prior->client->stop();

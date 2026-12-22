@@ -31,6 +31,15 @@ static void round_trip(const char *name, aurora_display_operation_t op, uint32_t
 }
 
 int main(void) {
+    aurora_display_query_t color;
+    assert(aurora_display_query_build_chroma("configure", 7, 1920, 1080, 60, 444, &color));
+    assert(parse(color.query).chroma == 444);
+    assert(aurora_display_query_build_chroma("configure", 7, 1920, 1080, 60, 420, &color));
+    assert(parse(color.query).chroma == 420);
+    assert(!aurora_display_query_build_chroma("configure", 7, 1920, 1080, 60, 422, &color));
+    assert(!aurora_display_query_build_chroma("select", 7, 0, 0, 0, 444, &color));
+    assert(!aurora_display_query_build_chroma("cadence", 7, 1920, 1080, 60, 444, &color));
+    assert(parse("operation=configure&id=7&width=320&height=200&fps=30").chroma == 0);
     round_trip("list", AURORA_DISPLAY_LIST, 0, 0, 0, 0, "operation=list");
     round_trip("create", AURORA_DISPLAY_CREATE, 0, 0, 0, 0, "operation=create");
     round_trip("create", AURORA_DISPLAY_CREATE, UINT32_MAX, 0, 0, 0, "operation=create&request=4294967295");

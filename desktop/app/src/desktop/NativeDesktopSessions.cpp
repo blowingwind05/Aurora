@@ -3,12 +3,37 @@
 #include "StreamIdentity.h"
 #include "ui/StreamSessionWindow.h"
 
+#include <QMetaEnum>
+#include <QNetworkProxy>
+#include <QTcpSocket>
+
 #include <algorithm>
 #include <utility>
 
 namespace {
 using namespace Aurora::Discovery;
 using namespace Aurora::Session;
+
+const char *sessionEndName(SessionEnd reason)
+{
+    switch (reason) {
+    case SessionEnd::Exited: return "Exited";
+    case SessionEnd::Cancelled: return "Cancelled";
+    case SessionEnd::InvalidCandidate: return "InvalidCandidate";
+    case SessionEnd::RuntimeUnavailable: return "RuntimeUnavailable";
+    case SessionEnd::RuntimeProbeFailed: return "RuntimeProbeFailed";
+    case SessionEnd::RelayUnavailable: return "RelayUnavailable";
+    case SessionEnd::RelayLost: return "RelayLost";
+    case SessionEnd::TransportLost: return "TransportLost";
+    case SessionEnd::RouteSwitched: return "RouteSwitched";
+    case SessionEnd::AttachmentFailed: return "AttachmentFailed";
+    case SessionEnd::SurfaceLost: return "SurfaceLost";
+    case SessionEnd::InvalidLaunch: return "InvalidLaunch";
+    case SessionEnd::WorkerStartFailed: return "WorkerStartFailed";
+    case SessionEnd::WorkerCrashed: return "WorkerCrashed";
+    }
+    return "Unknown";
+}
 
 QList<Device> availableDevices(const NativeDevicePresence &presence)
 {
@@ -54,9 +79,41 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
 {
     const auto runtime = Aurora::Stream::findStreamRuntime(applicationDirectory);
     sessionSupervisor = std::make_unique<SessionSupervisor>(runtime, tailnet.get());
+    connect(&sessionWindow, &StreamSessionWindow::cancelStartup, this, [this] {
+        if (connection && !connection->launched)
+            cancelConnection();
+    });
+    connect(sessionSupervisor.get(), &SessionSupervisor::phaseChanged, this, [this] {
+        const auto phase = sessionSupervisor->phase();
+        if (phase == SessionSupervisor::Phase::Connecting)
+            sessionWindow.showProgress(tr("正在接收画面…"));
+#ifdef Q_OS_MACOS
+        if (phase == SessionSupervisor::Phase::Standalone)
+            sessionWindow.close({});
+#endif
+        diagnostics.stream(QMetaEnum::fromType<SessionSupervisor::Phase>().valueToKey(int(phase)), "entered");
+    });
+    connect(sessionSupervisor.get(), &SessionSupervisor::connectionChanged, this, [this] {
+        if (sessionSupervisor->phase() == SessionSupervisor::Phase::Streaming)
+            diagnostics.performance(sessionSupervisor->connectionMetrics(), sessionSupervisor->networkPoor());
+    });
+    connect(sessionSupervisor.get(), &SessionSupervisor::finished, this,
+            [this](const QUuid &, quint64, const SessionResult &result) {
+        diagnostics.sessionEnd(sessionEndName(result.reason), result.exitCode, result.forced,
+                               int(result.commandError), result.relayError);
+    });
+    connect(sessionSupervisor.get(), &SessionSupervisor::controlResult, this,
+            [this](const Aurora::Stream::Control::Diagnostic &result) { diagnostics.control(result); });
+    connect(sessionSupervisor.get(), &SessionSupervisor::videoSettingsApplied, this, [this](bool applied) {
+        diagnostics.stream("VideoSettings", applied ? "Applied" : "Failed");
+    });
     initializePathObservation(applicationDirectory);
     connect(sessionSupervisor.get(), &SessionSupervisor::prepared, this, &NativeDesktop::receivePrepared);
     connect(sessionSupervisor.get(), &SessionSupervisor::phaseChanged, this, &NativeDesktop::schedulePublicIpv6Probe);
+    connect(sessionSupervisor.get(), &SessionSupervisor::connectionChanged, this, [this] {
+        if (sessionSupervisor->phase() == SessionSupervisor::Phase::Streaming)
+            diagnostics.performance(sessionSupervisor->connectionMetrics(), sessionSupervisor->networkPoor());
+    });
     connect(sessionSupervisor.get(), &SessionSupervisor::finished, this, &NativeDesktop::sessionFinished);
     connect(sessionSupervisor.get(), &SessionSupervisor::videoSettingRequested, this,
             [this](const QString &option, const QString &value) { changeVideoSetting(option, value); });
@@ -107,6 +164,7 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
     connect(&connectionStatusRetry, &QTimer::timeout, this, &NativeDesktop::requestConnectionStatus);
     trustDeadline.setSingleShot(true);
     connect(&trustDeadline, &QTimer::timeout, this, [this] {
+        diagnostics.stream("Trust", "Timeout");
         failRoute(tr("等待串流组件验证配对超时。"), true);
     });
     initializeCompanion();
@@ -133,6 +191,7 @@ bool NativeDesktop::handleConnectAction(const QString &action, const QJsonObject
         return device.id == id && device.online && device.canConnect();
     });
     if (selected == devices.cend()) {
+        diagnostics.stream("SelectDevice", "Unavailable");
         reportConnection(tr("这台设备目前无法连接，请刷新设备列表。"), true);
         return true;
     }
@@ -142,7 +201,16 @@ bool NativeDesktop::handleConnectAction(const QString &action, const QJsonObject
     connection.emplace(Connection{selected->id, selected->name, *tailnetStatus.account, embeddedSelected, safetySessionId, selected->platform});
     refreshDeviceWallpapers();
     localPresence->setSessionActive(true);
-    reportConnection(tr("正在检查设备连接…"), false);
+    diagnostics.stream("CheckAccount", "started");
+    SessionView pending;
+    const auto error = sessionWindow.prepare({}, connection->name, *sessionSupervisor, pending);
+    if (!error.isEmpty()) {
+        cancelConnection(error);
+        return true;
+    }
+    sessionWindow.showProgress(tr("正在选择线路…"));
+    sessionWindow.show();
+    reportConnection({}, false);
     connectionStatusRetry.start();
     requestConnectionStatus();
     return true;
@@ -151,6 +219,7 @@ bool NativeDesktop::handleConnectAction(const QString &action, const QJsonObject
 void NativeDesktop::requestConnectionStatus()
 {
     if (!ownsConnection() || connection->statusDeadline.hasExpired()) {
+        if (connection) diagnostics.stream("CheckAccount", connection->statusDeadline.hasExpired() ? "Timeout" : "AccountChanged");
         cancelConnection(tr("暂时无法确认当前 Tailscale 账号，请重试。"));
         return;
     }
@@ -180,10 +249,12 @@ void NativeDesktop::connectionAccountReady(bool statusUnavailable)
     if (statusUnavailable) {
         if (connection->streamingConfirmed)
             return;
+        diagnostics.stream("CheckAccount", "Unavailable");
         cancelConnection(tr("暂时无法确认 Tailscale 网络状态，连接已停止。"));
         return;
     }
     if (!ownsConnection()) {
+        diagnostics.stream("CheckAccount", tailnetStatus.account == connection->account ? "PeerUnavailable" : "AccountChanged");
         if (tailnetStatus.state != aurora::tailscale::BackendState::Connected)
             cancelConnection(tr("Tailscale 已断开，连接已停止。"));
         else if (!(tailnetStatus.account == connection->account) || embeddedSelected != connection->embedded)
@@ -202,6 +273,7 @@ void NativeDesktop::connectionAccountReady(bool statusUnavailable)
     connection->peerMissingInLastStatus = false;
     if (connection->routesVerified || connection->verificationGeneration != tailnetGeneration)
         return;
+    diagnostics.stream("CheckAccount", "verified");
     connection->routesVerified = true;
     connectionStatusRetry.stop();
 
@@ -210,6 +282,7 @@ void NativeDesktop::connectionAccountReady(bool statusUnavailable)
         return device.id == connection->peerId && device.online && device.canConnect();
     });
     if (selected == devices.cend()) {
+        diagnostics.stream("SelectRoute", "Unavailable");
         cancelConnection(tr("暂时没有可用的连接路径，请刷新设备列表后重试。"));
         return;
     }
@@ -220,7 +293,52 @@ void NativeDesktop::connectionAccountReady(bool statusUnavailable)
         if (kind == AURORA_ROUTE_NONE) break;
         connection->routes.enqueue(kind == AURORA_ROUTE_LAN ? *selected->lan : *selected->tailnet);
     }
-    prepareNextRoute();
+    // Reuse a fresh LAN observation. For stale addresses, overlap the LAN
+    // and system Tailnet transport checks. No HTTP, grants or launch requests
+    // are sent on these sockets. Only the winner proceeds to pinned HTTPS.
+    if (connection->routes.size() < 2 || !connection->routes.head().recentlyReached.hasExpired()) {
+        prepareNextRoute();
+        return;
+    }
+    auto *race = new QTimer(this);
+    race->setSingleShot(true);
+    connection->startupRace = race;
+    auto choose = [this, race](int index) {
+        if (!connection || connection->startupRace != race)
+            return;
+        connection->startupRace.clear();
+        race->stop();
+        race->deleteLater();
+        if (!ownsConnection()) {
+            cancelConnection(tr("连接信息已变化，请重试。"));
+            return;
+        }
+        if (index > 0)
+            connection->routes.move(index, 0);
+        prepareNextRoute();
+    };
+    auto dial = [this, race, choose](int index) {
+        if (!connection || connection->startupRace != race)
+            return;
+        const auto &route = connection->routes.at(index);
+        // Embedded targets require an authorized local relay, never dial the
+        // system interface with an embedded peer address.
+        if (route.viaEmbeddedTailnet || !route.recentlyReached.hasExpired()) {
+            choose(index);
+            return;
+        }
+        auto *socket = new QTcpSocket(race);
+        socket->setProxy(QNetworkProxy::NoProxy);
+        connect(socket, &QTcpSocket::connected, race, [choose, index] { choose(index); });
+        connect(socket, &QTcpSocket::errorOccurred, race, [choose, index](QAbstractSocket::SocketError) {
+            if (index == 0) choose(1);
+        });
+        socket->connectToHost(route.endpoint.address, quint16(route.endpoint.port - 5));
+    };
+    connect(race, &QTimer::timeout, race, [choose] { choose(0); });
+    race->start(650);
+    QTimer::singleShot(150, race, [dial] { dial(1); });
+    dial(0);
 }
 
 void NativeDesktop::prepareNextRoute()
@@ -232,6 +350,7 @@ void NativeDesktop::prepareNextRoute()
         connection->routes.dequeue();
     }
     if (!ownsConnection() || connection->routes.isEmpty()) {
+        diagnostics.stream("SelectRoute", "NoRoute");
         cancelConnection(tr("暂时没有可用的连接路径。"));
         return;
     }
@@ -243,12 +362,16 @@ void NativeDesktop::prepareNextRoute()
     next.selected = next.routes.dequeue();
     next.prepared.reset();
     next.controls.reset();
-    next.certificateSha256 = next.selected->publicIpv6
-        ? next.publicCertificateSha256 : next.resumeCertificateSha256;
+    if (next.selected->publicIpv6)
+        next.certificateSha256 = next.publicCertificateSha256;
+    else if (!next.clientGranted || !next.resumeCertificateSha256.isEmpty())
+        next.certificateSha256 = next.resumeCertificateSha256;
     next.waitingForEncoder = false;
     next.retryRoute = false;
     next.failure.clear();
     const auto &host = *next.selected;
+    diagnostics.stream("SelectRoute", host.publicIpv6 ? "PublicIPv6" :
+                       host.viaEmbeddedTailnet || canPairOverRoute(host) ? "Tailscale" : "LAN");
     SessionCandidate candidate{tailnetGeneration, host.id, next.name,
                                DirectRoute{host.endpoint.address, host.endpoint.port}, next.hostPlatform};
     if (host.viaEmbeddedTailnet)
@@ -267,6 +390,7 @@ void NativeDesktop::receivePrepared(const PreparedSession &session)
         return;
     }
     connection->prepared = session;
+    sessionWindow.showProgress(tr("正在验证设备…"));
     if (connection->selected->publicIpv6) {
         if (!session.verifiesHostIdentity ||
             connection->certificateSha256.size() != Aurora::Pairing::HostCertificateSha256Size ||
@@ -279,6 +403,53 @@ void NativeDesktop::receivePrepared(const PreparedSession &session)
         connection->controls = SessionControlRoute{*connection->selected, {}, {}};
 #endif
         verifyStreamTrust();
+        return;
+    }
+    if (session.verifiesHostIdentity) {
+        // The player verifies the UUID, client authorization and leaf fingerprint
+        // in its HTTPS serverinfo. Discovery never constitutes authorization.
+        auto &link = *connection;
+#ifdef Q_OS_WIN
+        link.controls = SessionControlRoute{*link.selected, {}, relayEndpoint(session.route), true};
+#endif
+        if (!link.resumeCertificateSha256.isEmpty() ||
+            (link.clientGranted && !link.clientGrantDue.hasExpired() && !link.certificateSha256.isEmpty())) {
+            verifyStreamTrust();
+            return;
+        }
+        const auto pin = clientGrantCache.hostFingerprint(link.peerId);
+        const auto observed = checkedPublicIpv6Peers.constFind(link.peerId);
+        if (observed != checkedPublicIpv6Peers.cend() && !observed->nextCheck.hasExpired() &&
+            !observed->hostPin.isEmpty() && !pin.isEmpty() && observed->hostPin != pin) {
+            cancelConnection(tr("被控端证书已变化，连接已停止。"));
+            return;
+        }
+        if (!link.grantRetried && clientGrantCache.hasRecentGrant(link.peerId)) {
+            const auto client = Aurora::Stream::readClientFingerprint(session.executable);
+            const bool knownInstance = observed != checkedPublicIpv6Peers.cend() &&
+                !observed->nextCheck.hasExpired() && !observed->grantInstance.isEmpty();
+            const auto deadline = knownInstance
+                ? clientGrantCache.reuse(link.peerId, pin, observed->grantInstance, client)
+                : clientGrantCache.playbackDeadline(link.peerId, pin, client);
+            if (deadline) {
+                link.clientGrantRequired = link.clientGranted = link.triedCachedGrant = true;
+                link.clientGrantDue = *deadline;
+                link.certificateSha256 = pin;
+                diagnostics.stream("Trust", "CachedGrant");
+                if (knownInstance) {
+                    Aurora::Pairing::Client::Result routes{};
+                    routes.pinnedSha256 = pin;
+                    const auto address = publicIpv6Addresses.value(link.peerId);
+                    if (!address.isNull()) routes.publicIpv6.append(address);
+                    updatePublicRoutes(routes);
+                }
+                verifyStreamTrust();
+                return;
+            }
+        }
+        // ClientGrant already returns HostRoutes, the fingerprint and host instance.
+        if (!beginHostIdentity(Aurora::Pairing::RequestKind::ClientGrant))
+            cancelConnection(tr("无法启动已认证的客户端授权。"));
         return;
     }
     connection->probe = localPresence->routeClient().revalidate(*connection->selected, relayEndpoint(session.route));
@@ -296,6 +467,8 @@ void NativeDesktop::routeChecked(quint64 request, const ServerInfo::CheckResult 
         return;
     }
     if (result.status != ServerInfo::Status::Complete || !result.current) {
+        diagnostics.stream(connection->waitingForEncoder ? "WaitForEncoder" : "VerifyRoute",
+                           result.status == ServerInfo::Status::Timeout ? "Timeout" : "Failed", int(result.status));
         failRoute(connection->waitingForEncoder ? tr("被控端的编码器尚未准备好。")
                                                 : tr("无法验证被控端的串流地址。"), true);
         return;
@@ -319,6 +492,7 @@ void NativeDesktop::routeChecked(quint64 request, const ServerInfo::CheckResult 
     }
     const auto endpoint = relayEndpoint(connection->prepared->route);
     connection->waitingForEncoder = true;
+    diagnostics.stream("WaitForEncoder", "started");
     connection->probe = localPresence->routeClient().waitForEncoder(*connection->selected, endpoint);
     if (!connection->probe)
         failRoute(tr("无法读取被控端的编码器状态。"), true);
@@ -348,17 +522,21 @@ void NativeDesktop::verifyStreamTrust()
             launchPreparedSession();
             return;
         case HostTrust::NeedsPairing:
+            diagnostics.stream("Trust", "NeedsPairing");
             if (connection->resumeCertificateSha256.isEmpty() && beginPairing())
                 return;
             failRoute(tr("被控端还没有可用于串流的凭据。"), true);
             return;
         case HostTrust::Mismatch:
+            diagnostics.stream("Trust", "Mismatch");
             failRoute(tr("已保存的串流证书与 Tailscale 确认的证书不一致。"), true);
             return;
         case HostTrust::Unverified:
+            diagnostics.stream("Trust", "Unverified");
             failRoute(tr("当前路径未通过配对验证。"), true);
             return;
         case HostTrust::StartFailed:
+            diagnostics.stream("Trust", "StartFailed");
             failRoute(tr("无法启动串流组件验证配对。"), false);
             return;
         }
@@ -390,6 +568,7 @@ void NativeDesktop::launchPreparedSession()
     auto selection = streamPreferences.read().withHostOverrides(deviceStreamPreferences().read().overrides);
     selection.overrides.insert(QStringLiteral("display-mode"), QStringLiteral("windowed"));
     connection->playbackPreferences = std::move(selection);
+    sessionWindow.showProgress(tr("正在启动远程桌面…"));
     unlockSaveError_.clear();
     refreshCompanionPreferences();
     auto initial = playbackSettings(connection->playbackPreferences);
@@ -399,6 +578,7 @@ void NativeDesktop::launchPreparedSession()
 #ifdef Q_OS_WIN
     const auto windowError = sessionWindow.prepare(attempt.attempt, connection->name, *sessionSupervisor, view);
     if (!windowError.isEmpty()) {
+        diagnostics.stream("PrepareWindow", "Failed");
         failRoute(windowError, false);
         return;
     }
@@ -498,6 +678,20 @@ void NativeDesktop::sessionFinished(const QUuid &attempt, quint64, const Session
         return;
     }
 
+    if (!connection->streamingConfirmed && connection->triedCachedGrant && !connection->grantRetried &&
+        result.reason == SessionEnd::Exited && result.exitCode == Aurora::StreamSession::AuthorizationExpired &&
+        connection->selected && ownsConnection()) {
+        connection->grantRetried = true;
+        connection->clientGranted = false;
+        connection->routes.prepend(*connection->selected);
+        diagnostics.stream("Trust", "RefreshExpiredGrant");
+        QTimer::singleShot(0, this, [this, attempt] {
+            if (connection && connection->attempt == attempt)
+                prepareNextRoute();
+        });
+        return;
+    }
+
     const auto alternate = std::exchange(connection->pendingRouteSwitch, std::nullopt);
     if (result.reason == SessionEnd::RouteSwitched && alternate && ownsConnection() && connection->selected) {
         connection->resumeCertificateSha256 = connection->certificateSha256;
@@ -567,15 +761,19 @@ void NativeDesktop::cancelConnection(const QString &reason)
         pairingClient->cancel(pairingAttempt->exchange);
         return;
     }
+    sessionWindow.close({});
     sessionWindow.closeUnlockDialog();
     companion_.reset();
     endRouteQuality();
     const auto prior = std::exchange(connection, std::nullopt);
     if (!prior)
         return;
+    if (!reason.isEmpty()) diagnostics.stream("Connection", "Failed");
     connectionStatusRetry.stop();
     clientGrantRenewal.stop();
     localPresence->setSessionActive(bool(devicePower));
+    if (prior->startupRace)
+        prior->startupRace->deleteLater();
     if (prior->probe)
         localPresence->routeClient().cancel(prior->probe);
     cancelTrustCheck();
@@ -602,7 +800,10 @@ void NativeDesktop::failRoute(const QString &reason, bool tryNext)
 void NativeDesktop::reportConnection(const QString &message, bool failed)
 {
     snapshot.insert(QStringLiteral("connectionPending"), bool(connection));
-    snapshot.insert(QStringLiteral("refreshFeedback"), message);
+    const bool progress = connection && !connection->launched && !failed && !message.isEmpty();
+    if (progress)
+        sessionWindow.showProgress(message);
+    snapshot.insert(QStringLiteral("refreshFeedback"), progress ? QString() : message);
     snapshot.insert(QStringLiteral("refreshFailed"), failed);
     snapshot.insert(QStringLiteral("deviceRefreshResult"), false);
     snapshot.insert(QStringLiteral("refreshRevision"), snapshot.value(QStringLiteral("refreshRevision")).toInt() + 1);

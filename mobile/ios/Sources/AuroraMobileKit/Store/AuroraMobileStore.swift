@@ -8,6 +8,7 @@ import SwiftUI
 
 @MainActor
 public final class AuroraMobileStore: ObservableObject {
+    let log = AuroraMobileLog.shared
 
     @Published public private(set) var currentView: MobileView = .devices {
         didSet { if currentView != oldValue { restartCovers(); refreshClipboard() } }
@@ -54,12 +55,14 @@ public final class AuroraMobileStore: ObservableObject {
     @Published public var defaultInputMode: TouchInputMode = .touchpad {
         didSet { UserDefaults.standard.set(defaultInputMode.rawValue, forKey: "aurora.defaultInput") }
     }
-    @Published public var defaultResolution: HostResolutionMode = .p1080 {
-        didSet { UserDefaults.standard.set(defaultResolution.rawValue, forKey: "aurora.defaultResolution") }
+    @Published var defaultCodec: VideoCodecOption = .auto {
+        didSet { UserDefaults.standard.set(defaultCodec.rawValue, forKey: "aurora.defaultCodec") }
     }
-    @Published public var defaultShowStats = false {
-        didSet { UserDefaults.standard.set(defaultShowStats, forKey: "aurora.defaultShowStats") }
+    @Published var defaultHDR = false {
+        didSet { UserDefaults.standard.set(defaultHDR, forKey: "aurora.defaultHDR") }
     }
+    private var chromaSupport: ChromaSupport?
+    private var applyInitialChroma = false
     @Published public var lowLatencyDecode: Bool = true
 
     // `vkplan` & Extended Keyboards
@@ -73,7 +76,9 @@ public final class AuroraMobileStore: ObservableObject {
     @Published public var portForwards: [PortForwardRuleItem] = []
     @Published public var remoteFiles: [TransferQueueItem] = []
 
-    @Published public var activeSheet: SheetKind? = nil
+    @Published public var activeSheet: SheetKind? = nil {
+        didSet { if oldValue != activeSheet { refreshClipboard() } }
+    }
     private(set) var unlockEnableOnSave = false
     @Published public var selectedDeviceId: String = ""
     @Published public var pendingPowerAction: PowerActionKind? = nil
@@ -85,6 +90,8 @@ public final class AuroraMobileStore: ObservableObject {
     @Published public var activeSession: ActiveStreamSession? = nil {
         didSet {
             if oldValue?.device != activeSession?.device || oldValue?.watchOnly != activeSession?.watchOnly ||
+                oldValue?.playbackActive != activeSession?.playbackActive ||
+                oldValue?.controlHost != activeSession?.controlHost ||
                 oldValue?.displayEpoch != activeSession?.displayEpoch { refreshClipboard() }
         }
     }
@@ -104,11 +111,15 @@ public final class AuroraMobileStore: ObservableObject {
     private var topology = DisplayInventory.Topology()
     private var mediaRoute: MobileMediaRoute?
     private var playbackAttempt = UUID()
+    private var startupTask: Task<Void, Never>?
     private var routeMonitor: Task<Void, Never>?
     private var grantMonitor: Task<Void, Never>?
     private var lastGrant: (target: AuroraTailnetGrant.Renewal, time: Int64)?
     private var streamEpoch = UUID() {
         didSet {
+            log.resetStreamPolls()
+            startupTask?.cancel()
+            startupTask = nil
             grantMonitor?.cancel()
             grantMonitor = nil
             routeMonitor?.cancel()
@@ -117,9 +128,13 @@ public final class AuroraMobileStore: ObservableObject {
             stopUnlockPlayback()
         }
     }
-    @Published private(set) var unlockBusy = false
+    @Published private(set) var unlockBusy = false {
+        didSet { refreshClipboard() }
+    }
     @Published private(set) var unlockStatus: String?
-    @Published private(set) var streamLockState: AuroraAgentLockState?
+    @Published private(set) var streamLockState: AuroraAgentLockState? {
+        didSet { if oldValue?.locked != streamLockState?.locked { refreshClipboard() } }
+    }
     @Published private var unlockAccount: AuroraUnlockAccountScope?
     private let unlockSecrets = AuroraKeychainUnlockSecretStore()
     private var unlockPoll: Task<Void, Never>?
@@ -136,7 +151,7 @@ public final class AuroraMobileStore: ObservableObject {
         }, lockChanged: { [weak self] state in self?.publishStreamLock(state) })
     @Published private(set) var syncClipboard = false
     @Published private var clipboardSession: StreamClipboardTarget?
-    private var clipboard: StreamClipboard?
+    private var clipboard: StreamClipboardSession?
     #if os(iOS)
     private weak var clipboardFocus: StreamClipboardFocusView?
     #endif
@@ -145,6 +160,24 @@ public final class AuroraMobileStore: ObservableObject {
     private var safetyAccountEpoch: UUID?
     private var sessionSafety: SessionSafetyController?
     private var accountRead: Task<Void, Never>?
+    @Published var home = HomeStartup()
+    private var tailnetDir = ""
+    private var discoveryDeadline = ContinuousClock.now
+
+    var confirmedHomeAccount: AccountProfile? {
+        guard signedIn, home.phase == .ready || home.phase == .discovering else { return nil }
+        return activeAccount
+    }
+
+    func retryHomeStatus() async {
+        while !Task.isCancelled && (home.phase == .checking || home.phase == .waiting || home.phase == .approval) {
+            do { try await Task.sleep(for: .milliseconds(home.phase == .checking ? 600 : 3000)) }
+            catch { return }
+            guard !Task.isCancelled, !accountRefreshing, switchingAccountId == nil, activeSession == nil,
+                  home.phase == .checking || home.phase == .waiting || home.phase == .approval else { continue }
+            refreshAccount()
+        }
+    }
     private var lineSeq: Int64 = 1
     private var terminalReadOffset: Int64 = 0
     private var lastWheelMask: UInt8 = 0
@@ -152,6 +185,7 @@ public final class AuroraMobileStore: ObservableObject {
     deinit { pathMonitor.cancel() }
 
     private let pathMonitor = NWPathMonitor()
+    private var networkUnavailable = false
     private var networkRevision: UInt64 = 0
 
     public init() {
@@ -162,25 +196,36 @@ public final class AuroraMobileStore: ObservableObject {
         if defaults.object(forKey: "aurora.lowLatencyDecode") != nil {
             lowLatencyDecode = defaults.bool(forKey: "aurora.lowLatencyDecode")
         }
-        defaultResolution = HostResolutionMode(rawValue: defaults.string(forKey: "aurora.defaultResolution") ?? "") ?? .p1080
-        defaultShowStats = defaults.bool(forKey: "aurora.defaultShowStats")
+        defaultCodec = VideoCodecOption(rawValue: defaults.string(forKey: "aurora.defaultCodec") ?? "") ?? .auto
+        defaultHDR = defaults.bool(forKey: "aurora.defaultHDR")
 
         let supportDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        let tailnetDir = supportDir.appendingPathComponent("AuroraTailnet", isDirectory: true).path
-        pathMonitor.pathUpdateHandler = { [weak self] _ in
+        tailnetDir = supportDir.appendingPathComponent("AuroraTailnet", isDirectory: true).path
+        pathMonitor.pathUpdateHandler = { [weak self] path in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                if self.networkUnavailable != (path.status == .unsatisfied) {
+                    self.log.record("network.path", path.status == .unsatisfied ? .failed("offline") : .ok)
+                }
+                self.networkUnavailable = path.status == .unsatisfied
                 self.networkRevision &+= 1
+                if self.networkUnavailable, self.activeSession == nil,
+                   self.home.phase != .signedOut, self.home.phase != .approval {
+                    self.home.phase = .waiting
+                    return
+                }
                 guard self.coverForeground, self.currentView == .devices, self.activeSession == nil,
                       self.signedIn, !self.accountRefreshing, self.switchingAccountId == nil else { return }
                 self.refreshDevices()
             }
         }
-        pathMonitor.start(queue: DispatchQueue(label: "Aurora.NetworkPath"))
-        if bridge.tailnetInit(rootDir: tailnetDir, deviceModel: "iPhone") {
-            refreshAccount()
+        Task { [weak self] in
+            let result = await Task.detached(priority: .utility) { ChromaSupport.probe() }.value
+            self?.chromaSupport = result
         }
+        pathMonitor.start(queue: DispatchQueue(label: "Aurora.NetworkPath"))
+        refreshAccount()
 
     }
 
@@ -190,22 +235,17 @@ public final class AuroraMobileStore: ObservableObject {
 
     public func profile(for device: AuroraDevice) -> HostStreamProfile {
         let key = device.hostUuid.isEmpty ? device.id : device.hostUuid
-        if let existing = hostProfiles[key] { return existing }
-        let keyData = UserDefaults.standard.data(forKey: "aurora.hp.\(key)")
-        if let keyData, let decoded = try? JSONDecoder().decode(HostStreamProfile.self, from: keyData) {
-            return decoded
-        }
-        var result = HostStreamProfile(hostKey: key, inputMode: defaultInputMode)
-        result.resolutionMode = defaultResolution
-        result.showCornerStats = defaultShowStats
-        return result
+        var profile = HostStreamProfile.load(key: key, cached: hostProfiles[key], input: defaultInputMode,
+                                             defaults: .standard)
+        // Preserve legacy launch options until the user sets a global value.
+        if UserDefaults.standard.object(forKey: "aurora.defaultCodec") != nil { profile.codec = defaultCodec }
+        if UserDefaults.standard.object(forKey: "aurora.defaultHDR") != nil { profile.hdrEnabled = defaultHDR }
+        return profile
     }
 
     public func saveHostProfile(_ profile: HostStreamProfile) {
         hostProfiles[profile.hostKey] = profile
-        if let encoded = try? JSONEncoder().encode(profile) {
-            UserDefaults.standard.set(encoded, forKey: "aurora.hp.\(profile.hostKey)")
-        }
+        profile.save(to: .standard)
     }
 
     // Use the authenticated stable peer ID and the raw tailnet account scope.
@@ -401,9 +441,28 @@ public final class AuroraMobileStore: ObservableObject {
     private var coverForeground = false
     @Published private var previews: [String: DeviceCoverCache.Preview] = [:]
 
-    func coverImage(for device: AuroraDevice) -> CGImage? {
-        guard let target = coverTargets.first(where: { $0.id == device.id }) else { return nil }
-        return previews[target.key]?.image
+    @Published private var missingCovers: Set<String> = []
+
+    func coverKey(for device: AuroraDevice) -> String? {
+        coverTargets.first(where: { $0.id == device.id })?.key
+    }
+
+    func coverImage(_ key: String?) -> CGImage? {
+        key.flatMap { previews[$0]?.image }
+    }
+
+    func waitingForCover(_ key: String?) -> Bool {
+        guard let key else { return false }
+        return previews[key] == nil && !missingCovers.contains(key)
+    }
+
+    func loadStartupCover(_ key: String?) async {
+        guard let key, waitingForCover(key) else { return }
+        let cached = await coverCache.cached(key: key)
+        guard !Task.isCancelled, home.cards.contains(where: { $0.coverKey == key }),
+              previews[key] == nil else { return }
+        if let cached { previews[key] = cached }
+        else { missingCovers.insert(key) }
     }
 
     func setCoverForeground(_ foreground: Bool) {
@@ -417,30 +476,52 @@ public final class AuroraMobileStore: ObservableObject {
             signedIn && switchingAccountId == nil && !coverTargets.isEmpty
     }
 
+    private func renewCover(_ target: DeviceCoverTarget) async -> String? {
+        guard !Task.isCancelled, canRefreshCovers, coverTargets.contains(target),
+              let device = devices.first(where: { $0.id == target.id && $0.online }),
+              let renewal = renewalTarget(device), renewal.peerID == target.binding.peerID,
+              renewal.uuid == target.binding.hostUUID, renewal.pin == target.binding.pin,
+              target.routes.contains(renewal.address),
+              let client = try? AuroraClientIdentity.existing()?.certificateDER,
+              (try? await renewal.renew(client: client)) != nil,
+              !Task.isCancelled, canRefreshCovers, coverTargets.contains(target) else { return nil }
+        return renewal.address
+    }
+
     private func restartCovers() {
-        coverTask?.cancel()
-        coverTask = nil
-        guard canRefreshCovers else { return }
-        coverTask = Task(priority: .utility) { [weak self, coverTargets, coverCache] in
-            // Load all offline previews before waiting for even the first network request.
-            for target in coverTargets {
-                guard !Task.isCancelled else { return }
-                if self?.previews[target.key] == nil, let cached = await coverCache.cached(target),
-                   !Task.isCancelled { self?.previews[target.key] = cached }
-            }
-            while !Task.isCancelled {
-                for target in coverTargets where !target.routes.isEmpty {
+        guard canRefreshCovers else {
+            coverTask?.cancel()
+            coverTask = nil
+            return
+        }
+        // Discovery can reorder or update peers while a transfer is running.
+        // Keep one foreground worker and take a fresh snapshot each pass.
+        guard coverTask == nil else { return }
+        coverTask = Task(priority: .utility) { [weak self, coverCache] in
+            while !Task.isCancelled, let targets = self?.coverTargets {
+                for target in targets where self?.waitingForCover(target.key) == true {
+                    guard !Task.isCancelled else { return }
+                    let cached = await coverCache.cached(target)
+                    guard !Task.isCancelled, self?.coverTargets.contains(target) == true else { continue }
+                    if let cached { self?.previews[target.key] = cached }
+                    else { self?.missingCovers.insert(target.key) }
+                }
+                for target in targets where !target.routes.isEmpty {
                     guard !Task.isCancelled, self?.canRefreshCovers == true else { return }
+                    guard self?.coverTargets.contains(target) == true else { continue }
                     let revision = self?.previews[target.key]?.revision ?? ""
-                    if let preview = await coverCache.refresh(target, revision: revision),
-                       !Task.isCancelled, self?.canRefreshCovers == true {
+                    if let preview = await coverCache.refresh(target, revision: revision, renew: { [weak self] in
+                        await self?.renewCover(target)
+                    }), !Task.isCancelled, self?.canRefreshCovers == true,
+                       self?.coverTargets.contains(where: { $0.key == target.key }) == true {
                         self?.previews[target.key] = preview
                     }
                 }
-                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                do { try await Task.sleep(for: DeviceCoverCache.retryInterval) } catch { return }
             }
         }
     }
+
     private var terminalTarget: String?
     private var filesTarget: String?
 
@@ -455,7 +536,9 @@ public final class AuroraMobileStore: ObservableObject {
         lastGrant = nil
         coverTargets = []
         restartCovers()
-        previews = [:]
+        let retained = Set(home.cards.compactMap(\.coverKey))
+        previews = previews.filter { retained.contains($0.key) }
+        missingCovers.formIntersection(retained)
         stopDiscovery()
         if activeSession != nil { disconnectStream() }
         companionEpoch = UUID()
@@ -472,7 +555,8 @@ public final class AuroraMobileStore: ObservableObject {
     }
 
     public func refreshDevices() {
-        guard !devicesRefreshing else { return }
+        guard !devicesRefreshing, !accountRefreshing else { return }
+        if home.phase != .ready { refreshAccount(); return }
         guard signedIn, let profile = activeAccount else {
             refreshAccount()
             return
@@ -480,7 +564,8 @@ public final class AuroraMobileStore: ObservableObject {
         discover(profile, peers: nil)
     }
 
-    private func discover(_ profile: AccountProfile, peers: [CompanionPeer]?) {
+    private func discover(_ profile: AccountProfile, peers: [CompanionPeer]?,
+                          replies: [String: DecodedPresencePacket]? = nil) {
         stopDiscovery()
         let generation = discoveryID
         devicesRefreshing = true
@@ -496,14 +581,17 @@ public final class AuroraMobileStore: ObservableObject {
                 guard generation == discoveryID else { return }
                 guard let status, status.state == .connected, status.activeId == profile.id,
                       status.profiles.contains(profile) else {
+                    log.poll(.discovery, .failed(status == nil ? "no_status" : "account_not_current"),
+                             .init("stage", "before_discovery"))
                     resetCompanions()
-                    showToast("无法确认当前 Tailscale 账户")
+                    home.phase = .waiting
+                    refreshAccount()
                     return
                 }
                 candidates = status.peers ?? []
             }
             var inventory = CompanionInventory.load(profile)
-            let mesh = await CompanionDiscovery.discover(candidates, known: inventory.known, client: agentClient)
+            let mesh = await CompanionDiscovery.discover(candidates, known: inventory.known, client: agentClient, replies: replies)
             guard !Task.isCancelled, generation == discoveryID else { return }
             for host in mesh where host.device.online { inventory.known[host.binding.peerID] = host.binding }
             // The first authenticated exchange may establish a direct path.
@@ -512,8 +600,14 @@ public final class AuroraMobileStore: ObservableObject {
                 AuroraNativeBridge.shared.tailnetResult("account-status", id: 79, as: AccountStatus.self)
             }.value
             guard !Task.isCancelled, generation == discoveryID else { return }
-            if let latest, latest.activeId != profile.id || latest.state != .connected { return }
-            let resolved = await inventory.merge(mesh, peers: latest?.peers ?? candidates, client: agentClient)
+            guard let latest, latest.activeId == profile.id, latest.state == .connected,
+                  latest.profiles.contains(profile) else {
+                log.poll(.discovery, .failed(latest == nil ? "no_status" : "account_not_current"),
+                         .init("stage", "after_discovery"))
+                home.phase = .waiting
+                return
+            }
+            let resolved = await inventory.merge(mesh, peers: latest.peers ?? candidates, client: agentClient)
             guard !Task.isCancelled, generation == discoveryID, signedIn, activeAccount == profile else { return }
             inventory.save(profile)
             let targets = resolved.compactMap { DeviceCoverTarget($0, account: profile, inventory: inventory) }
@@ -521,6 +615,7 @@ public final class AuroraMobileStore: ObservableObject {
                 coverTargets = targets
                 let keys = Set(targets.map(\.key))
                 previews = previews.filter { keys.contains($0.key) }
+                missingCovers.formIntersection(keys)
                 restartCovers()
             }
             var states: [String: AuroraAgentLockState] = [:]
@@ -532,6 +627,11 @@ public final class AuroraMobileStore: ObservableObject {
                 return device
             }
             companionLockStates = states
+            log.poll(.discovery, .ok, .init("peers", candidates.count), .init("devices", devices.count),
+                     .init("online", devices.filter(\.online).count))
+            // An empty first mesh can precede the initial presence replies.
+            let coverKeys = Dictionary(targets.map { ($0.id, $0.key) }, uniquingKeysWith: { first, _ in first })
+            home.finish(devices, for: profile, warming: ContinuousClock.now < discoveryDeadline, coverKeys: coverKeys)
             if selectedDeviceId.isEmpty { selectedDeviceId = devices.first?.id ?? "" }
             if peers == nil { showToast(devices.isEmpty ? "暂未发现已授权的电脑" : "设备列表已刷新") }
         }
@@ -549,18 +649,38 @@ public final class AuroraMobileStore: ObservableObject {
     func refreshVisibleRoutes() async {
         var previous: [CompanionPeer]?
         var announcements: [String: DecodedPresencePacket] = [:]
+        var warmUntil = ContinuousClock.now.advanced(by: .seconds(8))
+        var observedNetwork = networkRevision
+        var observedProfile = activeAccount
         while !Task.isCancelled {
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            if observedNetwork != networkRevision || observedProfile != activeAccount {
+                observedNetwork = networkRevision
+                observedProfile = activeAccount
+                previous = nil
+                announcements = [:]
+                warmUntil = ContinuousClock.now.advanced(by: .seconds(8))
+            }
+            let warming = !devices.contains(where: { $0.online }) && ContinuousClock.now < warmUntil && activeSession == nil
+            do { try await Task.sleep(for: .milliseconds(warming ? 400 : 3000)) } catch { return }
             guard currentView == .devices, !devicesRefreshing, !accountRefreshing,
+                  home.phase == .ready || home.phase == .discovering,
                   signedIn, let profile = activeAccount, activeSession == nil else { continue }
+            let pollStart = MobileMediaRoute.uptimeMs
             let status = await Task.detached {
                 AuroraNativeBridge.shared.tailnetResult("account-status", id: 80, as: AccountStatus.self)
             }.value
             guard !Task.isCancelled, activeAccount == profile, currentView == .devices,
-                  !devicesRefreshing, !accountRefreshing, let status, status.activeId == profile.id,
-                  status.state == .connected else { continue }
+                  !devicesRefreshing, !accountRefreshing else { continue }
+            guard let status, status.activeId == profile.id, status.profiles.contains(profile),
+                  status.state == .connected else {
+                log.poll(.devices, .failed(status == nil ? "no_status" : "account_not_current"),
+                         .init("stage", "account_status"))
+                home.phase = .waiting
+                continue
+            }
             if let updated = status.profiles.first(where: { $0.id == profile.id }), updated == profile,
                updated.avatarUrl != profile.avatarUrl {
+                home.observe(.connected, profile: updated, discover: false)
                 activeAccount = updated
                 accounts = status.profiles
             }
@@ -569,11 +689,16 @@ public final class AuroraMobileStore: ObservableObject {
             // Presence is read-only. Do not issue a new client grant on every timer tick.
             let current = await CompanionDiscovery.announcements(peers)
             guard !Task.isCancelled, revision == networkRevision, currentView == .devices,
+                  home.phase == .ready || home.phase == .discovering,
                   activeSession == nil, activeAccount == profile, !devicesRefreshing, !accountRefreshing else { continue }
-            if previous != peers || announcements != current {
+            let refresh = previous != peers || announcements != current ||
+                (home.phase == .discovering && ContinuousClock.now >= discoveryDeadline)
+            log.poll(.devices, .ok, .init("peers", peers.count), .init("replies", current.count),
+                     .init("refresh", refresh ? 1 : 0), .init("elapsed_ms", MobileMediaRoute.uptimeMs - pollStart))
+            if refresh {
                 previous = peers
                 announcements = current
-                discover(profile, peers: peers)
+                discover(profile, peers: peers, replies: current)
             }
         }
     }
@@ -588,18 +713,31 @@ public final class AuroraMobileStore: ObservableObject {
         accountRefreshing = true
         accountRead = Task {
             defer { if !Task.isCancelled { accountRefreshing = false } }
+            let directory = tailnetDir
+            let initialized = await Task.detached {
+                AuroraNativeBridge.shared.tailnetInit(rootDir: directory, deviceModel: "iPhone")
+            }.value
+            guard !Task.isCancelled else { return }
+            guard initialized else {
+                log.poll(.account, .failed("initialization_failed"), .init("stage", "tailnet_init"))
+                home.phase = .waiting
+                return
+            }
             let deadline = ContinuousClock.now + .seconds(15)
             repeat {
+                let pollStart = MobileMediaRoute.uptimeMs
                 let status = await Task.detached {
                     AuroraNativeBridge.shared.tailnetResult("account-status", id: 5, as: AccountStatus.self)
                 }.value
                 guard !Task.isCancelled else { return }
                 guard let status else {
-                    showToast("无法读取组网状态")
+                    log.poll(.account, .failed("no_status"), .init("stage", "account_status"))
+                    home.phase = .waiting
                     return
                 }
                 let profile = status.profiles.first { $0.id == status.activeId }
                 let running = status.state == .connected
+                log.accountPoll(status.state, hasProfile: profile?.id.isEmpty == false, offline: networkUnavailable, elapsed: MobileMediaRoute.uptimeMs - pollStart)
                 var scope: AuroraUnlockAccountScope? = nil
                 if running, let profile {
                     scope = await Task.detached { () -> AuroraUnlockAccountScope? in
@@ -611,6 +749,15 @@ public final class AuroraMobileStore: ObservableObject {
                 guard !Task.isCancelled else { return }
                 let identityChanged = unlockAccount != nil && scope != nil && unlockAccount != scope
                 let changed = signedIn != running || activeAccount != profile || identityChanged
+                if identityChanged { home.clear(.checking) }
+                let pending = changed || home.phase != .ready
+                if pending && (changed || home.phase != .discovering) {
+                    discoveryDeadline = ContinuousClock.now + .seconds(8)
+                }
+                home.observe(status.state, profile: profile, discover: pending)
+                if networkUnavailable && home.phase != .signedOut && home.phase != .approval {
+                    home.phase = .waiting
+                }
                 if changed { resetCompanions() }
                 signedIn = running
                 accounts = status.profiles
@@ -620,7 +767,7 @@ public final class AuroraMobileStore: ObservableObject {
                     unlockAccount = scope
                     if scope != nil { startUnlockPlayback() }
                 }
-                if running, let profile, changed || currentView == .devices {
+                if running, let profile, !profile.id.isEmpty, !networkUnavailable, pending || currentView == .devices {
                     discover(profile, peers: status.peers ?? [])
                 }
                 guard waitForLoginURL, !signedIn else { return }
@@ -629,28 +776,36 @@ public final class AuroraMobileStore: ObservableObject {
                     return
                 }
                 if !status.authUrl.isEmpty, let url = URL(string: status.authUrl) {
+                    log.record("login.browser", .ok)
                     browserLoginURL = url
                     return
                 }
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
             } while ContinuousClock.now < deadline
+            log.record("login.browser", .failed("timeout"))
             showToast("暂未收到登录链接，请稍后重试")
         }
     }
 
     public func signIn() {
         guard let pending = bridge.tailnetResult("login", id: 1, as: [String: Bool].self)?["pending"] else {
+            log.record("login.request", .failed("no_confirmation"))
             showToast("无法启动 Tailscale 登录")
             return
         }
+        log.record("login.request", pending ? .pending : .ok)
         readAccount(waitForLoginURL: pending)
     }
 
     public func confirmLogout() {
         guard bridge.tailnetResult("logout", id: 2, as: [String: Bool].self) != nil else {
+            log.record("account.logout", .failed("no_confirmation"))
             showToast("无法退出 Tailscale 登录")
             return
         }
+        log.record("account.logout", .ok)
+        log.resetDevicePolls()
+        home.clear(.signedOut)
         resetCompanions()
         signedIn = false
         accountRead?.cancel()
@@ -670,9 +825,13 @@ public final class AuroraMobileStore: ObservableObject {
             defer { switchingAccountId = nil }
             guard bridge.tailnetResult("switch-profile", id: 3, params: ["profileId": profile.id],
                                        as: [String: String].self)?["activeId"] == profile.id else {
+                log.record("account.switch", .failed("no_confirmation"))
                 showToast("无法切换组网账户")
                 return
             }
+            log.record("account.switch", .ok)
+            log.resetDevicePolls()
+            home.clear(.checking)
             resetCompanions()
             portForwards = []
             currentView = .account
@@ -688,9 +847,13 @@ public final class AuroraMobileStore: ObservableObject {
         let num = accounts.count + 1
         guard let added = bridge.tailnetResult("add-profile", id: 4, params: ["name": "账户 \(num)"], as: Added.self),
               !added.profileId.isEmpty, let pending = added.login["pending"] else {
+            log.record("account.add", .failed("no_confirmation"))
             showToast("无法添加组网账户")
             return
         }
+        log.record("account.add", pending ? .pending : .ok)
+        log.resetDevicePolls()
+        home.clear(.checking)
         resetCompanions()
         portForwards = []
         closeSheet()
@@ -713,8 +876,26 @@ public final class AuroraMobileStore: ObservableObject {
         checkingUpdate = true
         Task {
             let message = await AuroraUpdateChecker.checkLatestRelease()
+            log.updateCheck(message)
             checkingUpdate = false
             showToast(message)
+        }
+    }
+
+    // A failed resize discards its inventory. Wait for a fresh list before rebuilding display commands.
+    private func drainQuality() {
+        while let session = activeSession, session.displayEpoch == streamEpoch,
+              session.canRunAdaptiveBitrate, session.choices != .init() {
+            var queue = session.choices
+            guard let change = queue.takeNext(settled: session.displayInventory?.settled == true) else { return }
+            activeSession?.choices = queue
+            switch change {
+            case .bitrate(let value): updateHostBitrateKbps(value)
+            case .adaptive(let value): setAdaptiveBitrate(value, from: session)
+            case .resolution(let value): updateHostVideo(resolutionMode: value, from: session)
+            case .fps(let value): updateHostVideo(fps: value, from: session)
+            case .chroma(let value): updateHostVideo(yuv444Enabled: value == .c444, from: session)
+            }
         }
     }
 
@@ -727,7 +908,32 @@ public final class AuroraMobileStore: ObservableObject {
         muteHostSpeakers: Bool? = nil,
         from source: ActiveStreamSession? = nil
     ) {
-        guard let sess = activeSession else { return }
+        guard let sess = activeSession, sess.displayEpoch == streamEpoch,
+              (source ?? sess).displayEpoch == streamEpoch, !sess.watchOnly else { return }
+        if !sess.canRunAdaptiveBitrate, sess.qualityPreview.canRunAdaptiveBitrate,
+           codec == nil, hdrEnabled == nil, muteHostSpeakers == nil {
+            if let resolutionMode, sess.qualityPreview.resizePlan(resolutionMode) != nil {
+                activeSession?.choices.resolution = resolutionMode
+            } else if let fps, sess.offersFps(fps) {
+                activeSession?.choices.fps = fps
+            } else if let yuv444Enabled {
+                let target: VideoChroma = yuv444Enabled ? .c444 : .c420
+                if sess.offersChroma(target, mode: profile(for: sess.device).resolutionMode) {
+                    applyInitialChroma = false
+                    activeSession?.choices.chroma = target
+                }
+            }
+            return
+        }
+        if let yuv444Enabled {
+            guard resolutionMode == nil, fps == nil, codec == nil, hdrEnabled == nil, muteHostSpeakers == nil,
+                  sess.acceptsDisplayAction(from: source ?? sess),
+                  let plan = sess.chromaPlan(yuv444Enabled ? .c444 : .c420,
+                                              mode: profile(for: sess.device).resolutionMode) else { return }
+            applyInitialChroma = false
+            monitorDisplays(.configure(plan))
+            return
+        }
         if let resolutionMode, fps == nil, codec == nil, hdrEnabled == nil, yuv444Enabled == nil, muteHostSpeakers == nil {
             guard sess.acceptsDisplayAction(from: source ?? sess), let plan = sess.resizePlan(resolutionMode) else { return }
             if !plan.requiresWrite {
@@ -747,7 +953,6 @@ public final class AuroraMobileStore: ObservableObject {
         if let fps { hp.fps = fps }
         if let codec { hp.codec = codec }
         if let hdrEnabled { hp.hdrEnabled = hdrEnabled }
-        if let yuv444Enabled { hp.yuv444Enabled = yuv444Enabled }
         if let muteHostSpeakers { hp.muteHostSpeakers = muteHostSpeakers }
         saveHostProfile(hp)
         enterStream(device: sess.device, watchOnly: sess.watchOnly, app: sess.activeApp)
@@ -760,70 +965,144 @@ public final class AuroraMobileStore: ObservableObject {
         saveHostProfile(profile)
     }
 
-    private func restartAdaptiveBitrate() {
-        adaptiveTask?.cancel()
+    func setAdaptiveBitrate(_ enabled: Bool, from source: ActiveStreamSession) {
         let epoch = streamEpoch
         let account = companionEpoch
-        guard let session = activeSession, session.displayEpoch == epoch, !session.watchOnly else { return }
+        guard let session = activeSession, session.displayEpoch == epoch, source.displayEpoch == epoch,
+              session.qualityPreview.canRunAdaptiveBitrate, !source.watchOnly else { return }
+        guard session.canRunAdaptiveBitrate else {
+            activeSession?.choices.adaptive = enabled
+            return
+        }
+        var saved = profile(for: session.device)
+        guard saved.adaptiveBitrate != enabled else { return }
+        if enabled {
+            saved.adaptiveBitrate = true
+            log.record("bitrate.adaptive.enable", .ok)
+            saveHostProfile(saved)
+            aurora_ml_adaptive_reset()
+            restartAdaptiveBitrate()
+            return
+        }
+
+        activeSession?.restoringBitrate = true
+        let previous = adaptiveTask
+        previous?.cancel()
+        adaptiveTask = nil
+        bitrateTask = Task { [weak self] in
+            await previous?.value
+            guard !Task.isCancelled, let self, self.streamEpoch == epoch, self.companionEpoch == account,
+                  self.activeSession?.displayEpoch == epoch else { return }
+            let restored = await AuroraProtocolService.restoreCeiling(session.bitrateKbps) { query in
+                await AuroraProtocolService.bitrateRequest(for: session.controlDevice, query: query)
+            }
+            guard !Task.isCancelled, self.streamEpoch == epoch, self.companionEpoch == account,
+                  self.activeSession?.displayEpoch == epoch else { return }
+            defer { self.drainQuality() }
+            self.activeSession?.restoringBitrate = false
+            self.log.record("bitrate.adaptive.disable", restored ? .ok : .failed("ceiling_unconfirmed"))
+            if restored {
+                var current = self.profile(for: session.device)
+                current.adaptiveBitrate = false
+                self.saveHostProfile(current)
+            } else {
+                self.showToast("远端未能恢复手动码率，自适应码率仍开启")
+                self.restartAdaptiveBitrate()
+            }
+        }
+    }
+
+    private func restartAdaptiveBitrate() {
+        let previous = adaptiveTask
+        previous?.cancel()
+        adaptiveTask = nil
+        let epoch = streamEpoch
+        let account = companionEpoch
+        guard let session = activeSession, session.displayEpoch == epoch, !session.watchOnly,
+              !session.restoringBitrate, profile(for: session.device).adaptiveBitrate else { return }
         // Capture the endpoint selected by the authenticated launch, never a refreshed device list.
         let device = session.controlDevice
         adaptiveTask = Task { [weak self] in
+            await previous?.value
             var status: Data?
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard !Task.isCancelled, self?.streamEpoch == epoch, self?.companionEpoch == account,
                       let current = self?.activeSession, current.displayEpoch == epoch,
                       !current.watchOnly else { return }
-                guard !current.switchingDisplay, current.pendingFps == nil, current.pendingResolution == nil,
-                      current.pendingBitrateKbps == nil else {
+                guard current.canRunAdaptiveBitrate else {
                     status = nil
                     continue
                 }
                 let target = AuroraProtocolService.adaptiveTarget(status: status, ceiling: current.bitrateKbps)
-                status = await AuroraProtocolService.adaptiveTick(status: status, target: target) {
-                    await AuroraProtocolService.bitrateRequest(for: device, query: $0)
+                status = await AuroraProtocolService.adaptiveTick(status: status, target: target) { [weak self] query in
+                    // Recheck after every suspension, including delayed reconciliation polls.
+                    guard !Task.isCancelled, await self?.adaptiveRequestAllowed(epoch, account: account) == true,
+                          !Task.isCancelled else { return nil }
+                    let reply = await AuroraProtocolService.bitrateRequest(for: device, query: query)
+                    if !Task.isCancelled {
+                        AuroraMobileLog.shared.poll(.adaptive, reply == nil ? .failed("no_reply") : .ok,
+                                                    .init("stage", query == "action=status" ? "read" : "write"))
+                    }
+                    return reply
                 }
             }
         }
     }
 
+    private func adaptiveRequestAllowed(_ epoch: UUID, account: UUID) -> Bool {
+        guard streamEpoch == epoch, companionEpoch == account, let current = activeSession,
+              current.displayEpoch == epoch, current.canRunAdaptiveBitrate else { return false }
+        return profile(for: current.device).adaptiveBitrate
+    }
+
     public func updateHostBitrateKbps(_ kbps: Int) {
-        guard let sess = activeSession, sess.displayEpoch == streamEpoch, !sess.watchOnly else { return }
+        guard let sess = activeSession, sess.displayEpoch == streamEpoch, sess.qualityPreview.canAdjustBitrate else { return }
+        guard sess.canRunAdaptiveBitrate else {
+            activeSession?.choices.bitrate = kbps
+            return
+        }
         let target = Int(aurora_rate_preview(Int32(sess.bitrateKbps), Int32(sess.pendingBitrateKbps ?? 0),
                                              Int32(clamping: kbps)))
         guard target > 0 else { return }
         let epoch = streamEpoch
         bitrateTask?.cancel()
+        let previous = adaptiveTask
         activeSession?.pendingBitrateKbps = target
         restartAdaptiveBitrate()
         aurora_ml_adaptive_reset()
         bitrateTask = Task {
+            await previous?.value
             do { try await Task.sleep(for: .milliseconds(Int(AURORA_RATE_DEBOUNCE_MS))) } catch { return }
             let reply = await AuroraProtocolService.updateBitrate(for: sess.controlDevice, target: target)
             guard !Task.isCancelled, streamEpoch == epoch else { return }
             let applied = Int(aurora_rate_finish(Int32(activeSession?.pendingBitrateKbps ?? 0),
                                                  Int32(target), Int32(reply ?? 0)))
             guard applied >= 0 else { return }
+            defer { drainQuality() }
+            if activeSession?.choices.bitrate == target { activeSession?.choices.bitrate = nil }
             activeSession?.pendingBitrateKbps = nil
             guard applied > 0 else {
-                showToast("远端未确认码率，已恢复原设置")
+                log.record("bitrate.set", .failed("no_confirmation"), .init("target_kbps", target))
+                showToast("码率调整失败，已恢复原设置")
                 return
             }
             var hp = profile(for: sess.device)
             hp.bitrateKbps = applied
+            log.record("bitrate.set", .ok, .init("kbps", applied))
             saveHostProfile(hp)
             activeSession?.bitrateKbps = applied
         }
     }
 
     public func updateHostInputMode(_ mode: TouchInputMode) {
+        guard let sess = activeSession, !sess.watchOnly, sess.effectiveInputMode(mode) == mode else { return }
         onVkWheelVector(dx: 0, dy: 0)
-        guard let sess = activeSession else { return }
         var hp = profile(for: sess.device)
         hp.inputMode = mode
         saveHostProfile(hp)
         bridge.resetTouchpad()
-        showToast("已切换为「\(mode.rawValue)」")
+        showToast("已切换为「\(mode.shortLabel)」")
     }
 
     public func updateHostPhoneAudio(_ enabled: Bool) {
@@ -831,27 +1110,9 @@ public final class AuroraMobileStore: ObservableObject {
         var hp = profile(for: sess.device)
         hp.playAudioOnPhone = enabled
         saveHostProfile(hp)
-        sess.audioMuted = !enabled || hp.streamVolumePercent == 0
+        sess.audioMuted = !enabled
         streamEngine.setAudioMuted(!enabled)
         activeSession = sess
-    }
-
-    public func updateHostVolume(_ percent: Int) {
-        guard let device = activeSession?.device else { return }
-        var hp = profile(for: device)
-        let volume = min(100, max(0, percent))
-        guard hp.playAudioOnPhone, hp.streamVolumePercent != volume else { return }
-        hp.streamVolumePercent = volume
-        streamEngine.setStreamVolume(volume)
-        activeSession?.audioMuted = volume == 0
-        saveHostProfile(hp)
-    }
-
-    public func updateHostCornerStats(_ enabled: Bool) {
-        guard let sess = activeSession else { return }
-        var hp = profile(for: sess.device)
-        hp.showCornerStats = enabled
-        saveHostProfile(hp)
     }
 
     public func requestPower(_ action: PowerActionKind) {
@@ -885,6 +1146,22 @@ public final class AuroraMobileStore: ObservableObject {
 
     private func playbackConnected(_ connected: Bool, epoch: UUID, accountEpoch: UUID, host: String) {
         guard streamEpoch == epoch, companionEpoch == accountEpoch else { return }
+        if connected {
+            log.record("stream.connected", .ok, .route(host))
+        } else if streamEngine.transportLost(epoch), routeMonitor != nil {
+            log.record("stream.recovery", .started, .route(host))
+        }
+        activeSession?.nativeTouchNegotiated = connected && streamEngine.connected(to: epoch) &&
+            aurora_ml_supports_native_touch()
+        activeSession?.playbackActive = connected
+        if !connected {
+            sessionSafety?.revoke()
+            activeSession?.clearSettingChoices()
+        }
+        if !connected && (!streamEngine.transportLost(epoch) || routeMonitor == nil) {
+            failStream(epoch, "串流连接已断开", stage: "playback", reason: "connection_lost")
+            return
+        }
         grantMonitor?.cancel()
         grantMonitor = nil
         if connected { monitorGrant(epoch: epoch, accountEpoch: accountEpoch) }
@@ -904,7 +1181,7 @@ public final class AuroraMobileStore: ObservableObject {
         guard let target = clipboardSession, currentView == .stream, switchingAccountId == nil,
               target.epoch == streamEpoch, target.accountEpoch == companionEpoch,
               streamEngine.connected(to: target.epoch), let account = activeAccount,
-              let session = activeSession, session.displayEpoch == target.epoch, !session.watchOnly,
+              let session = activeSession, session.displayEpoch == target.epoch, session.playbackActive, !session.watchOnly,
               session.device.supportsClipboard, session.device.certSha256Hex == target.pin,
               session.controlHost == target.host,
               target.preference == StreamClipboardTarget.key(account: account, device: session.device.hostUuid),
@@ -936,42 +1213,71 @@ public final class AuroraMobileStore: ObservableObject {
 
     private func refreshClipboard() {
         #if os(iOS)
-        guard syncClipboard, let target = clipboardSession, canSyncClipboard,
-              clipboardFocus?.focused == true else {
+        guard syncClipboard, let target = clipboardSession, canSyncClipboard, activeSheet == nil,
+              !unlockBusy, streamLockState?.locked != true,
+              clipboardFocus?.clipboardEpoch == target.epoch, clipboardFocus?.focused == true else {
             clipboard?.stop()
             clipboard = nil
             return
         }
-        guard clipboard?.enabled != true else { return }
-        let client = agentClient
-        clipboard = StreamClipboard(board: PhonePasteboard(), current: { [weak self] in
+        guard clipboard == nil else { return }
+        clipboard = StreamClipboardSession(board: PhonePasteboard(), current: { [weak self] in
             guard let self else { return false }
             return self.clipboardSession == target && self.syncClipboard &&
+                self.activeSheet == nil && !self.unlockBusy && self.streamLockState?.locked != true &&
+                self.clipboardFocus?.clipboardEpoch == target.epoch &&
                 self.clipboardFocus?.focused == true && self.canSyncClipboard
-        }, get: {
-            await client.getClipboard(host: target.host, certSha256Hex: target.pin)
-        }, set: { text in
-            await client.setClipboard(host: target.host, text: text, certSha256Hex: target.pin)
         })
-        clipboard?.start()
+        clipboard?.start(target)
         #endif
+    }
+
+    func canRequestPower(_ target: AuroraDevice) -> Bool {
+        guard let device = companionDevice, device.id == target.id,
+              device.certSha256Hex == target.certSha256Hex, device.supportsPower else { return false }
+        guard let session = activeSession else { return true }
+        return !session.watchOnly && session.playbackActive && session.displayEpoch == streamEpoch
     }
 
     public func confirmPower() {
         guard let action = pendingPowerAction else { return }
         closeSheet()
         pendingPowerAction = nil
-        guard let device = companionDevice, device.supportsPower, activeSession?.watchOnly != true,
-              let host = device.lanAddress ?? device.tailscaleAddress, let pin = device.certSha256Hex else {
+        guard let device = companionDevice, canRequestPower(device), let pin = device.certSha256Hex else {
+            log.record("power.request", .failed("unavailable"), .power(action))
             showToast("此设备未授权电源控制")
             return
         }
         let epoch = companionEpoch
+        let playback = activeSession?.displayEpoch
+        let routes = MobileMediaRoute.powerRoutes(active: activeSession?.controlHost,
+                                                   lan: device.lanAddress, tailnet: device.tailscaleAddress)
         Task {
-            guard stillSelected(device, epoch: epoch) else { return }
+            @MainActor func current() -> Bool {
+                self.companionEpoch == epoch && self.activeSession?.displayEpoch == playback &&
+                    self.canRequestPower(device)
+            }
+            // Only probe alternate paths before dispatch. A lost reply must never replay a command.
+            var selected: String?
+            for address in routes {
+                guard current() else { return }
+                if routes.count == 1 { selected = address; break }
+                if let caps = await agentClient.queryCapabilities(host: address, certSha256Hex: pin),
+                   caps.declaration.power {
+                    selected = address
+                    break
+                }
+            }
+            guard current() else { return }
+            guard let host = selected else {
+                log.record("power.request", .failed("no_route"), .power(action))
+                showToast("暂时无法连接被控端的电源服务")
+                return
+            }
             let accepted = await agentClient.sendPowerAction(host: host, action: action.wireAction, certSha256Hex: pin)
-            guard epoch == companionEpoch else { return }
-            showToast(accepted ? "「\(device.name)」已接受\(action.rawValue)请求" : "电脑未确认\(action.rawValue)请求")
+            log.record("power.request", accepted ? .ok : .failed("no_confirmation"), .power(action), .route(host))
+            guard epoch == companionEpoch, activeSession?.displayEpoch == playback else { return }
+            showToast(accepted ? "「\(device.name)」已接受\(action.rawValue)请求" : "电脑未响应\(action.rawValue)请求")
         }
     }
 
@@ -1000,19 +1306,23 @@ public final class AuroraMobileStore: ObservableObject {
                 do {
                     if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
                     guard current() else { return }
+                    let started = MobileMediaRoute.uptimeMs
                     let renewed = try await target.renew(client: client)
                     guard current() else { return }
+                    self?.log.poll(.grant, .ok, .init("elapsed_ms", MobileMediaRoute.uptimeMs - started))
                     self?.lastGrant = (target, MobileMediaRoute.uptimeMs)
                     self?.activeSession?.device.publicIPv6 = renewed.publicIPv6
                     delay = Int(aurora_grant_delay_ms(true, 0))
                 } catch {
                     guard current() else { return }
+                    self?.log.grantFailure(error)
                     guard let retry = AuroraTailnetGrant.Renewal.retryDelay(error) else {
                         self?.lastGrant = nil
                         self?.activeSession?.device.publicIPv6 = nil
                         self?.clearClipboardSession()
                         return
                     }
+                    self?.log.record("grant.retry", .pending, .init("retryInMs", retry))
                     delay = retry
                 }
             }
@@ -1022,16 +1332,20 @@ public final class AuroraMobileStore: ObservableObject {
     // MARK: - Stream Session Lifecycle
 
     public func enterStream(device: AuroraDevice, watchOnly: Bool = false, app: SunshineAppEntry? = nil) {
-        let candidates = MobileMediaRoute.candidates(lan: device.lanAddress, tailnet: device.tailscaleAddress)
+        let candidates = MobileMediaRoute.startupCandidates(lan: device.lanAddress, tailnet: device.tailscaleAddress)
         guard device.online, device.canStream,
               let host = candidates.first,
-              let cert = device.certSha256Hex, AuroraHostPin(cert) != nil else {
+              let cert = device.certSha256Hex, let pin = AuroraHostPin(cert) else {
+            log.record("stream.connect", .failed(device.online ? "no_paired_route" : "offline"),
+                       .init("stage", "preflight"))
             showToast(device.online ? "当前没有可用的已配对串流路径" : "电脑当前不在线")
             return
         }
         bridge.resetTouchpad()
         onVkWheelVector(dx: 0, dy: 0)
         selectedDeviceId = device.id
+        log.record("stream.connect", .started, .init("candidates", candidates.count),
+                   .init("mode", watchOnly ? "watch" : "control"))
 
         cancelDisplayMonitoring()
         topology = DisplayInventory.Topology()
@@ -1046,9 +1360,10 @@ public final class AuroraMobileStore: ObservableObject {
         savedWallpaper = wallpaperForHost(hp.hostKey)
         draftWallpaper = savedWallpaper
         savingWallpaper = false
-        let targetApp = app ?? device.apps.first ?? AuroraDevice.defaultApps[0]
+        let targetApp = app.flatMap { $0.id > 0 ? $0 : nil } ?? AuroraDevice.defaultApps[0]
         let account = activeAccount?.id
         let accountEpoch = companionEpoch
+        let freshConnection = activeSession == nil
         let previous = activeSession != nil && safetyAccountEpoch == accountEpoch ? safetyBinding : nil
         let initialBinding = watchOnly ? nil : SessionSafetyBinding(
             account: account, device: device.hostUuid, app: targetApp.id,
@@ -1056,23 +1371,22 @@ public final class AuroraMobileStore: ObservableObject {
             continuing: previous
         )
         // Rebuilding a transport for the same app must not request the host's end-of-session actions.
-        let resuming = initialBinding != nil && initialBinding?.id == previous?.id
-        if !resuming { unlockController.resetSession() }
-        let launchAppID = resuming ? safetyAppID ?? targetApp.id : targetApp.id
+        let continuingSafety = initialBinding != nil && initialBinding?.id == previous?.id
+        if !continuingSafety { unlockController.resetSession() }
+        let continuingAppID = continuingSafety ? safetyAppID ?? targetApp.id : nil
         sessionSafety?.revoke()
         if activeSession != nil { streamEngine.stopSession() }
         mediaRoute?.close()
         mediaRoute = nil
         sessionSafety = nil
         // Only an accepted launch may supply a route for finish. Keep the old one during handoff.
-        if !resuming {
+        if !continuingSafety {
             safetyBinding = nil
             safetyAppID = nil
             safetyAccountEpoch = nil
         }
         let primaryDisp = device.displays.first ?? RemoteDisplay(id: "primary", name: "主显示器")
         let dims = hp.resolutionMode.resolveDimensions(hostWidth: primaryDisp.width, hostHeight: primaryDisp.height)
-        streamEngine.setStreamVolume(hp.streamVolumePercent)
         streamEngine.setAudioMuted(!hp.playAudioOnPhone)
         activeSession = ActiveStreamSession(
             device: device,
@@ -1086,37 +1400,86 @@ public final class AuroraMobileStore: ObservableObject {
             bitrateKbps: hp.bitrateKbps,
             rttMs: 0
         )
-        activeSession?.audioMuted = !hp.playAudioOnPhone || hp.streamVolumePercent == 0
+        #if os(iOS)
+        if freshConnection { activeSession?.connectionPhase = .route }
+        #endif
+        activeSession?.audioMuted = !hp.playAudioOnPhone
         if initialBinding != nil { activeSession?.safety.phase = .checking }
         activeSheet = nil
         currentView = .stream
 
-        Task {
+        startupTask = Task {
+            defer { if streamEpoch == epoch { startupTask = nil } }
             await streamEngine.waitForSessionStop()
-            var verified: (String, AuroraProtocolService.ServerInfo)?
-            for candidate in candidates {
-                guard epoch == streamEpoch, companionEpoch == accountEpoch, activeAccount?.id == account else { return }
-                if let info = await AuroraProtocolService.probeServerInfo(host: candidate, certSha256Hex: cert,
-                                                                          expectedUUID: device.hostUuid) {
-                    verified = (candidate, info)
-                    break
-                }
+            @MainActor func current() -> Bool {
+                !Task.isCancelled && epoch == streamEpoch && companionEpoch == accountEpoch && activeAccount?.id == account
             }
-            guard epoch == streamEpoch, companionEpoch == accountEpoch, activeAccount?.id == account else { return }
-            if verified == nil, let target = renewalTarget(device),
-               let client = try? AuroraClientIdentity.existing()?.certificateDER,
-               let renewed = try? await target.renew(client: client) {
-                guard epoch == streamEpoch, companionEpoch == accountEpoch, activeAccount?.id == account else { return }
-                lastGrant = (target, MobileMediaRoute.uptimeMs)
-                activeSession?.device.publicIPv6 = renewed.publicIPv6
-                verified = (target.address, renewed.info)
-            }
-            guard epoch == streamEpoch, companionEpoch == accountEpoch, activeAccount?.id == account else { return }
-            guard let (host, info) = verified else {
-                activeSession?.safety.phase = .inactive
-                showToast("无法确认被控端身份或配对状态")
+            guard current() else { return }
+            guard let client = await Task.detached(priority: .userInitiated, operation: {
+                try? AuroraClientIdentity.loadOrCreate()
+            }).value else {
+                failStream(epoch, "无法读取本机配对凭据", stage: "probe", reason: "not_verified")
                 return
             }
+            guard current() else { return }
+            let selection = await AuroraProtocolService.selectStartup(candidates) { address, timeout in
+                guard let connection = await AuroraProtocolService.startupConnection(
+                    host: address, pin: pin, client: client) else { return (.unavailable, nil) }
+                guard !Task.isCancelled, await MainActor.run(body: {
+                    guard current() else { return false }
+                    self.activeSession?.advanceConnection(to: .verify)
+                    return true
+                }) else { return (.unavailable, nil) }
+                let probe = await AuroraProtocolService.startupProbe(connection, uuid: device.hostUuid, timeout: timeout)
+                if case .paired = probe { return (probe, connection) }
+                if case .unavailable = probe, !Task.isCancelled {
+                    AuroraMobileLog.shared.record("route.probe", .failed("not_verified"), .route(address))
+                }
+                return (probe, nil)
+            }
+            guard current() else { return }
+            let startup: AuroraProtocolService.StartupConnection
+            let info: AuroraProtocolService.ServerInfo
+            switch selection.probe {
+            case .paired(let paired):
+                guard let connection = selection.connection else {
+                    failStream(epoch, "串流通道暂不可用", stage: "probe", reason: "not_verified")
+                    return
+                }
+                startup = connection
+                info = paired
+            case .unauthorized:
+                // The host closes rejected TLS connections. Reuse the new grant
+                // confirmation connection for launch, never the rejected one.
+                guard let target = renewalTarget(device),
+                      let connection = await AuroraProtocolService.startupConnection(
+                        host: target.address, pin: pin, client: client), current(),
+                      let renewed = try? await target.renew(client: client.certificateDER, startup: connection) else {
+                    if current() { failStream(epoch, "无法确认被控端授权", stage: "probe", reason: "not_verified") }
+                    return
+                }
+                guard current() else { return }
+                lastGrant = (target, MobileMediaRoute.uptimeMs)
+                activeSession?.device.publicIPv6 = renewed.publicIPv6
+                startup = connection
+                info = renewed.info
+            case .mismatch:
+                failStream(epoch, "被控端证书或设备身份不匹配", stage: "probe", reason: "trust_mismatch")
+                return
+            case .unavailable:
+                failStream(epoch, "无法确认被控端身份或配对状态", stage: "probe", reason: "not_verified")
+                return
+            }
+            let host = startup.host
+            log.record("route.selected", .ok, .route(host), .init("rtt_ms", info.rttMs))
+            let launchAppID = info.launchAppID(requested: app.flatMap { $0.id > 0 ? $0.id : nil },
+                                                continuing: continuingAppID)
+            let action = AuroraProtocolService.StreamAction.resolve(currentGame: info.currentGame, appID: launchAppID)
+            guard action != .busy else {
+                failStream(epoch, "被控端正在串流其他应用", stage: "probe", reason: "host_busy")
+                return
+            }
+            activeSession?.advanceConnection(to: .launch)
             // Bind controls to the verified media endpoint for this session only.
             activeSession?.controlHost = host
             let binding = initialBinding.flatMap {
@@ -1131,7 +1494,7 @@ public final class AuroraMobileStore: ObservableObject {
             activeSession?.hdrActive = video.hdr
             activeSession?.rttMs = info.rttMs
             guard let route = await MobileMediaRoute.open(host) else {
-                if streamEpoch == epoch { showToast("串流通道暂不可用") }
+                failStream(epoch, "串流通道暂不可用", stage: "open", reason: "route_unavailable")
                 return
             }
             guard epoch == streamEpoch, companionEpoch == accountEpoch else {
@@ -1139,6 +1502,7 @@ public final class AuroraMobileStore: ObservableObject {
                 return
             }
             defer { if streamEpoch != epoch || mediaRoute == nil { route.close() } }
+            log.record("stream.launch", .started, .init("action", action == .resume ? "resume" : "launch"))
             if let launch = await AuroraProtocolService.launchOrResumeApp(
                 host: host,
                 certSha256Hex: cert,
@@ -1149,11 +1513,21 @@ public final class AuroraMobileStore: ObservableObject {
                 hdrEnabled: video.hdr,
                 yuv444Enabled: video.yuv444,
                 muteHostSpeakers: !watchOnly && hp.muteHostSpeakers,
-                resume: resuming,
-                safetySessionID: binding?.id
+                resume: action == .resume,
+                safetySessionID: binding?.id, rtspBatchAdvertised: info.rtspBatch, startup: startup
             ) {
-                guard epoch == streamEpoch, companionEpoch == accountEpoch, activeAccount?.id == account,
-                      launch.safetySessionID == binding?.id else { return }
+                guard epoch == streamEpoch, companionEpoch == accountEpoch, activeAccount?.id == account else { return }
+                guard launch.safetySessionID == binding?.id else {
+                    failStream(epoch, "会话已变化，请重新连接", stage: "launch", reason: "session_mismatch")
+                    return
+                }
+                // Watch-only sessions have no safety binding. Keep their resolved
+                // ID in the entry passed back on a settings-triggered restart.
+                if binding == nil && launch.resolvedAppID != targetApp.id {
+                    activeSession?.activeApp = SunshineAppEntry(id: launch.resolvedAppID, title: targetApp.title,
+                        subtitle: targetApp.subtitle, isDesktop: targetApp.isDesktop, hdrSupported: targetApp.hdrSupported)
+                }
+                activeSession?.advanceConnection(to: .receive)
                 mediaRoute = route
                 installPlayback(launch, info: info, host: host, route: route, video: video)
                 activateControls(binding, appID: launch.resolvedAppID)
@@ -1161,8 +1535,7 @@ public final class AuroraMobileStore: ObservableObject {
                     monitorRoutes(binding, appID: launch.resolvedAppID, first: true)
                 }
             } else if epoch == streamEpoch, companionEpoch == accountEpoch {
-                activeSession?.safety.phase = .inactive
-                showToast("被控端未确认串流请求")
+                failStream(epoch, "电脑未响应串流请求", stage: "launch", reason: "no_confirmation")
             }
         }
     }
@@ -1173,11 +1546,18 @@ public final class AuroraMobileStore: ObservableObject {
         guard let session = activeSession else { route.close(); return }
         let epoch = streamEpoch
         let accountEpoch = companionEpoch
+        activeSession?.nativeTouchNegotiated = false
+        activeSession?.playbackActive = false
         activeSession?.controlHost = host
         activeSession?.receiveStats = nil
         let attempt = UUID()
         playbackAttempt = attempt
         activeSession?.mediaPathLabel = route.initialPathLabel
+        // Pass the validated URL through unchanged. Only its exact suffix confirms batching.
+        log.record("stream.playback", .started, .route(host), .init("batchAdvertised", info.rtspBatch ? 1 : 0),
+                   .init("batchConfirmed", launch.sessionUrl0.hasSuffix("?auroraBatch=1") ? 1 : 0),
+                   .init("width", session.frameWidth),
+                   .init("height", session.frameHeight), .init("fps", session.fps), .init("kbps", session.bitrateKbps))
         streamEngine.startMoonlightStream(
             address: route.address,
             rtspUrl: launch.sessionUrl0,
@@ -1194,12 +1574,19 @@ public final class AuroraMobileStore: ObservableObject {
             riAesKey16: launch.riKey16,
             riAesIv16: launch.riIv16,
             epoch: epoch,
+            firstPresentation: { [weak self] in
+                guard let self, self.streamEpoch == epoch, self.companionEpoch == accountEpoch,
+                      self.playbackAttempt == attempt, self.activeSession?.connectionPhase == .receive else { return }
+                self.activeSession?.advanceConnection(to: nil)
+            },
             connectionChanged: { [weak self] connected in
                 guard let self, self.playbackAttempt == attempt, self.activeSession?.displayEpoch == epoch,
                       self.activeSession?.controlHost == host else { return }
                 self.playbackConnected(connected, epoch: epoch, accountEpoch: accountEpoch, host: host)
             }
         )
+        activeSession?.device.serverCodecModeSupport = info.codecSupport
+        activeSession?.hdrActive = video.hdr
         activeSession?.device.supportsPrivacy = info.privacy
         activeSession?.privacyDisplayOff = info.privacyDisplayOff
     }
@@ -1207,6 +1594,7 @@ public final class AuroraMobileStore: ObservableObject {
     private func activateControls(_ binding: SessionSafetyBinding?, appID: Int,
                                   restoring mode: PrivacyProtectionMode = .off) {
         activeSession?.displayEpoch = streamEpoch
+        applyInitialChroma = true
         requestPrivacy(mode == .off ? Int32(AURORA_PRIVACY_STATUS) : mode.protocolMode)
         monitorDisplays()
         restartAdaptiveBitrate()
@@ -1235,13 +1623,19 @@ public final class AuroraMobileStore: ObservableObject {
                 self.signedIn && self.activeAccount?.id == profile.id && self.safetyBinding == binding &&
                 self.activeSession?.displayEpoch == epoch && self.currentView == .stream
         }
-        let lanHint: PlaybackRoutes.Hint = {
+        let lanHint: PlaybackRoutes.Hint = { [log] in
             guard let peer else { return nil }
             let status = await Task.detached(priority: .utility) {
                 AuroraNativeBridge.shared.tailnetResult("account-status", id: 87, as: AccountStatus.self)
             }.value
-            guard stillCurrent(), status?.state == .connected, status?.activeId == profile.id else { return nil }
-            return status?.peers?.first { $0.id == peer && $0.ipv4 == mesh && $0.online }?.lanCandidate
+            guard stillCurrent() else { return nil }
+            guard status?.state == .connected, status?.activeId == profile.id else {
+                log.poll(.lanHint, .failed(status == nil ? "no_status" : "account_not_current"))
+                return nil
+            }
+            let hint = status?.peers?.first { $0.id == peer && $0.ipv4 == mesh && $0.online }?.lanCandidate
+            log.poll(.lanHint, .ok, .init("available", hint == nil ? 0 : 1))
+            return hint
         }
         var observedNetwork = networkRevision
         routeMonitor = Task { [weak self] in
@@ -1279,6 +1673,12 @@ public final class AuroraMobileStore: ObservableObject {
                 var prepared: MobileMediaRoute?
                 if let winner { prepared = await MobileMediaRoute.open(winner.address) }
                 guard !Task.isCancelled, eligible() else { prepared?.close(); continue }
+                if let winner {
+                    self.log.record("route.alternate", prepared == nil ? .failed("open_failed") : .ok,
+                                    .route(winner.address))
+                } else {
+                    self.log.record("route.alternate", .failed("no_winner"))
+                }
                 if !lost && prepared == nil { continue }
                 self.handoff(to: winner?.address ?? binding.host, prepared: prepared, previous: binding, appID: appID)
                 return
@@ -1293,6 +1693,7 @@ public final class AuroraMobileStore: ObservableObject {
         let hp = profile(for: session.device)
         let epoch = UUID()
         streamEpoch = epoch
+        activeSession?.connectionPhase = nil
         cancelDisplayMonitoring()
         adaptiveTask?.cancel()
         bitrateTask?.cancel()
@@ -1300,9 +1701,13 @@ public final class AuroraMobileStore: ObservableObject {
         aurora_privacy_revoke(&privacy)
         sessionSafety?.revoke()
         sessionSafety = nil
+        activeSession?.nativeTouchNegotiated = false
+        activeSession?.playbackActive = false
         activeSession?.displayEpoch = nil
+        activeSession?.clearSettingChoices()
         activeSession?.pendingFps = nil
         activeSession?.pendingBitrateKbps = nil
+        activeSession?.restoringBitrate = false
         activeSession?.switchingDisplay = false
         activeSession?.privacyBusy = false
         activeSession?.privacyRestoring = false
@@ -1326,11 +1731,16 @@ public final class AuroraMobileStore: ObservableObject {
             for (address, route) in attempts {
                 await streamEngine.waitForSessionStop()
                 guard current() else { return }
+                log.record("route.handoff", .started, .route(address),
+                           .init("target", address == previous.host ? "original" : "alternate"))
                 let deadline = ContinuousClock.now.advanced(by: .seconds(10))
                 guard let info = await AuroraProtocolService.probeServerInfo(host: address,
                     certSha256Hex: previous.scope.fingerprint, expectedUUID: previous.scope.device),
                     info.currentGame == appID, current(), ContinuousClock.now < deadline,
-                    let binding = previous.moving(to: address) else { continue }
+                    let binding = previous.moving(to: address) else {
+                    if current() { log.record("route.handoff", .failed("not_verified"), .init("stage", "probe")) }
+                    continue
+                }
                 let video = AuroraVideoCodec.plan(preference: hp.codec.coreCode, server: info.codecSupport,
                     hdr: hp.hdrEnabled, hevc: AuroraAppleStreamEngine.detectHardwareCodecs().hevc)
                 guard let launch = await AuroraProtocolService.launchOrResumeApp(
@@ -1338,14 +1748,18 @@ public final class AuroraMobileStore: ObservableObject {
                     width: session.frameWidth, height: session.frameHeight, fps: session.fps,
                     hdrEnabled: video.hdr, yuv444Enabled: video.yuv444,
                     muteHostSpeakers: hp.muteHostSpeakers, resume: true, safetySessionID: previous.id,
-                    timeoutSeconds: 4),
+                    timeoutSeconds: 4, rtspBatchAdvertised: info.rtspBatch),
                     current(), ContinuousClock.now < deadline, launch.safetySessionID == previous.id,
-                    launch.resolvedAppID == appID else { continue }
+                    launch.resolvedAppID == appID else {
+                    if current() { log.record("route.handoff", .failed("no_confirmation"), .init("stage", "resume")) }
+                    continue
+                }
                 safetyBinding = binding
                 installPlayback(launch, info: info, host: address, route: route, video: video)
                 while current() && (streamEngine.starting(epoch) || streamEngine.connected(to: epoch)) {
                     if ContinuousClock.now >= deadline { break }
                     if streamEngine.connected(to: epoch), streamEngine.hasVideo {
+                        log.record("route.handoff", .ok, .route(address))
                         kept = address
                         mediaRoute = route
                         let mode = session.privacyConfirmed ? session.privacyMode : .off
@@ -1357,11 +1771,13 @@ public final class AuroraMobileStore: ObservableObject {
                     do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
                 }
                 guard current() else { return }
+                log.record("route.handoff", .failed(ContinuousClock.now >= deadline ? "timeout" : "disconnected"),
+                           .init("stage", "first_frame"))
                 mediaRoute = nil
                 streamEngine.stopSession()
             }
             await streamEngine.waitForSessionStop()
-            if current() { showToast("未能恢复原来的远控会话") }
+            if current() { failStream(epoch, "未能恢复原来的远控会话", stage: "handoff", reason: "routes_exhausted") }
         }
     }
 
@@ -1374,6 +1790,7 @@ public final class AuroraMobileStore: ObservableObject {
             let value = await route.samplePath()
             guard !Task.isCancelled, streamEpoch == epoch, activeSession?.displayEpoch == epoch,
                   mediaRoute?.lease == lease else { return }
+            log.pathPoll(value, elapsed: MobileMediaRoute.uptimeMs - requested)
             if let value { updateMediaPath(value, requested: requested) }
             do { try await Task.sleep(until: next, clock: .continuous) } catch { return }
         }
@@ -1400,6 +1817,14 @@ public final class AuroraMobileStore: ObservableObject {
         }
         while !Task.isCancelled, streamEpoch == epoch, activeSession?.displayEpoch == epoch {
             let sample = StreamReceiveStats.current()
+            if let sample {
+                log.poll(.metrics, sample.poor ? .failed("poor_network") : .ok,
+                         .init("rttMs", sample.rttMs ?? -1), .init("fps100", sample.fpsHundredths),
+                         .init("kbps", sample.receivedKbps), .init("loss100", sample.lossHundredths ?? -1),
+                         .init("decodeUs", sample.decodeUs ?? -1))
+            } else if activeSession?.receiveStats != nil {
+                log.poll(.metrics, .failed("stale"))
+            }
             // Expire stale evidence even while the next Go request is still in flight.
             if mediaRoute?.lease != nil { updateMediaPath() }
             if activeSession?.receiveStats != sample { activeSession?.receiveStats = sample }
@@ -1407,11 +1832,26 @@ public final class AuroraMobileStore: ObservableObject {
         }
     }
 
-    public func disconnectStream() {
+    private func failStream(_ epoch: UUID, _ message: String, stage: StaticString, reason: StaticString) {
+        guard streamEpoch == epoch, activeSession != nil else { return }
+        log.record("stream.failure", .failed(reason), .init("stage", stage))
+        closeStream(finish: false)
+        showToast(message)
+    }
+
+    func cancelStreamStartup() {
+        guard activeSession?.connectionPhase != nil else { return }
+        closeStream(finish: false)
+    }
+
+    public func disconnectStream() { closeStream(finish: true) }
+
+    private func closeStream(finish: Bool) {
+        if activeSession != nil { log.record("stream.disconnect", .started, .init("cause", finish ? "stop" : "error")) }
         cancelDisplayMonitoring()
         topology = DisplayInventory.Topology()
         let accountEpoch = companionEpoch
-        let ending = safetyAccountEpoch == accountEpoch ? safetyBinding : nil
+        let ending = finish && safetyAccountEpoch == accountEpoch ? safetyBinding : nil
         let acknowledged = sessionSafety?.state.snapshot != nil
         sessionSafety?.revoke()
         sessionSafety = nil
@@ -1431,6 +1871,7 @@ public final class AuroraMobileStore: ObservableObject {
         streamEngine.stopSession()
         mediaRoute?.close()
         mediaRoute = nil
+        if activeSession != nil { log.record("stream.detach", .ok) }
         activeSession = nil
         closeSheet()
         currentView = .devices
@@ -1439,9 +1880,10 @@ public final class AuroraMobileStore: ObservableObject {
             Task {
                 guard companionEpoch == accountEpoch, activeAccount?.id == ending.scope.account else { return }
                 let reply = await ending.request(.finish)
+                log.safetyReply(.finish, reply)
                 guard epoch == streamEpoch, companionEpoch == accountEpoch, acknowledged else { return }
                 if case .ok = reply { return }
-                showToast("被控端未确认结束请求，声音和锁屏策略可能延后执行")
+                showToast("连接已断开，电脑可能稍后恢复声音或锁屏")
             }
         }
     }
@@ -1462,7 +1904,11 @@ public final class AuroraMobileStore: ObservableObject {
             publish: { [weak self] in self?.activeSession?.safety = $0 },
             persist: { $0.save(for: binding) },
             report: { [weak self] in self?.showToast($0) },
-            send: { await binding.request($0) }
+            send: { [log] action in
+                let reply = await binding.request(action)
+                if !Task.isCancelled { log.safetyReply(action, reply) }
+                return reply
+            }
         )
         sessionSafety = controller
         controller.refresh()
@@ -1506,6 +1952,7 @@ public final class AuroraMobileStore: ObservableObject {
         if activeSession?.pendingResolution != nil {
             streamEngine.finishResize(applied: false)
             activeSession?.pendingResolution = nil
+            activeSession?.pendingChroma = nil
         }
     }
 
@@ -1514,12 +1961,14 @@ public final class AuroraMobileStore: ObservableObject {
               let cert = session.device.certSha256Hex, session.displayEpoch == streamEpoch,
               session.pendingResolution == nil, initial == .list || session.canSwitchDisplay else { return }
         if case .configure(let plan) = initial {
-            guard streamEngine.prepareResize(width: plan.width, height: plan.height, fps: plan.fps) else {
-                showToast("当前串流无法调整分辨率")
+            guard streamEngine.prepareResize(width: plan.width, height: plan.height, fps: plan.fps, chroma: plan.chroma) else {
+                log.record("display.change", .failed("prepare_failed"), .display(initial))
+                showToast(plan.chroma == nil ? "当前串流无法调整分辨率" : "当前串流无法调整色度采样")
                 return
             }
             bridge.resetTouchpad()
             activeSession?.pendingResolution = plan.mode
+            activeSession?.pendingChroma = plan.chroma
         }
         displayTask?.cancel()
         displayPause?.cancel()
@@ -1528,6 +1977,7 @@ public final class AuroraMobileStore: ObservableObject {
                                                interruptedFps: session.pendingFps.flatMap { Int32(exactly: $0) })
         activeSession?.pendingFps = operation.pendingFps.map { Int($0) }
         activeSession?.switchingDisplay = initial != .list && !operation.waitingForCadence
+        let drainingAdaptive = operation.resize?.chroma == nil ? nil : adaptiveTask
         if initial != .list { restartAdaptiveBitrate() }
         if operation.resize != nil, let deadline = operation.deadline {
             // The request task group can still be draining a cancelled TLS read at the deadline.
@@ -1535,24 +1985,31 @@ public final class AuroraMobileStore: ObservableObject {
                 do { try await Task.sleep(until: deadline, clock: ContinuousClock()) } catch { return }
                 guard !Task.isCancelled, let self, self.streamEpoch == epoch,
                       self.activeSession?.displayEpoch == epoch, self.activeSession?.pendingResolution != nil else { return }
+                self.log.record("display.change", .failed("timeout"), .display(initial))
                 self.cancelDisplayMonitoring()
                 self.activeSession?.displayInventory = nil
                 self.activeSession?.switchingDisplay = false
                 self.monitorDisplays()
-                self.showToast("远端未确认分辨率更改，串流继续")
+                self.showToast(operation.resize?.chroma == nil ? "分辨率调整失败" : "色度采样切换超时，串流继续")
             }
         }
         displayTask = Task { [weak self] in
+            await drainingAdaptive?.value
+            guard !Task.isCancelled, self?.streamEpoch == epoch else { return }
             var command = initial
+            var change = initial
             var flow = operation
             var delay: UInt64 = initial == .list ? 800 : 0
             if case .select(let id) = initial, let previous = session.displayInventory?.active?.id,
                operation.pendingFps != nil {
                 let ready = await DisplayInventory.waitForSelection(from: previous, to: id) { deadline in
-                    await DisplayInventory.request(.list, host: host, certificate: cert, deadline: deadline)
+                    let snapshot = await DisplayInventory.request(.list, host: host, certificate: cert, deadline: deadline)
+                    if !Task.isCancelled { AuroraMobileLog.shared.displayPoll(.list, snapshot, deadline: deadline) }
+                    return snapshot
                 }
                 guard !Task.isCancelled, self?.streamEpoch == epoch else { return }
                 if !ready {
+                    self?.log.record("display.change", .failed("selection_changed"), .display(initial))
                     self?.activeSession?.displayInventory = nil
                     self?.showToast("显示器状态已变化，请重新选择")
                     self?.monitorDisplays()
@@ -1574,7 +2031,9 @@ public final class AuroraMobileStore: ObservableObject {
                                                            deadline: flow.deadline)
                 guard let self, !Task.isCancelled, self.streamEpoch == epoch,
                       var current = self.activeSession, current.displayEpoch == epoch else { return }
+                self.log.displayPoll(command, result, deadline: flow.deadline)
                 if !self.topology.accept(&result, requestedAt: revision) {
+                    self.log.record("display.snapshot", .ignored, .init("reason", "topology_changed"))
                     // Never resend a mutation. Preserve a create receipt for subsequent list polling.
                     if command == .create { flow.recordCreatedID(result?.displayId) }
                     if flow.resize == nil {
@@ -1586,16 +2045,18 @@ public final class AuroraMobileStore: ObservableObject {
                     if result?.rejected != true { result = nil }
                 }
                 let resize = flow.resize
-                let (step, next) = flow.advance(result)
+                let presented = resize?.chroma != nil && self.streamEngine.confirmedChromaFrame
+                let (step, next) = flow.advance(result, chromaPresented: presented)
                 if let resize {
                     if step.present, let gen = result?.switchGeneration, let frame = result?.firstFrame {
                         guard self.streamEngine.armResize(generation: gen, firstFrame: frame, width: resize.width,
                                                           height: resize.height, fps: resize.fps) else {
+                            self.log.record("display.change", .failed("decoder_resize"), .display(change))
                             self.cancelDisplayMonitoring()
                             self.activeSession?.switchingDisplay = false
                             self.activeSession?.displayInventory = nil
                             self.monitorDisplays()
-                            self.showToast("未能切换解码尺寸，串流继续")
+                            self.showToast(resize.chroma == nil ? "未能切换解码尺寸，串流继续" : "未能切换色度采样，串流继续")
                             return
                         }
                     }
@@ -1604,7 +2065,13 @@ public final class AuroraMobileStore: ObservableObject {
                         self.resizeTimeout = nil
                         self.streamEngine.finishResize(applied: !step.failed)
                         if !step.failed {
-                            self.saveResolution(resize.mode, for: current.device)
+                            if let chroma = resize.chroma {
+                                var profile = self.profile(for: current.device)
+                                profile.yuv444Enabled = chroma == .c444
+                                self.saveHostProfile(profile)
+                            } else {
+                                self.saveResolution(resize.mode, for: current.device)
+                            }
                             if let fps = result?.videoFps {
                                 current.fps = Int(fps)
                                 if fps != resize.fps { self.streamEngine.confirmCadence(fps) }
@@ -1617,6 +2084,11 @@ public final class AuroraMobileStore: ObservableObject {
                 } else if step.present, let gen = result?.switchGeneration, let frame = result?.firstFrame {
                     self.streamEngine.armDisplayBarrier(generation: gen, firstFrame: frame)
                 }
+                if change != .list && (!step.busy || step.failed || next != .list) {
+                    self.log.record("display.change", step.failed ? .failed("not_applied") : .ok, .display(change))
+                    change = .list
+                }
+                if next != .list { change = next }
                 current.updateDisplays(result, flow: flow, busy: step.busy)
                 if let fps = flow.confirmedFps {
                     self.streamEngine.confirmCadence(fps)
@@ -1625,9 +2097,30 @@ public final class AuroraMobileStore: ObservableObject {
                     profile.fps = current.fps
                     self.saveHostProfile(profile)
                 }
+                let codec = self.streamEngine.liveCodec
+                current.supports444 = codec.map {
+                    self.chromaSupport?.available($0, hdr: current.hdrActive) == true &&
+                        aurora_video_plan_build(Int32($0.coreCode), UInt32(bitPattern: current.device.serverCodecModeSupport),
+                                                false, true, current.hdrActive, true).yuv444
+                } ?? false
                 if current != self.activeSession { self.activeSession = current }
-                if step.failed {
-                    self.showToast(resize == nil ? "远端未确认显示器更改" : "远端未确认分辨率更改，串流继续")
+                if !step.busy && next == .list {
+                    self.drainQuality()
+                    if Task.isCancelled { return }
+                }
+                if self.applyInitialChroma, self.activeSession?.canRunAdaptiveBitrate == true,
+                   codec != nil, self.chromaSupport != nil, current.canEditDisplays, result?.videoChroma != nil, !step.failed {
+                    self.applyInitialChroma = false
+                    let profile = self.profile(for: current.device)
+                    if let plan = current.chromaPlan(profile.yuv444Enabled ? .c444 : .c420, mode: profile.resolutionMode) {
+                        self.monitorDisplays(.configure(plan))
+                        return
+                    }
+                }
+                if step.failed && resize?.chroma != nil {
+                    self.showToast("色度采样切换失败")
+                } else if step.failed {
+                    self.showToast(resize == nil ? "显示器操作失败" : "分辨率调整失败")
                 }
                 command = next
                 delay = next == .list ? min(UInt64(step.delay_ms), UInt64(self.topology.pollMilliseconds)) : 0
@@ -1636,7 +2129,12 @@ public final class AuroraMobileStore: ObservableObject {
     }
 
     public func selectPrivacy(_ mode: PrivacyProtectionMode) {
-        requestPrivacy(mode.protocolMode)
+        guard let session = activeSession, session.displayEpoch == streamEpoch,
+              session.device.supportsPrivacy, !session.watchOnly, !savingWallpaper,
+              session.controlHost != nil, session.device.certSha256Hex != nil,
+              mode != .displayOff || session.privacyDisplayOff else { return }
+        activeSession?.desiredPrivacy = mode
+        if !session.privacyBusy { requestPrivacy(mode.protocolMode) }
     }
 
     private func requestPrivacy(_ action: Int32) {
@@ -1647,7 +2145,10 @@ public final class AuroraMobileStore: ObservableObject {
               let cert = session.device.certSha256Hex else { return }
         let ticket = aurora_privacy_begin(&privacy, action,
             session.device.supportsPrivacy && !session.watchOnly && !savingWallpaper, session.privacyDisplayOff)
-        guard ticket != 0 else { return }
+        guard ticket != 0 else {
+            activeSession?.desiredPrivacy = nil
+            return
+        }
         privacyTask?.cancel()
         activeSession?.privacyBusy = true
         privacyTask = Task {
@@ -1657,19 +2158,21 @@ public final class AuroraMobileStore: ObservableObject {
             let now = Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000)
             let result = aurora_privacy_finish(&privacy, ticket, reply, now)
             guard result.accepted else { return }
+            log.privacyReply(action: action, reply: reply, mismatch: result.mismatch)
             let confirmed = PrivacyProtectionMode.allCases.first { $0.protocolMode == privacy.mode }
             if let confirmed {
                 if confirmed != session.privacyMode || (!session.privacyConfirmed && confirmed == .displayOff) {
                     topology.begin(previous: session.displayInventory?.activeDisplayId, displayOff: confirmed == .displayOff)
                     displayPause?.cancel()
                 }
-                activeSession?.privacyMode = confirmed
             }
-            activeSession?.privacyConfirmed = confirmed != nil
-            activeSession?.privacyBusy = false
             activeSession?.privacyRestoring = privacy.restore_until_ms != 0
             if privacy.mode == Int32(AURORA_PRIVACY_UNSUPPORTED) { activeSession?.device.supportsPrivacy = false }
-            if result.mismatch { showToast(confirmed == nil ? "远端未确认隐私保护状态" : "远端未应用此模式") }
+            if let target = activeSession?.settlePrivacy(action: action, confirmed: confirmed) {
+                requestPrivacy(target.protocolMode)
+                return
+            }
+            if result.mismatch { showToast(confirmed == nil ? "隐私模式切换失败" : "远端未应用此模式") }
             let delay = aurora_privacy_next_read(&privacy, now)
             guard delay > 0 else { return }
             do { try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000) } catch { return }
@@ -1701,10 +2204,11 @@ public final class AuroraMobileStore: ObservableObject {
             let result = aurora_privacy_finish(&privacy, ticket, reply, Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000))
             guard result.accepted else { return }
             savingWallpaper = false
+            log.screensaverReceipt(result.receipt)
             switch result.receipt {
             case Int32(AURORA_PRIVACY_SAVED), Int32(AURORA_PRIVACY_SAVED_LIVE): break
             case Int32(AURORA_PRIVACY_IMAGE_UNSUPPORTED): showToast("被控端暂不支持自定义屏保"); return
-            case Int32(AURORA_PRIVACY_UNCONFIRMED): showToast("保存结果待确认，已保留所选图片"); return
+            case Int32(AURORA_PRIVACY_UNCONFIRMED): showToast("暂未收到保存结果，已保留所选图片"); return
             default: showToast("保存失败，已保留所选图片"); return
             }
             savedWallpaper = choice
@@ -1894,7 +2398,7 @@ public final class AuroraMobileStore: ObservableObject {
         Task {
             guard stillSelected(device, epoch: epoch), terminalSessionId == sid else { return }
             guard await agentClient.writeTerminal(host: host, sessionId: sid, data: cmd + "\n", certSha256Hex: pin) else {
-                if stillSelected(device, epoch: epoch) { showToast("电脑未确认终端写入") }
+                if stillSelected(device, epoch: epoch) { showToast("终端写入失败") }
                 return
             }
             try? await Task.sleep(nanoseconds: 180_000_000)

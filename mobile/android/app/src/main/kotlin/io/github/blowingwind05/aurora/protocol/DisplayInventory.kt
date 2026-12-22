@@ -38,6 +38,8 @@ internal data class DisplayInventory(
     val videoHeight: Int,
     val videoFps: Int,
     val failedId: String? = null,
+    val videoChroma: Int? = null,
+    val canConfigureChroma: Boolean = false,
 ) {
     val active get() = displays.firstOrNull { it.id == activeId && it.ready }
     val available get() = settled && pendingId == null
@@ -134,6 +136,10 @@ internal data class DisplayInventory(
                 pendingId = pending.takeIf { confirmed }, generation = generation.takeIf { confirmed },
                 firstFrame = frame.takeIf { confirmed && hasPending }, affectedId = root.id("displayId"),
                 settled = confirmed && status == "ok", failedId = root.id("failedDisplayId"),
+                videoChroma = (root["videoChroma"] as? JsonPrimitive)?.takeUnless { it.isString }
+                    ?.intOrNull?.takeIf { it == 420 || it == 444 },
+                canConfigureChroma = (root["canConfigureChroma"] as? JsonPrimitive)
+                    ?.takeUnless { it.isString }?.booleanOrNull == true,
                 videoWidth = width, videoHeight = height, videoFps = if (format) fps else 0)
         }.getOrNull()
     }

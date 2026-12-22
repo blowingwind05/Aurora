@@ -15,17 +15,14 @@ Item {
     property string closeFeedback: ""
     property string startupFeedback: ""
     property string sleepFeedback: ""
-    property string muteOnFocusLossFeedback: ""
     property string floatingBallFeedback: ""
     property string fullScreenTopBarRevealFeedback: ""
 
     signal closeToTrayRequested(bool enabled)
     signal startupEnabledRequested(bool enabled)
     signal sleepModeRequested(string mode)
-    signal muteOnFocusLossRequested(bool enabled)
     signal fullScreenFloatingBallRequested(bool enabled)
     signal fullScreenTopBarRevealRequested(bool enabled)
-    signal adaptiveBitrateRequested(bool enabled)
     signal pictureRequested(string key, string value)
 
     readonly property int inset: compact ? 8 : narrow ? 13 : 21
@@ -34,7 +31,6 @@ Item {
     readonly property int fieldWidth: Math.min(235, Math.floor((cards.width - 2 * rowInset) * 0.5))
     readonly property bool closeToTray: preferences !== null && preferences.closeToTray
     readonly property bool startupEnabled: preferences !== null && preferences.startupEnabled
-    readonly property bool muteOnFocusLoss: preferences !== null && preferences.muteOnFocusLoss === true
     readonly property bool fullScreenFloatingBall: !preferences || preferences.fullScreenFloatingBall !== false
     readonly property bool fullScreenTopBarReveal: !preferences || preferences.fullScreenTopBarReveal !== false
     readonly property var sleepModes: ["System", "OnAc", "Always"]
@@ -319,22 +315,6 @@ Item {
             SettingsCard {
                 title: qsTr("串流画面")
                 SettingRow {
-                    id: adaptiveRow
-                    label: qsTr("自适应码率")
-                    SettingsSwitch {
-                        objectName: "adaptiveBitrateSwitch"
-                        Accessible.name: adaptiveRow.label
-                        enabled: !page.updating
-                        checked: !page.preferences || page.preferences.adaptiveBitrateEnabled !== false
-                        onToggled: {
-                            const requested = checked
-                            checked = Qt.binding(() => !page.preferences || page.preferences.adaptiveBitrateEnabled !== false)
-                            page.adaptiveBitrateRequested(requested)
-                        }
-                    }
-                }
-                FieldNote { message: page.preferences ? page.preferences.adaptiveFeedback || "" : "" }
-                SettingRow {
                     id: codecRow
                     label: qsTr("视频编码格式")
                     AuroraSettingChoice {
@@ -402,34 +382,6 @@ Item {
                     }
                 }
                 FieldNote { message: page.sleepFeedback }
-            }
-
-            SettingsCard {
-                title: qsTr("声音")
-
-                SettingRow {
-                    id: focusMuteRow
-                    label: qsTr("串流窗口失去焦点时静音")
-
-                    SettingsSwitch {
-                        objectName: "muteOnFocusLossSwitch"
-                        Accessible.name: focusMuteRow.label
-                        enabled: !page.updating && page.preferences !== null
-                            && typeof page.preferences.muteOnFocusLoss === "boolean"
-                        checked: page.muteOnFocusLoss
-
-                        onToggled: {
-                            const requested = checked
-                            checked = Qt.binding(function() { return page.muteOnFocusLoss })
-                            if (requested !== page.muteOnFocusLoss)
-                                page.muteOnFocusLossRequested(requested)
-                        }
-                    }
-                }
-                FieldNote {
-                    objectName: "muteOnFocusLossFeedback"
-                    message: page.muteOnFocusLossFeedback
-                }
             }
         }
     }

@@ -19,6 +19,11 @@ FocusScope {
     property int heightLimit: session.floatingPanel ? Math.max(0, floatingAbove ? aboveSpace : belowSpace)
         : session.height - toolbarPanelTop - gutter
     readonly property bool controls: session.panelKind === "controls"
+    // Keep quality requests alive across page and popup destruction.
+    StreamQuality {
+        id: qualityState
+        session: panel.session
+    }
     // Keep dismissal state when the panel unloads its contents.
     StreamControlNotices {
         id: controlNotices
@@ -216,6 +221,7 @@ FocusScope {
         StreamControlCenter {
             id: controls
             headerHost: header
+            quality: qualityState
             notices: controlNotices
             session: panel.session
             offerConnectionDetails: panel.offerConnectionDetails

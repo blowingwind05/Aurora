@@ -13,7 +13,7 @@ struct StreamDrawer: View {
 
     private enum Page: String {
         case home = "控制中心", video = "画面", input = "输入", audio = "声音"
-        case privacy = "隐私", safety = "安全", editor = "设置隐私屏保"
+        case stats = "性能统计", privacy = "隐私", safety = "安全", editor = "设置隐私屏保"
     }
 
     @State private var page = Page.home
@@ -40,6 +40,7 @@ struct StreamDrawer: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: compact ? 9 : 14) {
                             switch page {
+                            case .stats: statistics
                             case .video: video
                             case .input: input
                             case .audio: audio
@@ -120,15 +121,74 @@ struct StreamDrawer: View {
             .overlay(alignment: .bottom) { AuroraPalette.line.frame(height: 1) }
     }
 
+    private var latency: String { session.receiveStats?.rttMs.map { "\($0) ms" } ?? "—" }
+
+    private var statistics: some View {
+        let sample = session.receiveStats
+        let warning = sample?.poor == true
+        let tint = warning ? AuroraPalette.signalWarning : AuroraPalette.statusOnline
+        return VStack(spacing: 0) {
+            HStack {
+                Text("网络延迟").foregroundStyle(AuroraPalette.muted)
+                Spacer()
+                if sample != nil {
+                    HStack(spacing: 4) {
+                        StreamIcon(.signal, size: 16)
+                        Text(warning ? "网络较差" : "良好")
+                    }.foregroundStyle(tint)
+                }
+            }.font(.system(size: 13)).padding(.top, size.height <= 370 ? 2 : 6)
+            HStack(spacing: 16) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(session.latencyLabel).font(.system(size: 44, weight: .semibold)).tracking(-1)
+                    if sample?.rttMs != nil { Text("ms").font(.system(size: 16, weight: .medium)) }
+                }.fixedSize()
+                if let sample { LatencyTrend(history: sample.history) }
+                else { Spacer() }
+            }.frame(height: 50).padding(.top, 3).padding(.bottom, size.height <= 370 ? 6 : 9)
+            AuroraPalette.line.frame(height: 1)
+            HStack(spacing: 16) {
+                Text("连接路径").font(.system(size: 12)).foregroundStyle(AuroraPalette.muted)
+                    .frame(width: firstColumnWidth, alignment: .leading)
+                Text(session.mediaPathLabel ?? "—").font(.system(size: 13, weight: .medium))
+                    .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+            }.padding(.vertical, size.height <= 370 ? 7 : 10)
+            AuroraPalette.line.frame(height: 1)
+            LazyVGrid(columns: [
+                GridItem(.fixed(firstColumnWidth), spacing: 16, alignment: .topLeading),
+                GridItem(.flexible(minimum: 0), alignment: .topLeading)
+            ], spacing: size.height <= 370 ? 11 : 15) {
+                metric("接收码率", sample.map { String(format: "%.2f Mbps", Double($0.receivedKbps) / 1000) } ?? "—")
+                metric("网络丢帧", sample?.lossHundredths.map { String(format: "%.2f%%", Double($0) / 100) } ?? "—")
+                metric("画面分辨率", "\(session.frameWidth) × \(session.frameHeight)")
+                metric("接收帧率", sample == nil ? "—" : session.receiveFPSLabel + " FPS")
+                metric("视频编码", "\(session.codecLabel) · \(session.chromaLabel)")
+                metric("平均解码耗时", sample?.decodeUs.map { String(format: "%.1f ms", Double($0) / 1000) } ?? "—")
+            }.padding(.top, size.height <= 370 ? 11 : 15)
+        }
+        .padding(.horizontal, 5).monospacedDigit().foregroundStyle(AuroraPalette.ink)
+    }
+
+    // The same 20 pt margins and 16 pt gutter apply to the route and the grid.
+    private var firstColumnWidth: CGFloat { max(0, width - 40 - 16) * 1.15 / 2.15 }
+
+    private func metric(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.system(size: 12)).foregroundStyle(AuroraPalette.muted).frame(minHeight: 17)
+            Text(value).font(.system(size: 16, weight: .medium)).frame(minHeight: 22)
+        }.accessibilityElement(children: .combine)
+    }
+
     private var home: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 2) {
-                    entry(.video, .monitor, "\(resolutionName(session.pendingResolution ?? profile.resolutionMode)) · \(profile.fps) FPS")
-                    entry(.input, .pointer, session.watchOnly ? "仅观看" : modeName(profile.inputMode))
+                    entry(.video, .monitor, "\(resolutionName(session.choices.resolution ?? session.pendingResolution ?? profile.resolutionMode)) · \(session.choices.fps ?? session.pendingFps ?? session.fps) FPS")
+                    entry(.input, .pointer, session.watchOnly ? "仅观看" : modeName(currentMode))
                     entry(.audio, .volume, audioSummary)
                     entry(.privacy, .privacy, privacySummary)
                     entry(.safety, .shield, safetySummary)
+                    entry(.stats, .signal, latency)
                 }
                 .padding(8).padding(.top, 2)
             }
@@ -218,16 +278,16 @@ struct StreamDrawer: View {
                         }
                     }
                 }
-                if session.switchingDisplay { hint("正在更新显示器…") }
+                if session.switchingDisplay && session.pendingChroma == nil { hint("正在更新显示器…") }
             }
             VStack(alignment: .leading, spacing: 4) {
                 label("分辨率")
-                HStack(spacing: 5) {
-                    ForEach([HostResolutionMode.followHost, .p720, .p1080, .p1440], id: \.rawValue) { mode in
-                        chip(resolutionName(mode), selected: (session.pendingResolution ?? profile.resolutionMode) == mode) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 3), spacing: 5) {
+                    ForEach([HostResolutionMode.followHost, .p720, .p1080, .p1440, .p2160, .fitScreen], id: \.rawValue) { mode in
+                        chip(resolutionName(mode), selected: (session.choices.resolution ?? session.pendingResolution ?? profile.resolutionMode) == mode) {
                             store.updateHostVideo(resolutionMode: mode, from: session)
                         }
-                        .disabled(session.resizePlan(mode) == nil)
+                        .disabled(session.qualityPreview.resizePlan(mode) == nil)
                     }
                 }
             }
@@ -235,33 +295,54 @@ struct StreamDrawer: View {
                 label("帧率")
                 HStack(spacing: 5) {
                     ForEach(StreamPreferences.frameRates, id: \.self) { fps in
-                        chip("\(fps)", selected: (session.pendingFps ?? session.fps) == fps) {
+                        chip("\(fps)", selected: (session.choices.fps ?? session.pendingFps ?? session.fps) == fps) {
                             store.updateHostVideo(fps: fps, from: session)
                         }
-                        .disabled(session.cadenceCommand(fps) == nil)
+                        .disabled(!session.offersFps(fps))
                     }
                 }
             }
-            StreamSlider(title: "视频码率", value: session.pendingBitrateKbps ?? session.bitrateKbps, range: StreamPreferences.bitrateRange, step: 500,
-                         format: { "\(streamMbps($0)) Mbps" }, commit: store.updateHostBitrateKbps)
-            DisclosureGroup("更多分辨率") {
-                HStack(spacing: 6) {
-                    ForEach([HostResolutionMode.fitScreen, .p2160], id: \.rawValue) { mode in
-                        chip(mode.rawValue, selected: (session.pendingResolution ?? profile.resolutionMode) == mode) {
-                            store.updateHostVideo(resolutionMode: mode, from: session)
+            VStack(alignment: .leading, spacing: 4) {
+                label("色度采样")
+                HStack(spacing: 5) {
+                    ForEach(VideoChroma.allCases, id: \.rawValue) { value in
+                        let selected = session.selectedChroma == value
+                        let enabled = session.offersChroma(value, mode: profile.resolutionMode)
+                        chip(value.title, selected: selected) {
+                            store.updateHostVideo(yuv444Enabled: value == .c444, from: session)
                         }
-                        .disabled(session.resizePlan(mode) == nil)
+                        .disabled(!enabled).opacity(enabled || selected ? 1 : AuroraPalette.disabledControlOpacity)
                     }
                 }
+                if let pending = session.choices.chroma ?? session.pendingChroma {
+                    hint("正在切换至 \(pending.title)…")
+                } else if session.displayInventory?.videoChroma == nil {
+                    hint("远端未报告当前色度采样。")
+                } else if session.displayInventory?.canConfigureChroma != true ||
+                            (!session.supports444 && session.displayInventory?.videoChroma == .c420) {
+                    hint("当前设备或编码配置不支持切换色度采样。")
+                }
             }
-            .font(.system(size: 13)).frame(minHeight: 44)
+            StreamSlider(title: "视频码率", value: session.choices.bitrate ?? session.pendingBitrateKbps ?? session.bitrateKbps, range: StreamPreferences.bitrateRange, step: 500,
+                         format: { "\(streamMbps($0)) Mbps" }, commit: store.updateHostBitrateKbps)
+                .disabled(!session.qualityPreview.canAdjustBitrate)
+            Toggle(isOn: Binding(get: { session.choices.adaptive ?? (!session.restoringBitrate && profile.adaptiveBitrate) }, set: { enabled in
+                store.setAdaptiveBitrate(enabled, from: session)
+            })) {
+                Text("自适应码率").font(.system(size: 13, weight: .semibold))
+            }
+            .toggleStyle(.switch).frame(minHeight: 44)
+            .disabled(!session.qualityPreview.canRunAdaptiveBitrate)
+            if session.restoringBitrate { hint("正在恢复手动码率…") }
         }
     }
+
+    private var currentMode: TouchInputMode { session.effectiveInputMode(profile.inputMode) }
 
     private func modeName(_ mode: TouchInputMode) -> String {
         switch mode {
         case .touchpad: return "触控板"
-        case .directTouch: return "直接触控"
+        case .directTouch, .nativeTouch: return mode.shortLabel
         case .gamingVkPlan: return "游戏键位"
         case .virtualGamepad: return "虚拟手柄"
         }
@@ -271,6 +352,7 @@ struct StreamDrawer: View {
         switch mode {
         case .touchpad: return .pointer
         case .directTouch: return .touch
+        case .nativeTouch: return .nativeTouch
         case .gamingVkPlan: return .grid
         case .virtualGamepad: return .gamepad
         }
@@ -282,17 +364,21 @@ struct StreamDrawer: View {
             if session.extendedKeyboardVisible { store.toggleExtendedKeyboard() }
             close()
         }
-        if profile.inputMode != mode { store.updateHostInputMode(mode) }
+        if currentMode != mode { store.updateHostInputMode(mode) }
     }
 
     private var input: some View {
         Group {
             VStack(alignment: .leading, spacing: 5) {
                 label("操控模式")
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 2), spacing: 6) {
-                    ForEach(TouchInputMode.allCases, id: \.rawValue) { mode in
-                        chip(modeName(mode), icon: modeIcon(mode), selected: profile.inputMode == mode) {
-                            selectMode(mode)
+                VStack(spacing: 6) {
+                    ForEach(session.inputModeRows, id: \.self) { row in
+                        HStack(spacing: 6) {
+                            ForEach(row, id: \.self) { mode in
+                                chip(modeName(mode), icon: modeIcon(mode), selected: currentMode == mode) {
+                                    selectMode(mode)
+                                }
+                            }
                         }
                     }
                 }
@@ -302,10 +388,12 @@ struct StreamDrawer: View {
             VStack(spacing: 0) {
                 row("快捷扩展键盘", .keyboard, session.extendedKeyboardVisible ? "已展开" : "已收起",
                     action: toggleKeyboard).disabled(session.watchOnly)
-                toggle("性能统计", .sliders, profile.showCornerStats, store.updateHostCornerStats)
                 #if os(iOS)
                 toggle("同步剪贴板", .clipboard, store.syncClipboard, store.updateClipboardSync)
                     .disabled(!store.canSyncClipboard)
+                if store.syncClipboard {
+                    hint("前台控制时同步新复制的文字和图片。旧版仅同步文字，不同步文件。")
+                }
                 #endif
                 if profile.inputMode == .gamingVkPlan {
                     presetSelector.disabled(session.watchOnly)
@@ -338,12 +426,11 @@ struct StreamDrawer: View {
     }
 
     private var audioSummary: String {
-        let phone = profile.playAudioOnPhone && profile.streamVolumePercent > 0
-        guard session.safety.phase == .ready, let snapshot = session.safety.snapshot else {
-            return phone ? "手机音量 · \(profile.streamVolumePercent)%" : "手机静音"
+        guard session.safety.snapshot != nil else {
+            return profile.playAudioOnPhone ? "手机播放" : "手机静音"
         }
-        if !phone { return snapshot.muted ? "全部静音" : "手机静音" }
-        return "\(snapshot.muted ? "远端静音" : "同步播放") · \(profile.streamVolumePercent)%"
+        if !profile.playAudioOnPhone { return session.safety.selection(.mute) ? "全部静音" : "仅远端播放" }
+        return session.safety.selection(.mute) ? "远端静音" : "同步播放"
     }
 
     private var safetySummary: String {
@@ -352,84 +439,41 @@ struct StreamDrawer: View {
             return "自动解锁已开启"
         }
         let state = session.safety
-        guard state.phase == .ready, let snapshot = state.snapshot else {
-            return state.phase == .unsupported ? "旧端不支持" : "状态未确认"
+        guard let snapshot = state.snapshot else {
+            return "电脑操作"
         }
-        guard snapshot.lockAvailable else { return "结束锁屏不可用" }
-        return snapshot.lockOnEnd ? "结束时锁屏" : "结束锁屏已关"
+        guard snapshot.lockAvailable else { return "电脑操作" }
+        return state.selection(.lock) ? "结束时锁屏" : "结束锁屏已关"
     }
 
-    @ViewBuilder
-    private func hostSwitch(_ setting: SessionSafetySetting, title: String, icon: StreamIcon.Symbol,
-                            unsupported: String) -> some View {
+    private func hostSwitch(_ setting: SessionSafetySetting, title: String, icon: StreamIcon.Symbol) -> some View {
         let state = session.safety
-        if let snapshot = state.snapshot {
-            toggle(title, icon, snapshot[setting]) {
-                store.setSessionSafety(setting, enabled: $0)
-            }
-            .disabled(!state.canChange(setting))
-            if !snapshot.supports(setting) { hint(unsupported) }
-        } else {
-            HStack {
-                rowLabel(title, icon)
-                Spacer()
-                hint(state.phase == .checking ? "确认中" : "不可用")
-            }
-            .foregroundColor(AuroraPalette.muted)
+        return toggle(title, icon, state.selection(setting)) {
+            store.setSessionSafety(setting, enabled: $0)
         }
-    }
-
-    @ViewBuilder
-    private func safetyNotice(_ phase: SessionSafetyState.Phase, gain: Bool = false) -> some View {
-        switch phase {
-        case .inactive:
-            hint(session.watchOnly ? "观看模式下不能更改被控端设置。" : "需要已配对的远控会话。")
-        case .checking, .changing:
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                hint(gain ? "正在确认采集音量…" : "正在等待被控端确认…")
-            }
-        case .unsupported:
-            hint(gain ? "被控端不支持采集音量。" : "被控端不支持即时安全设置。")
-        case .unconfirmed:
-            HStack {
-                hint(gain ? "采集音量未确认。" : "状态未确认，请检查连接和被控端版本。")
-                Spacer(minLength: 4)
-                Button("重试") { store.refreshSessionSafety() }
-                    .foregroundColor(AuroraPalette.strongBlue).frame(minWidth: 44, minHeight: 44)
-            }
-        case .ready: EmptyView()
-        }
+        .disabled(session.watchOnly || !state.canChange(setting))
     }
 
     private var audio: some View {
         VStack(alignment: .leading, spacing: 0) {
-            hostSwitch(.mute, title: "被控端静音", icon: .mute, unsupported: "当前音频路径不支持即时静音。")
-            hostSwitch(.restore, title: "结束后恢复被控端声音", icon: .volume,
-                       unsupported: "被控端不支持结束后保持静音。")
-            safetyNotice(session.safety.phase)
+            hostSwitch(.mute, title: "被控端静音", icon: .mute)
+            hostSwitch(.restore, title: "结束后恢复电脑声音", icon: .volume)
             toggle("同步声音到手机", .volume, profile.playAudioOnPhone, store.updateHostPhoneAudio)
-            StreamSlider(title: "串流音量", value: profile.streamVolumePercent, range: 0...100, step: 1,
-                         format: { "\($0)%" }, live: true, commit: store.updateHostVolume)
-                .disabled(!profile.playAudioOnPhone).opacity(profile.playAudioOnPhone ? 1 : AuroraPalette.disabledControlOpacity).padding(.top, 8)
             if session.safety.phase == .ready || session.safety.phase == .changing {
-                if let gain = session.safety.gain {
-                    StreamSlider(title: "被控端采集音量", value: gain, range: 0...100, step: 1,
+                if let gain = session.safety.desiredGain ?? session.safety.gain {
+                    StreamSlider(title: "采集音量", value: gain, range: 0...100, step: 1,
                                  format: { "\($0)%" }, commit: store.setCaptureGain)
-                        .disabled(!session.safety.canChangeGain).padding(.top, 8)
-                    hint("调节编码前的声音，不改变被控端扬声器音量。")
+                        .disabled(session.watchOnly || !session.safety.canChangeGain).padding(.top, 8)
                 }
-                safetyNotice(session.safety.gainPhase, gain: true)
             }
         }
     }
 
     private var privacySummary: String {
-        if session.privacyRestoring { return "正在恢复显示器…" }
-        if session.privacyBusy { return "正在确认…" }
+        if session.desiredPrivacy == nil && session.privacyRestoring { return "正在恢复显示器…" }
         if !session.device.supportsPrivacy { return "不可用" }
-        if !session.privacyConfirmed { return "未确认" }
-        return session.privacyMode == .off ? "已关闭" : session.privacyMode.rawValue
+        guard let mode = session.selectedPrivacy else { return "" }
+        return mode == .off ? "已关闭" : mode.rawValue
     }
 
     private var privacy: some View {
@@ -438,23 +482,19 @@ struct StreamDrawer: View {
                 label("隐私模式")
                 HStack(spacing: 5) {
                     ForEach(PrivacyProtectionMode.allCases, id: \.rawValue) { mode in
-                        chip(mode.rawValue, selected: session.privacyConfirmed && session.privacyMode == mode) {
+                        chip(mode.rawValue, selected: session.selectedPrivacy == mode) {
                             store.selectPrivacy(mode)
                         }.disabled(mode == .displayOff && !session.privacyDisplayOff)
                     }
                 }
-                .disabled(!session.device.supportsPrivacy || session.privacyBusy || store.savingWallpaper ||
+                .disabled(!session.device.supportsPrivacy || store.savingWallpaper ||
                           session.watchOnly || session.device.certSha256Hex == nil)
                 if session.watchOnly || session.device.certSha256Hex == nil {
                     hint(session.watchOnly ? "观看模式下仅可预览屏保。" : "设备尚未配对，仅可预览屏保。")
                 } else if !session.device.supportsPrivacy {
                     hint("当前连接不支持隐私保护。")
-                } else if session.privacyRestoring {
+                } else if session.desiredPrivacy == nil && session.privacyRestoring {
                     hint("正在恢复显示器并启动隐私屏保…")
-                } else if !session.privacyConfirmed {
-                    hint("隐私保护状态暂未确认。")
-                } else if session.privacyMode == .displayOff {
-                    hint("已关闭物理显示器，当前由虚拟屏独占画面。")
                 }
             }
             row("设置隐私屏保", .image, store.savedWallpaper.title) { page = .editor }
@@ -485,13 +525,12 @@ struct StreamDrawer: View {
             } else if let status = store.unlockStatus {
                 hint(status)
             }
-            hostSwitch(.lock, title: "结束后锁定电脑", icon: .lock, unsupported: "当前桌面不支持结束后锁屏。")
-            safetyNotice(session.safety.phase)
+            hostSwitch(.lock, title: "结束后锁定电脑", icon: .lock)
             row("锁定电脑", .lock) {
                 close()
                 store.requestPower(.lock)
             }
-            .disabled(session.watchOnly)
+            .disabled(!store.canRequestPower(session.device))
         }
     }
 
@@ -612,5 +651,52 @@ private struct StreamSlider: View {
             guard enabled else { return }
             commit(clamp(value + (direction == .increment ? step : -step)))
         }
+    }
+}
+
+private struct LatencyTrend: View {
+    let history: [Int32]
+
+    var body: some View {
+        Canvas { context, size in
+            guard size.width > 16, history.count > 1 else { return }
+            let ceiling = CGFloat(max(30, history.max() ?? 0))
+            let dx = (size.width - 8) / CGFloat(history.count - 1)
+            func point(_ index: Int) -> CGPoint {
+                CGPoint(x: CGFloat(index) * dx, y: size.height * (0.76 - 0.60 * CGFloat(history[index]) / ceiling))
+            }
+            var start = 0
+            while start < history.count {
+                if history[start] < 0 { start += 1; continue }
+                var end = start
+                while end + 1 < history.count && history[end + 1] >= 0 { end += 1 }
+                let last = point(end)
+                if end > start {
+                    var line = Path()
+                    line.move(to: point(start))
+                    for index in (start + 1)...end { line.addLine(to: point(index)) }
+                    context.stroke(line, with: .linearGradient(
+                        Gradient(colors: [AuroraPalette.latencyHalo, AuroraPalette.blue]),
+                        startPoint: .zero, endPoint: CGPoint(x: size.width * 0.42, y: 0)),
+                        style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                    line.addLine(to: CGPoint(x: last.x, y: size.height))
+                    line.addLine(to: CGPoint(x: point(start).x, y: size.height))
+                    line.closeSubpath()
+                    context.fill(line, with: .linearGradient(
+                        Gradient(colors: [AuroraPalette.latencyFill, AuroraPalette.clear]),
+                        startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+                }
+                if end == history.count - 1 {
+                    context.fill(Path(ellipseIn: CGRect(x: last.x-7, y: last.y-7, width: 14, height: 14)),
+                                 with: .color(AuroraPalette.latencyHalo))
+                    context.fill(Path(ellipseIn: CGRect(x: last.x-3, y: last.y-3, width: 6, height: 6)),
+                                 with: .color(AuroraPalette.blue))
+                } else if start == end {
+                    context.fill(Path(ellipseIn: CGRect(x: last.x-1.5, y: last.y-1.5, width: 3, height: 3)),
+                                 with: .color(AuroraPalette.blue))
+                }
+                start = end + 1
+            }
+        }.accessibilityLabel("最近 30 秒网络延迟")
     }
 }

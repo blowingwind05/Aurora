@@ -118,10 +118,22 @@ QVariantMap DisplaySessionController::state() const
 }
 
 std::optional<DisplaySessionController::VideoFormatChange> DisplaySessionController::planVideoFormat(
-    QVariantMap current, QVariantMap requested, const QSize &reportedVideoSize) const
+    QVariantMap current, QVariantMap requested, const QSize &reportedVideoSize, const QString &option) const
 {
     if (!privacyAllowsChanges_() || !displaySnapshot_.value(QStringLiteral("canConfigure")).toBool())
         return {};
+    if (option == "chroma") {
+        const auto value = requested.take("chroma").toString();
+        current.remove("chroma");
+        auto format = AuroraDisplayControls::videoFormat(displaySnapshot_);
+        const int actual = displaySnapshot_.value("videoChroma").toInt();
+        if (current != requested || (value != "420" && value != "444") || !format.valid() || !actual ||
+            !displaySnapshot_.value("canConfigureChroma").toBool() ||
+            displaySnapshot_.contains("pendingDisplayId") || displaySnapshot_.value("status") != "ok")
+            return {};
+        format.chroma = value.toInt();
+        return VideoFormatChange{displaySnapshot_.value("activeDisplayId").toString(), format, actual == format.chroma};
+    }
     const auto previousResolution = current.take(QStringLiteral("resolution")).toString();
     const auto resolution = requested.take(QStringLiteral("resolution")).toString();
     const int previousFps = current.take(QStringLiteral("fps")).toInt();
@@ -219,7 +231,7 @@ bool DisplaySessionController::beginDisplaySwitch(const QString &id, AuroraDispl
     const auto target = id.toUInt();
     if (!context.displayAvailable || !context.controlsAvailable || !privacyAllowsChanges_() ||
         !target || id != QString::number(target) ||
-        ((format.width || format.height || format.fps) && !format.valid()) ||
+        ((format.width || format.height || format.fps || format.chroma) && !format.valid()) ||
         displaySwitch_.active())
         return false;
     if (!displayRequest_.isNull()) {
@@ -231,7 +243,14 @@ bool DisplaySessionController::beginDisplaySwitch(const QString &id, AuroraDispl
         return true;
     }
     const auto active = AuroraDisplayControls::videoFormat(displaySnapshot_);
-    const bool cadence = format.valid() && active.valid() && aurora_cadence_available(
+    if (format.chroma) {
+        const auto plan = planVideoFormat({}, {{"chroma", QString::number(format.chroma)}}, {}, "chroma");
+        if (!plan || plan->displayId != id || !(plan->format == format) || plan->alreadyCurrent)
+            return false;
+        previousChroma_ = displaySnapshot_.value("videoChroma").toInt();
+    }
+    supersededChromaGeneration_ = 0;
+    const bool cadence = !format.chroma && format.valid() && active.valid() && aurora_cadence_available(
         displaySnapshot_.value("canSetFps").toBool(), displaySnapshot_.value("activeDisplayId").toUInt(),
         target, active.width, active.height, format.width, format.height);
     if (!cadence && !transport_.sendDisplayCommand(StreamSession::DisplayPause))
@@ -264,12 +283,19 @@ bool DisplaySessionController::beginDisplaySwitch(const QString &id, AuroraDispl
         if (displaySwitchSequence_ == sequence && displayPausePending_)
             finishDisplaySwitch(SessionControlText::tr("主控播放进程未能暂停鼠标，串流已结束。"), true);
     });
+    armSwitchTimeout();
+    return true;
+}
+
+void DisplaySessionController::armSwitchTimeout()
+{
+    const auto sequence = displaySwitchSequence_;
+    const auto format = displaySwitch_.format();
     QTimer::singleShot(switchTimeoutMs, Qt::PreciseTimer, this, [this, sequence, format] {
         if (displaySwitchSequence_ == sequence && displaySwitch_.active() && !releasePending_ && displaySwitch_.expired())
             finishDisplaySwitch(format.valid() ? SessionControlText::tr("未能确认画面设置，串流已结束。") :
                 SessionControlText::tr("切换显示器超时，串流已结束。"), true);
     });
-    return true;
 }
 
 void DisplaySessionController::beginPausedDisplaySwitch(bool paused)
@@ -318,7 +344,7 @@ bool DisplaySessionController::startDisplayOperation(const QString &operation, c
     Request request{token, Control::Operation::DisplayControl};
     request.display = {operation, id.toUInt(),
         operation == QLatin1String("create") ? (token.data1 ? token.data1 : 1u) : 0u,
-        format.width, format.height, format.fps};
+        format.width, format.height, format.fps, format.chroma};
     if (!transport_.startRequest(Channel::Display, request))
         return false;
 
@@ -397,7 +423,14 @@ void DisplaySessionController::complete(const Control::Result &result)
             const auto id = displaySwitch_.target();
             const auto format = displaySwitch_.format();
             displaySwitch_.clear();
-            if (displaySnapshot_.value("activeDisplayId").toString() == id &&
+            if (format.chroma && !snapshot.isEmpty() && snapshot.value("activeDisplayId").toString() == id &&
+                snapshot.value("status") == "ok" && !snapshot.contains("pendingDisplayId") &&
+                snapshot.value("videoChroma").toInt() == format.chroma) {
+                emit formatChangeFinished(true, false, {});
+                emit changed();
+                return;
+            }
+            if ((!format.chroma || !snapshot.isEmpty()) && displaySnapshot_.value("activeDisplayId").toString() == id &&
                 displaySnapshot_.value("canConfigure").toBool() && beginDisplaySwitch(id, format))
                 return;
             emit formatChangeFinished(false, false, SessionControlText::tr("当前显示器已变化，请重新选择画面设置。"));
@@ -438,6 +471,18 @@ void DisplaySessionController::complete(const Control::Result &result)
             result.status == Control::Status::CapabilityUnavailable)
             return finishDisplaySwitch(SessionControlText::tr("被控端不支持热切换画面。"), false, false, true);
         using Progress = AuroraDisplayControls::SwitchProgress;
+        // A busy host can still report the first frame of the failed transition.
+        // It cannot serve as the boundary for the decoder restoring the old sampling.
+        if (supersededChromaGeneration_ && snapshot.contains("pendingDisplayId") &&
+            snapshot.value("switchGeneration").toUInt() == supersededChromaGeneration_) {
+            const auto sequence = displaySwitchSequence_;
+            QTimer::singleShot(displayPollMs, this, [this, sequence] {
+                if (displaySwitchSequence_ == sequence && displaySwitch_.active() && !releasePending_ &&
+                    !startDisplayOperation(QStringLiteral("configure"), displaySwitch_.target()))
+                    finishDisplaySwitch(SessionControlText::tr("无法重新确认原色度采样。"));
+            });
+            return;
+        }
         const auto progress = displaySwitch_.observe(snapshot, operation == QLatin1String("configure"));
         if (progress == Progress::Applied)
             return finishDisplaySwitch({}, false, true);
@@ -522,6 +567,26 @@ void DisplaySessionController::finishDisplaySwitch(const QString &message, bool 
     displayPausePending_ = false;
     formatPreparationPending_ = false;
     recheckingDisplays_ = false;
+    auto format = displaySwitch_.format();
+    if (format.chroma) {
+        if (!displayRequest_.isNull()) {
+            transport_.cancelRequest(Channel::Display, displayRequest_);
+            clearRequest();
+        }
+        // Keep the input barrier while undoing a presented change. Never replace the worker.
+        if (!applied && !supersededChromaGeneration_ && displaySwitch_.presentationPending() &&
+            displaySnapshot_.value("activeDisplayId").toString() == displaySwitch_.target()) {
+            supersededChromaGeneration_ = displaySwitch_.generation();
+            format.chroma = previousChroma_;
+            ++displaySwitchSequence_;
+            displaySwitch_.begin(displaySwitch_.target(), format);
+            armSwitchTimeout();
+            displayPausePending_ = true;
+            return beginPausedDisplaySwitch(true);
+        }
+        fallback = false;
+        uncertain = false;
+    }
     if (std::exchange(cadenceOnly_, false))
         return settleDisplaySwitch(message, false, applied, false);
     if (uncertain)
@@ -531,10 +596,13 @@ void DisplaySessionController::finishDisplaySwitch(const QString &message, bool 
         emit releaseUnconfirmed();
         return settleDisplaySwitch(SessionControlText::tr("无法确认鼠标已恢复。"), true, false, false);
     }
+    const bool failedChroma = format.chroma && (supersededChromaGeneration_ || !applied);
+    const auto outcome = ReleaseOutcome{failedChroma ? SessionControlText::tr("色度采样切换未成功，已保留原设置。") : message,
+                                        applied && !failedChroma, fallback};
     if (!transport_.displayReleaseNeedsReply())
-        return settleDisplaySwitch(message, false, applied, fallback);
+        return settleDisplaySwitch(outcome.message, false, outcome.applied, outcome.fallback);
 
-    releasePending_ = ReleaseOutcome{message, applied, fallback};
+    releasePending_ = outcome;
     const auto sequence = displaySwitchSequence_;
     QTimer::singleShot(barrierTimeoutMs, Qt::PreciseTimer, this, [this, sequence] {
         if (displaySwitchSequence_ == sequence)
@@ -552,6 +620,8 @@ void DisplaySessionController::confirmDisplayRelease(bool released)
         settleDisplaySwitch(outcome->message, false, outcome->applied, outcome->fallback);
     } else {
         emit releaseUnconfirmed();
+        if (outcome->applied && displaySwitch_.format().chroma)
+            return finishDisplaySwitch(SessionControlText::tr("未能确认色度采样切换。"));
         settleDisplaySwitch(SessionControlText::tr("无法确认鼠标已恢复。"), true, false, false);
     }
 }
@@ -559,6 +629,10 @@ void DisplaySessionController::confirmDisplayRelease(bool released)
 void DisplaySessionController::settleDisplaySwitch(const QString &message, bool uncertain, bool applied, bool fallback)
 {
     const bool configuring = displaySwitch_.format().valid();
+    if (displaySwitch_.format().chroma) {
+        uncertain = false;
+        refreshAfterRejection_ = !applied;
+    }
     const bool refreshInventory = std::exchange(refreshAfterRejection_, false);
     const int requested = std::exchange(fpsAfterSelection_, 0);
     queuedSelection_.clear();

@@ -188,8 +188,14 @@ struct SessionSafetyState: Equatable, Sendable {
     var gainPhase: Phase = .inactive
     var gain: Int?
 
+    var desired: [SessionSafetySetting: Bool] = [:]
+    var desiredGain: Int?
+    func selection(_ setting: SessionSafetySetting) -> Bool {
+        desired[setting] ?? snapshot?[setting] ?? false
+    }
+
     func canChange(_ setting: SessionSafetySetting) -> Bool {
-        phase == .ready && snapshot?.supports(setting) == true
+        (phase == .ready || phase == .changing) && snapshot?.supports(setting) == true
     }
 
     func gainView(_ target: Int) -> aurora_safety_view_t {
@@ -197,7 +203,10 @@ struct SessionSafetyState: Equatable, Sendable {
                            Int32(clamping: target), false)
     }
 
-    var canChangeGain: Bool { phase == .ready && gainPhase == .ready && gainView(-1).available }
+    var canChangeGain: Bool {
+        (phase == .ready || phase == .changing) &&
+            (gainPhase == .ready || gainPhase == .changing) && gainView(-1).available
+    }
 }
 
 struct SessionSafetyPreferences: Codable, Equatable, Sendable {

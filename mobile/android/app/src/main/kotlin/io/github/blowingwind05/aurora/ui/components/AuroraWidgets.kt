@@ -1,7 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.ui.components
 
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Typeface
+import android.os.Build
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import android.graphics.BitmapFactory
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import io.github.blowingwind05.aurora.model.displayHash
+import io.github.blowingwind05.aurora.protocol.readCoverBytes
+import io.github.blowingwind05.aurora.viewmodel.decodeCover
+import java.io.File
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import java.io.ByteArrayOutputStream
@@ -76,15 +89,25 @@ fun AuroraWallpaperImage(
     contentDescription: String? = null,
     contentScale: ContentScale = ContentScale.Crop,
     modifier: Modifier = Modifier,
+    desktopCoverKey: String? = null,
 ) {
     val context = LocalContext.current
-    val cacheKey = customUri ?: wallpaperIdOrAsset
+    val cacheKey = desktopCoverKey?.let { "desktop:$it" } ?: customUri ?: wallpaperIdOrAsset
     var bitmap by remember(cacheKey) { mutableStateOf(bitmapCache.get(cacheKey)) }
 
     LaunchedEffect(cacheKey) {
         if (bitmap != null) return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
+                // Resolve the paired JPEG before considering any preset, including after an upgrade.
+                if (desktopCoverKey != null && desktopCoverKey.matches(Regex("[A-F0-9]{64}"))) {
+                    val file = File(context.cacheDir, "desktop-covers/$desktopCoverKey.jpg")
+                    val image = readCoverBytes(file)?.let(::decodeCover)?.asImageBitmap()
+                    if (image != null) {
+                        bitmapCache.put(cacheKey, image)
+                        return@runCatching image
+                    }
+                }
                 val stream = if (customUri != null) {
                     context.contentResolver.openInputStream(Uri.parse(customUri))
                 } else {
@@ -99,7 +122,7 @@ fun AuroraWallpaperImage(
             }.getOrNull()
         }
         if (loaded != null) {
-            bitmapCache.put(cacheKey, loaded)
+            if (desktopCoverKey == null) bitmapCache.put(cacheKey, loaded)
             bitmap = loaded
         }
     }
@@ -164,15 +187,32 @@ fun AuroraAvatar(
     fontSize: TextUnit = 15.sp,
     modifier: Modifier = Modifier,
     avatarUrl: String = "",
+    cachedKey: String = "",
 ) {
-    val key = "avatar:$avatarUrl"
-    var photo by remember(key) { mutableStateOf(bitmapCache.get(key)) }
-    LaunchedEffect(key) {
+    val context = LocalContext.current
+    val hash = remember(avatarUrl, cachedKey) {
+        if (avatarUrl.isNotEmpty()) displayHash(avatarUrl) else cachedKey
+    }
+    val key = "avatar:$hash"
+    val file = remember(hash) {
+        hash.takeIf { it.matches(Regex("[a-f0-9]{64}")) }?.let { File(context.cacheDir, "avatar-$it.png") }
+    }
+    var photo by remember(key) { mutableStateOf(bitmapCache.get(key) ?: runCatching {
+        file?.takeIf { it.length() in 1L..524288L }?.let {
+            BitmapFactory.decodeFile(it.path)?.asImageBitmap()?.also { image -> bitmapCache.put(key, image) }
+        }
+    }.getOrNull()) }
+    LaunchedEffect(key, avatarUrl) {
         if (photo == null && avatarUrl.isNotEmpty()) {
             val loaded = withContext(Dispatchers.IO) { runCatching { accountAvatar(avatarUrl) }.getOrNull() }
             if (loaded != null) {
                 bitmapCache.put(key, loaded)
                 photo = loaded
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        file?.outputStream()?.use { loaded.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    }
+                }
             }
         }
     }
@@ -186,12 +226,25 @@ fun AuroraAvatar(
         val image = photo
         if (image != null) {
             Image(image, contentDescription = null, modifier = Modifier.size(size), contentScale = ContentScale.Crop)
-        } else Text(
-            text = initial.take(1),
-            color = AuroraColors.StrongBlue,
-            fontSize = fontSize,
-            fontWeight = FontWeight.SemiBold,
-        )
+        } else {
+            // Center the ink, not the line box (Latin and CJK have different bearings).
+            val letter = initial.take(1)
+            Box(Modifier.size(size).semantics { contentDescription = letter }.drawWithCache {
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AuroraColors.StrongBlue.toArgb()
+                    textSize = fontSize.toPx().coerceAtMost(this@drawWithCache.size.minDimension * 0.8f)
+                    typeface = if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false)
+                        else Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                }
+                val bounds = Rect()
+                paint.getTextBounds(letter, 0, letter.length, bounds)
+                onDrawBehind {
+                    drawContext.canvas.nativeCanvas.drawText(
+                        letter, center.x - bounds.exactCenterX(), center.y - bounds.exactCenterY(), paint,
+                    )
+                }
+            })
+        }
     }
 }
 
@@ -254,16 +307,6 @@ fun SpinningRefreshButton(
         AuroraIconButton(AuroraIconKind.Refresh, contentDescription, onClick, modifier)
         return
     }
-    val infinite = rememberInfiniteTransition(label = "refreshSpin")
-    val angle by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 650, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "refreshAngle",
-    )
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -272,12 +315,7 @@ fun SpinningRefreshButton(
             .semantics { this.contentDescription = contentDescription; stateDescription = "正在刷新" }
             .clickable(enabled = !refreshing, role = Role.Button, onClick = onClick),
     ) {
-        AuroraIcon(
-            kind = AuroraIconKind.Refresh,
-            tint = AuroraColors.Muted,
-            size = 20.dp,
-            modifier = Modifier.rotate(angle),
-        )
+        InlineSpinner(size = 20.dp)
     }
 }
 

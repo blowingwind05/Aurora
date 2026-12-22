@@ -6,6 +6,8 @@
   <title>Aurora 手机端原型</title>
   <link rel="stylesheet" href="source/aurora-mobile.css">
   <script src="source/aurora-mobile.js" defer></script>
+  <link rel="stylesheet" href="source/aurora-export-preview.css">
+  <script src="source/aurora-export-preview.js" defer></script>
 </head>
 <body>
   <div class="preview-toolbar" data-preview-toolbar>
@@ -68,13 +70,13 @@
         <header class="page-header"><div class="page-title-group"><button class="icon-button back" type="button" data-back-to-more="settings" aria-label="返回更多"><i class="icon next" aria-hidden="true"></i></button><h1>设置</h1></div></header>
         <h2 class="group-heading">串流</h2>
         <div class="settings-card">
-          <button class="setting-row" type="button" data-open="quality">
-            <span>默认分辨率</span><span class="row-value" data-quality-value>1080p</span><i class="icon next" aria-hidden="true"></i>
+          <button class="setting-row" type="button" data-open="codec">
+            <span>编码格式</span><span class="row-value" data-codec-value>自动</span><i class="icon next" aria-hidden="true"></i>
           </button>
+          <label class="setting-row"><span>HDR</span><input class="switch" type="checkbox" role="switch"></label>
           <button class="setting-row" type="button" data-open="input">
             <span>默认输入方式</span><span class="row-value" data-input-value>触控板</span><i class="icon next" aria-hidden="true"></i>
           </button>
-          <label class="setting-row"><span>显示性能统计</span><input class="switch" data-statistics type="checkbox" role="switch"></label>
         </div>
       </section>
 
@@ -125,6 +127,7 @@
         <div class="settings-card more-card">
           <button class="setting-row" type="button" data-nav="settings"><i class="icon gear" aria-hidden="true"></i><span>设置</span><i class="icon next" aria-hidden="true"></i></button>
           <button class="setting-row" type="button" data-check-update><i class="icon refresh" aria-hidden="true"></i><span>检查更新</span></button>
+          <button class="setting-row" type="button" data-export-logs><i class="icon file-down" aria-hidden="true"></i><span>导出日志</span></button>
           <a class="setting-row" href="https://github.com/blowingwind05/Aurora" target="_blank" rel="noopener noreferrer"><i class="icon github" aria-hidden="true"></i><span>开源地址</span></a>
           <a class="setting-row" href="https://github.com/blowingwind05/Aurora#从极光窗口开始" target="_blank" rel="noopener noreferrer"><i class="icon circle-question-mark" aria-hidden="true"></i><span>帮助</span></a>
           <button class="setting-row" type="button" data-open="feedback"><i class="icon message-square" aria-hidden="true"></i><span>反馈</span><i class="icon next" aria-hidden="true"></i></button>
@@ -170,13 +173,18 @@
 
     <!-- ===== LANDSCAPE STREAM SESSION ===== -->
     <section class="stream" data-view-panel="stream" tabindex="-1" hidden aria-label="书房主机远控">
+      <div class="startup-screen" data-startup-screen hidden>
+        <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12.8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="21 60" transform="rotate(-120 14 14)"/></svg>
+        <strong>正在连接「书房主机」</strong>
+        <span role="status" data-startup-label></span>
+        <button type="button" data-startup-cancel>取消连接</button>
+      </div>
       <div class="stream-stage" data-stream-stage aria-label="远端桌面预览">
         <img src="assets/wallpapers/default/mountain-valley.webp" alt="书房主机桌面预览">
         <div class="remote-cursor" data-remote-cursor aria-hidden="true">
           <svg viewBox="0 0 24 24" width="20" height="20"><path d="M5 3l13.5 10.2-5.7.9 3.1 6.2-2.4 1.2-3.1-6.2-4.4 4.2z" fill="var(--white)" stroke="var(--stream-stage)" stroke-width="1.6" stroke-linejoin="round"/></svg>
         </div>
-        <span class="privacy-badge" data-privacy-badge hidden><i class="icon eye-off" aria-hidden="true"></i><span data-privacy-badge-text>隐私屏保</span></span>
-        <span class="performance" data-performance hidden>1080p · 59.9 FPS · 19.2 Mbps · P2P</span>
+
       </div>
 
       <button type="button" class="unlock-once" data-manual-unlock hidden>
@@ -307,7 +315,7 @@
               <button type="button" class="drawer-menu-item" data-drawer-go="audio">
                 <i class="icon volume" aria-hidden="true"></i>
                 <span class="menu-name">声音</span>
-                <span class="menu-summary" data-summary-audio>同步播放 · 80%</span>
+                <span class="menu-summary" data-summary-audio>同步播放</span>
                 <i class="icon next" aria-hidden="true"></i>
               </button>
               <button type="button" class="drawer-menu-item" data-drawer-go="privacy">
@@ -322,6 +330,12 @@
                 <span class="menu-summary" data-summary-safety>自动解锁已关</span>
                 <i class="icon next" aria-hidden="true"></i>
               </button>
+              <button type="button" class="drawer-menu-item" data-drawer-go="stats">
+                <i class="icon signal" aria-hidden="true"></i>
+                <span class="menu-name">性能统计</span>
+                <span class="menu-summary">8 ms</span>
+                <i class="icon next" aria-hidden="true"></i>
+              </button>
             </div>
 
             <footer class="drawer-footer">
@@ -330,6 +344,32 @@
             </footer>
           </div>
 
+          <section class="drawer-subpage" data-drawer-page="stats" hidden>
+            <div class="stream-vitals">
+              <div class="latency-head">
+                <span>网络延迟</span>
+                <div class="signal-state"><i class="icon signal" aria-hidden="true"></i>良好</div>
+              </div>
+              <div class="latency-reading">
+                <strong>8<small>ms</small></strong>
+                <svg class="latency-trend" viewBox="0 0 308 58" preserveAspectRatio="none" aria-label="最近 30 秒网络延迟">
+                <defs><linearGradient id="latency-fill" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".18"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+                <path data-trend-fill fill="url(#latency-fill)"/>
+                <path vector-effect="non-scaling-stroke" data-trend-line fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+                </svg>
+                <span class="latency-tip" aria-hidden="true"></span>
+              </div>
+            </div>
+            <dl class="stream-metrics">
+              <div><dt>连接路径</dt><dd>Tailscale · P2P</dd></div>
+              <div><dt>接收码率</dt><dd><span data-stat-rate></span> Mbps</dd></div>
+              <div><dt>网络丢帧</dt><dd>0.0%</dd></div>
+              <div><dt>画面分辨率</dt><dd data-stat-size></dd></div>
+              <div><dt>接收帧率</dt><dd><span data-stat-fps></span> FPS</dd></div>
+              <div><dt>视频编码</dt><dd>HEVC · <span data-stat-chroma>4:2:0</span></dd></div>
+              <div><dt>平均解码耗时</dt><dd>2.1 ms</dd></div>
+            </dl>
+          </section>
           <!-- Level-2: Video & Displays -->
           <section class="drawer-subpage" data-drawer-page="video" hidden>
             <div class="drawer-group">
@@ -341,11 +381,13 @@
             </div>
             <div class="drawer-group">
               <span class="drawer-label">分辨率</span>
-              <div class="chip-grid">
+              <div class="chip-grid resolution-grid">
                 <button type="button" class="chip" data-res="跟随主机" aria-pressed="false">跟随主机</button>
                 <button type="button" class="chip" data-res="720p" aria-pressed="false">720p</button>
                 <button type="button" class="chip" data-res="1080p" aria-pressed="true">1080p</button>
                 <button type="button" class="chip" data-res="2K" aria-pressed="false">2K</button>
+                <button type="button" class="chip" data-res="4K" aria-pressed="false">4K</button>
+                <button type="button" class="chip" data-res="铺满全屏" aria-pressed="false">铺满全屏</button>
               </div>
             </div>
             <div class="drawer-group">
@@ -358,11 +400,19 @@
               </div>
             </div>
             <div class="drawer-group">
+              <span class="drawer-label">色度采样</span>
+              <div class="chip-grid two-col">
+                <button type="button" class="chip" data-live-chroma="4:2:0" aria-pressed="true">4:2:0</button>
+                <button type="button" class="chip" data-live-chroma="4:4:4" aria-pressed="false">4:4:4</button>
+              </div>
+            </div>
+            <div class="drawer-group">
               <div class="drawer-label-row">
                 <label for="stream-bitrate" class="drawer-label">视频码率</label>
                 <strong class="drawer-slider-value" data-bitrate-value>25 Mbps</strong>
               </div>
               <input class="drawer-range" type="range" id="stream-bitrate" data-bitrate-slider min="0.5" max="150" step="0.5" value="25">
+              <label class="setting-row"><span>自适应码率</span><input type="checkbox" class="switch" role="switch" data-stream-adaptive checked></label>
             </div>
           </section>
 
@@ -373,6 +423,7 @@
               <div class="chip-grid two-col">
                 <button type="button" class="chip" data-stream-input="触控板" aria-pressed="true"><i class="icon pointer" aria-hidden="true"></i><span>触控板</span></button>
                 <button type="button" class="chip" data-stream-input="直接触控" aria-pressed="false"><i class="icon touch" aria-hidden="true"></i><span>直接触控</span></button>
+                <button type="button" class="chip" data-stream-input="原生触控" aria-pressed="false"><i class="icon native-pen" aria-hidden="true"></i><span>原生触控</span></button>
                 <button type="button" class="chip" data-stream-input="游戏键位" aria-pressed="false"><i class="icon grid" aria-hidden="true"></i><span>游戏键位</span></button>
                 <button type="button" class="chip" data-stream-input="虚拟手柄" aria-pressed="false"><i class="icon gamepad" aria-hidden="true"></i><span>虚拟手柄</span></button>
               </div>
@@ -384,11 +435,6 @@
                 <span class="drawer-row-val" data-keyboard-state>已收起</span>
                 <i class="icon next" aria-hidden="true"></i>
               </button>
-              <label class="drawer-row">
-                <i class="icon sliders" aria-hidden="true"></i>
-                <span class="drawer-row-text"><strong>性能统计</strong></span>
-                <input class="switch" data-stream-stats type="checkbox" role="switch">
-              </label>
               <label class="drawer-row">
                 <i class="icon copy" aria-hidden="true"></i>
                 <span class="drawer-row-text"><strong>同步剪贴板</strong></span>
@@ -407,15 +453,20 @@
               </label>
               <label class="drawer-row">
                 <i class="icon volume" aria-hidden="true"></i>
-                <span class="drawer-row-text"><strong>同步声音到手机</strong></span>
-                <input class="switch" data-sync-audio type="checkbox" role="switch" aria-controls="stream-volume" checked>
+                <span class="drawer-row-text"><strong>结束后恢复电脑声音</strong></span>
+                <input class="switch" type="checkbox" role="switch" checked>
               </label>
-              <div class="stream-volume">
+              <label class="drawer-row">
+                <i class="icon volume" aria-hidden="true"></i>
+                <span class="drawer-row-text"><strong>同步声音到手机</strong></span>
+                <input class="switch" data-sync-audio type="checkbox" role="switch" checked>
+              </label>
+              <div class="capture-volume">
                 <div class="drawer-label-row">
-                  <label for="stream-volume" class="drawer-label">串流音量</label>
-                  <output for="stream-volume" class="drawer-slider-value" data-volume-value>80%</output>
+                  <label for="capture-volume" class="drawer-label">采集音量</label>
+                  <output for="capture-volume" class="drawer-slider-value" data-volume-value>100%</output>
                 </div>
-                <input class="drawer-range" id="stream-volume" type="range" min="0" max="100" step="1" value="80">
+                <input class="drawer-range" id="capture-volume" type="range" min="0" max="100" step="1" value="100">
               </div>
             </div>
           </section>
@@ -509,6 +560,7 @@
         <section data-sheet-panel="device-more" hidden>
           <button class="setting-row" type="button" data-open="device-copy-ip"><i class="icon copy" aria-hidden="true"></i><span>复制 IP 地址</span><span class="row-value" data-ip-count>3 个</span><i class="icon next" aria-hidden="true"></i></button>
           <button class="setting-row" type="button" data-open="device-unlock"><i class="icon key-round" aria-hidden="true"></i><span>自动解锁</span><span class="row-value" data-unlock-state>已保存</span><i class="icon next" aria-hidden="true"></i></button>
+          <button class="setting-row" type="button" data-power="锁屏"><i class="icon lock" aria-hidden="true"></i><span>锁屏</span></button>
           <button class="setting-row" type="button" data-power="重启"><i class="icon rotate-ccw" aria-hidden="true"></i><span>重启</span></button>
           <button class="setting-row" type="button" data-power="关机"><i class="icon power" aria-hidden="true"></i><span>关机</span></button>
         </section>
@@ -531,14 +583,13 @@
 
         <!-- Auto Unlock Setup -->
         <section data-sheet-panel="device-unlock" hidden>
-          <p class="sheet-note" data-unlock-device></p>
           <label class="setting-row" data-device-auto-row><span>锁屏时自动解锁</span><input class="switch" type="checkbox" role="switch" data-device-auto></label>
           <div class="unlock-input-wrap">
             <input class="sheet-input" type="password" data-unlock-input aria-label="解锁密码" autocomplete="off" placeholder="输入锁屏密码">
             <button type="button" class="icon-button quiet" data-unlock-visibility aria-label="显示密码"><img width="17" height="17" src="assets/icons/lucide/eye.svg" alt=""></button>
           </div>
           <div class="sheet-actions">
-            <button class="quiet-text destructive" type="button" data-clear-unlock>清除密码</button>
+            <button class="destructive" type="button" data-clear-unlock>清除密码</button>
             <button class="primary" type="button" data-save-unlock disabled>保存</button>
           </div>
         </section>
@@ -548,16 +599,16 @@
           <div class="sheet-actions"><button class="secondary" type="button" data-cancel>取消</button><button class="danger" type="button" data-power-confirm></button></div>
         </section>
 
-        <section data-sheet-panel="quality" hidden>
-          <button class="setting-row choice" type="button" data-quality="跟随主机" aria-pressed="false">跟随主机</button>
-          <button class="setting-row choice" type="button" data-quality="720p" aria-pressed="false">720p</button>
-          <button class="setting-row choice" type="button" data-quality="1080p" aria-pressed="true">1080p</button>
-          <button class="setting-row choice" type="button" data-quality="2K" aria-pressed="false">2K</button>
+        <section data-sheet-panel="codec" hidden>
+          <button type="button" class="setting-row choice" data-codec="自动" aria-pressed="true">自动</button>
+          <button type="button" class="setting-row choice" data-codec="H.264" aria-pressed="false">H.264</button>
+          <button type="button" class="setting-row choice" data-codec="HEVC" aria-pressed="false">HEVC</button>
+          <button type="button" class="setting-row choice" data-codec="AV1" aria-pressed="false">AV1</button>
         </section>
-
         <section data-sheet-panel="input" hidden>
           <button class="setting-row choice" type="button" data-input="触控板" aria-pressed="true">触控板</button>
           <button class="setting-row choice" type="button" data-input="直接触控" aria-pressed="false">直接触控</button>
+          <button class="setting-row choice" type="button" data-input="原生触控" aria-pressed="false">原生触控</button>
           <button class="setting-row choice" type="button" data-input="游戏键位" aria-pressed="false">游戏键位</button>
           <button class="setting-row choice" type="button" data-input="虚拟手柄" aria-pressed="false">虚拟手柄</button>
         </section>

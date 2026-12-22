@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ClipboardSyncEngine.h"
+#include "ClipboardEndpoint.h"
 
 #include <QClipboard>
 #include <QCryptographicHash>
@@ -112,7 +113,7 @@ LocalClipboardAdapter nativeLocalClipboardAdapter()
     return {readNative, [](const QString &text) {
         QGuiApplication::clipboard()->setText(text);
         return QString{};
-    }};
+    }, [] {return std::make_shared<ClipboardEndpoint>();}};
 }
 
 ClipboardSyncEngine::ClipboardSyncEngine(LocalClipboardAdapter local, RemoteClipboardTransport remote, QObject *parent)

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-// Both functions are called from the main GUI thread.
-void startMacUpdater();
+#include <functional>
+
+// GUI thread only. Supply both hooks for the lifetime of the application.
+bool startMacUpdater(std::function<bool()> busy = {}, std::function<void()> available = {});
 bool checkMacUpdates();

@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.protocol
 
-import android.net.ssl.SSLSockets
-import android.os.Build
 import io.github.blowingwind05.aurora.core.AuroraNative
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -26,17 +22,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.ByteArrayOutputStream
-import java.io.EOFException
 import java.io.IOException
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.security.MessageDigest
-import javax.net.ssl.SSLSocket
 import java.util.Base64
-import java.util.concurrent.atomic.AtomicLong
-import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 class AuroraAgentClient(private val identityStore: AuroraIdentityStore) {
     // The TCP address may be a local relay. Its identity is always the remote host's.
@@ -73,11 +60,11 @@ class AuroraAgentClient(private val identityStore: AuroraIdentityStore) {
     data class RemoteFileEntry(val name: String, val path: String, val isDir: Boolean, val size: Long, val modTime: Long)
     data class DownloadChunk(val bytes: ByteArray, val offset: Long, val totalSize: Long, val eof: Boolean, val sha256: String)
 
-    private val nextId = AtomicLong(1)
-    private val json = Json { ignoreUnknownKeys = true }
-
     suspend fun queryCapabilities(endpoint: Endpoint): AgentCapabilities? = safely {
-        val result = rpc(endpoint, "system.capabilities")
+        capabilities(rpc(endpoint, "system.capabilities"))
+    }
+
+    private fun capabilities(result: JsonObject) =
         AgentCapabilities(
             result.text("hostname"), result.text("os"), result.text("arch"), result.text("agentVersion"),
             result.getValue("features").jsonArray.mapTo(mutableSetOf()) {
@@ -90,7 +77,6 @@ class AuroraAgentClient(private val identityStore: AuroraIdentityStore) {
                     display["refreshRate"]?.jsonPrimitive?.doubleOrNull ?: 0.0, display.flag("virtual"))
             }.orEmpty(), result.text("protocol"),
         )
-    }
 
     suspend fun queryLockState(endpoint: Endpoint): LockState =
         queryLockStateSnapshot(endpoint).reportedLockState
@@ -165,7 +151,7 @@ class AuroraAgentClient(private val identityStore: AuroraIdentityStore) {
         withChannel(endpoint) {
             var offset = 0
             do {
-                context.ensureActive()
+                currentCoroutineContext().ensureActive()
                 val end = offset + minOf(CHUNK_SIZE, bytes.size - offset)
                 val result = request("fs.upload", buildJsonObject {
                     put("path", remotePath)
@@ -186,7 +172,7 @@ class AuroraAgentClient(private val identityStore: AuroraIdentityStore) {
             var offset = 0L
             var totalSize: Long? = null
             do {
-                context.ensureActive()
+                currentCoroutineContext().ensureActive()
                 val result = request("fs.download", buildJsonObject {
                     put("path", remotePath); put("offset", offset); put("maxBytes", CHUNK_SIZE)
                 })
@@ -214,77 +200,21 @@ class AuroraAgentClient(private val identityStore: AuroraIdentityStore) {
             withChannel(endpoint) { request(method, params) }
         } ?: throw IOException("Companion request timed out")
 
-    // Use one fresh context per connection. Only chunks of a single transfer share a live socket.
-    private suspend fun <T> withChannel(endpoint: Endpoint, action: Channel.() -> T): T {
-        require(endpoint.host.isNotBlank() && endpoint.port in 1..65535)
-        val expected = requireNotNull(AuroraNative.certificatePin(endpoint.pin))
-        val context = currentCoroutineContext()
-        context.ensureActive()
-        val identity = identityStore.loadExisting() ?: throw IOException("Missing paired client identity")
-        val tls = AuroraProtocolClient.createPinnedMutualTlsContext(identity, expected)
-        val host = endpoint.host.removeSurrounding("[", "]")
-        return suspendCancellableCoroutine { continuation ->
-            val transport = Socket()
-            continuation.invokeOnCancellation { runCatching { transport.close() } }
-            try {
-                val result = transport.use {
-                    transport.connect(InetSocketAddress(host, endpoint.port), 3000)
-                    transport.soTimeout = 5000
-                    (tls.socketFactory.createSocket(transport, host, endpoint.port, true) as SSLSocket).use { socket ->
-                        socket.enabledProtocols = socket.supportedProtocols.filter {
-                            it == "TLSv1.2" || it == "TLSv1.3"
-                        }.toTypedArray()
-                        if (Build.VERSION.SDK_INT >= 29 && SSLSockets.isSupportedSocket(socket)) {
-                            SSLSockets.setUseSessionTickets(socket, false)
-                        }
-                        socket.startHandshake()
-                        val session = socket.session
-                        try {
-                            // Also reject a pinned TLS listener that never requested a client certificate.
-                            require(session.localCertificates?.firstOrNull() == identity.certificate)
-                            val leaf = session.peerCertificates.first().encoded
-                            val digest = MessageDigest.getInstance("SHA-256").digest(leaf)
-                            require(MessageDigest.isEqual(digest, expected))
-                            Channel(socket, context).action()
-                        } finally {
-                            session.invalidate()
-                        }
-                    }
-                }
-                continuation.resume(result)
-            } catch (error: Exception) {
-                continuation.resumeWithException(error)
+    internal suspend fun clipboardSession(endpoint: Endpoint, run: suspend (ClipboardLink) -> Unit) =
+        withContext(Dispatchers.IO) {
+            withChannel(endpoint) {
+                val caps = capabilities(request("system.capabilities"))
+                require(caps.supportsClipboard && "clipboardV3" in caps.features)
+                run(subscribe())
             }
         }
-    }
 
-    private inner class Channel(socket: SSLSocket, val context: CoroutineContext) {
-        private val input = socket.inputStream.buffered()
-        private val output = socket.outputStream.buffered()
-
-        fun request(method: String, params: JsonObject): JsonObject {
-            context.ensureActive()
-            val id = nextId.getAndIncrement()
-            val frame = buildJsonObject {
-                put("jsonrpc", AuroraNative.agentRpcVersion())
-                put("id", id)
-                put("method", method)
-                put("params", params)
-            }.toString().encodeToByteArray()
-            require(frame.size < MAX_FRAME_BYTES)
-            output.write(frame)
-            output.write(10)
-            output.flush()
-            val response = ByteArrayOutputStream()
-            while (true) {
-                val next = input.read()
-                if (next < 0) throw EOFException("Missing JSON-RPC newline")
-                if (next == 10) break
-                if (response.size() >= MAX_FRAME_BYTES) throw IOException("JSON-RPC response too large")
-                response.write(next)
-            }
-            val envelope = json.parseToJsonElement(response.toByteArray().decodeToString(throwOnInvalidSequence = true)).jsonObject
-            return companionResult(envelope, id)
+    private suspend fun <T> withChannel(endpoint: Endpoint, action: suspend AgentSocket.() -> T): T {
+        currentCoroutineContext().ensureActive()
+        val identity = identityStore.loadExisting() ?: throw IOException("Missing paired client identity")
+        return AgentSocket(AgentTransport(endpoint, identity)).use { socket ->
+            socket.connect()
+            socket.action().also { socket.finish() }
         }
     }
 
@@ -328,6 +258,5 @@ class AuroraAgentClient(private val identityStore: AuroraIdentityStore) {
 
         const val DEFAULT_PORT = 43827
         private const val CHUNK_SIZE = 48 * 1024
-        private const val MAX_FRAME_BYTES = 4 * 1024 * 1024
     }
 }

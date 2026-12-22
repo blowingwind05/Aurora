@@ -2,6 +2,8 @@
 #pragma once
 
 #include "NativeDevicePresence.h"
+#include "DesktopLog.h"
+#include "HomePreview.h"
 #include "pairing/client/TailnetExchange.h"
 #include "pairing/client/ClientGrantCache.h"
 #include "pairing/host/EmbeddedPairingHost.h"
@@ -39,13 +41,15 @@ class NativeDesktop final : public QObject
     Q_OBJECT
 
 public:
-    NativeDesktop(const QString &version, const QString &dataDirectory, StreamSessionWindow &streamWindow);
+    NativeDesktop(const QString &version, const QString &dataDirectory, StreamSessionWindow &streamWindow,
+                  DesktopLog &log);
     ~NativeDesktop() override;
     const QVariantMap &state() const { return snapshot; }
 
     void start(bool packaged);
     void activate(const QString &page = {});
     void requestExit();
+    bool updateBusy() const;
     void saveAutoUnlock(const QString &deviceId, int epoch, bool enabled, const QString &password);
     void clearUnlockPassword(const QString &deviceId, int epoch);
     Q_INVOKABLE void setFullScreenFloatingBall(bool enabled);
@@ -75,7 +79,7 @@ private:
     void tryWallpaperRoute();
     void checkWallpaperRoute();
     void releaseWallpaperPreview();
-    void finishWallpaperPreview(bool updated);
+    void finishWallpaperPreview(Aurora::Wallpaper::FetchResult result);
     bool wallpaperRouteCurrent() const;
     void initializePairingHost();
     void refreshPairingHost(bool confirmed = false);
@@ -99,11 +103,12 @@ private:
         std::optional<QDeadlineTimer> deviceDeadline;
     };
     void startTailnetRefresh(RefreshTarget target);
-    void finishTailnetRefresh(const QString &text, bool failed);
+    void finishTailnetRefresh(const QString &text, bool failed, const char *reason = "StatusUnavailable");
     void checkDeviceRefresh();
     quint64 nextTailnetStatusGeneration() const;
     void readTailnet(bool showRefresh = true);
     void receiveTailnetStatus(quint64 generation, const aurora::tailscale::StatusResult &result);
+    void applyTailnetStatus(quint64 generation, const aurora::tailscale::StatusResult &result);
     bool handleTailnetAction(const QString &action, const QJsonObject &request);
     enum class TailnetChange { Logout, Provider, Profile };
     struct TailnetIntent
@@ -224,6 +229,7 @@ private:
         QDeadlineTimer statusDeadline{6000};
         std::optional<quint64> verificationGeneration;
         bool routesVerified = false;
+        QPointer<QTimer> startupRace;
         bool waitingForEncoder = false;
         bool launched = false;
         bool streamingConfirmed = false;
@@ -233,6 +239,8 @@ private:
         bool pairingAttempted = false;
         bool clientGrantRequired = false;
         bool clientGranted = false;
+        bool triedCachedGrant = false;
+        bool grantRetried = false;
         QDeadlineTimer clientGrantDue{QDeadlineTimer::Forever};
         QQueue<Aurora::Discovery::StreamHost> routes;
         std::optional<Aurora::Discovery::StreamHost> pendingRouteSwitch;
@@ -259,6 +267,7 @@ private:
     };
 
     const QString directory;
+    DesktopLog &diagnostics;
     StreamSessionWindow &sessionWindow;
     std::unique_ptr<Aurora::LocalSecretStore> secretStore_;
     std::optional<aurora::tailscale::AccountIdentity> signingOutAccount_;
@@ -266,6 +275,7 @@ private:
     Aurora::Preferences::StreamPreferences streamPreferences;
     Aurora::Platform::HostSleepPrevention sleepPrevention;
     QVariantMap snapshot;
+    HomePreview homePreview;
     DesktopTray tray;
     std::unique_ptr<Aurora::Platform::StartupRegistration> startup;
     std::unique_ptr<Aurora::Host::LifecycleController> host;
@@ -284,6 +294,12 @@ private:
     HostProvisionFailure hostProvisionFailure = HostProvisionFailure::None;
 #endif
     std::unique_ptr<Aurora::Wallpaper::HostWallpaperUpdater> hostWallpaper;
+#ifdef Q_OS_WIN
+    QTimer serviceWallpaperPoll;
+    QString serviceWallpaperSession;
+#elif defined(Q_OS_MACOS)
+    QTimer hostWallpaperPoll;
+#endif
     bool devicesForeground = false;
     std::unique_ptr<NativeDevicePresence> localPresence;
     QString hostSettingsSession;
@@ -318,6 +334,7 @@ private:
     std::unique_ptr<Aurora::Ui::AvatarLoader> accountAvatar;
     bool avatarVisible = false;
     QTimer tailnetPoll;
+    QDeadlineTimer discoveryWarmup{0};
     QTimer tailnetSwitchRetry;
     QTimer deviceRefreshPoll;
     std::optional<TailnetRefresh> manualRefresh;
@@ -358,6 +375,8 @@ private:
     bool refreshAfterRetirement = false;
     std::unique_ptr<Aurora::Session::SessionSupervisor> sessionSupervisor;
     std::optional<Connection> connection;
+    mutable bool hostStreamObserved = false;
+    mutable QDeadlineTimer deferHostUpdate{0};
     std::unique_ptr<aurora::tailscale::EmbeddedStatusClient> systemPathObserver;
     Aurora::Session::StreamPath streamPath;
     QElapsedTimer pathClock;
@@ -414,6 +433,8 @@ private:
     struct RouteCheck {
         QHostAddress tailnetAddress;
         QDeadlineTimer nextCheck{0};
+        QByteArray hostPin;
+        QByteArray grantInstance;
     };
     QHash<QString, RouteCheck> checkedPublicIpv6Peers;
     QTimer clientGrantRenewal;
@@ -427,7 +448,7 @@ private:
         QString deviceId;
         aurora::tailscale::AccountIdentity account;
         int epoch;
-        Aurora::Stream::Control::Operation operation;
+        QString action;
         QQueue<Aurora::Discovery::StreamHost> routes;
         std::optional<Aurora::Discovery::StreamHost> selected;
         quint64 relayRequest = 0;
@@ -460,6 +481,7 @@ private:
     std::unique_ptr<Aurora::Wallpaper::PreviewClient> wallpaperClient;
     QString wallpaperStream;
     QElapsedTimer wallpaperClock;
+    QTimer wallpaperWake;
     QHash<QString, qint64> wallpaperChecked;
     std::optional<WallpaperAttempt> wallpaperAttempt;
     bool exitAfterSession = false;

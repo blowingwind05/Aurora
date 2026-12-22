@@ -5,12 +5,16 @@ import XCTest
 
 final class StreamClipboardTests: XCTestCase {
     @MainActor
-    private final class Board: StreamPasteboard {
+    private final class Board: ImagePasteboard {
         var revision = 3
         var value: String? = "before"
         var reads = 0
         var writes = [String]()
-        func readPlainText() -> String? { reads += 1; return value }
+        func readItem() -> ClipboardItem? {
+            reads += 1
+            return value.map { ClipboardItem(kind: Int32(ACB_TEXT), data: Data($0.utf8)) }
+        }
+        func writePNG(_ data: Data) { XCTFail("unexpected PNG") }
         func write(_ text: String) { writes.append(text); value = text; revision += 1 }
     }
 
@@ -31,106 +35,54 @@ final class StreamClipboardTests: XCTestCase {
             XCTAssertFalse(StreamClipboard.plainTypes([plain, other]))
         }
         let limit = String(repeating: "é", count: Int(ACB_MAX_BYTES) / 2)
-        XCTAssertTrue(aurora_clipboard_needs_digest(StreamClipboard.sample(limit)))
+        XCTAssertNotNil(ClipboardItem(kind: Int32(ACB_TEXT), data: Data(limit.utf8)).offer(id: UUID().uuidString))
         for invalid in ["", "a\0b", limit + "a"] {
-            XCTAssertFalse(aurora_clipboard_needs_digest(StreamClipboard.sample(invalid)))
+            XCTAssertNil(ClipboardItem(kind: Int32(ACB_TEXT), data: Data(invalid.utf8)).offer(id: UUID().uuidString))
         }
-        var hash = StreamClipboard.sample("abc").sha256
-        XCTAssertEqual(withUnsafeBytes(of: &hash) { Array($0.prefix(4)) }, [0xba, 0x78, 0x16, 0xbf])
     }
 
     @MainActor
-    func testFreshBaselineDenialAndNewCopy() async {
-        let board = Board()
-        var remote = "existing remote"
-        var gets = 0
-        var sent = [String]()
-        let sync = StreamClipboard(board: board, current: { true }, get: {
-            gets += 1
-            return remote
-        }, set: { text in sent.append(text); return true })
-        defer { sync.stop() }
-        sync.start()
-        await waitFor { gets == 1 }
-        XCTAssertTrue(board.writes.isEmpty)
-        XCTAssertEqual(board.reads, 0)
-        remote = "new remote"
-        sync.poll()
-        await waitFor { board.writes == [remote] }
-        sync.changed()
-        XCTAssertEqual(board.reads, 0)
-        board.value = nil
-        board.revision += 1
-        sync.changed()
-        sync.changed()
-        sync.poll()
-        XCTAssertEqual(board.reads, 1)
-        XCTAssertTrue(sent.isEmpty)
-        board.value = "new local"
-        board.revision += 1
-        sync.changed()
-        await waitFor { sent == ["new local"] }
-        XCTAssertEqual(board.reads, 2)
-    }
-
-    @MainActor
-    func testLosingAuthorizationStopsBothDirections() async {
+    func testBaselineDenialEchoAndFocus() throws {
         let board = Board()
         var allowed = true
-        var requests = 0
-        let sync = StreamClipboard(board: board, current: { allowed }, get: {
-            requests += 1
-            return "baseline"
-        }, set: { _ in XCTFail("Unexpected write after revocation"); return false })
-        sync.start()
-        await waitFor { requests == 1 }
+        var frames = [Data]()
+        var stops = 0
+        let session = StreamClipboardSession(board: board, current: { allowed })
+        let channel = ClipboardChannel(current: { allowed }, revision: { board.revision },
+            apply: { [weak session] item, revision in session?.apply(item, at: revision) == true },
+            send: { data, _ in frames.append(data) }, cancel: { stops += 1 },
+            transfer: { _, _, _ in throw URLError(.unsupportedURL) })
+        session.attach(channel)
+        session.changed()
+        XCTAssertEqual(board.reads, 0)
+        XCTAssertTrue(frames.isEmpty)
+        board.value = nil
+        board.revision += 1
+        session.changed()
+        session.changed()
+        XCTAssertEqual(board.reads, 1)
+        board.value = "fresh"
+        board.revision += 1
+        session.changed()
+        XCTAssertEqual(board.reads, 2)
+        let id = UUID().uuidString
+        let stale = #"{"jsonrpc":"2.0","id":3,"result":{"ok":true,"offer":{"kind":"text","text":"old","size":3,"id":"\#(id)"}}}"#
+        try channel.receive(Data(stale.utf8), revision: board.revision)
+        XCTAssertTrue(board.writes.isEmpty)
+        let change = #"{"jsonrpc":"2.0","method":"clipboard.changed","params":{"ok":true,"offer":{"kind":"text","text":"abc","size":3,"id":"\#(id)"}}}"#
+        try channel.receive(Data(change.utf8), revision: board.revision)
+        session.changed()
+        XCTAssertEqual(board.writes, ["abc"])
+        XCTAssertEqual(board.reads, 2)
+        XCTAssertEqual(frames.count, 3)
         allowed = false
-        board.revision += 1
-        sync.changed()
-        XCTAssertFalse(sync.enabled)
+        try channel.receive(Data(change.utf8), revision: board.revision)
+        session.stop()
+        XCTAssertEqual(stops, 1)
+        XCTAssertEqual(board.writes, ["abc"])
         allowed = true
-        sync.poll()
-        XCTAssertEqual(requests, 1)
-        XCTAssertEqual(board.reads, 0)
-        XCTAssertTrue(board.writes.isEmpty)
-    }
-
-    @MainActor
-    func testLateReadAndResumeDoNotTransferHistory() async {
-        let board = Board()
-        var suspended: CheckedContinuation<String?, Never>?
-        var reads = 0
-        let first = StreamClipboard(board: board, current: { true }, get: {
-            reads += 1
-            if reads == 1 { return "baseline" }
-            return await withCheckedContinuation { suspended = $0 }
-        }, set: { _ in XCTFail("Unexpected upload"); return false })
-        first.start()
-        await waitFor { reads == 1 }
-        first.poll()
-        await waitFor { suspended != nil }
-        first.stop()
-        board.value = "copied while inactive"
-        board.revision += 1
-        var resumed = false
-        let next = StreamClipboard(board: board, current: { true }, get: {
-            resumed = true
-            return "other device"
-        }, set: { _ in XCTFail("Historical upload"); return false })
-        defer { next.stop() }
-        next.start()
-        suspended?.resume(returning: "stale")
-        await waitFor { resumed }
+        let next = StreamClipboardSession(board: board, current: { allowed })
         next.changed()
-        XCTAssertEqual(board.reads, 0)
-        XCTAssertTrue(board.writes.isEmpty)
-    }
-
-    @MainActor
-    private func waitFor(_ condition: () -> Bool) async {
-        for _ in 0..<100 where !condition() {
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        XCTAssertTrue(condition())
+        XCTAssertEqual(board.reads, 2)
     }
 }

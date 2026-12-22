@@ -60,6 +60,36 @@ void SessionSupervisor::synchronizePlaybackPreferences(SessionPlaybackSettings s
     emit videoSettingsChanged();
 }
 
+bool SessionSupervisor::canConfigureChroma() const
+{
+    if (!decoderChromaAvailable_ || !hasWindowsVideo() || !canUseSessionControls() || videoChange_ ||
+        controls_.display().blocksPlaybackReplacement() || controls_.bitrate().changing())
+        return false;
+    const auto state = displayState();
+    return state.value("canConfigure").toBool() && state.value("canConfigureChroma").toBool() &&
+        state.value("status") == "ok" && !state.contains("pendingDisplayId") &&
+        state.contains("videoChroma") && AuroraDisplayControls::videoFormat(state).valid();
+}
+
+void SessionSupervisor::updateVideoChroma()
+{
+    if (!hasWindowsVideo() || controls_.display().switchActive())
+        return;
+    const auto state = displayState();
+    if (state.value("status") == "ok" && !state.contains("pendingDisplayId") &&
+        !state.value("switchUnconfirmed").toBool() && state.contains("videoChroma"))
+        confirmedChroma_ = state.value("videoChroma").toString();
+    if (initialChromaPending_ && canConfigureChroma()) {
+        initialChromaPending_ = false;
+        const auto saved = view_.sessionPreferences.value("chroma").toString();
+        if ((saved == "420" || saved == "444") && saved != confirmedChroma_) {
+            reconfigureVideo({view_.launchOptions, view_.sessionPreferences}, QStringLiteral("chroma"));
+            return;
+        }
+    }
+    emit videoSettingsChanged();
+}
+
 bool SessionSupervisor::reconfigureVideo(SessionPlaybackSettings settings, const QString &option)
 {
     if (videoChange_)
@@ -85,12 +115,20 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
 
     auto previous = confirmedVideoSettings_.toVariantMap();
     auto replacement = settings.sessionPreferences.toVariantMap();
+    const bool chroma = videoOption_ == "chroma" ||
+        (videoOption_.isEmpty() && replacement.value("chroma") != previous.value("chroma"));
+    if (chroma) {
+        videoOption_ = QStringLiteral("chroma");
+        initialChromaPending_ = false;
+        if (!allowHotFormat || !canConfigureChroma())
+            return reject(tr("当前会话不支持切换色度采样。"));
+    }
     const int requestedKbps = replacement.take(QStringLiteral("bitrate")).toInt();
     const int savedKbps = previous.take(QStringLiteral("bitrate")).toInt();
     const auto changePlan = aurora_video_change_plan_build(
         platform_ == Stream::RuntimePlatform::Windows, allowHotFormat, previous == replacement,
         requestedKbps, savedKbps, controls_.bitrate().liveLimitKbps());
-    if (changePlan.try_bitrate) {
+    if (!chroma && changePlan.try_bitrate) {
         using Change = SessionControl::BitrateSessionController::Change;
         switch (controls_.bitrate().requestChange(requestedKbps, savedKbps)) {
         case Change::Unchanged: return false;
@@ -106,8 +144,8 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
         }
     }
 
-    if (changePlan.try_format) {
-        if (const auto plan = controls_.display().planVideoFormat(previous, replacement, reportedVideoSize_)) {
+    if (changePlan.try_format && (!chroma || requestedKbps == savedKbps)) {
+        if (const auto plan = controls_.display().planVideoFormat(previous, replacement, reportedVideoSize_, videoOption_)) {
             const auto action = aurora_video_format_action(plan->alreadyCurrent, canUseSessionControls(),
                 controls_.bitrate().changing(), controls_.privacy().allowsDisplayChanges(),
                 controls_.display().blocksPlaybackReplacement());
@@ -129,6 +167,8 @@ bool SessionSupervisor::applyVideoSettings(SessionPlaybackSettings settings, boo
         }
     }
 
+    if (chroma)
+        return reject(tr("无法切换色度采样，已保留原设置。"));
     const auto action = aurora_video_replacement_action(videoOptionKey(videoOption_).constData(),
         platform_ == Stream::RuntimePlatform::MacOS, worker_ && quitAfterPlayback_,
         controls_.allowsPlaybackReplacement(), settings.launchOptions.value(QStringLiteral("quit-after")).toString() == QLatin1String("on"), controls_.safety().hasPendingAudioGainWrite());
@@ -205,6 +245,8 @@ void SessionSupervisor::finishVideoFormatChange(bool applied, bool fallback, con
     auto settings = std::move(videoChange_->requested);
     videoChange_.reset();
     if (result.commit == AURORA_VIDEO_COMMIT_FORMAT) {
+        if (videoOption_ == "chroma")
+            confirmedChroma_ = settings.sessionPreferences.value("chroma").toString();
         const auto actualBitrate = confirmedVideoSettings_.value(QStringLiteral("bitrate"));
         view_.launchOptions = std::move(settings.launchOptions);
         view_.sessionPreferences = std::move(settings.sessionPreferences);
@@ -220,6 +262,8 @@ void SessionSupervisor::finishVideoFormatChange(bool applied, bool fallback, con
 
 bool SessionSupervisor::restoreVideoFormat()
 {
+    if (videoOption_ == "chroma")
+        return false;
     if (!videoChange_ || videoChange_->step != VideoStep::UpdatingFormat || !hasWindowsVideo() ||
         resolved_.certificateSha256.size() != 32 || !canRestartVideo() || quitAfterPlayback_)
         return false;

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "WindowsClipboardPipeClient.h"
 
-#include <QCoreApplication>
+#include "ClipboardEndpoint.h"
+#include <QGuiApplication>
+#include <QImage>
+#include <QRandomGenerator>
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QLocalServer>
@@ -82,12 +85,28 @@ bool systemAccount()
 
 int main(int argc, char **argv)
 {
-    QCoreApplication app(argc, argv);
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QGuiApplication app(argc, argv);
     PipeFixture pipe;
     bool concealed = false;
     int reads = 0, writes = 0;
     QString clipboard;
     CompanionPlatform platform;
+    bool screenLocked = true;
+    int imageWrites = 0;
+    qint64 revision = 1;
+    auto imageBoard = std::make_unique<QMimeData>();
+    platform.clipboardEndpoint = [&] {
+        return std::make_shared<Aurora::ClipboardEndpoint>(Aurora::ClipboardAccess{
+            [&] { return revision; }, [&] { return imageBoard.get(); },
+            [&](QMimeData *value) { ++imageWrites; ++revision; imageBoard.reset(value); },
+            [](const QMimeData *) { return false; }, {}});
+    };
+    platform.lockState = [&](bool &locked, bool &supported) {
+        locked = screenLocked;
+        supported = true;
+        return QString{};
+    };
     platform.readClipboard = [&](QString &out) {
         require(QThread::currentThread() == app.thread(), "Clipboard read on wrong thread");
         ++reads;
@@ -118,6 +137,55 @@ int main(int argc, char **argv)
     pipe.accept();
     const auto text = QString::fromUtf8("one\n\"two\" \xe9\x9b\xaa");
     const QJsonObject get{{"id", 1}, {"method", "clipboard.get"}};
+    QJsonObject sync{{"id", 4}, {"method", "clipboard.sync"}, {"params", QJsonObject{{"scope", "peer"}}}};
+    require(!pipe.request(sync)["ok"].toBool(), "Peer parameters supplied a service scope");
+    sync.insert("scope", "123");
+    const auto blocked = pipe.request(sync);
+    require(blocked["ok"].toBool() && blocked["result"].toObject() == QJsonObject{{"ok", false}},
+            "Locked sync response lost its endpoint envelope");
+    // A single pipe exchange carries a full PNG, including embedded newlines.
+    screenLocked = false;
+    sync.insert("binary", true);
+    sync.insert("length", 0);
+    sync.insert("params", QJsonObject{});
+    require(pipe.request(sync)["result"].toObject()["ok"].toBool(), "No binary session");
+    QImage photo(1200, 900, QImage::Format_RGBA8888);
+    QRandomGenerator random(771);
+    for (int y=0; y<photo.height(); ++y)
+        random.fillRange(reinterpret_cast<quint32 *>(photo.scanLine(y)), photo.width());
+    imageBoard = std::make_unique<QMimeData>();
+    imageBoard->setImageData(photo);
+    ++revision;
+    QJsonObject offer;
+    for (int i=0; i<100 && offer.isEmpty(); ++i) {
+        offer = pipe.request(sync)["result"].toObject()["offer"].toObject();
+        if (offer.isEmpty()) QThread::msleep(10);
+    }
+    require(offer["size"].toInt() > 3*1024*1024 && !offer.contains("inline"), "Expected PNG metadata only");
+    sync.insert("params",QJsonObject{{"pull",offer["id"]}});
+    const auto download = pipe.request(sync);
+    const int size = download["length"].toInt();
+    require(size == offer["size"].toInt() && !download["result"].toObject()["chunk"].toObject().contains("data"),
+            "PNG was split or embedded in JSON");
+    await([&]{ return pipe.peer->bytesAvailable() >= size; }, "No PNG body");
+    const auto bytes = pipe.peer->read(size);
+    require(QImage::fromData(bytes).convertToFormat(photo.format())==photo, "Incorrect PNG");
+    const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    offer.insert("id",id);
+    sync.insert("params",QJsonObject{{"offer",offer}});
+    require(pipe.request(sync)["result"].toObject()["pull"]==id, "No upload request");
+    sync.insert("params",QJsonObject{{"chunk",QJsonObject{{"id",id},{"offset",0}}}});
+    sync.insert("length",size);
+    pipe.peer->write(QJsonDocument(sync).toJson(QJsonDocument::Compact)+'\n'+bytes.left(71));
+    pipe.peer->write(bytes.mid(71));
+    auto uploaded = pipe.reply(4);
+    require(uploaded["length"].toInt(-1)==0 && uploaded["result"].toObject()["applied"]==id,
+            "Binary upload not acknowledged");
+    require(imageWrites==1 && imageBoard->imageData().value<QImage>().convertToFormat(photo.format())==photo,
+            "Binary upload changed image");
+    screenLocked = true;
+    require(pipe.request({{"id", 5}, {"method", "clipboard.close"}, {"scope", "123"}})["ok"].toBool(),
+            "Pipe scope teardown failed");
     const QJsonObject set{{"id", 2}, {"method", "clipboard.set"}, {"text", text}};
     const auto frame = QJsonDocument(set).toJson(QJsonDocument::Compact);
     pipe.peer->write(frame.left(6));
@@ -148,7 +216,7 @@ int main(int argc, char **argv)
     require(pipe.server.listen(pipe.name), "Cannot restart fixture server");
     pipe.accept();
     require(pipe.request(set).value("ok").toBool(), "Client failed to reconnect");
-    pipe.peer->write(QByteArray(512 * 1024, 'x'));
+    pipe.peer->write(QByteArray(Aurora::Host::ClipboardFrameLimit, 'x'));
     await([&] { return pipe.peer->state() == QLocalSocket::UnconnectedState; }, "Unterminated oversized frame accepted");
     pipe.accept();
     // Hold the GUI event loop while a complete request is waiting for clipboard dispatch.

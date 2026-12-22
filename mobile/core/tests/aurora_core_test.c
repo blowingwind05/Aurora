@@ -115,7 +115,7 @@ static void test_nist_aes_gcm_and_cbc_crypto(void) {
 static void test_moonlight_bridge_wol_and_vkplan(void) {
     /* Verify real upstream moonlight-common-c linkage */
     const char* launch_q = aurora_ml_get_launch_query_params();
-    assert(launch_q != NULL && strlen(launch_q) > 0);
+    assert(launch_q && !strcmp(launch_q, "&corever=1&auroraBatch=1"));
     char fields[AURORA_LAUNCH_FIELDS_SIZE];
     assert(aurora_mobile_launch_fields(fields, sizeof(fields), 2560, 1440, 144, true, true, true, true, 1));
     assert(strstr(fields, "&localAudioPlayMode=0&surroundAudioInfo=4128774"));

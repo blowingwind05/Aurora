@@ -26,7 +26,7 @@ class DisplaySessionTest {
     private val wide = first.copy(displays = first.displays.map { it.copy(width = 2560, height = 1600) })
     private val configure = "operation=configure&id=7&width=1152&height=720&fps=60"
 
-    private class Fixture(scope: CoroutineScope, timeout: Long = 3000) {
+    private class Fixture(scope: CoroutineScope, timeout: Long = 3000, initial: Int? = null) {
         var state = ActiveStreamSession(AuroraDevice("host", "Host", online = true),
             HostStreamProfile("host"), "127.0.0.1", 55000, streamEpoch = 1)
         val writes = mutableListOf<String>()
@@ -38,6 +38,9 @@ class DisplaySessionTest {
         val finished = mutableListOf<Boolean>()
         val modes = mutableListOf<HostResolutionMode>()
         var supported = true
+        var supports444 = true
+        var rendered = true
+        val sampling = mutableListOf<Int>()
         private val requests = Channel<CompletableDeferred<DisplayInventory?>>(Channel.UNLIMITED)
         val controller = DisplaySession(1, scope, { state }, { request ->
             writes += request.query
@@ -48,7 +51,8 @@ class DisplaySessionTest {
         }, { state = it }, { saved += it }, { generation, frame -> barriers += generation to frame }, { notices += it },
             prepareResize = { w, h, fps -> prepared += Triple(w, h, fps); supported },
             armResize = { gen, frame, w, h, fps -> armed += listOf(gen.toLong(), frame, w.toLong(), h.toLong(), fps.toLong()) },
-            finishResize = { finished += it }, saveResolution = { modes += it })
+            finishResize = { finished += it; it && rendered }, saveResolution = { modes += it },
+            supports444 = { _, _, _ -> supports444 }, saveChroma = { sampling += it }, initialChroma = initial)
 
         suspend fun next(query: String): CompletableDeferred<DisplayInventory?> {
             val result = requests.receive()
@@ -60,6 +64,74 @@ class DisplaySessionTest {
             next(query).complete(snapshot)
             yield()
         }
+    }
+
+    @Test fun chromaRequiresRemoteSamplingAndRenderedFrameInBothDirections() = runTest {
+        for (target in listOf(444, 420)) {
+            val original = if (target == 444) 420 else 444
+            for ((rendered, reported) in listOf(true to target, false to target, true to original, true to null)) {
+                val f = Fixture(backgroundScope)
+                f.rendered = rendered
+                val current = wide.copy(videoChroma = original, canConfigureChroma = true)
+                f.controller.start()
+                advanceTimeBy(801)
+                f.reply("operation=list", current)
+                runCurrent()
+                f.controller.chroma(f.state, target)
+                assertEquals(original, f.state.videoChroma)
+                assertEquals(target, f.state.pendingChroma)
+                f.reply("operation=configure&id=7&width=1920&height=1080&fps=60&chroma=$target",
+                    current.copy(settled = false, pendingId = "7", generation = 5, firstFrame = 40L))
+                advanceTimeBy(351)
+                assertTrue(f.sampling.isEmpty())
+                assertEquals(1, f.armed.size)
+                f.reply("operation=list", current.copy(videoChroma = reported))
+                runCurrent()
+                val success = rendered && reported == target
+                assertEquals(if (success) listOf(target) else emptyList<Int>(), f.sampling)
+                assertEquals(if (success) target else original, f.state.videoChroma)
+                assertNull(f.state.pendingChroma)
+                assertTrue(f.modes.isEmpty())
+                f.reply("operation=list", current.copy(videoChroma = reported))
+                runCurrent()
+                assertEquals(if (success) target else original, f.state.videoChroma)
+                f.controller.close()
+            }
+        }
+    }
+
+    @Test fun preferredSamplingAppliesOnceAndDoesNotRetryRejection() = runTest {
+        val f = Fixture(backgroundScope, initial = 444)
+        val current = wide.copy(videoChroma = 420, canConfigureChroma = true)
+        f.controller.start()
+        advanceTimeBy(801)
+        f.reply("operation=list", current)
+        f.next("operation=configure&id=7&width=1920&height=1080&fps=60&chroma=444")
+            .completeExceptionally(ResizeRejected())
+        f.reply("operation=list", current)
+        runCurrent()
+        assertEquals(420, f.state.videoChroma)
+        assertNull(f.state.pendingChroma)
+        assertTrue(f.sampling.isEmpty())
+        assertEquals(1, f.writes.count { it.startsWith("operation=configure") })
+        f.controller.close()
+    }
+
+    @Test fun missingOrUnsupportedChromaCannotSendConfigure() = runTest {
+        val f = Fixture(backgroundScope)
+        f.supports444 = false
+        f.controller.start()
+        advanceTimeBy(801)
+        f.reply("operation=list", wide.copy(videoChroma = 420, canConfigureChroma = true))
+        runCurrent()
+        assertFalse(f.state.canConfigureChroma)
+        f.controller.chroma(f.state, 444)
+        assertTrue(f.prepared.isEmpty())
+        assertNull(DisplayQuery.build("configure", "7", wide, 60, chroma = 422))
+        assertNull(DisplayQuery.build("cadence", "7", wide, 60, chroma = 444))
+        assertNull(first.videoChroma)
+        assertFalse(first.canConfigureChroma)
+        f.controller.close()
     }
 
     @Test fun resizeUsesActiveAspectAndOnlyCommitsAfterPresentation() = runTest {

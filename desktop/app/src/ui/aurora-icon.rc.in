@@ -1,2 +1,3 @@
 // SPDX-License-Identifier: GPL-3.0-only
 1 ICON "@CMAKE_CURRENT_SOURCE_DIR@/../Assets/Aurora.ico"
+201 RCDATA "@CMAKE_CURRENT_BINARY_DIR@/handoff/AuroraUpdateRunner.exe"

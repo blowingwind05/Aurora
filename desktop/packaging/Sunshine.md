@@ -32,7 +32,7 @@ $tailnet = Join-Path $env:TEMP ('aurora-tailnet-' + [guid]::NewGuid())
     -SunshineDirectory $hostRuntime.FullName -TailscaleDirectory $tailnet -Qmake $qmake -Setup
 
 $portable = (Resolve-Path 'dist/Aurora-0.8-source-integrated').Path
-$setup = 'dist/Aurora-0.8-source-integrated-setup/AuroraSetup.exe'
+$setup = 'dist/Aurora-0.8-source-integrated-setup/Aurora-0.8.0-Setup.exe'
 ./desktop/packaging/Artifact-Checksums.ps1 -Path $portable -Verify
 ./desktop/packaging/Artifact-Checksums.ps1 -Path $setup -Verify
 $zip = Join-Path (Resolve-Path 'dist').Path 'Aurora-Windows-x64-portable.zip'

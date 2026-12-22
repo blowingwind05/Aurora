@@ -1,19 +1,10 @@
 # 即时码率与实时画质协议
 
-[协议总览](README.md) · [连接与会话授权](connection.md) · [协议验收](verification.md)
+[协议总览](README.md) · [连接与会话授权](connection.md) · [协议一致性](verification.md)
 
-串流控制中心的画质区只保留分辨率、帧率、码率和自适应码率开关。编码、解码和 HDR 保留在主设置中。以下说明同一会话内的热调流程，各编码器的真机表现仍待验收。
-
-1. **即时码率调整**：在不中断播放、不重建 RTSP 的前提下，调整当前视频编码预算（最高可达独立的 **150 Mbps** 实时上限）。
-2. **同连接热切分辨率与帧率**。支持快速调帧的宿主在画面尺寸不变时保留键鼠和解码器。分辨率变化或切换显示器时才需要同步新的输入坐标。
-
-两套控制均复用当前已验证路径上的配对 mTLS 连接；其中 Windows 端通过**活动播放进程的私有控制通道**直接收发命令，不再为每次拖动滑块拉起临时子进程。
-
----
+即时码率、分辨率、帧率和色度调整沿当前会话的已验证路径发送配对 HTTPS 请求。控制通道与进程边界见[运行时协议](runtime.md)。
 
 ## 一、独立热调上限与预算模型
-
-过去即时码率只能向下压低，因为 RTSP 协商的起播码率同时充当了上限。现在两者彻底解耦：
 
 - **起播码率与热调上限分离**：已配对的 `/launch` 与 `/resume` 请求附带可选参数 `auroraVideoBitrateLimitKbps=150000`。起播仍按用户当前画质设定的 RTSP 预算配置初始编码器；但实时调整允许的范围扩展到 `max(initial_kbps, live_ceiling_kbps)`（上限 **150000 kbps**，下限 **500 kbps**）。
 - **向后兼容**：老客户端不带该参数时，实时上限退回起播预算；老宿主则安全忽略该参数。
@@ -22,11 +13,9 @@
 
 核心定义：[aurora_bitrate.h](../../shared/protocol/aurora_bitrate.h) · [VideoBitrateControl.h](../../desktop/runtime/host/VideoBitrateControl.h)
 
----
+## 二、即时码率协议（`v2`）
 
-## 二、当前在线的即时码率协议（`v2`）
-
-### 宿主如何应用码率
+### 编码器生效条件
 
 | 宿主与编码器 | 生效方式 |
 | --- | --- |
@@ -41,10 +30,7 @@
 
 控制请求沿当前会话已选路径发往 `POST /aurora-video-bitrate-v2`（请求体必须为空），复用已固定的宿主证书和客户端 mTLS 证书。
 
-- **Windows**：桌面端通过与活跃 `AuroraStream` 进程之间的私有控制通道（`aurora-control/1,request` / `result`，单请求上限 512 字节、最多 5 个在途请求）发送指令，播放进程直接复用已验真的会话目标发起配对 HTTPS 请求；仅旧版运行时回退到独立子进程。
-- **macOS**：直接由播放进程内的后台线程执行，并与 Windows 共用同一份 `BitrateSessionController` 状态机。
-
-查询参数严格校验（拒绝空值、前导零、重复字段、未知字段或非空请求体）：
+查询参数按下表顺序编码。拒绝空值、非规范整数、重复或未知字段和非空正文。`kbps` 的语法范围为 1 至 2147483647，宿主另行校验实际协商范围，超出预算返回 `rejected`。
 
 | 操作 | Query 格式 | 说明 |
 | --- | --- | --- |
@@ -57,7 +43,7 @@
 
 - 成功确认行（HTTP 200）：
   - 查询：`status <session> <requested_kbps> <encoder_kbps> <max_kbps> <revision>`
-  - 设置：`applied <session> <requested_kbps> <encoder_kbps> <max_kbps> <revision>`（客户端严格校验 `revision == old + 1`、`session` 与 `requested_kbps` 完全一致，且 `encoder_kbps <= requested_kbps <= max_kbps`）
+  - 设置：`applied <session> <requested_kbps> <encoder_kbps> <max_kbps> <revision>`（客户端严格校验 `revision == old + 1`、`session` 与 `requested_kbps` 完全一致，且 `requested_kbps <= max_kbps`。`encoder_kbps` 取值为 1–999999，允许因取整高于请求预算）
 - 业务/暂态单词响应（HTTP 200）及 HTTP 状态处理：
 
 | 响应 / 状态 | 被控端含义 | 主控端行为 |
@@ -70,7 +56,7 @@
 | `stale` | 会话令牌或 `revision` 已过期（例如被并发或重连取代）。 | 清理过期状态；若当前播放仍有效则重新查询。 |
 | `rejected` / `failed` | 目标超出协商上限，或驱动拒绝重配置（保留上次确认值）。 | 保持播放并展示原因，保留原有持久化偏好。 |
 | `unsupported` / 已验真 404 | 宿主明确报告当前编码器不支持动态重配置，或经固定证书验真的旧宿主缺少端点。 | 标记不可热调，保持播放，不自动重连。 |
-| `unavailable` / 传输失败 | 编码器重建中或连接异常。 | 保留画面并按退避重查（或终止失效授权）；证书错误与超时各自独立归类，绝不混作 `unsupported`。 |
+| `unavailable` / 传输失败 | 编码器重建中或连接异常。 | 保留画面并按退避策略重查（或终止失效授权）；证书错误与超时各自独立归类，绝不混作 `unsupported`。 |
 | HTTP 400 / 403 | 报文格式非法（400）或客户端证书无权访问（403）。 | 分别按协议错误 / 鉴权失败处理，不触发静默重连。 |
 
 ### 3. 单槽并发与乱序防护
@@ -79,40 +65,45 @@
 - **超时后的确认**：若已开始的请求超时返回 `pending`，编码线程稍后成功时仍会更新远端确认值并清空槽位。主控通过后续 `status` 拿到真实确认值；即使用户重新选择与本地旧偏好相同的数值，只要与远端当前确认值不同，仍可合法发起新变更。
 - **采集/编码器重建恢复**：内部编码器短暂重建时调用 `detach()` 暂停控制并返回 `unavailable`，重建完成时通过 `resume_target()` 延续上次确认的编码器目标，新 RTSP 串流则重新初始化会话预算。
 
-> **暂缓提案说明（会话绑定 v3）**：曾规划过将码率令牌改由 `/launch` / `/resume` 响应字段（`AuroraVideoBitrateVersion`、`AuroraVideoBitrateSession`）直接下发，并在 `status` 查询也强制携带 `session` 的表单体协议（`application/x-www-form-urlencoded`，请求体上限 128 字节，`v`/`action`/`session`/`revision`/`kbps`）。该提案目前暂缓，主仓统一使用上述 `v2` 协议，Sunshine 端也保持对应实现；未来启用 v3 时，旧版未携带启动令牌的请求将统一返回 `stale`。
-
----
-
-### 4. 桌面与手机主控的弱网自适应
+### 4. 弱网自适应
 
 四端共用[收帧统计和自适应算法](../../shared/session/aurora_adaptive.cpp)。Windows 和 macOS 通过[码率控制器](../../desktop/runtime/stream/session-control/BitrateSessionController.cpp)调度，Android 和 iOS 通过[移动串流桥接层](../../mobile/core/src/aurora_moonlight_bridge.c)采样。只有播放已经开始，且已配对宿主通过 v2 返回有效的当前码率、上限和修订号，才会自动调整。没有该能力时保持用户选定的参数，不为自动调节重连。
 
-手机端在可控会话中默认启用自适应，关闭角落实时统计不影响采样。每秒检查一次本地样本，同一个采样窗口只参与一次决策。首次需要调节依据时读取宿主状态，之后缓存到写入或切屏、调帧为止。写入后重新读取状态，手动设置优先并暂停自动调整 5 秒。仅观看模式不发调节命令。
+手机端默认启用，按设备记忆，关闭时恢复手动上限。仅在被控端确认后保存关闭状态。色度切换期间暂停自适应调节，完成后重新采样。关闭角落实时统计不影响采样。每秒检查一次本地样本，同一个采样窗口只参与一次决策。首次需要调节依据时读取宿主状态，之后缓存到写入或切屏、调帧为止。写入后重新读取状态，手动设置优先并暂停自动调整 5 秒。仅观看模式不发调节命令。
 
-用户选择的码率是当前会话的恢复上限。实际编码预算允许暂时降低。自动调整不修改设备偏好、分辨率、帧率或 FEC 比例。控制中心保留用户目标，连接详情的「自适应目标」只在已确认的临时目标与用户目标不同期间显示。「接收码率」仍指收到的视频载荷。即使 4K 60 FPS 只设 5 Mbps，清晰度下降本身也不会触发调整。
+用户选择的码率是恢复上限。自动调整只改变临时预算，不改写设备码率偏好、分辨率、帧率或 FEC 比例。接收码率指实际收到的视频载荷。
 
 | 条件 | 当前动作 |
 | --- | --- |
 | 正常采样 | 复用约每秒一次的接收统计。Windows 使用现有 `aurora-connection/1`，Mac 在播放进程读取带单调时间戳的同一份统计。相邻样本不足 700 ms 不计，间隔超过 3 秒重建基线。 |
 | 持续拥塞 | 以最近 30 秒最小 RTT 为基线。排队增量至少达到 25 ms 和基线一半两者中的较大值，同时网络丢帧率达到 2%，或收到弱网标记且丢帧率达到 15%，连续两次才下调。 |
-| 明显排队但丢帧少 | 满足延迟条件、增量至少 80 ms、载荷达到编码目标一半、解码未超出接收帧间隔时，可先降一次，避免把一次路径延迟变化当作持续拥塞。 |
-| 降低与恢复 | 每次按当前预算与接收载荷的相对比例估算，下降约 20% 至 50%，下限 500 kbps，两次下调至少相隔 2 秒。连续六个有负载的健康样本后才上调，每次增加 12.5% 或 500 kbps 中较大者，至少间隔 3 秒，受用户目标和协商上限共同约束。 |
+| 明显排队但丢帧少 | 满足延迟条件、增量至少 80 ms、载荷达到编码目标一半、解码未超出接收帧间隔时，连续两次满足时可降一次，健康样本出现后才允许再次仅因排队下调。 |
+| 降低与恢复 | 每次按当前预算与接收载荷的相对比例估算，下降约 20% 至 50%，下限 500 kbps，两次下调至少相隔 2 秒。下调后至少等待 6 秒，连续六个健康样本后才上调，每次增加 12.5% 或 500 kbps 中较大者，至少间隔 3 秒，受用户目标和协商上限共同约束。 |
 | 手动调整、过期及失败 | 切屏、画质协商、采集音量写入或已有请求在途时让出控制权。手动码率确认后替换恢复上限。自动写入复用令牌、revision 和状态回读，失败后退避 10 秒，不触发保存或重连。 |
 
-此处的丢帧是视频接收端统计的缺帧，无法还原网络原始丢包率。没有新样本时不外推。当前协议未增加逐帧到达确认、在途字节窗口和动态 FEC。若以后扩展，应区分收包、组帧、解码和呈现四个时间点，预算仍由宿主统一扣除音频与纠错开销。
+丢帧率按接收端缺失的视频帧统计，与网络丢包率分开。没有新样本时不外推。
 
-## 三、同连接热切换分辨率与帧率
+## 三、显示器、分辨率、帧率与色度
 
-支持 `canConfigure` 的会话可以在当前连接修改编码分辨率和帧率。桌面提供 **30 / 60 / 120 / 144 FPS**，协议接受 30 到 240 的整数。画面切换要等待新画面呈现，期间可能有短暂停帧。
+[显示控制协议](../../shared/protocol/aurora_display_wire.c)通过空体 `POST /aurora-session-displays` 传递查询参数。响应体最多 32 KiB。
+
+| `operation` | 字段约束 |
+| --- | --- |
+| `list` | 仅查询清单。 |
+| `select`、`remove` | 提供非零显示器 `id`，不携带画面参数。 |
+| `create` | 不携带 `id`。带请求编号 `request` 时使用 `/aurora-session-displays-v2`，只有经固定证书验证的 404 才回退到 `operation=create`。 |
+| `configure`、`cadence` | 提供非零 `id` 和完整的 `width`、`height`、`fps`。只有 `configure` 可带 `chroma`。 |
+
+宽度为 320–7680，高度为 200–4320，宽高均为偶数。帧率为 30–240 的整数。主控根据清单中的 `canConfigure`、`canSetFps` 和 `canConfigureChroma` 判断支持的操作。
 
 | 同屏调整 | 宿主处理 |
 | --- | --- |
 | Windows NVENC 仅改帧率 | 保留采集对象，优先调用原生重配置更新帧率和 VBV。驱动拒绝后才尝试创建另一编码器。 |
 | Windows Intel QSV 仅改帧率 | 先准备候选，libavcodec 63 及以上优先在当前编码器提交新帧率，提交失败再用候选。 |
 | Windows 其他帧率调整和分辨率调整 | 在现有采集对象上试编码。未残留测试帧的候选可以接手，更新采集节奏与输入映射。无法复用时仍可重建本地视频管线。 |
-| macOS | 在可用的 ScreenCaptureKit 路径上准备新采集与编码器。VideoToolbox 限 SDR 4:2:0，软件编码限 H.264 SDR 4:2:0。 |
+| macOS | 在可用的 ScreenCaptureKit 路径上准备新采集与编码器。VideoToolbox 限 SDR 4:2:0，软件编码的色度能力按 H.264 SDR 路径单独判断。 |
 
-主控保留协商时的编码格式。H.264、HEVC 8/10 位和 AV1 Main 8/10 位均要求解码器能确认实际呈现。没有开放 4:4:4 格式热调。以上是实现路径，未完成各硬件组合的实机验收。
+主控保留协商的编码格式。H.264、HEVC 8/10 位和 AV1 Main 8/10 位均要求解码器能确认实际呈现。
 
 ### 1. 只调帧率
 
@@ -124,20 +115,33 @@ POST /aurora-session-displays?operation=cadence&id=10&width=1920&height=1080&fps
 
 宿主发送新模式首个真实关键帧后确认帧率。若先收到 pending，主控通过 list 查询结果，确认后仅通知播放器调整帧队列节奏。此过程无需暂停鼠标、重建解码器或等待回传呈现帧号。主控等待 5 秒后仍未确认则短暂提示，继续播放。后台显示器查询正在进行时，先等查询完成再使用最新能力。刷新率未知或低于目标时允许尝试，内容实际更新速度仍取决于屏幕和采集源。
 
-### 2. 改分辨率或与旧宿主协商
+### 2. 会话内色度采样与分辨率切换
+
+主控和被控通过同一个显示器接口切换 4:2:0 与 4:4:4。例如，保持当前屏幕、分辨率、帧率和编码格式，切换为 4:4:4 时发送
+
+```http
+POST /aurora-session-displays?operation=configure&id=10&width=1920&height=1080&fps=60&chroma=444
+```
+
+- `chroma` 只允许出现在 `configure` 中。可选值为 `420` 和 `444`。省略时保留已确认的色度，避免调整帧率或尺寸时退回 4:2:0。
+- 清单的 `videoChroma` 是当前实际色度，`canConfigureChroma` 是本次编码会话支持的切换能力。主控还需要确认本地解码与呈现能力。相同宽高和帧率不能替代色度确认。
+- 宿主预备新编码器，检查目标关键帧后交接。主控以新帧呈现和宿主状态确认结果，成功后保存设备偏好。失败保留原值，必要时在当前连接内请求恢复，不能为切色度重启播放进程。
+- 桌面主控当前的 4:4:4 路径使用 8 位 SDR 软件解码和 D3D11 或 Metal 呈现。强制硬解及 HDR 不开放。Windows 宿主按编码器实际探测结果开放，macOS 宿主仅在支持的 H.264 SDR 软件编码路径开放。手机按平台解码器能力判断。
+
+#### 画面切换时序
 
 为了防止分辨率变化瞬间鼠标点击落偏到旧坐标，热切画质复用了显示器切换的同步屏障协议（详见 [DisplaySessionController.cpp](../../desktop/runtime/stream/session-control/DisplaySessionController.cpp) 与 [AuroraStreamSessionProtocol.h](../../desktop/runtime/stream/AuroraStreamSessionProtocol.h)）：
 
 ```text
   主控控制器 (DisplaySessionController)         播放进程 (AuroraStream)         被控端 (AuroraHost)
   ──────────────────────────────────           ───────────────────────         ──────────────────
-  1. 校验隐私已关闭、无在途音量写、格式合法
+  1. 确认未处于或请求 display-off、无在途音量写、格式合法
      若目标与当前一致 → 立即完成并返回
   2. 发送 aurora-display/1,pause ───────────► 暂停转发本地鼠标输入
      ◄─────────────────── aurora-display/1,paused (2.2s 超时)
-  3. 发送 aurora-video-format-prepare,<w,h,fps> ► 预备解码/渲染目标格式
+  3. 发送 aurora-video-format-prepare,<w,h,fps[,chroma]> ► 预备解码/渲染目标格式
      ◄─────────── aurora-video-format-prepared (2.2s 超时)
-  4. 经配对 HTTPS 调用 /aurora-session-displays?operation=configure ──────────► 预检目标尺寸与帧率
+  4. 经配对 HTTPS 调用 /aurora-session-displays?operation=configure ──────────► 预检目标尺寸、帧率与色度
                                                                                 原地调整或交接编码器
      ◄────────────────────────────── 返回切换代号 (generation) 与首帧号 ───────┘  (保留码率与音频)
   5. 发送 aurora-display/1,present,<gen>,<frame> ► 等待新帧真正渲染呈现
@@ -153,7 +157,7 @@ POST /aurora-session-displays?operation=cadence&id=10&width=1920&height=1080&fps
 改分辨率时，若已确认新画面和输入映射，宿主实际帧率低于请求值不会导致重连。主控使用宿主回报的有效帧率。
 
 - **明确拒绝**：如果播放组件回复 `aurora-video-format-prepare-denied`，或宿主明确不支持该组合，且原画面和输入映射仍然有效，控制器释放输入，保留原配置并提示原因，不自动重连。
-- **呈现状态未知时的恢复**：整个切换窗口总超时约 **18 秒**，每次本地控制握手（pause / prepare / release）超时 **2.2 秒**。一旦新画面或鼠标坐标映射处于不确定状态，或 `aurora-display/1,release` 未收到播放进程的 `released` 确认（收到 `release-denied` 或超时），主控记录脱敏后的 `stderr` 诊断尾部，必要时可按原配置重连以恢复播放；无法安全恢复时直接终止串流，绝不把失步的鼠标输入留给用户。
-- **音频声道**：Aurora 固定请求立体声。Windows 和 macOS 在解析启动参数后覆盖旧声道偏好，控制中心不再触发声道重协商。采集音量和被控端静音独立控制。
+- **呈现状态未知时的恢复**：整个切换窗口总超时**18050 ms**，每次本地控制握手（pause / prepare / release）超时 **2.2 秒**。一旦新画面或鼠标坐标映射处于不确定状态，或 `aurora-display/1,release` 未收到播放进程的 `released` 确认（收到 `release-denied` 或超时），必要时可按原配置重连以恢复播放；无法安全恢复时直接终止串流，绝不把失步的鼠标输入留给用户。
+- **音频声道**：Aurora 固定请求立体声。Windows 和 macOS 在解析启动参数后覆盖旧声道偏好，控制中心不触发声道重协商。采集音量和被控端静音独立控制。
 
 核心实现：[SessionBitrate.cpp](../../desktop/app/src/session/SessionBitrate.cpp) · [SessionVideo.cpp](../../desktop/app/src/session/SessionVideo.cpp) · [DisplaySessionController.cpp](../../desktop/runtime/stream/session-control/DisplaySessionController.cpp) · [NativeDesktopSessions.cpp](../../desktop/app/src/desktop/NativeDesktopSessions.cpp)

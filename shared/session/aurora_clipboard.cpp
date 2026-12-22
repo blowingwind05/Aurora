@@ -192,3 +192,23 @@ aurora_clipboard_result_t aurora_clipboard_step(aurora_clipboard_t *state,
     }
     return s.result();
 }
+
+bool acb_valid_offer(int kind, int64_t size, int64_t text_bytes)
+{
+    if (size <= 0) return false;
+    if (kind == ACB_TEXT) return size <= ACB_MAX_BYTES && text_bytes == size;
+    return kind == ACB_PNG && size <= ACB_PNG_BYTES && text_bytes == -1;
+}
+
+bool acb_image_size(int w, int h) {
+    return w > 0 && h > 0 && w <= 16384 && h <= 16384 && int64_t(w)*h <= 32*1024*1024;
+}
+
+bool acb_valid_chunk(int64_t total, int64_t received, int64_t offset, size_t length) {
+    return received >= 0 && received == offset && total > received && length &&
+           length <= ACB_BLOCK_BYTES && int64_t(length) <= total - received;
+}
+
+int acb_transfer_window(int64_t remaining) {
+    return remaining <= 0 ? 1 : int(std::min<int64_t>(ACB_WINDOW, 1 + (remaining - 1) / ACB_BLOCK_BYTES));
+}

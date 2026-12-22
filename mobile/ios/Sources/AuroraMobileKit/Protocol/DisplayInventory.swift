@@ -47,6 +47,8 @@ struct DisplayInventory: Decodable, Equatable, Sendable {
     let canCreate, canSelect: Bool
     let activeDisplayId, pendingDisplayId, displayId, failedDisplayId: UInt32?
     let switchGeneration, firstFrame: UInt32?
+    let videoChroma: VideoChroma?
+    let canConfigureChroma: Bool
     let canConfigure, canSetFps: Bool?
     let videoWidth, videoHeight, videoFps: Int32?
     private(set) var displays: [Target]
@@ -56,7 +58,7 @@ struct DisplayInventory: Decodable, Equatable, Sendable {
 
     private enum CodingKeys: CodingKey {
         case status, canCreate, canSelect, activeDisplayId, pendingDisplayId, displayId, failedDisplayId
-        case switchGeneration, firstFrame, canConfigure, canSetFps, videoWidth, videoHeight, videoFps, displays
+        case videoChroma, canConfigureChroma, switchGeneration, firstFrame, canConfigure, canSetFps, videoWidth, videoHeight, videoFps, displays
     }
 
     init(from decoder: Decoder) throws {
@@ -80,7 +82,7 @@ struct DisplayInventory: Decodable, Equatable, Sendable {
         status = try c.decode(String.self, forKey: .status)
         // A refused configure may have no rows. Never use it as an inventory.
         let refusal = ["busy", "not-ready", "mode-unavailable", "switch-unavailable",
-                       "incompatible-aspect", "unavailable"].contains(status)
+                       "incompatible-aspect", "unavailable", "unsupported", "invalid-request"].contains(status)
         guard refusal || (caps.valid && ["ok", "pending"].contains(status)),
               rows.allSatisfy({ !$0.name.isEmpty && $0.name.utf16.count <= 128 &&
                   ($0.kind == "physical" || $0.kind == "virtual") }) else {
@@ -93,6 +95,8 @@ struct DisplayInventory: Decodable, Equatable, Sendable {
         switchGeneration = request.generation == 0 ? nil : request.generation
         firstFrame = caps.unconfirmed || pending == nil ? nil : frame
         canSelect = caps.can_select
+        videoChroma = (try? c.decode(UInt32.self, forKey: .videoChroma)).flatMap(VideoChroma.init(rawValue:))
+        canConfigureChroma = (try? c.decode(Bool.self, forKey: .canConfigureChroma)) == true
         canConfigure = caps.can_configure
         canSetFps = caps.can_set_fps
         canCreate = try c.decode(Bool.self, forKey: .canCreate)
@@ -175,6 +179,16 @@ struct DisplayInventory: Decodable, Equatable, Sendable {
         let id: UInt32
         let width, height, fps: Int32
         let requiresWrite: Bool
+        var chroma: VideoChroma? = nil
+    }
+
+    func chromaChange(_ target: VideoChroma, mode: HostResolutionMode, supports444: Bool) -> Resize? {
+        guard settled, canConfigure == true, canConfigureChroma, let videoChroma, target != videoChroma,
+              target == .c420 || supports444, let id = active?.id,
+              let width = videoWidth, let height = videoHeight, let fps = videoFps,
+              aurora_video_format_valid(width, height, fps) else { return nil }
+        return Resize(mode: mode, id: id, width: width, height: height, fps: fps,
+                      requiresWrite: true, chroma: target)
     }
 
     func resize(_ mode: HostResolutionMode) -> Resize? {
@@ -228,7 +242,7 @@ struct DisplayInventory: Decodable, Equatable, Sendable {
             if state.operation == UInt32(AURORA_CREATE), let id { state.target = id }
         }
 
-        mutating func advance(_ reply: DisplayInventory?) -> (aurora_display_step_t, Command) {
+        mutating func advance(_ reply: DisplayInventory?, chromaPresented: Bool = false) -> (aurora_display_step_t, Command) {
             confirmedFps = nil
             let rows = reply?.displays ?? []
             let affected = reply?.displayId ?? 0
@@ -253,10 +267,17 @@ struct DisplayInventory: Decodable, Equatable, Sendable {
                     return (aurora_display_step_t(delay_ms: Int32(AURORA_INVENTORY_POLL_MS), present: false,
                                                   remove: false, failed: true, busy: false), .list)
                 }
-                let step = aurora_resize_advance(&state, update, resize.width, resize.height,
+                var step = aurora_resize_advance(&state, update, resize.width, resize.height,
                                                  reply?.videoWidth ?? 0, reply?.videoHeight ?? 0,
                                                  reply?.failedDisplayId ?? 0)
-                if !step.busy { self = Flow(.list) }
+                if !step.busy {
+                    // Same dimensions and FPS cannot prove a chroma-only change.
+                    if let target = resize.chroma, !chromaPresented || reply?.videoChroma != target ||
+                        reply?.failedDisplayId == resize.id || reply?.videoFps != resize.fps {
+                        step.failed = true
+                    }
+                    self = Flow(.list)
+                }
                 return (step, .list)
             }
             let wasCadence = waitingForCadence
@@ -309,7 +330,8 @@ struct DisplayInventory: Decodable, Equatable, Sendable {
             case .remove(let id): valid = aurora_display_query_build("remove", id, 0, 0, 0, &request)
             case .configure(let plan):
                 guard plan.requiresWrite else { return nil }
-                valid = aurora_display_query_build("configure", plan.id, plan.width, plan.height, plan.fps, &request)
+                valid = aurora_display_query_build_chroma("configure", plan.id, plan.width, plan.height,
+                                                          plan.fps, plan.chroma?.rawValue ?? 0, &request)
             case .cadence(let id, let w, let h, let fps):
                 valid = aurora_display_query_build("cadence", id, w, h, fps, &request)
             }

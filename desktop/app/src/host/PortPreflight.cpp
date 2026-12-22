@@ -20,6 +20,10 @@
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#ifdef Q_OS_MACOS
+#include <libproc.h>
+#include <vector>
+#endif
 #endif
 
 namespace Aurora::Host {
@@ -30,7 +34,8 @@ using Status = PortCheck::Status;
 #if defined(Q_OS_WIN)
 
 template <typename Table, typename Query>
-PortCheck inspectTable(ULONG family, PortProtocol protocol, const QList<quint16> &ports, Query query)
+PortCheck inspectTable(ULONG family, PortProtocol protocol, const QList<quint16> &ports, Query query,
+                       qint64 owner = 0)
 {
     if (ports.isEmpty())
         return {};
@@ -60,7 +65,7 @@ PortCheck inspectTable(ULONG family, PortProtocol protocol, const QList<quint16>
             Row row{};
             std::memcpy(&row, bytes + rowsOffset + i * sizeof(Row), sizeof(row));
             const auto port = qFromBigEndian(quint16(row.dwLocalPort));
-            if (ports.contains(port))
+            if ((!owner || row.dwOwningPid == owner) && ports.contains(port))
                 return {Status::Occupied, protocol, port};
         }
         return {};
@@ -150,6 +155,52 @@ PortFamily bundledPorts()
     const auto base = managedOptions().value(QStringLiteral("port")).toUShort();
     return {{quint16(base - 5), base, quint16(base + 1), quint16(base + 21)},
             {quint16(base + 9), quint16(base + 10), quint16(base + 11), quint16(base + 13)}};
+}
+
+PortCheck inspectStreamSockets(qint64 portablePid, const QList<quint16> &ports)
+{
+    // Never bind a probe socket here: it could race an incoming connection.
+#if defined(Q_OS_WIN)
+    const auto udp = [](void *entries, DWORD *size, ULONG family) {
+        return GetExtendedUdpTable(entries, size, FALSE, family, UDP_TABLE_OWNER_PID, 0);
+    };
+    const auto ipv4 = inspectTable<MIB_UDPTABLE_OWNER_PID>(AF_INET, PortProtocol::Udp, ports, udp, portablePid);
+    if (ipv4.status != Status::Available)
+        return ipv4;
+    return inspectTable<MIB_UDP6TABLE_OWNER_PID>(AF_INET6, PortProtocol::Udp, ports, udp, portablePid);
+#elif defined(Q_OS_MACOS)
+    const auto pid = pid_t(portablePid);
+    const PortCheck unknown{Status::Unavailable, PortProtocol::Udp, 0};
+    if (pid <= 1)
+        return unknown;
+    const int bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nullptr, 0);
+    if (bytes <= 0 || bytes > 16 * 1024 * 1024)
+        return unknown;
+    std::vector<proc_fdinfo> descriptors(bytes / sizeof(proc_fdinfo) + 32);
+    const int capacity = int(descriptors.size() * sizeof(proc_fdinfo));
+    const int used = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, descriptors.data(), capacity);
+    if (used <= 0 || used >= capacity || used % sizeof(proc_fdinfo))
+        return unknown;
+    descriptors.resize(used / sizeof(proc_fdinfo));
+    for (const auto &fd : descriptors) {
+        if (fd.proc_fdtype != PROX_FDTYPE_SOCKET)
+            continue;
+        socket_fdinfo info{};
+        if (proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, sizeof(info)) != sizeof(info))
+            return unknown;
+        const auto &socket = info.psi;
+        if (socket.soi_protocol != IPPROTO_UDP || socket.soi_kind != SOCKINFO_IN)
+            continue;
+        const auto port = ntohs(quint16(socket.soi_proto.pri_in.insi_lport));
+        if (ports.contains(port))
+            return {Status::Occupied, PortProtocol::Udp, port};
+    }
+    return {};
+#else
+    Q_UNUSED(portablePid);
+    Q_UNUSED(ports);
+    return {Status::Unavailable, PortProtocol::Udp, 0};
+#endif
 }
 
 PortCheck checkPorts(HostPlatform platform, const PortFamily &ports)

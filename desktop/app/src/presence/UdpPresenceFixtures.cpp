@@ -133,11 +133,21 @@ void responder()
     QUdpSocket sender;
     bind4(sender, 0);
     const auto request = encodeRequest(QByteArray(NonceSize, 'Q'));
+    QStringList inquiries;
+    QObject::connect(&responder, &UdpPresenceTransport::peerInquiry, &responder,
+                     [&](const QString &id) { inquiries.append(id); });
+    QList<QByteArray> traces;
+    QObject::connect(&responder, &UdpPresenceTransport::probeHandled, &responder,
+        [&](const QByteArray &id, bool allowed, bool, bool sent, int, bool) {
+            traces.append(id + (!allowed ? ":rejected" : sent ? ":sent" : ":failed"));
+        });
     send(sender, request, Loop4, Port);
     CHECK(!waitFor([&] { return sender.hasPendingDatagrams(); }, 75));
 
     // IPv4-mapped configured addresses allow the actual IPv4 sender.
     auto status = systemStatus(QHostAddress("::ffff:127.0.0.1"));
+    // A controller-only phone is still authorized to query the host.
+    status.peers.first().platform = QStringLiteral("android");
     responder.updateAccess({}, &status, 2);
     send(sender, request + QByteArray(512, 'x'), Loop4, Port);
     send(sender, request.left(PacketSize - 1), Loop4, Port);
@@ -148,6 +158,8 @@ void responder()
     const auto response = receive(sender);
     CHECK(response.senderAddress() == Loop4 && response.senderPort() == Port);
     CHECK(response.data() == encodeReply(request, Remote));
+    CHECK(inquiries == QStringList{"remote-peer"});
+    CHECK(traces.size() == 2 && traces.first() == "529418e5b5e2:rejected" && traces.last() == "529418e5b5e2:sent");
 
     responder.updateAnnouncement("Fresh name", Platform::Windows, false);
     send(sender, request, Loop4, Port);
@@ -156,12 +168,16 @@ void responder()
     CHECK(updated->announcement.platform == Platform::Windows);
 
     status.peers.append(Peer{"ambiguous", "Fixture", "windows", Loop4, {}, true});
+    // A controller-only phone is still authorized to query the host.
+    status.peers.first().platform = QStringLiteral("android");
     responder.updateAccess({}, &status, 2);
     send(sender, request, Loop4, Port);
     CHECK(!waitFor([&] { return sender.hasPendingDatagrams(); }, 75));
 
     status.peers.removeLast();
     responder.updateAccess({}, nullptr, 3);
+    // A controller-only phone is still authorized to query the host.
+    status.peers.first().platform = QStringLiteral("android");
     responder.updateAccess({}, &status, 2); // A late status update from the prior account.
     send(sender, request, Loop4, Port);
     CHECK(!waitFor([&] { return sender.hasPendingDatagrams(); }, 75));
@@ -183,6 +199,9 @@ void probe()
     const auto status = systemStatus(Loop4, OtherLoop4);
     transport.updateAccess({}, &status, 1);
 
+    QList<quint64> early;
+    QObject::connect(&transport, &UdpPresenceTransport::firstReply, &transport,
+                     [&](quint64 id, const Response &) { early.append(id); });
     // Wrong port, wrong nonce, oversized and self replies cannot complete the scan.
     const auto directed = transport.probePeers({Loop4, QHostAddress("::ffff:127.0.0.1")});
     const auto request = receive(remote);
@@ -196,6 +215,7 @@ void probe()
     send(remote, wrongNonce, Loop4, static_cast<quint16>(request.senderPort()));
     send(remote, encodeReply(request.data(), Local), Loop4, static_cast<quint16>(request.senderPort()));
     CHECK(!waitFor([&] { return results.contains(directed); }, 75));
+    CHECK(early.isEmpty());
 
     send(remote, reply, Loop4, static_cast<quint16>(request.senderPort()));
     CHECK(waitFor([&] { return results.contains(directed); }));
@@ -203,6 +223,19 @@ void probe()
     CHECK(results.value(directed).replies.size() == 1);
     CHECK(results.value(directed).replies.first().announcement.id == Remote.id);
     CHECK(!remote.hasPendingDatagrams()); // Only one request for the duplicate IPv4 target.
+
+    const auto phone = transport.probePeers({Loop4}, false);
+    receive(remote);
+    CHECK(waitFor([&] { return results.contains(phone); }));
+    CHECK(!remote.hasPendingDatagrams());
+    const auto lost = transport.probePeers({Loop4});
+    const auto initial = receive(remote);
+    const auto retry = receive(remote);
+    CHECK(initial.data() == retry.data() && initial.senderPort() == retry.senderPort());
+    send(remote, encodeReply(retry.data(), Remote), Loop4, static_cast<quint16>(retry.senderPort()));
+    CHECK(waitFor([&] { return results.contains(lost); }));
+    CHECK(results.value(lost).replies.size() == 1);
+    CHECK(!remote.hasPendingDatagrams());
 
     // One loopback address responds twice while another stays silent.
     QElapsedTimer elapsed;
@@ -214,7 +247,10 @@ void probe()
     auto newer = Remote;
     newer.name = "Latest";
     send(remote, encodeReply(partialRequest.data(), newer), Loop4, static_cast<quint16>(partialRequest.senderPort()));
+    CHECK(waitFor([&] { return early.contains(partial); }, 450));
+    CHECK(!results.contains(partial));
     CHECK(waitFor([&] { return results.contains(partial); }));
+    CHECK(early.count(partial) == 1);
     CHECK(elapsed.elapsed() >= ProbeTimeoutMs - 30);
     CHECK(results.value(partial).status == ScanStatus::Complete);
     CHECK(results.value(partial).replies.size() == 1);

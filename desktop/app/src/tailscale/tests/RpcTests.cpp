@@ -191,7 +191,10 @@ private slots:
         QVERIFY(!session.client.requestPublish(generation, true, account, packet(2)));
         QTRY_COMPARE_WITH_TIMEOUT(session.hosts.size(), 1, 2000);
         QCOMPARE(session.hosts.first().at(1).value<StatusError>(), StatusError::None);
+        QSignalSpy inquiries(&session.client, &EmbeddedStatusClient::peerInquiry);
         QVERIFY(session.client.requestPublish(generation, true, account, packet(2)));
+        QTRY_COMPARE(inquiries.size(), 1);
+        QCOMPARE(inquiries.first().at(1).toString(), QString("peer"));
         QTRY_COMPARE_WITH_TIMEOUT(session.publishes.size(), 1, 2000);
         QCOMPARE(session.publishes.first().at(1).value<StatusError>(), StatusError::None);
         QVERIFY(session.client.requestPublish(generation, false));

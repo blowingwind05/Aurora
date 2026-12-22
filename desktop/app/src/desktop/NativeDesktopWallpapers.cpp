@@ -32,6 +32,9 @@ void NativeDesktop::initializeDeviceWallpapers(const QString &runtime)
         return;
     wallpaperStream = runtime;
     wallpaperClock.start();
+    wallpaperWake.setSingleShot(true);
+    wallpaperWake.setTimerType(Qt::PreciseTimer);
+    connect(&wallpaperWake, &QTimer::timeout, this, &NativeDesktop::refreshDeviceWallpapers);
     wallpaperClient = std::make_unique<Aurora::Wallpaper::PreviewClient>(directory, runtime);
     connect(tailnet.get(), &EmbeddedStatusClient::openFinished, this, [this](quint64 generation, quint64 id, const auto &result) {
         if (!wallpaperAttempt || wallpaperAttempt->relayRequest != id)
@@ -47,7 +50,7 @@ void NativeDesktop::initializeDeviceWallpapers(const QString &runtime)
     });
     connect(tailnet.get(), &EmbeddedStatusClient::leasesInvalidated, this, [this] {
         if (wallpaperAttempt && wallpaperAttempt->relay && !wallpaperAttempt->relay->isValid())
-            finishWallpaperPreview(false);
+            finishWallpaperPreview(FetchResult::Unavailable);
     });
     connect(&localPresence->routeClient(), &ServerInfo::Client::checkFinished, this,
             [this](quint64 id, const ServerInfo::CheckResult &result) {
@@ -73,7 +76,7 @@ void NativeDesktop::initializeDeviceWallpapers(const QString &runtime)
             return device.id == attempt.deviceId;
         });
         if (match == devices.cend()) {
-            finishWallpaperPreview(false);
+            finishWallpaperPreview(FetchResult::Cancelled);
             return;
         }
         attempt.fetch = wallpaperClient->start(*match, &localPresence->network(),
@@ -88,7 +91,7 @@ void NativeDesktop::initializeDeviceWallpapers(const QString &runtime)
         if (result == FetchResult::Unavailable || result == FetchResult::TimedOut)
             tryWallpaperRoute();
         else
-            finishWallpaperPreview(result == FetchResult::Updated);
+            finishWallpaperPreview(result);
     });
 }
 
@@ -108,40 +111,53 @@ void NativeDesktop::refreshDeviceWallpapers()
         return;
     const bool foreground = devicesForeground && !connection && !devicePower && !exitAfterSession && !tailnetSwitch &&
         tailnetStatus.account && snapshot.value(QStringLiteral("windowVisible")).toBool();
+    wallpaperWake.stop();
+    // Detach before setContext(), which can synchronously emit finished(Cancelled).
+    if (wallpaperAttempt && (!foreground || !wallpaperRouteCurrent()))
+        releaseWallpaperPreview();
     const auto authorization = wallpaperClient->setContext(quint64(deviceEpoch), foreground);
-    if (!foreground) {
-        releaseWallpaperPreview();
+    if (!foreground || wallpaperAttempt)
+        return;
+    if (localPresence->scanning() || tailnetBusy) {
+        wallpaperWake.start(1000);
         return;
     }
-    if (wallpaperAttempt) {
-        if (wallpaperRouteCurrent())
-            return;
-        releaseWallpaperPreview();
-    }
-    if (localPresence->scanning() || tailnetBusy)
-        return;
 
     const auto now = wallpaperClock.elapsed();
-    for (auto entry = wallpaperChecked.begin(); entry != wallpaperChecked.end();) {
-        if (entry.value() <= now)
-            entry = wallpaperChecked.erase(entry);
-        else
-            ++entry;
-    }
-    for (const auto &device : visible(*localPresence)) {
+    // Serve the oldest deadline first so slow failures cannot starve later peers.
+    const auto devices = visible(*localPresence);
+    const Device *next = nullptr;
+    QString nextPath;
+    qint64 nextDue = 0;
+    QHash<QString, qint64> pending;
+    for (const auto &device : devices) {
         if (!device.online || !device.canConnect())
             continue;
         const auto path = Aurora::Wallpaper::previewCachePath(directory, device, &localPresence->network());
-        if (path.isEmpty() || wallpaperChecked.contains(path))
+        if (path.isEmpty())
             continue;
-        wallpaperAttempt.emplace(WallpaperAttempt{device.id, path, deviceEpoch, authorization});
-        if (device.lan)
-            wallpaperAttempt->routes.enqueue(*device.lan);
-        if (device.tailnet)
-            wallpaperAttempt->routes.enqueue(*device.tailnet);
-        tryWallpaperRoute();
+        const auto due = wallpaperChecked.value(path);
+        if (due)
+            pending.insert(path, due);
+        if (!next || due < nextDue) {
+            next = &device;
+            nextPath = path;
+            nextDue = due;
+        }
+    }
+    wallpaperChecked.swap(pending);
+    if (!next)
+        return;
+    if (nextDue > now) {
+        wallpaperWake.start(int(nextDue - now));
         return;
     }
+    wallpaperAttempt.emplace(WallpaperAttempt{next->id, nextPath, deviceEpoch, authorization});
+    if (next->lan)
+        wallpaperAttempt->routes.enqueue(*next->lan);
+    if (next->tailnet)
+        wallpaperAttempt->routes.enqueue(*next->tailnet);
+    tryWallpaperRoute();
 }
 
 bool NativeDesktop::wallpaperRouteCurrent() const
@@ -152,8 +168,9 @@ bool NativeDesktop::wallpaperRouteCurrent() const
         return false;
     const auto devices = visible(*localPresence);
     const auto &attempt = *wallpaperAttempt;
-    return std::any_of(devices.cbegin(), devices.cend(), [&attempt](const Device &device) {
-        return device.online && device.id == attempt.deviceId &&
+    return std::any_of(devices.cbegin(), devices.cend(), [this, &attempt](const Device &device) {
+        return device.online && device.canConnect() && device.id == attempt.deviceId &&
+            Aurora::Wallpaper::previewCachePath(directory, device, &localPresence->network()) == attempt.cachePath &&
             ((device.lan && sameRoute(*device.lan, *attempt.selected)) ||
              (device.tailnet && sameRoute(*device.tailnet, *attempt.selected)));
     });
@@ -165,18 +182,24 @@ void NativeDesktop::tryWallpaperRoute()
     attempt.leaseLifetime.reset();
     attempt.relay.reset();
     if (attempt.routes.isEmpty()) {
-        finishWallpaperPreview(false);
+        finishWallpaperPreview(FetchResult::Unavailable);
         return;
     }
     attempt.selected = attempt.routes.dequeue();
     if (!wallpaperRouteCurrent()) {
-        finishWallpaperPreview(false);
+        finishWallpaperPreview(FetchResult::Cancelled);
+        return;
+    }
+    // Avoid opening a relay or probing a peer we cannot authenticate.
+    // The check callback reads the pin again just before launching.
+    if (Aurora::Stream::readPin(wallpaperStream, attempt.selected->id).isEmpty()) {
+        tryWallpaperRoute();
         return;
     }
     if (attempt.selected->viaEmbeddedTailnet) {
         attempt.relayRequest = tailnet->requestOpen(tailnetGeneration, attempt.deviceId, attempt.selected->endpoint.address);
         if (!attempt.relayRequest)
-            finishWallpaperPreview(false);
+            tryWallpaperRoute();
     } else {
         checkWallpaperRoute();
     }
@@ -189,7 +212,7 @@ void NativeDesktop::checkWallpaperRoute()
     const auto endpoint = relay ? std::optional<Endpoint>({relay->address(), relay->port()}) : std::nullopt;
     attempt.check = localPresence->routeClient().revalidate(*attempt.selected, endpoint);
     if (!attempt.check)
-        finishWallpaperPreview(false);
+        tryWallpaperRoute();
 }
 
 void NativeDesktop::releaseWallpaperPreview()
@@ -205,13 +228,15 @@ void NativeDesktop::releaseWallpaperPreview()
         wallpaperClient->cancel(prior->fetch);
 }
 
-void NativeDesktop::finishWallpaperPreview(bool updated)
+void NativeDesktop::finishWallpaperPreview(FetchResult result)
 {
-    wallpaperChecked.insert(wallpaperAttempt->cachePath, wallpaperClock.elapsed() + AURORA_WALLPAPER_REFRESH_MS);
+    const int delay = Aurora::Wallpaper::refreshDelayMs(result);
+    if (delay && wallpaperAttempt->epoch == deviceEpoch)
+        wallpaperChecked.insert(wallpaperAttempt->cachePath, wallpaperClock.elapsed() + delay);
     releaseWallpaperPreview();
-    if (updated) {
+    wallpaperWake.start(0);
+    if (result == FetchResult::Updated) {
         updateDeviceCatalog(tailnetStatus);
         emit stateChanged(snapshot);
     }
-    QTimer::singleShot(0, this, &NativeDesktop::refreshDeviceWallpapers);
 }

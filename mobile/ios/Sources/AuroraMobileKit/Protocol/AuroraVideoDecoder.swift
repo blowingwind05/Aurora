@@ -34,6 +34,49 @@ enum AuroraVideoCodec: Equatable, Sendable {
     }
 }
 
+// VTIsHardwareDecodeSupported only identifies a codec family. Probe an actual
+// 128x128 SDR 4:4:4 IDR (solid blue, x264/x265, SEI removed) on this device.
+struct ChromaSupport: Sendable {
+    var h264 = false
+    var hevc = false
+
+    func available(_ codec: VideoCodecOption, hdr: Bool) -> Bool {
+        guard !hdr else { return false } // No verified Main 4:4:4 10 path.
+        switch codec {
+        case .auto: return h264 || hevc
+        case .h264: return h264
+        case .hevc: return hevc
+        case .av1: return false
+        }
+    }
+
+    static func probe() -> Self {
+        func check(_ codec: AuroraVideoCodec, _ sample: String) -> Bool {
+            let timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 60),
+                                            presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+            guard let data = Data(base64Encoded: sample),
+                  let image = AuroraVideoDecoder(codec: codec).decode(data, isIDR: true, timing: timing)
+            else { return false }
+            return VideoChroma.output(image) == .c444
+        }
+        return Self(
+            h264: check(.h264, "AAAAAWf0AAuRmyhAjQgAAAMACAAAAwGQeKFMsAAAAAFo6+PESEQAAAABZYiEACv//vXb8yyn9JfApoLh3wKNQ7//B7ZT0Z0Yq4gC/LwzYAgp"),
+            hevc: VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) &&
+                check(.hevc, "AAAAAUABDAH//wQIAAADAJ4IAAADAAAelZgJAAAAAUIBAQQIAAADAJ4IAAADAAAekAIEBAssrNJJlc0BAAADAAEAAAMAGQgAAAABRAHBcoYMQiQAAAABKAGvHYD3z4D/+JD6O3eHlpa6+s1htePBjw=="))
+    }
+}
+
+extension VideoChroma {
+    static func output(_ image: CVPixelBuffer) -> Self? {
+        guard CVPixelBufferGetPlaneCount(image) >= 2 else { return nil }
+        let w = CVPixelBufferGetWidthOfPlane(image, 0), h = CVPixelBufferGetHeightOfPlane(image, 0)
+        let cw = CVPixelBufferGetWidthOfPlane(image, 1), ch = CVPixelBufferGetHeightOfPlane(image, 1)
+        if cw == w && ch == h { return .c444 }
+        if cw * 2 == w && ch * 2 == h { return .c420 }
+        return nil
+    }
+}
+
 /// One Moonlight decode unit contains one picture, possibly several slices.
 /// Keep SEI (including HDR metadata) in the access unit, and configure VT separately.
 struct AuroraVideoAccessUnit {

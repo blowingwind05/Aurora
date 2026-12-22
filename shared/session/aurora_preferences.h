@@ -7,6 +7,9 @@
 extern "C" {
 #endif
 
+// Physical host OS, not the OS running the controller.
+bool aurora_native_touch_available(const char *platform, bool supported);
+
 // Video changes are also playback changes. All but STARTUP can be set in-session.
 typedef enum aurora_preference_scope {
     AURORA_PREF_STARTUP,

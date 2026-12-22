@@ -8,6 +8,8 @@ import UIKit
 struct StreamClipboardFocus: UIViewRepresentable {
     let store: AuroraMobileStore
     let active: Bool
+    let clipboardEpoch: UUID?
+    let gamepadEpoch: UUID?
 
     func makeUIView(context: Context) -> StreamClipboardFocusView {
         let view = StreamClipboardFocusView()
@@ -18,6 +20,8 @@ struct StreamClipboardFocus: UIViewRepresentable {
 
     func updateUIView(_ view: StreamClipboardFocusView, context: Context) {
         view.active = active
+        view.clipboardEpoch = clipboardEpoch
+        view.gamepadEpoch = gamepadEpoch
         view.refresh()
     }
 
@@ -32,6 +36,8 @@ struct StreamClipboardFocus: UIViewRepresentable {
 final class StreamClipboardFocusView: UIView {
     weak var store: AuroraMobileStore?
     var active = false
+    var clipboardEpoch: UUID?
+    var gamepadEpoch: UUID?
 
     var focused: Bool {
         active && window?.isKeyWindow == true && window?.windowScene?.activationState == .foregroundActive
@@ -54,8 +60,14 @@ final class StreamClipboardFocusView: UIView {
         refresh()
     }
 
-    func refresh() { store?.clipboardWindow(self, focused: focused) }
+    func refresh() {
+        store?.streamEngine.focusGamepad(self, epoch: focused ? gamepadEpoch : nil)
+        store?.clipboardWindow(self, focused: focused)
+    }
     @objc private func activate(_ note: Notification) { refresh() }
-    @objc private func resign(_ note: Notification) { store?.clipboardWindow(self, focused: false) }
+    @objc private func resign(_ note: Notification) {
+        store?.streamEngine.focusGamepad(self, epoch: nil)
+        store?.clipboardWindow(self, focused: false)
+    }
 }
 #endif

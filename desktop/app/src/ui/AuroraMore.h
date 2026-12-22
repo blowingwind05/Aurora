@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QByteArray>
+#include <QCryptographicHash>
+#include <QFile>
 #include <QObject>
-#include <QString>
+#include <QTemporaryDir>
 #include <QTimer>
+#include <QUrl>
+
+#include <functional>
+#include <memory>
 
 class QNetworkAccessManager;
 class QNetworkReply;
-class QUrl;
+class DesktopLog;
 
 class AuroraMore final : public QObject
 {
@@ -16,38 +21,83 @@ class AuroraMore final : public QObject
     Q_PROPERTY(QString versionLabel READ versionLabel NOTIFY versionLabelChanged)
     Q_PROPERTY(QString feedbackAddress READ feedbackAddress CONSTANT)
     Q_PROPERTY(bool checking READ checking NOTIFY checkingChanged)
+    Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY updateChanged)
+    Q_PROPERTY(QString updateVersion READ updateVersion NOTIFY updateChanged)
+    Q_PROPERTY(QString updateNotes READ updateNotes NOTIFY updateChanged)
+    Q_PROPERTY(int updateProgress READ updateProgress NOTIFY updateChanged)
+    Q_PROPERTY(bool updateBusy READ updateBusy NOTIFY updateChanged)
+    Q_PROPERTY(bool canInstallUpdate READ canInstallUpdate NOTIFY updateChanged)
 
 public:
     using OpenUrl = bool (*)(const QUrl &);
     using NativeUpdateCheck = bool (*)();
+    using SaveDialog = std::function<QString(const QString &)>;
+    using Installer = std::function<bool(const QString &, const QByteArray &, const QByteArray &)>;
     AuroraMore(QNetworkAccessManager &network, OpenUrl openUrl);
+    ~AuroraMore() override;
     void setNativeUpdateCheck(NativeUpdateCheck check) { nativeUpdateCheck = check; }
-
+    void setLogExport(DesktopLog &log, SaveDialog chooseDestination);
+    void setInstaller(Installer install) { installer = std::move(install); }
+    void watchSessions(std::function<bool()> probe);
+    void nativeUpdateAvailable();
+    void startChecks(const QByteArray &retryFullDigest = {}, int initialDelayMs = 12000);
     void setApplicationVersion(const QString &version);
     QString versionLabel() const;
     QString feedbackAddress() const;
     bool checking() const { return updateInProgress; }
+    bool updateAvailable() const { return nativeAvailable || !latest.isEmpty(); }
+    QString updateVersion() const { return latest; }
+    QString updateNotes() const { return notes; }
+    int updateProgress() const { return progress; }
+    bool updateBusy() const { return busy; }
+    bool canInstallUpdate() const { return installer && !full.digest.isEmpty(); }
 
     Q_INVOKABLE void request(const QString &action);
 
 signals:
     void versionLabelChanged();
     void checkingChanged();
+    void updateChanged();
+    void showUpdateDetails();
     void notice(const QString &message);
 
 private:
-    void checkUpdates();
+    struct Package {
+        QUrl url;
+        QByteArray digest;
+        qint64 size = 0;
+    };
+    void checkUpdates(bool manual = true);
     bool readResponse();
     void replyFinished();
     void finish(const QString &message);
+    void refreshBusy();
+    void download(bool patch);
+    bool consumeDownload();
+    void failedDownload(const QString &message);
+    void handoff();
+    void clearReply();
 
     QNetworkAccessManager &network;
     const OpenUrl openUrl;
     NativeUpdateCheck nativeUpdateCheck = nullptr;
+    DesktopLog *desktopLog = nullptr;
+    SaveDialog saveDialog;
     QNetworkReply *activeReply = nullptr;
-    QTimer deadline;
-    QByteArray response;
-    QString currentVersion;
+    QTimer deadline, periodic, idle;
+    QByteArray response, retryDigest;
+    QString currentVersion, latest, notes;
     bool hasSnapshot = false;
     bool updateInProgress = false;
+    bool interactive = false;
+    bool nativeAvailable = false;
+    bool busy = false;
+    bool usePatch = false;
+    int progress = -1;
+    Package full, patch;
+    std::function<bool()> sessionProbe;
+    Installer installer;
+    std::unique_ptr<QTemporaryDir> staging;
+    QFile file;
+    QCryptographicHash hash{QCryptographicHash::Sha256};
 };

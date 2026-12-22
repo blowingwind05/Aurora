@@ -56,6 +56,51 @@ void checkInvalidInput(Action action)
 
 void catalog()
 {
+    ProbeSchedule schedule;
+    auto phone = peer("phone", "Phone", Near);
+    phone.platform = "iOS";
+    const auto a = peer("a", "Old", Far);
+    auto b = peer("b", "New", Far6);
+    auto c = peer("c", "Other", QHostAddress("100.64.4.9"));
+    b.online = false;
+    auto first = schedule.update({a, b, phone}, 0);
+    CHECK(first.desktops.size() == 1 && first.phones.size() == 1 && !schedule.waiting());
+    b.online = true;
+    const QList<Device> all{a, b, c, phone};
+    auto poll = schedule.update(all, 100);
+    CHECK(poll.desktops.size() == 1 && poll.desktops.first().id == "a" && poll.phones.isEmpty());
+    CHECK(schedule.release(all, 200, "phone").isEmpty());
+    CHECK(schedule.release(all, 300, "b").size() == 1);
+    CHECK(schedule.release(all, 301, "b").isEmpty());
+    CHECK(schedule.update(all, 400).desktops.size() == 2);
+    CHECK(schedule.remaining(400) == 1200 && schedule.release(all, 1599).isEmpty());
+    CHECK(schedule.release(all, 1600).size() == 1 && !schedule.waiting());
+    CHECK(schedule.update(all, 1700).desktops.size() == 3);
+    schedule.update({}, 1800);
+    CHECK(schedule.update(all, 1900).phones.isEmpty() && schedule.waiting());
+    CHECK(schedule.release({}, 3400).isEmpty() && !schedule.waiting());
+    schedule.update({}, 3500);
+    CHECK(schedule.update({a}, 3600).desktops.isEmpty());
+    schedule.update({}, 3700);
+    CHECK(!schedule.waiting());
+
+    ProbeSchedule startup;
+    auto android = peer("android", "Android", Far);
+    android.platform = "Android";
+    phone.online = false;
+    auto phones = startup.update({phone, android}, 0);
+    CHECK(phones.phones.size() == 1 && phones.phones.first().id == "android");
+    CHECK(phones.desktops.isEmpty() && !startup.waiting());
+    phone.online = true;
+    CHECK(startup.update({phone, android}, 10).phones.isEmpty());
+    CHECK(!shouldProbeDesktop(true, QStringLiteral("android")));
+    CHECK(!shouldProbeDesktop(true, QStringLiteral("Android")));
+    CHECK(!shouldProbeDesktop(true, QStringLiteral("iOS")));
+    CHECK(!shouldProbeDesktop(true, QStringLiteral("iPadOS")));
+    CHECK(shouldProbeDesktop(true, QStringLiteral("windows")));
+    CHECK(shouldProbeDesktop(true, QStringLiteral("macOS")));
+    CHECK(shouldProbeDesktop(true, {}));
+    CHECK(!shouldProbeDesktop(false, QStringLiteral("windows")));
     // Cover combined, stock, multi-LAN, and IPv6 discovery inputs.
     const auto studio = peer("tailscale-node", "Studio", Far, Far6);
     const auto localHost = host(Near, "HOST-A");

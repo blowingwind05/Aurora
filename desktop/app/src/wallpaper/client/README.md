@@ -10,7 +10,9 @@ A fetch uses one supplied route. To preserve LAN preference, prepare that route 
 
 The bundled Moonlight process receives the uppercase SHA-256 of existing bounded cache bytes or `-` on a miss. The fetch has a five-second deadline and caps captured stdout at the base64 size of 512 KiB plus a line ending. A successful reply is `=` or a base64 JPEG with both dimensions at most 960 pixels. The client checks dimensions before decoding and publishes validated bytes via a same-directory atomic replacement. The cache rejects links and non-file destinations. A failed replacement preserves the prior entry.
 
-The current upstream Moonlight wallpaper parser requires port 48989. An embedded relay commonly leases a different loopback base port, so a real fetch on that route can return `Unavailable`. The fake CLI covers the relay arguments and cancellation.
+The desktop schedules one route or fetch at a time, checking the oldest deadline first. Updated and unchanged previews wait 120 seconds. Failures retry after 15 seconds while eligible. Cancellation adds no delay. Direct requests use port 48989. The bundled runtime also accepts an embedded relay when its endpoint and host UUID match the relay environment.
+
+The preview path never pairs or renews a client grant. A saved host pin alone cannot authorize a client whose temporary tailnet grant expired or was cleared by a host restart. The normal authenticated connection flow must renew that grant.
 
 ## Offline tests
 

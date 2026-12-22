@@ -86,48 +86,19 @@ object AuroraNative {
         }
     }
 
-    private external fun clipCreate(): Long
-    private external fun clipDestroy(handle: Long)
-    private external fun clipStep(handle: Long, event: Int, bytes: Int, digest: ByteArray?,
-                                  concealed: Boolean, failed: Boolean): IntArray
+    object Clipboard {
+        const val MAX_BYTES = 256 * 1024
 
-    class Clipboard : AutoCloseable {
-        enum class Event { ENABLE, DISABLE, POLL, RETRY, LOCAL_CHANGED, LOCAL_READ, REMOTE_READ,
-            LOCAL_WRITTEN, REMOTE_WRITTEN, ENABLE_FRESH }
-        enum class Action { IDLE, READ_LOCAL, READ_REMOTE, WRITE_LOCAL, WRITE_REMOTE }
-        data class Result(val action: Action, val retryMs: Int)
+        @JvmStatic private external fun checkOffer(kind: Int, size: Long, textBytes: Long): Boolean
+        @JvmStatic private external fun checkImage(width: Int, height: Int): Boolean
+        fun validOffer(kind: Int, size: Long, textBytes: Long) = sharedLoaded && checkOffer(kind, size, textBytes)
+        fun imageSize(width: Int, height: Int) = sharedLoaded && checkImage(width, height)
 
-        private val owner = Thread.currentThread()
-        private var handle = clipCreate()
+        @JvmStatic private external fun validTextBytes(bytes: ByteArray): Boolean
 
-        fun step(event: Event, text: String? = null, concealed: Boolean = false, failed: Boolean = false): Result {
-            check(Thread.currentThread() === owner && handle != 0L)
-            val value = if (concealed || failed) "" else text.orEmpty()
-            val encoded = if (value.length in 1..MAX_BYTES) value.encodeToByteArray() else null
-            val hash = encoded?.takeIf { it.size <= MAX_BYTES }?.let {
-                java.security.MessageDigest.getInstance("SHA-256").digest(it)
-            }
-            val result = clipStep(handle, event.ordinal, encoded?.size ?: value.length, hash, concealed, failed)
-            return Result(Action.entries[result[0]], result[1])
-        }
-
-        override fun close() {
-            check(Thread.currentThread() === owner)
-            if (handle != 0L) clipDestroy(handle)
-            handle = 0
-        }
-
-        companion object {
-            const val MAX_BYTES = 256 * 1024
-            const val POLL_MS = 1200L
-
-            @JvmStatic private external fun validTextBytes(bytes: ByteArray): Boolean
-
-            fun validText(text: String): Boolean =
-                text.length <= MAX_BYTES && sharedLoaded && validTextBytes(text.encodeToByteArray())
-        }
+        fun validText(text: String): Boolean =
+            text.length <= MAX_BYTES && sharedLoaded && validTextBytes(text.encodeToByteArray(throwOnInvalidSequence = true))
     }
-
 
     const val PRESENCE_PORT = 48988
     const val GAMESTREAM_HTTP_PORT = 48989
@@ -249,7 +220,7 @@ object AuroraNative {
     external fun beginTopology(state: ByteArray?, previous: Int, off: Boolean, timing: IntArray): ByteArray
     external fun observeTopology(state: ByteArray, rows: IntArray, active: Int, settled: Boolean, select: Boolean): Int
     external fun launchUrl(status: String, resume: Boolean, children: Array<String>): String?
-    external fun displayQuery(operation: String, id: Int, width: Int, height: Int, fps: Int): Array<String>?
+    external fun displayQuery(operation: String, id: Int, width: Int, height: Int, fps: Int, chroma: Int): Array<String>?
     external fun cadenceFollowup(requested: Int, actual: Int, supported: Boolean): Int
     external fun advanceDisplay(state: IntArray, active: Int, pending: Int, generation: Int, affected: Int,
         frame: Boolean, settled: Boolean, present: Boolean, virtual: Boolean, ready: Boolean, removable: Boolean,
@@ -358,6 +329,7 @@ object AuroraNative {
     private external fun nativeStopMoonlightSession()
     private external fun nativeInterruptMoonlightSession()
     private external fun nativeRequestIdr()
+    external fun nativeTouchAvailable(platform: String): Boolean
     private external fun nativeSendMouseMove(dx: Int, dy: Int): Int
     private external fun nativeSendMousePosition(x: Int, y: Int, refW: Int, refH: Int): Int
     private external fun nativeSendMouseButton(pressed: Boolean, button: Int): Int
@@ -541,7 +513,7 @@ object AuroraNative {
     /* --- Moonlight + Sunshine + WOL + vkplan High-Level Wrappers --- */
 
     fun getLaunchQueryParams(): String =
-        if (jniLoaded) nativeGetLaunchQueryParams() else "&corever=1"
+        if (jniLoaded) nativeGetLaunchQueryParams() else "&corever=1&auroraBatch=1"
 
     fun buildVideoFormatMask(
         codecPref: Int,
@@ -719,12 +691,17 @@ object AuroraNative {
     fun pathLabel(value: String?, requestedMs: Long, nowMs: Long): String =
         if (jniLoaded) nativePathLabel(value, requestedMs, nowMs) else "Tailscale"
 
-    data class ReceiveStats(val fpsHundredths: Int, val receivedKbps: Int)
+    data class ReceiveStats(
+        val fpsHundredths: Int, val receivedKbps: Int, val rttMs: Int? = null,
+        val lossHundredths: Int? = null, val decodeUs: Int? = null,
+        val poor: Boolean = false, val history: List<Int> = emptyList(),
+    )
 
     fun getReceiveStats(): ReceiveStats? {
         if (!jniLoaded) return null
         val sample = nativeGetReceiveStats() ?: return null
-        return ReceiveStats(sample[0], sample[1])
+        return ReceiveStats(sample[0], sample[1], sample[2].takeIf { it >= 0 },
+            sample[3].takeIf { it >= 0 }, sample[4].takeIf { it >= 0 }, sample[5] != 0, sample.drop(6))
     }
 
     fun getRttInfo(): Pair<Int, Int>? {

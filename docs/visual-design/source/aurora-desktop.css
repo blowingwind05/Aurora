@@ -17,7 +17,7 @@ a:is(:hover, :focus-visible) { text-decoration-line: underline; text-decoration-
 .cursor-interaction { cursor: pointer; }
 
   #aurora-unified {
-    --workspace:#f9fafc; --frame:#edf1f8; --white:#fff; --ink:#19283f; --muted:#526176;
+    --password-danger:#a43b47; --workspace:#f9fafc; --frame:#edf1f8; --white:#fff; --ink:#19283f; --muted:#526176;
     --rule:#dbe2ed; --divider:#e7ebf3; --accent:#087cf5; --indicator-accent:#244fc5;
     --nav-selected:#e2e7ef; --control-hover:#e8edf4; --control-hover-icon:#252a31; --selected:#eef2f7;
     --brand-x:12px; --title-height:52px; --logo-size:32px; --han-shift:0px;
@@ -665,3 +665,61 @@ a:is(:hover, :focus-visible) { text-decoration-line: underline; text-decoration-
 @media (forced-colors: active) {
   .tooltip.aurora-tooltip { color: CanvasText; background: Canvas; border: 1px solid CanvasText; box-shadow: none; }
 }
+
+/* Desktop update preview. Both entry points open the same release details. */
+#aurora-unified .release-trigger {
+  flex:none; display:grid; place-items:center; width:32px; height:32px;
+  border:0; border-radius:8px; padding:0; margin-inline-start:auto;
+  color:var(--accent); background:transparent; cursor:pointer;
+}
+#aurora-unified .release-trigger:hover { background:color-mix(in srgb,var(--accent) 9%,transparent); }
+#aurora-unified .release-trigger:active { background:color-mix(in srgb,var(--accent) 15%,transparent); }
+#aurora-unified .release-trigger svg { width:23px; height:23px; }
+#aurora-unified[data-provider-platform="macos"] .release-trigger svg { width:24px; height:24px; }
+#aurora-unified .release-arrow { fill:none; stroke:var(--white); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+#aurora-unified .release-progress { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-dasharray:0 100; visibility:hidden; }
+#aurora-unified .release-trigger[aria-busy] { cursor:progress; }
+#aurora-unified .release-trigger[aria-busy] .release-arrow { display:none; }
+#aurora-unified .release-trigger[aria-busy] .release-disc { opacity:.16; }
+#aurora-unified .release-trigger[aria-busy] .release-progress { visibility:visible; }
+#aurora-unified .release-dialog {
+  width:min(412px,calc(100% - 28px)); max-height:calc(100dvh - 36px);
+  padding:24px; color:var(--ink); background:var(--white); border:1px solid var(--rule);
+  border-radius:14px; box-shadow:0 16px 48px rgb(25 40 63 / 18%); margin:0 auto; bottom:auto;
+}
+#aurora-unified .release-dialog::backdrop { background:rgb(25 40 63 / 22%); }
+#aurora-unified .release-head { display:flex; align-items:center; gap:14px; }
+#aurora-unified .release-head img { object-fit:contain; }
+#aurora-unified .release-head h2 { font-size:21px; }
+#aurora-unified .release-head p { font-size:13px; color:var(--muted); margin-top:3px; }
+#aurora-unified .release-head span { margin-inline:5px; }
+#aurora-unified .release-head strong { color:var(--accent); }
+#aurora-unified .release-notes { border-top:1px solid var(--divider); margin-block:19px 22px; padding-top:16px; }
+#aurora-unified .release-notes ul { display:grid; gap:9px; margin:10px 0 0; padding-left:18px; font-size:14px; line-height:1.6; }
+#aurora-unified .release-notes li::marker { color:var(--accent); }
+#aurora-unified .release-actions { display:flex; flex-wrap:wrap; align-items:center; gap:9px; justify-content:flex-end; }
+#aurora-unified .release-actions button { min-width:76px; padding-inline:16px; }
+#aurora-unified .release-actions button:focus:not(:focus-visible) { outline:none; }
+@media (prefers-reduced-motion:no-preference) {
+  #aurora-unified .release-dialog[open] { animation:release-enter .16s ease-out; }
+  @keyframes release-enter { from { opacity:0; transform:translateY(5px) } }
+}
+
+#aurora-unified .device-password { margin:auto; padding:16px 20px; width:min(388px,calc(100vw - 32px)); border:1px solid var(--rule); border-radius:13px; color:var(--ink); background:var(--white); box-shadow:0 12px 36px rgb(25 40 63 / 15%); }
+#aurora-unified .device-password::backdrop { background:rgb(25 40 63 / 26%); }
+#aurora-unified .device-password :is(header,label,footer,.device-secret-field) { display:flex; align-items:center; justify-content:space-between; }
+#aurora-unified .device-password h2 { font-size:18px; font-weight:650; margin:0; }
+#aurora-unified .device-password header { margin-bottom:4px; }
+#aurora-unified .device-password .device-secret-field { border:1px solid var(--rule); background:var(--workspace); border-radius:8px; padding:0 0 0 11px; height:40px; }
+#aurora-unified .device-password .device-secret-field:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 10%,transparent); background:var(--white); }
+#aurora-unified .device-secret-field input { border:none; background:transparent; outline:none; min-width:0; flex:1; font:inherit; color:var(--ink); }
+#aurora-unified .device-password label { min-height:44px; margin-bottom:6px; }
+#aurora-unified .device-password footer { margin-top:16px; gap:8px; }
+#aurora-unified [data-password-clear] { padding:0; min-height:34px; font-size:13px; color:var(--password-danger); background:none; border:0; border-radius:0; }
+#aurora-unified [data-password-clear]:is(:hover,:active) { text-decoration:underline; text-underline-offset:3px; }
+#aurora-unified [data-password-close] { margin-left:auto; }
+#aurora-unified .device-password footer .button { min-width:72px; }
+#aurora-unified .device-password [data-password-eye] {
+  display:grid; place-items:center; width:32px; height:32px; min-height:0; padding:0; border:0; margin-right:-1px;
+}
+#aurora-unified .device-password .icon-button img { display:block; }

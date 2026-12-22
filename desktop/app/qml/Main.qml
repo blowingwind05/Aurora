@@ -33,6 +33,14 @@ AuroraMainWindow {
     moreVersion: auroraMore.versionLabel
     moreFeedbackAddress: auroraMore.feedbackAddress
     checkingUpdates: auroraMore.checking
+    updateAvailable: auroraMore.updateAvailable
+    updateVersion: auroraMore.updateVersion
+    updateNotes: auroraMore.updateNotes
+    updateProgress: auroraMore.updateProgress
+    updateBusy: auroraMore.updateBusy
+    canInstallUpdate: auroraMore.canInstallUpdate !== false
+    onOpenUpdateRequested: auroraMore.request("openUpdate")
+    onInstallUpdateRequested: auroraMore.request("installUpdate")
 
     readonly property var snapshot: auroraBridge ? auroraBridge.state : ({})
 
@@ -104,17 +112,14 @@ AuroraMainWindow {
             closeFeedback: preferences ? preferences.closeFeedback : ""
             startupFeedback: preferences ? preferences.startupFeedback : ""
             sleepFeedback: preferences ? preferences.sleepFeedback : ""
-            muteOnFocusLossFeedback: preferences ? (preferences.muteOnFocusLossFeedback || "") : ""
             floatingBallFeedback: preferences ? (preferences.floatingBallFeedback || "") : ""
             fullScreenTopBarRevealFeedback: preferences ? (preferences.fullScreenTopBarRevealFeedback || "") : ""
 
             onCloseToTrayRequested: function(enabled) { shell.requestPreference("set-close-to-tray", enabled) }
             onStartupEnabledRequested: function(enabled) { shell.requestPreference("set-startup-enabled", enabled) }
             onSleepModeRequested: function(mode) { shell.requestPreference("set-sleep-mode", mode) }
-            onMuteOnFocusLossRequested: function(enabled) { shell.requestPreference("set-mute-on-focus-loss", enabled) }
             onFullScreenFloatingBallRequested: function(enabled) { shell.requestPreference("set-fullscreen-floating-ball", enabled) }
             onFullScreenTopBarRevealRequested: function(enabled) { shell.requestPreference("set-fullscreen-top-bar-reveal", enabled) }
-            onAdaptiveBitrateRequested: function(enabled) { shell.requestPreference("set-adaptive-bitrate", enabled) }
             onPictureRequested: function(key, value) { shell.requestPreference("set-" + key, value) }
         }
     }
@@ -187,6 +192,7 @@ AuroraMainWindow {
 
     Connections {
         target: auroraMore
+        function onShowUpdateDetails() { shell.showUpdateDetails() }
         function onNotice(message) { shell.showMoreNotice(message) }
     }
 
@@ -200,13 +206,13 @@ AuroraMainWindow {
     }
     onClearUnlockPasswordRequested: function(deviceId) { auroraBridge.clearUnlockPassword(deviceId, deviceEpoch) }
     onConnectRequested: function(deviceId) { auroraBridge.send("connect", deviceId, snapshot.deviceEpoch) }
-    onDevicePowerRequested: function(deviceId, restart, epoch) {
+    onDevicePowerRequested: function(deviceId, action, epoch) {
         if (snapshot.deviceAccess !== "ready" || snapshot.deviceEpoch !== epoch || !deviceId)
             return
         const matching = (snapshot.devices || []).filter(function(row) { return row.deviceId === deviceId })
         if (matching.length === 1 && matching[0].online === true &&
                 (matching[0].supportsPower === true || matching[0].canQueryPower === true))
-            auroraBridge.send(restart ? "device-power-restart" : "device-power-shutdown", deviceId, epoch)
+            auroraBridge.send("device-power-" + action, deviceId, epoch)
     }
     onNavigationRequested: function(destination) {
         if (destination === "host" || destination === "devices" ||

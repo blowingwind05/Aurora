@@ -38,7 +38,7 @@ Column {
         Accessible.description: field.busy ? qsTr("等待确认") : field.error
         width: parent.width
         visible: field.hasRange
-        enabled: !field.busy && visible && field.setting.writable === true
+        enabled: visible && field.setting.writable === true
         from: field.hasRange ? field.setting.minimum : 0
         to: field.hasRange ? field.setting.maximum : 1
         stepSize: field.hasRange ? field.setting.step : 1

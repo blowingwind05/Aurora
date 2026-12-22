@@ -11,6 +11,9 @@ if (-not $IsWindows -or [Runtime.InteropServices.RuntimeInformation]::OSArchitec
     throw 'Build AuroraHost on Windows x64 with MSYS2 UCRT64.'
 }
 
+$localRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../.local'))
+$localMsys = Join-Path $localRoot 'toolchains/msys64'
+if (!$PSBoundParameters.ContainsKey('Msys2Root') -and (Test-Path -LiteralPath $localMsys)) { $Msys2Root = $localMsys }
 $ucrt = Join-Path $Msys2Root 'ucrt64'
 $ucrtBin = Join-Path $ucrt 'bin'
 $gcc = Join-Path $ucrtBin 'gcc.exe'
@@ -73,7 +76,7 @@ try {
     $bitrateSource = Join-Path $desktop 'runtime/host/VideoBitrateControl.h'
     Copy-Item -LiteralPath $bitrateSource -Destination (Join-Path $source 'src/aurora_video_bitrate.h')
     $clientProofSource = Join-Path $desktop '../shared/protocol/ClientProof.h'
-    $hostWire = @('aurora_identity.h','aurora_identity.c','aurora_bitrate.h','aurora_bitrate.c',
+    $hostWire = @('aurora_ws.h','aurora_identity.h','aurora_identity.c','aurora_bitrate.h','aurora_bitrate.c',
                   'aurora_session.h','aurora_session_wire.c','aurora_display_wire.h','aurora_display_wire.c') |
         ForEach-Object { Join-Path $desktop "../shared/protocol/$_" }
     Copy-Item -LiteralPath $hostWire -Destination (Join-Path $source 'src')
@@ -82,13 +85,14 @@ try {
     & python $sourceTool index $sourceIndex $source | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Publishing the Sunshine source index failed.' }
 
-    Invoke-BuildTool $cmake @('-S', $source, '-B', $build, '-G', 'Ninja',
+    $localInputs = & (Join-Path $PSScriptRoot 'Get-LocalHostDependencies.ps1')
+    Invoke-BuildTool $cmake (@($localInputs) + @('-S', $source, '-B', $build, '-G', 'Ninja',
         "-DCMAKE_PROJECT_Sunshine_INCLUDE:FILEPATH=$source/src/AuroraHostShared.cmake",
         "-DCMAKE_MAKE_PROGRAM:FILEPATH=$ninja", "-DCMAKE_C_COMPILER:FILEPATH=$gcc", "-DCMAKE_CXX_COMPILER:FILEPATH=$gxx",
         '-DCMAKE_BUILD_TYPE=RelWithDebInfo',
         '-DBUILD_DOCS=OFF', '-DBUILD_TESTS=OFF', '-DSUNSHINE_ENABLE_TRAY=OFF',
         '-DAURORA_SUNSHINE_HOST=ON', '-DSUNSHINE_ASSETS_DIR=assets',
-        '-DSUNSHINE_PUBLISHER_NAME=Aurora') 'Configuring AuroraHost failed'
+        '-DSUNSHINE_PUBLISHER_NAME=Aurora')) 'Configuring AuroraHost failed'
     Invoke-BuildTool $cmake @('-E', 'env', '--unset=CODECOV_TOKEN', '--unset=GITHUB_REPOSITORY', $cmake,
         '--build', $build, '--parallel', [string][Math]::Min(8, [Environment]::ProcessorCount)) 'Compiling AuroraHost failed'
     Invoke-BuildTool $cmake @('--install', $build, '--strip', '--prefix', $stage) 'Staging the Sunshine runtime failed'

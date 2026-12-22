@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "SessionControlCore.h"
+#if defined(Q_OS_MACOS) && defined(AURORA_STREAM_RUNTIME)
+#include "../AuroraStreamSessionProtocol.h"
+#include <cstdio>
+#endif
 
 #include <utility>
 
@@ -35,6 +39,12 @@ bool SessionControlCore::complete(Channel channel, const QUuid &token, const Str
     if (!matches(channel, token))
         return false;
 
+#if defined(Q_OS_MACOS) && defined(AURORA_STREAM_RUNTIME)
+    // The macOS toolbar runs in the child. Report only the completed channel
+    // and outcome through its existing stdout protocol, never token or payload.
+    std::fprintf(stdout, "%s%d\t%d\n", StreamSession::ControlSummary, int(channel), int(result.status));
+    std::fflush(stdout);
+#endif
     switch (channel) {
     case Channel::Privacy: privacy_.complete(result); break;
     case Channel::Display: display_.complete(result); break;

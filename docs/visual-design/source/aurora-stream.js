@@ -268,7 +268,20 @@ function setMaximized(active) {
   nameButton(session.querySelector('[data-window="maximize"]'), active ? '还原窗口' : '最大化窗口', active ? 'restore' : 'max');
 }
 
+const startupSteps = ['正在选择线路…', '正在验证设备…', '正在启动远程桌面…', '正在接收画面…'];
+const startupPreview = new URLSearchParams(location.hash.slice(1));
+let stepTimer;
 function setPhase(phase) {
+  clearInterval(stepTimer);
+  if (phase === 'connecting') {
+    const label = session.querySelector('[data-startup-label]');
+    let i = Math.max(0, Math.min(3, Number(startupPreview.get('step')) || 0));
+    label.textContent = startupSteps[i];
+    if (!startupPreview.has('step')) stepTimer = setInterval(() => {
+      if (i === startupSteps.length - 1) setPhase('connected');
+      else label.textContent = startupSteps[++i];
+    }, 1400);
+  }
   closePopover();
   session.dataset.phase = phase;
   const connected = phase === 'connected';
@@ -620,4 +633,5 @@ fullScreenOrbPreference.subscribe(enabled => {
 });
 menuOrb.addEventListener('change', () => fullScreenOrbPreference.set(menuOrb.checked));
 
-setPhase('connected');
+if (startupPreview.get('platform') === 'macos') setPlatform('macos');
+setPhase(startupPreview.has('step') ? 'connecting' : 'connected');

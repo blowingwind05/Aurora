@@ -4,8 +4,8 @@ import SwiftUI
 /// Single-stroke artwork on the same 24 pt grid as the mobile preview.
 struct StreamIcon: View {
     enum Symbol {
-        case sliders, monitor, pointer, touch, grid, gamepad, volume, mute, privacy, shield
-        case keyboard, logout, next, back, close, plus, image, lock, key, clipboard
+        case sliders, monitor, pointer, touch, nativeTouch, grid, gamepad, volume, mute, privacy, shield
+        case signal, keyboard, logout, next, back, close, plus, image, lock, key, clipboard
     }
 
     let symbol: Symbol
@@ -48,6 +48,9 @@ struct StreamIcon: View {
             box(2, 3, 20, 14, 2); line(12, 17, (12, 21)); line(8, 21, (16, 21))
         case .pointer:
             box(3, 4, 18, 16, 4); line(3, 15, (21, 15)); line(12, 15, (12, 20))
+        case .nativeTouch:
+            dot(7, 8, 4); dot(17, 15, 4)
+            dot(7, 8, 0.6); dot(17, 15, 0.6)
         case .touch:
             line(8, 14, (8, 4)); curve(11, 4, 9.5, 0); line(11, 4, (11, 11))
             line(11, 7); curve(14, 7, 12.5, 3); line(14, 7, (14, 11))
@@ -88,6 +91,8 @@ struct StreamIcon: View {
         case .back: line(15, 6, (9, 12), (15, 18))
         case .close: line(6, 6, (18, 18)); line(6, 18, (18, 6))
         case .plus: line(5, 12, (19, 12)); line(12, 5, (12, 19))
+        case .signal:
+            line(4, 20, (4, 18)); line(9, 20, (9, 15)); line(14, 20, (14, 11)); line(19, 20, (19, 6))
         case .image:
             box(3, 3, 18, 18, 2); dot(9, 9, 2); line(6, 21, (16, 11), (21, 16))
         case .lock:

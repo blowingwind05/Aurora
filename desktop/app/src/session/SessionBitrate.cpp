@@ -9,6 +9,11 @@ namespace Aurora::Session {
 QVariantMap SessionSupervisor::videoSettings() const
 {
     auto settings = confirmedVideoSettings_.toVariantMap();
+    if (platform_ == Stream::RuntimePlatform::Windows) {
+        settings.remove("chroma");
+        if (!confirmedChroma_.isEmpty())
+            settings.insert("chroma", confirmedChroma_);
+    }
     controls_.bitrate().addSettings(settings);
     return settings;
 }
@@ -17,7 +22,8 @@ QVariantMap SessionSupervisor::controlState() const
 {
     const auto settings = videoSettings();
     auto preferences = confirmedVideoSettings_.toVariantMap();
-    for (const auto *key : {"fps", "bitrate"})
+    preferences.remove("chroma");
+    for (const auto *key : {"fps", "bitrate", "chroma"})
         if (settings.contains(key))
             preferences.insert(key, settings.value(key));
     QVariantMap pending;
@@ -29,8 +35,10 @@ QVariantMap SessionSupervisor::controlState() const
     }
     const QString error = videoSettingsPending() ? QString() : videoMessage_;
     return {{"preferences", preferences}, {"pendingPreferences", pending},
+            {"qualityWritable", canRestartVideo() && (videoChange_ || hasWindowsVideo()) && phase_ != Phase::Stopping},
+            {"canConfigureChroma", canConfigureChroma()},
             {"videoSettingsPending", videoSettingsPending() && phase_ != Phase::Stopping},
-            {"bitratePending", pending.contains("bitrate") || settings.value("bitratePending").toBool()},
+            {"bitratePending", pending.contains("bitrate") || controls_.bitrate().busy() || controls_.bitrate().changing()},
             {"bitrateError", videoOption_ == "bitrate" ? error : QString()},
             {"videoSettingsMessage", error}, {"videoSettingsErrorKey", error.isEmpty() ? QString() : videoOption_},
             {"bitrateMaximum", settings.value("bitrateMaximum")},

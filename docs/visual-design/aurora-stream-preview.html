@@ -196,6 +196,10 @@
                   <div class="control-group">
                     <label class="control-field"><span id="control-resolution-label">分辨率</span><select data-control-setting="resolution" aria-labelledby="control-resolution-label" aria-describedby="quality-feedback"><option value="host">跟随被控端</option><option value="1280x720">720p</option><option value="1920x1080" selected>1080p</option><option value="2560x1440">1440p</option><option value="3840x2160">2160p</option></select></label>
                     <fieldset><legend>帧率</legend><div class="control-choices" data-frame-rate-choices></div></fieldset>
+                    <fieldset><legend>色度采样</legend><div class="control-choices">
+                      <label><input type="radio" name="chroma" value="420" data-control-setting="chroma" checked><span>4:2:0</span></label>
+                      <label><input type="radio" name="chroma" value="444" data-control-setting="chroma"><span>4:4:4</span></label>
+                    </div></fieldset>
                     <div class="control-range"><label for="control-bitrate">视频码率</label><output for="control-bitrate">20 Mbps</output><input type="range" id="control-bitrate" data-control-setting="bitrate" min="0.5" max="150" step="0.5" value="20" aria-describedby="bitrate-note"></div>
                     <p class="control-timing" id="bitrate-note" hidden></p>
                     <label class="control-switch"><span>自适应码率</span><input type="checkbox" role="switch" data-control-setting="adaptive-bitrate" checked></label>
@@ -302,7 +306,7 @@
         <div class="placeholder connection">
           <div class="center-content">
             <i class="spinner" aria-hidden="true"></i>
-            <h1>正在连接…</h1>
+            <h1 role="status" data-startup-label>正在选择线路…</h1>
           </div>
         </div>
         <div class="placeholder failure">
@@ -353,11 +357,9 @@
   </dialog>
   <dialog class="unlock-editor" aria-labelledby="unlock-title">
     <form method="dialog" class="unlock-form">
-      <header><h2 id="unlock-title">设置解锁密码</h2><p>被控设备 · 书房主机</p></header>
-      <p class="unlock-note">确认处于锁屏状态后自动输入一次。正式应用使用系统加密，将密码保存在本机。</p>
-      <label for="unlock-password">解锁密码</label>
-      <div class="unlock-field"><input id="unlock-password" type="password" autocomplete="off" autofocus><button type="button" data-unlock-reveal aria-label="显示密码" aria-pressed="false"><img class="icon" src="assets/icons/lucide/eye.svg" alt=""></button></div>
-      <footer><button type="button" data-unlock-clear hidden>清除已保存密码</button><button class="privacy-action" type="button" data-unlock-cancel>取消</button><button class="extension-save privacy-action" type="submit" disabled>保存</button></footer>
+      <header><h2 id="unlock-title">设置解锁密码</h2></header>
+      <div class="unlock-field"><input id="unlock-password" aria-label="解锁密码" type="password" autocomplete="off" autofocus><button type="button" data-unlock-reveal aria-label="显示密码" aria-pressed="false"><img class="icon" src="assets/icons/lucide/eye.svg" alt=""></button></div>
+      <footer><button type="button" data-unlock-clear hidden>清除密码</button><button class="privacy-action" type="button" data-unlock-cancel>取消</button><button class="extension-save privacy-action" type="submit" disabled>保存</button></footer>
     </form>
   </dialog>
 </body>

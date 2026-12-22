@@ -17,6 +17,7 @@ typedef enum aurora_display_operation {
 typedef struct aurora_display_command_s {
     aurora_display_operation_t operation;
     uint32_t id, width, height, fps, request;
+    uint32_t chroma; // configure only: 0 preserves the current sampling, otherwise 420 or 444.
 } aurora_display_command_t;
 
 enum { AURORA_DISPLAY_QUERY_LIMIT = 128 };
@@ -33,6 +34,8 @@ bool aurora_video_format_valid(int width, int height, int fps);
 bool aurora_display_query_parse(const char *query, size_t length, aurora_display_command_t *out);
 bool aurora_display_query_format(const aurora_display_command_t *command, char *query, size_t capacity);
 // For create, id is the retry identifier. Only a pinned 404 permits legacy_query.
+bool aurora_display_query_build_chroma(const char *action, uint32_t id, int width, int height,
+                                       int fps, uint32_t chroma, aurora_display_query_t *out);
 bool aurora_display_query_build(const char *action, uint32_t id, int width, int height,
                                 int fps, aurora_display_query_t *out);
 

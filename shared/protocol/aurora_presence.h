@@ -71,6 +71,9 @@ typedef struct {
     const char *id, *hostname, *app_version, *gfe_version, *mac;
     bool paired, probing, power, privacy, display_off, displays;
     int32_t width, height, codecs, current_game, http_port, https_port;
+    // Launch hints are usable only from authenticated, paired serverinfo.
+    int32_t desktop_app_id;
+    bool rtsp_batch;
 } aurora_serverinfo;
 
 // GET /aurora-wallpaper is a preview of the host wallpaper, not a screen capture.

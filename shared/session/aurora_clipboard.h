@@ -59,6 +59,16 @@ bool aurora_clipboard_enabled(const aurora_clipboard_t *state);
 aurora_clipboard_result_t aurora_clipboard_step(aurora_clipboard_t *state,
     aurora_clipboard_event_t event, aurora_clipboard_sample_t sample);
 
+
+// V3 transmits raw PNG bodies. Block limits only apply to local adapters.
+enum { ACB_BLOCK_BYTES = 1048576, ACB_INLINE_BYTES = 2097152,
+       ACB_PNG_BYTES = 33554432, ACB_WINDOW = 16 };
+enum { ACB_TEXT = 1, ACB_PNG = 2 };
+bool acb_image_size(int width, int height);
+// text_bytes = -1 when the text field is absent.
+bool acb_valid_offer(int kind, int64_t size, int64_t text_bytes);
+bool acb_valid_chunk(int64_t total, int64_t received, int64_t offset, size_t length);
+int acb_transfer_window(int64_t remaining);
 #ifdef __cplusplus
 }
 #endif

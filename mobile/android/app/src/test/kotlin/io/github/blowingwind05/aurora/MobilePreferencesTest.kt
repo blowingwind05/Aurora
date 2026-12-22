@@ -24,10 +24,34 @@ class MobilePreferencesTest {
         assertNull(StreamPreferences["privacy-mode"].default)
         assertFalse(StreamPreferences["privacy-mode"].launch)
         assertTrue(StreamPreferences["video-codec"].launch)
+        assertFalse(StreamPreferences["chroma"].launch)
+        assertEquals(listOf("4:2:0", "4:4:4"), StreamPreferences.chromaOptions.map { it.chromaText() })
         assertEquals(VideoCodecOption.entries.toSet(), StreamPreferences.codecs.toSet())
-        assertEquals(HostResolutionMode.FollowHost, AuroraUiState().defaultResolution)
+        val first = AuroraUiState().profileFor(AuroraDevice("new", "New", online = true))
+        assertEquals(HostResolutionMode.FollowHost, first.resolutionMode)
+        assertEquals(60, first.fps)
+        assertNull(first.bitrateOverrideKbps)
+        assertEquals(10_000, first.bitrateKbps)
+        assertFalse(first.yuv444Enabled)
         assertEquals(10_000, StreamPreferences.defaultBitrate(HostResolutionMode.FitScreen, 90))
         assertEquals(28_500, StreamPreferences.defaultBitrate(HostResolutionMode.P1080, 120))
+    }
+
+    @Test fun chromaFieldsAreTypedAndIndependentFromResolution() {
+        fun parse(value: String, capability: String) = requireNotNull(DisplayInventory.parse("""
+            {"status":"ok","activeDisplayId":7,"canConfigure":true,
+             "videoWidth":1920,"videoHeight":1080,"videoFps":60,
+             "videoChroma":$value,"canConfigureChroma":$capability,
+             "displays":[{"id":7,"ready":true,"kind":"physical","width":1920,"height":1080}]}
+        """))
+        assertTrue(parse("444", "true").canConfigureChroma)
+        assertEquals(444, parse("444", "true").videoChroma)
+        assertFalse(parse("420", "\"true\"").canConfigureChroma)
+        for (bad in listOf("null", "422", "\"444\"", "{}")) {
+            val inventory = parse(bad, "true")
+            assertNull(inventory.videoChroma)
+            assertTrue(inventory.canResize)
+        }
     }
 
     @Test fun unavailableCaptureDoesNotInvalidatePhysicalOutputs() {
@@ -98,15 +122,15 @@ class MobilePreferencesTest {
 
     @Test fun perDeviceAudioAndBitrate() {
         val first = HostStreamProfile(hostKey = "one")
-        assertEquals(80, first.streamVolumePercent)
         assertEquals(10_000, first.bitrateKbps)
         assertEquals(28_500, first.copy(resolutionMode = HostResolutionMode.P1080, fps = 120).bitrateKbps)
-        val muted = first.copy(streamVolumePercent = 37, playAudioOnPhone = false, bitrateOverrideKbps = 500)
+        val muted = first.copy(playAudioOnPhone = false, bitrateOverrideKbps = 500)
         val resumed = muted.copy(playAudioOnPhone = true)
-        assertEquals(37, resumed.streamVolumePercent)
+        assertFalse(muted.playAudioOnPhone)
+        assertTrue(resumed.playAudioOnPhone)
         assertEquals(500, resumed.bitrateKbps)
         assertFalse(resumed.muteHostSpeakers)
-        assertEquals(80, HostStreamProfile(hostKey = "two").streamVolumePercent)
+        assertTrue(HostStreamProfile(hostKey = "two").playAudioOnPhone)
     }
 
     @Test fun navigationAndLegacySettings() {

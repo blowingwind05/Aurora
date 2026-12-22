@@ -254,7 +254,7 @@ bool EmbeddedStatusClient::requestPublish(quint64 generation, bool enabled, std:
     if (enabled) {
         if (!matchesAccount(generation) || !account || !(*account == *verifiedStatus->account) || !validPresence(packet, 2))
             return false;
-        request.params = accountParams({{"enabled", true}, {"packet", QString::fromLatin1(packet.toBase64())}}, *account);
+        request.params = accountParams({{"enabled", true}, {"notify", true}, {"packet", QString::fromLatin1(packet.toBase64())}}, *account);
     } else {
         request.params = json({{"enabled", false}});
     }
@@ -262,13 +262,15 @@ bool EmbeddedStatusClient::requestPublish(quint64 generation, bool enabled, std:
 }
 
 quint64 EmbeddedStatusClient::requestPresence(quint64 generation, const QString &peerId, const QHostAddress &address,
-                                              const QByteArray &packet)
+                                              const QByteArray &packet, bool once)
 {
     if (!matchesPeer(generation, peerId, address) || !validPresence(packet, 1))
         return 0;
     Request request{Operation::Presence, generation};
-    request.params = json({{"peerId", peerId}, {"address", address.toString()},
-                           {"packet", QString::fromLatin1(packet.toBase64())}});
+    QJsonObject params{{"peerId", peerId}, {"address", address.toString()},
+                       {"packet", QString::fromLatin1(packet.toBase64())}};
+    if (once) params.insert("once", true);
+    request.params = json(params);
     request.nonce = packet.mid(nonceOffset, nonceSize);
     return startRequest(std::move(request));
 }
@@ -583,8 +585,6 @@ void EmbeddedStatusClient::receive()
     expireRequests();
     while (!stopping && process.bytesAvailable() > 0) {
         const auto sent = std::count_if(requests.cbegin(), requests.cend(), [](const Request &request) { return request.sent; });
-        if (!sent)
-            return fail(StatusError::InvalidResponse);
         const auto primary = requests.constFind(foreground);
         const int limit = primary != requests.cend() && primary->sent && primary->operation == Operation::Status
             ? maxStatusReplyBytes : maxActionReplyBytes;
@@ -600,10 +600,20 @@ void EmbeddedStatusClient::receive()
         line.chop(1);
 
         const auto frame = QJsonDocument::fromJson(line).object();
+        if (frame.value("event") == QJsonValue("presence-inquiry") && frame.size() == 4) {
+            const auto peer = frame.value("peerId").toString();
+            const QHostAddress address(frame.value("address").toString());
+            if (verifiedStatus && verifiedStatus->account &&
+                verifiedStatus->account->nodeId == frame.value("self").toString() &&
+                matchesPeer(verifiedGeneration, peer, address))
+                emit peerInquiry(verifiedGeneration, peer);
+            continue;
+        }
         const auto id = frame.value("id").toString().toULongLong();
         const auto request = requests.constFind(id);
         if (!id || request == requests.cend() || !request->sent
-            || (sent == 1 && process.bytesAvailable() != 0)) {
+            || (sent == 1 && process.bytesAvailable() != 0 &&
+                !QByteArrayLiteral("{\"event\"").startsWith(process.peek(8)))) {
             return fail(StatusError::InvalidResponse);
         }
         if (request->operation != Operation::Status && line.size() > maxActionReplyBytes)

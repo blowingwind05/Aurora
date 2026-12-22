@@ -12,7 +12,6 @@ final class AuroraStreamAudio: @unchecked Sendable {
     private var decoder: AuroraOpusDecoder?
     private var acceptsAudio = false
     private var muted = false
-    private var gain: Float = 0.8
     private var scheduled = 0
     private var generation: UInt64 = 0
     private var retryAfter = DispatchTime.now()
@@ -47,19 +46,12 @@ final class AuroraStreamAudio: @unchecked Sendable {
         }
     }
 
-    func setVolume(_ percent: Int) {
-        queue.async {
-            self.gain = Float(min(100, max(0, percent))) / 100
-            self.updateOutput()
-        }
-    }
-
     func submit(_ payload: Data) {
         guard (1...AuroraOpusDecoder.maxPacketBytes).contains(payload.count),
               inputSlots.wait(timeout: .now()) == .success else { return }
         queue.async {
             defer { self.inputSlots.signal() }
-            guard let decoder = self.decoder, !self.muted, self.gain > 0 else { return }
+            guard let decoder = self.decoder, !self.muted else { return }
             if !self.output.isRunning { self.startOutputIfNeeded(decoder) }
             guard self.output.isRunning, self.scheduled < decoder.bufferLimit,
                   let pcm = decoder.decode(payload) else { return }
@@ -87,12 +79,12 @@ final class AuroraStreamAudio: @unchecked Sendable {
 
     private func updateOutput() {
         guard decoder != nil else { return }
-        guard !muted, gain > 0 else {
+        guard !muted else {
             resetPlayback()
             return
         }
         if output.isRunning {
-            output.volume = gain
+            output.volume = 1
         }
     }
 
@@ -100,7 +92,7 @@ final class AuroraStreamAudio: @unchecked Sendable {
         guard DispatchTime.now() >= retryAfter else { return }
         // A route change or interruption can stop the graph mid-stream.
         resetPlayback()
-        if !output.start(format: decoder.pcmFormat, volume: gain) {
+        if !output.start(format: decoder.pcmFormat, volume: 1) {
             retryAfter = .now() + .seconds(1)
         }
     }

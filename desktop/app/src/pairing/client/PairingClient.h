@@ -61,6 +61,8 @@ struct Result
     bool supportsClientGrant = false;
     QByteArray grantInstance;
     QByteArray clientCertificateSha256;
+    qint64 offerMs = -1;
+    qint64 grantReplyMs = -1;
 };
 
 class Coordinator final : public QObject

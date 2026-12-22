@@ -11,10 +11,25 @@ var
 function RegisteredUninstaller: String;
 var
   Command: String;
+  StopAt: Integer;
 begin
   Result := '';
-  if RegQueryStringValue(HKLM64, AuroraUninstallKey, 'UninstallString', Command) then
-    Result := RemoveQuotes(Command);
+  if not RegQueryStringValue(HKLM64, AuroraUninstallKey, 'UninstallString', Command) then Exit;
+  { Inno may append /LOG after the quoted executable. }
+  Command := Trim(Command);
+  if Copy(Command, 1, 1) = '"' then
+  begin
+    Delete(Command, 1, 1);
+    StopAt := Pos('"', Command);
+    if StopAt = 0 then Exit;
+    Result := Copy(Command, 1, StopAt - 1);
+  end
+  else
+  begin
+    StopAt := Pos('.exe ', Lowercase(Command));
+    if StopAt > 0 then Result := Copy(Command, 1, StopAt + 3)
+    else Result := Command;
+  end;
 end;
 
 procedure RememberUninstaller;

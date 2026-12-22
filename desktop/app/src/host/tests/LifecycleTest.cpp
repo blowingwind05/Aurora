@@ -274,6 +274,17 @@ void testPortOwnership()
             udp.bind(QHostAddress(QHostAddress::LocalHost), 0, QUdpSocket::DontShareAddress),
             QStringLiteral("Cannot bind ephemeral loopback fixtures."));
 
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    const auto pid = QCoreApplication::applicationPid();
+    const auto mediaPort = udp.localPort();
+    require(inspectStreamSockets(pid, {mediaPort}).status == PortStatus::Occupied,
+            QStringLiteral("Live host UDP socket missed."));
+#ifdef Q_OS_WIN
+    require(inspectStreamSockets(0, {mediaPort}).status == PortStatus::Occupied &&
+            inspectStreamSockets(pid + 1, {mediaPort}).status == PortStatus::Available,
+            QStringLiteral("Service or portable socket ownership differs."));
+#endif
+#endif
     const auto checkOccupied = [&](HostPlatform platform) {
         const auto tcpResult = checkPorts(platform, {{tcp.serverPort()}, {}});
         const auto udpResult = checkPorts(platform, {{}, {udp.localPort()}});
@@ -299,10 +310,16 @@ void testPortOwnership()
     QUdpSocket udp6;
     udp6.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
     if (udp6.bind(QHostAddress(QHostAddress::LocalHostIPv6), 0, QUdpSocket::DontShareAddress))
-        require(checkPorts(HostPlatform::Windows, {{}, {udp6.localPort()}}).status == PortStatus::Occupied,
+        require(inspectStreamSockets(0, {udp6.localPort()}).status == PortStatus::Occupied &&
+                checkPorts(HostPlatform::Windows, {{}, {udp6.localPort()}}).status == PortStatus::Occupied,
                 QStringLiteral("IPv6 UDP binding was missed."));
 #else
     checkOccupied(HostPlatform::MacOS);
+#endif
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    udp.close();
+    require(inspectStreamSockets(pid, {mediaPort}).status == PortStatus::Available,
+            QStringLiteral("Released media socket still blocks updates."));
 #endif
 }
 

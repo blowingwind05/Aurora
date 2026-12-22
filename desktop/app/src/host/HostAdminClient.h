@@ -125,6 +125,8 @@ public:
     // Use the object's thread with a running event loop. A false return means the operation
     // could not be started and no callback will run. Destroy this object to cancel pending work.
     bool readConfig(Completion completion);
+    // Independent of settings/pairing. An empty preview clears the service copy.
+    bool publishWallpaper(const QByteArray &jpeg, ApprovalStillCurrent stillCurrent);
 
     // Fetch fresh config, build and submit a complete payload, then fetch and verify readback.
     // prepare returns nullopt on failure. verify returns an empty string on success.
@@ -137,7 +139,7 @@ public:
                         ApprovalStillCurrent stillCurrent = {});
 
 private:
-    enum class Endpoint { Config, PendingPairings, PairApproval, ClientGrant, ExpireClientGrants };
+    enum class Endpoint { Config, PendingPairings, PairApproval, ClientGrant, ExpireClientGrants, Wallpaper };
     class Exchange;
     friend struct HostAdminClientFixture;
 
@@ -153,6 +155,8 @@ private:
     const QByteArray pin_;
     QByteArray authorization_;
     bool busy_ = false;
+    bool wallpaperBusy_ = false;
+    QByteArray publishedDigest_;
 };
 
 } // namespace Aurora::Host

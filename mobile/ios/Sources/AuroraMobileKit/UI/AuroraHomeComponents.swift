@@ -107,31 +107,37 @@ enum AccountAvatar {
 }
 
 struct HomeAvatar: View {
-    @State private var loaded: (url: URL, image: CGImage)?
+    @State private var loaded: (scope: String, url: URL, image: CGImage)?
     let account: AccountProfile?
     let size: CGFloat
     let fontSize: CGFloat
+    var cached: CGImage? = nil
+    var onLoad: ((CGImage, URL, AccountProfile) -> Void)? = nil
 
     var body: some View {
         Group {
             if let account {
                 let url = AccountAvatar.source(account.avatarUrl)
+                let scope = CompanionInventory.key(account)
                 Group {
-                    if let loaded, loaded.url == url {
+                    if let loaded, loaded.scope == scope, loaded.url == url {
                         Image(decorative: loaded.image, scale: 1).resizable().scaledToFill()
+                    } else if let cached {
+                        Image(decorative: cached, scale: 1).resizable().scaledToFill()
                     } else {
                         Text(account.initial)
-                            .font(.system(size: fontSize, weight: size == 20 ? .semibold : .regular))
+                            .font(.system(size: fontSize, weight: size == 26 ? .semibold : .regular))
                             .foregroundStyle(AuroraPalette.strongBlue)
                     }
                 }
                 .frame(width: size, height: size)
                 .background(AuroraPalette.avatarBg)
                 .clipShape(Circle())
-                .task(id: url) {
+                .task(id: [scope, url?.absoluteString ?? ""]) {
                     guard let url else { loaded = nil; return }
                     guard let image = try? await AccountAvatar.load(url), !Task.isCancelled else { return }
-                    loaded = (url, image)
+                    loaded = (scope, url, image)
+                    onLoad?(image, url, account)
                 }
             } else {
                 VStack(spacing: size / 8) {
@@ -156,6 +162,7 @@ struct HomeHeader: View {
     var refreshLabel: String = ""
     var refreshing: Bool = false
     var refresh: (() -> Void)?
+    @State private var requested = false
 
     var body: some View {
         HStack {
@@ -163,17 +170,22 @@ struct HomeHeader: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             if let refresh {
-                Button(action: refresh) {
+                Button {
+                    guard !refreshing else { return }
+                    requested = true
+                    refresh()
+                } label: {
                     Group {
-                        if refreshing { ProgressView().controlSize(.small) }
+                        if requested && refreshing { ProgressView().controlSize(.small) }
                         else { HomeIcon.refresh.image(20) }
                     }
                     .foregroundStyle(AuroraPalette.muted)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(refreshing ? "正在刷新" : refreshLabel)
-                .disabled(refreshing)
+                .accessibilityLabel(requested && refreshing ? "正在刷新" : refreshLabel)
+                .disabled(requested && refreshing)
+                .onChange(of: refreshing) { active in if !active { requested = false } }
             }
         }
         .frame(minHeight: 44)
@@ -301,14 +313,17 @@ struct HomeTabs: View {
                     case .more: navigate(.more)
                     }
                 } label: {
-                    VStack(spacing: 3) {
+                    VStack(spacing: 1) {
                         switch tab {
-                        case .devices: HomeIcon.monitor.image(20)
+                        case .devices: HomeIcon.monitor.image(26)
                         case .account:
-                            HomeAvatar(account: store.signedIn ? store.activeAccount : nil, size: 20, fontSize: 12)
-                        case .more: HomeIcon.menu.image(20)
+                            HomeAvatar(account: store.confirmedHomeAccount ?? store.home.preview,
+                                       size: 26, fontSize: 13, cached: store.home.avatar,
+                                       onLoad: { store.home.remember($0, url: $1, for: $2) })
+                        case .more: HomeIcon.menu.image(26)
                         }
                         Text(tab.rawValue).font(.system(size: 11, weight: selected ? .semibold : .regular))
+                            .frame(height: 14)
                     }
                     .foregroundStyle(selected ? AuroraPalette.blue : AuroraPalette.muted)
                     .frame(maxWidth: .infinity, minHeight: 48)

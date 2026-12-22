@@ -11,6 +11,13 @@ Window {
     readonly property var companion: desktopControls ? desktopControls.companionState : ({})
     property string deviceName
     property bool finished: false
+    property bool startingUp: false
+    property string startupDetail: qsTr("正在选择线路…")
+    function stopConnection() {
+        if (finished) return
+        if (startingUp && desktopControls) desktopControls.cancelStartup()
+        else if (session) session.requestStop()
+    }
     readonly property var controlState: !finished && session ? session.controlState || ({
         preferences: session.videoSettings || ({}),
         liveVideoBitrateLimit: (session.videoSettings || {}).liveBitrateMaximum || 0,
@@ -70,14 +77,21 @@ Window {
         ignoreUnknownSignals: true
         function onTopBarRevealRequested() { chrome.revealTopBarFromShortcut() }
     }
+    property bool chromaAvailable: false
+    onControlStateChanged: {
+        if (!controlState.videoSettingsPending && !controlState.bitratePending)
+            chromaAvailable = controlState.canConfigureChroma === true
+    }
     StreamControlPreferences {
         id: controlPreferences
+        chromaWritable: window.chromaAvailable
         values: Object.assign({}, window.controlState.preferences || {}, window.desktopControls ? {
             "auto-unlock": window.companion.autoUnlockEnabled ? "on" : "off",
             "clipboard-sync": window.companion.clipboardEnabled ? "on" : "off"
         } : {})
         bitrateMaximum: window.controlState.bitrateMaximum || 150000
         writable: chrome.connected && !switchingPicture && !window.finished
+        qualityWritable: chrome.connected && !window.finished && window.controlState.qualityWritable === true
     }
 
     function openPrivacyAppearance() {
@@ -107,7 +121,7 @@ Window {
     onClosing: function(event) {
         if (!finished && session) {
             event.accepted = false
-            session.requestStop()
+            window.stopConnection()
         }
     }
 
@@ -117,7 +131,7 @@ Window {
         height: Math.max(0, parent.height - y)
         visible: !window.pictureReady
         reduceMotion: chrome.reduceMotion
-        heading: window.switchingPicture ? qsTr("正在切换画质…") : qsTr("正在连接…")
+        heading: window.switchingPicture ? qsTr("正在切换画质…") : window.startupDetail
     }
 
     Window {
@@ -279,6 +293,7 @@ Window {
         inputSettingsApplyDuringSession: window.controlState.inputSettingsApplyDuringSession === true
         videoSettingsApplyDuringSession: !!preferences.resolution
         pendingPreferences: window.controlState.pendingPreferences || ({})
+        qualitySession: connected && !window.finished ? window.session : null
         videoSettingsPending: window.switchingPicture
         bitratePending: window.controlState.bitratePending === true
         videoSettingsErrorKey: window.controlState.videoSettingsErrorKey || ""
@@ -314,13 +329,14 @@ Window {
                 session.requestSessionSafety(option, enabled)
         }
         privacyAppearanceAvailable: connected && !!privacyScreen && typeof privacyScreen.mode === "string"
-            && privacyScreen.writable === true
+            && privacyScreen.writable === true && !privacyScreen.requestedMode
         onPrivacyAppearanceRequested: window.openPrivacyAppearance()
 
-        onCancelRequested: session.requestStop()
+        onCancelRequested: window.stopConnection()
         onDisconnectRequested: session.requestStop()
         onFullScreenRequested: function(enabled) { session.setFullScreen(enabled) }
         onResolutionRequested: function(value) { window.requestPictureSetting("resolution", value) }
+        onChromaRequested: function(value) { window.requestPictureSetting("chroma", value) }
         onFrameRateRequested: function(value) { window.requestPictureSetting("fps", value) }
         onBitrateRequested: function(value) { window.requestPictureSetting("bitrate", value) }
         adaptiveBitrateEnabled: window.generalSettings.adaptiveBitrateEnabled !== false

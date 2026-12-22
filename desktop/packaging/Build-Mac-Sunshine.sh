@@ -47,7 +47,7 @@ cp "${entry_sources[@]}" "$source_dir/src/"
 bitrate_source="$desktop/runtime/host/VideoBitrateControl.h"
 cp "$bitrate_source" "$source_dir/src/aurora_video_bitrate.h"
 client_proof_source="$desktop/../shared/protocol/ClientProof.h"
-host_wire=("$desktop/../shared/protocol"/aurora_{identity,bitrate,display_wire}.{h,c}
+host_wire=("$desktop/../shared/protocol"/aurora_ws.h "$desktop/../shared/protocol"/aurora_{identity,bitrate,display_wire}.{h,c}
            "$desktop/../shared/protocol"/aurora_session{.h,_wire.c})
 cp "${host_wire[@]}" "$source_dir/src/"
 cp "$client_proof_source" "$source_dir/src/aurora_client_proof.h"

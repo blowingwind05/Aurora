@@ -16,23 +16,16 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../../shared/tailnet/Source.ps1')
 
+$localRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../.local'))
+$go = Join-Path $localRoot 'toolchains/go/1.27.4/bin/go.exe'
+if ($IsWindows -and !$PSBoundParameters.ContainsKey('GoExecutable') -and (Test-Path -LiteralPath $go)) { $GoExecutable = $go }
+if (!$SourceDirectory -and (Test-Path -LiteralPath "$localRoot/deps/tailscale/.git")) { $SourceDirectory = "$localRoot/deps/tailscale" }
 if (-not (Test-Path -LiteralPath $GoExecutable)) {
     $GoExecutable = (Get-Command 'go' -CommandType Application -TotalCount 1).Source
 }
 
 $BuildDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BuildDirectory)
 $OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-
-# Reuse existing checked-out Tailscale v1.104.7 tree under BuildDirectory if SourceDirectory is omitted
-if (-not $SourceDirectory -and (Test-Path -LiteralPath $BuildDirectory)) {
-    $cached = Get-ChildItem -LiteralPath $BuildDirectory -Directory -Filter 'build-*' |
-        ForEach-Object { Join-Path $_.FullName 'src' } |
-        Where-Object { Test-Path -LiteralPath (Join-Path $_ 'go.mod') } |
-        Select-Object -First 1
-    if ($cached) {
-        $SourceDirectory = $cached
-    }
-}
 
 $job = Join-Path $BuildDirectory ('mobile-' + [Guid]::NewGuid().ToString('N').Substring(0, 10))
 $source = Join-Path $job 'src'
@@ -62,11 +55,16 @@ $envOverrides = @{
     GOCACHE = (Join-Path $BuildDirectory 'cache')
 }
 
+if (!$PSBoundParameters.ContainsKey('BuildDirectory') -and (Test-Path -LiteralPath "$localRoot/cache/go/modules")) {
+    $envOverrides.GOMODCACHE = Join-Path $localRoot 'cache/go/modules'
+    $envOverrides.GOCACHE = Join-Path $localRoot 'cache/go/build'
+}
+
 if ($Runtime -eq 'host-test') {
     $envOverrides['CGO_ENABLED'] = '0'
 } elseif ($Runtime -like 'android-*') {
     if (-not $NdkDirectory) {
-        $sdk = if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } elseif ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($IsWindows) { Join-Path $env:LOCALAPPDATA 'Android/Sdk' } else { throw 'Set ANDROID_HOME or pass -NdkDirectory.' }
+        $sdk = if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } elseif ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif (Test-Path -LiteralPath "$localRoot/toolchains/android/ndk/27.3.13750724") { "$localRoot/toolchains/android" } elseif ($IsWindows) { Join-Path $env:LOCALAPPDATA 'Android/Sdk' } else { throw 'Set ANDROID_HOME or pass -NdkDirectory.' }
         $NdkDirectory = Join-Path $sdk 'ndk/27.3.13750724'
     }
     $hostTag = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'windows-x86_64' } elseif ($IsMacOS) { 'darwin-x86_64' } else { 'linux-x86_64' }

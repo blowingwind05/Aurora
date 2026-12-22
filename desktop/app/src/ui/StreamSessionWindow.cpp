@@ -27,6 +27,12 @@ StreamSessionWindow::~StreamSessionWindow() = default;
 QString StreamSessionWindow::prepare(const QUuid &attempt, const QString &deviceName,
                                      Aurora::Session::SessionSupervisor &session, Aurora::Session::SessionView &view)
 {
+    if (window_ && attempt_.isNull() && !attempt.isNull()) {
+        attempt_ = attempt;
+        window_->setProperty("startingUp", false);
+        attachView(view);
+        return {};
+    }
     QQmlComponent component(&engine_, source_);
     if (!component.isReady()) {
         qWarning().noquote() << component.errorString();
@@ -70,11 +76,24 @@ QString StreamSessionWindow::prepare(const QUuid &attempt, const QString &device
     object.release();
     window_.reset(window);
     attempt_ = attempt;
+    window->setProperty("startingUp", attempt.isNull());
+    attachView(view);
+    return {};
+}
+
+void StreamSessionWindow::showProgress(const QString &detail)
+{
+    if (window_)
+        window_->setProperty("startupDetail", detail);
+}
+
+void StreamSessionWindow::attachView(Aurora::Session::SessionView &view)
+{
+    auto *window = window_.get();
     const QRect viewport = window->property("videoViewport").toRect();
     const int top = window->property("videoTop").toInt();
     view.owner = window;
     view.viewport = viewport.isValid() ? viewport : QRect(0, top, window->width(), qMax(0, window->height() - top));
-    return {};
 }
 
 void StreamSessionWindow::setCompanionState(const QVariantMap &state)

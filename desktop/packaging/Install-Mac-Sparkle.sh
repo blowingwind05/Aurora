@@ -15,7 +15,7 @@ sha256=34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e
 cache="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/obj/sparkle"
 mkdir -p "$cache"
 archive="$cache/Sparkle-$version.tar.xz"
-work="$(mktemp -d "${TMPDIR:-/tmp}/aurora-sparkle.XXXXXXXX")"
+work="$(mktemp -d "$cache/aurora-sparkle.XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
 verify_archive() {
     [[ -f "$1" && "$(shasum -a 256 "$1" | cut -d ' ' -f 1)" == "$sha256" ]]
@@ -26,6 +26,11 @@ if ! verify_archive "$archive"; then
         -o "$work/Sparkle.tar.xz"
     verify_archive "$work/Sparkle.tar.xz" || { echo 'Sparkle archive checksum mismatch.' >&2; exit 1; }
     mv -f "$work/Sparkle.tar.xz" "$archive"
+fi
+if [[ "$app" == --extract-tools ]]; then
+    # Use the very same verified distribution for release engineering.
+    tar -xJf "$archive" -C "${3:?Pass an empty tools directory}"
+    exit 0
 fi
 tar -xJf "$archive" -C "$work" ./Sparkle.framework ./LICENSE
 framework="$app/Contents/Frameworks/Sparkle.framework"

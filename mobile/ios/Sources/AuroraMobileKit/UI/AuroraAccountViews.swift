@@ -33,7 +33,7 @@ struct TailscaleAccountView: View {
         VStack(alignment: .leading, spacing: 14) {
             HomeHeader(title: "Tailscale 账户", refreshLabel: "刷新 Tailscale 状态",
                        refreshing: store.accountRefreshing, refresh: store.refreshAccount)
-            if store.signedIn, let account = store.activeAccount {
+            if let account = store.confirmedHomeAccount {
                 identity(account)
                 network(account)
                 Button { store.openSheet(.logout) } label: {
@@ -47,7 +47,14 @@ struct TailscaleAccountView: View {
                 .buttonStyle(.plain)
                 .dialogTrigger(store.activeSheet == .logout)
                 .padding(.top, 4)
-            } else {
+            } else if let message = store.home.phase.message {
+                if let preview = store.home.preview {
+                    identity(preview, pending: true).disabled(true)
+                }
+                if store.home.preview == nil || store.home.phase != .checking {
+                    ProgressView(message).frame(maxWidth: .infinity).padding()
+                }
+            } else if store.home.phase == .signedOut {
                 TailnetSignIn(store: store, devices: false)
             }
         }
@@ -61,22 +68,26 @@ struct TailscaleAccountView: View {
         .foregroundStyle(AuroraPalette.statusOnline)
     }
 
-    private func identity(_ account: AccountProfile) -> some View {
+    private func identity(_ account: AccountProfile, pending: Bool = false) -> some View {
         Button { store.navigate(.accounts) } label: {
             HStack(spacing: 12) {
-                HomeAvatar(account: account, size: 60, fontSize: 22)
+                HomeAvatar(account: account, size: 60, fontSize: 22, cached: store.home.avatar)
                 VStack(alignment: .leading, spacing: 3) {
                     let name = Text(account.name).font(.system(size: 18, weight: .bold))
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 7) { name; connected }.fixedSize()
-                        VStack(alignment: .leading, spacing: 2) { name; connected }
+                    if pending {
+                        name
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 7) { name; connected }.fixedSize()
+                            VStack(alignment: .leading, spacing: 2) { name; connected }
+                        }
                     }
                     if !account.login.isEmpty {
                         Text(account.login).font(.system(size: 12)).foregroundStyle(AuroraPalette.muted)
                     }
                 }
                 Spacer(minLength: 0)
-                HomeIcon.next.image(16).foregroundStyle(AuroraPalette.muted)
+                if !pending { HomeIcon.next.image(16).foregroundStyle(AuroraPalette.muted) }
             }
             .multilineTextAlignment(.leading)
             .padding(15).homeCard()

@@ -6,10 +6,16 @@ private struct DialogScrollTop: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
+private struct PasswordContentHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 struct CenteredDialog<BodyContent: View>: View {
     let title: String
     var back: (() -> Void)? = nil
-    var allowContentDrag = true
+    var passwordLayout = false
+    @State private var passwordHeight: CGFloat = 0
     let dismiss: () -> Void
     @ViewBuilder let content: () -> BodyContent
 
@@ -34,30 +40,16 @@ struct CenteredDialog<BodyContent: View>: View {
                     .onTapGesture(perform: dismiss)
                     .accessibilityHidden(true)
 
-                VStack(spacing: 0) {
-                    header
-                        .layoutPriority(1)
-                        .simultaneousGesture(dragGesture(header: true))
-                    ViewThatFits(in: .vertical) {
-                        rows.fixedSize(horizontal: false, vertical: true)
-                            .simultaneousGesture(dragGesture(header: true), including: allowContentDrag ? .all : .subviews)
-                        ScrollView {
-                            rows.background {
-                                GeometryReader { content in
-                                    AuroraPalette.clear.preference(key: DialogScrollTop.self,
-                                        value: content.frame(in: .named(viewport)).minY)
-                                }
-                            }
-                        }
-                        .coordinateSpace(name: viewport)
-                        .onPreferenceChange(DialogScrollTop.self) { scrollTop = $0 }
-                        .simultaneousGesture(dragGesture(header: false), including: allowContentDrag ? .all : .subviews)
+                Group {
+                    if passwordLayout {
+                        passwordDialog(availableHeight: proxy.size.height)
+                    } else {
+                        standardDialog
+                            .frame(maxWidth: 360, maxHeight: min(proxy.size.height * 0.8, 645))
                     }
-                    .id(title)
                 }
-                .frame(maxWidth: 360, maxHeight: min(proxy.size.height * 0.8, 645))
                 .foregroundStyle(AuroraPalette.ink)
-                .homeCard(radius: 13)
+                .homeCard(radius: passwordLayout ? 16 : 13)
                 .shadow(color: AuroraPalette.dialogShadow, radius: 18, y: 12)
                 .padding(.horizontal, 16)
                 .offset(y: closing ? proxy.size.height : (drag?.distance ?? 0))
@@ -81,6 +73,53 @@ struct CenteredDialog<BodyContent: View>: View {
         }
     }
 
+    // Keep one editor mounted while the keyboard resizes the viewport.
+    // Switching ViewThatFits branches would clear the password on disappearance.
+    private func passwordDialog(availableHeight: CGFloat) -> some View {
+        let limit = max(0, availableHeight - 16)
+        return ScrollView {
+            VStack(spacing: 0) {
+                header
+                content()
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
+            }
+            .background {
+                GeometryReader { proxy in
+                    AuroraPalette.clear.preference(key: PasswordContentHeight.self, value: proxy.size.height)
+                }
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .onPreferenceChange(PasswordContentHeight.self) { passwordHeight = $0 }
+        .frame(maxWidth: 360)
+        .frame(height: passwordHeight > 0 ? min(passwordHeight, limit) : limit)
+    }
+
+    private var standardDialog: some View {
+        VStack(spacing: 0) {
+            header
+                .layoutPriority(1)
+                .simultaneousGesture(dragGesture(header: true))
+            ViewThatFits(in: .vertical) {
+                rows.fixedSize(horizontal: false, vertical: true)
+                    .simultaneousGesture(dragGesture(header: true))
+                ScrollView {
+                    rows.background {
+                        GeometryReader { content in
+                            AuroraPalette.clear.preference(key: DialogScrollTop.self,
+                                value: content.frame(in: .named(viewport)).minY)
+                        }
+                    }
+                }
+                .coordinateSpace(name: viewport)
+                .onPreferenceChange(DialogScrollTop.self) { scrollTop = $0 }
+                .simultaneousGesture(dragGesture(header: false))
+            }
+            .id(title)
+        }
+    }
+
     private var rows: some View {
         VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -98,26 +137,29 @@ struct CenteredDialog<BodyContent: View>: View {
                 .accessibilityLabel("返回设备工具")
             }
             Text(title)
-                .font(.system(size: 16.5, weight: .semibold))
+                .font(.system(size: passwordLayout ? 18 : 16.5, weight: .semibold))
                 .multilineTextAlignment(back == nil ? .leading : .center)
                 .lineLimit(2)
-                .padding(.leading, back == nil ? 12 : 0)
+                .padding(.leading, passwordLayout ? 20 : (back == nil ? 12 : 0))
                 .frame(maxWidth: .infinity, alignment: back == nil ? .leading : .center)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityFocused($readingTitle)
             Button(action: dismiss) {
-                HomeIcon.close.image(20).frame(width: 44, height: 44).contentShape(Rectangle())
+                HomeIcon.close.image(passwordLayout ? 24 : 20).frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("关闭菜单")
             .keyboardShortcut(.cancelAction)
             .focused($closeFocused)
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 5)
+        .padding(.leading, passwordLayout ? 0 : 5)
+        .padding(.trailing, 5)
         .padding(.top, 6)
         .frame(minHeight: 53)
         .overlay(alignment: .top) {
-            Capsule().fill(AuroraPalette.sheetHandle).frame(width: 29, height: 3).padding(.top, 6)
+            if !passwordLayout {
+                Capsule().fill(AuroraPalette.sheetHandle).frame(width: 29, height: 3).padding(.top, 6)
+            }
         }
         .contentShape(Rectangle())
     }

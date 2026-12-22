@@ -64,6 +64,8 @@ import io.github.blowingwind05.aurora.ui.screens.AuroraFileScreen
 import io.github.blowingwind05.aurora.ui.screens.AuroraPortForwardScreen
 import io.github.blowingwind05.aurora.ui.screens.AuroraSheetHost
 import io.github.blowingwind05.aurora.ui.screens.AuroraStreamScreen
+import io.github.blowingwind05.aurora.ui.screens.LandscapeStreamOrientation
+import io.github.blowingwind05.aurora.ui.screens.ConnectionStatus
 import io.github.blowingwind05.aurora.ui.screens.AuroraTerminalScreen
 import io.github.blowingwind05.aurora.ui.screens.DevicesPage
 import io.github.blowingwind05.aurora.ui.screens.MorePage
@@ -103,9 +105,10 @@ fun AuroraAppRoot(
     }
 
     BackHandler(
-        enabled = state.activeSheet != null || state.currentView != MobileView.Devices,
+        enabled = state.connectingDesktop != null || state.activeSheet != null || state.currentView != MobileView.Devices,
     ) {
         when {
+            state.connectingDesktop != null -> vm.disconnectStream()
             state.activeSheet != null -> vm.closeSheet()
             state.currentView == MobileView.Stream -> vm.openSheet(SheetKind.Disconnect)
             state.currentView == MobileView.Accounts -> vm.navigate(MobileView.Account)
@@ -134,7 +137,14 @@ fun AuroraAppRoot(
             .background(AuroraColors.Paper),
     ) {
         val activeSession = state.activeSession
-        if (state.currentView == MobileView.Stream && activeSession != null) {
+        val pending = state.connectingDesktop
+        val showingStream = state.currentView == MobileView.Stream && activeSession != null
+        if (pending != null || showingStream) LandscapeStreamOrientation()
+        if (pending != null && !showingStream) {
+            Box(Modifier.fillMaxSize().background(AuroraColors.StreamStageBg), contentAlignment = Alignment.Center) {
+                ConnectionStatus(pending.name, pending.stage, null, vm::disconnectStream)
+            }
+        } else if (state.currentView == MobileView.Stream && activeSession != null) {
             AuroraStreamScreen(
                 state = state,
                 session = activeSession,
@@ -142,13 +152,13 @@ fun AuroraAppRoot(
                 onSelectDisplay = { vm.selectStreamDisplay(activeSession, it) },
                 onAddDisplay = { vm.addStreamDisplay(activeSession) },
                 onRemoveDisplay = { vm.removeStreamDisplay(activeSession, it) },
-                onUpdateHostVideo = { mode, fps, codec, hdr, yuv, mute ->
-                    vm.updateHostVideoConfig(activeSession, maxScreenPx, minScreenPx, mode, fps, codec, hdr, yuv, mute)
+                onUpdateHostVideo = { mode, fps, chroma ->
+                    vm.updateHostVideoConfig(activeSession, maxScreenPx, minScreenPx, mode, fps, chroma)
                 },
-                onUpdateHostBitrate = vm::updateHostBitrateKbps,
-                onUpdateHostVolume = vm::updateHostVolume,
+                onUpdateHostBitrate = { vm.updateHostBitrateKbps(activeSession.streamEpoch, it) },
+                onAdaptiveBitrate = { vm.setAdaptiveBitrate(activeSession.streamEpoch, it) },
                 onSessionSafety = { option, value ->
-                    vm.updateSessionSafety(activeSession.safetySessionId, option, value)
+                    vm.updateSessionSafety(activeSession.streamEpoch, activeSession.safetySessionId, option, value)
                 },
                 onSelectWallpaper = vm::selectDraftWallpaper,
                 onImportWallpaper = vm::importCustomWallpaper,
@@ -156,7 +166,6 @@ fun AuroraAppRoot(
                 onSaveWallpaper = vm::savePrivacyWallpaper,
                 onUpdateHostInputMode = vm::updateHostInputMode,
                 onUpdateHostPhoneAudio = vm::updateHostPhoneAudio,
-                onUpdateHostCornerStats = vm::updateHostCornerStats,
                 onClipboardFocus = vm::streamClipboardFocus,
                 onClipboardSync = { vm.setStreamClipboard(activeSession.streamEpoch, it) },
                 onSelectVkPreset = vm::selectVkPreset,
@@ -168,7 +177,7 @@ fun AuroraAppRoot(
                 onKeyTap = vm::onKeyTap,
                 onToggleStickyModifier = vm::toggleStickyModifier,
                 onSendCtrlAltDel = vm::sendCtrlAltDel,
-                onSetPrivacyMode = vm::setPrivacyMode,
+                onSetPrivacyMode = { vm.setPrivacyMode(activeSession.streamEpoch, it) },
                 onRequestPower = vm::requestPowerConfirmation,
                 onSendText = vm::sendRemoteText,
                 onTouchpadMove = vm::onTouchpadMove,
@@ -212,7 +221,6 @@ fun AuroraAppRoot(
                                     screenLandscapeH = minScreenPx,
                                 )
                             },
-                            onOpenDeviceApps = { vm.openSheet(SheetKind.DeviceApps, it.id) },
                             onDeviceTool = { dev, label ->
                                 if (label == "远控桌面") {
                                     vm.enterStream(
@@ -292,10 +300,9 @@ fun AuroraAppRoot(
                         MobileView.Settings -> SettingsPage(
                             state = state,
                             onBack = { vm.navigate(MobileView.More) },
-                            onResolution = vm::setDefaultResolution,
+                            onVideo = vm::setDefaultVideo,
                             onInput = vm::setDefaultInputMode,
                             onToggleHwLowLatency = vm::setLowLatencyHwDecode,
-                            onToggleStats = vm::setDefaultShowStats,
                         )
 
                         MobileView.About -> AboutPage(
@@ -338,41 +345,43 @@ fun AuroraAppRoot(
                                         BottomTab.Account -> vm.navigate(MobileView.Account)
                                         BottomTab.More -> vm.navigate(MobileView.More)
                                     }
-                                }
-                                .padding(vertical = 4.dp),
+                                },
                         ) {
                             when (tab) {
                                 BottomTab.Devices -> AuroraIcon(
                                     kind = AuroraIconKind.Monitor,
                                     tint = itemColor,
-                                    size = 20.dp,
+                                    size = 26.dp,
                                 )
 
                                 BottomTab.Account -> {
                                     val acct = state.activeAccount
-                                    if (state.signedIn && acct != null) {
+                                    val preview = state.startup.preview
+                                    if (state.startup.pendingIdentity && preview != null) {
+                                        AuroraAvatar(preview.name.take(1), 26.dp, 13.sp, cachedKey = preview.avatarKey)
+                                    } else if (!state.startup.pendingIdentity && state.signedIn && acct != null) {
                                         AuroraAvatar(
                                             initial = acct.initial,
                                             avatarUrl = acct.avatarUrl,
-                                            size = 20.dp,
-                                            fontSize = 12.sp,
+                                            size = 26.dp,
+                                            fontSize = 13.sp,
                                         )
                                     } else {
-                                        TailscaleDotMark(size = 20.dp)
+                                        TailscaleDotMark(size = 26.dp)
                                     }
                                 }
 
                                 BottomTab.More -> AuroraIcon(
                                     kind = AuroraIconKind.Menu,
                                     tint = itemColor,
-                                    size = 20.dp,
+                                    size = 26.dp,
                                 )
                             }
-                            Spacer(modifier = Modifier.height(3.dp))
+                            Spacer(modifier = Modifier.height(1.dp))
                             Text(
                                 text = tab.title,
                                 color = itemColor,
-                                fontSize = 11.sp,
+                                fontSize = 11.sp, lineHeight = 14.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                             )
                         }
@@ -387,15 +396,6 @@ fun AuroraAppRoot(
             onOpenSheet = vm::openSheet,
             onNavigateTool = { dev, view -> vm.navigate(view, dev.id) },
             onCopyAddress = copyAddress,
-            onLaunchApp = { dev, app ->
-                vm.enterStream(
-                    device = dev,
-                    watchOnly = false,
-                    appEntry = app,
-                    screenLandscapeW = maxScreenPx,
-                    screenLandscapeH = minScreenPx,
-                )
-            },
             onRequestPower = vm::requestPowerConfirmation,
             onConfirmPower = vm::confirmPowerAction,
             onSelectDraftWallpaper = vm::selectDraftWallpaper,

@@ -13,12 +13,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,13 +44,13 @@ import io.github.blowingwind05.aurora.model.AuroraUiState
 import io.github.blowingwind05.aurora.model.MobileView
 import io.github.blowingwind05.aurora.model.PowerActionKind
 import io.github.blowingwind05.aurora.model.SheetKind
-import io.github.blowingwind05.aurora.model.SunshineAppEntry
 import io.github.blowingwind05.aurora.model.WallpaperChoice
 import io.github.blowingwind05.aurora.ui.components.AuroraDangerButton
 import io.github.blowingwind05.aurora.ui.components.AuroraModalSheet
 import io.github.blowingwind05.aurora.ui.components.AuroraPrimaryButton
 import io.github.blowingwind05.aurora.ui.components.AuroraSecondaryButton
 import io.github.blowingwind05.aurora.ui.components.AuroraSettingRow
+import io.github.blowingwind05.aurora.ui.components.AuroraSwitch
 import io.github.blowingwind05.aurora.ui.components.AuroraWallpaperImage
 import io.github.blowingwind05.aurora.ui.icons.AuroraIcon
 import io.github.blowingwind05.aurora.ui.icons.AuroraIconKind
@@ -65,7 +65,6 @@ fun AuroraSheetHost(
     onOpenSheet: (SheetKind, String?) -> Unit,
     onNavigateTool: (AuroraDevice, MobileView) -> Unit,
     onCopyAddress: (String) -> Unit,
-    onLaunchApp: (AuroraDevice, SunshineAppEntry) -> Unit,
     onRequestPower: (PowerActionKind) -> Unit,
     onConfirmPower: () -> Unit,
     onSelectDraftWallpaper: (WallpaperChoice) -> Unit,
@@ -92,8 +91,11 @@ fun AuroraSheetHost(
             if (targetDevice != null && action != null) "要${action.label}「${targetDevice.name}」吗？" else "电源操作"
         }
         SheetKind.Feedback -> "反馈"
-        SheetKind.UnlockPassword -> if (targetDevice?.let { state.profileFor(it).hasSavedPassword } == true)
-            "更新解锁密码" else "设置解锁密码"
+        SheetKind.UnlockPassword -> when (state.activeSession?.hostProfile?.hasSavedPassword) {
+            null -> "自动解锁"
+            true -> "更新解锁密码"
+            false -> "设置解锁密码"
+        }
         SheetKind.AddAccount -> "添加 Tailscale 账户"
         else -> activeSheet.defaultTitle
     }
@@ -104,6 +106,7 @@ fun AuroraSheetHost(
         onBack = if (showAddresses) ({ addressesOpen = false }) else null,
         message = state.toastMessage,
         secureContent = activeSheet == SheetKind.UnlockPassword,
+        passwordLayout = activeSheet == SheetKind.UnlockPassword,
     ) {
         when (activeSheet) {
             SheetKind.DeviceMore -> {
@@ -149,6 +152,9 @@ fun AuroraSheetHost(
                             }, showChevron = true,
                         ) { onOpenSheet(SheetKind.UnlockPassword, targetDevice.id) }
                         val powerEnabled = targetDevice.online && targetDevice.supportsPower
+                        AuroraSettingRow("锁屏", leadingIcon = AuroraIconKind.Lock, enabled = powerEnabled) {
+                            onRequestPower(PowerActionKind.Lock)
+                        }
                         AuroraSettingRow("重启", leadingIcon = AuroraIconKind.RotateCcw, enabled = powerEnabled) {
                             onRequestPower(PowerActionKind.Restart)
                         }
@@ -156,23 +162,10 @@ fun AuroraSheetHost(
                             onRequestPower(PowerActionKind.Shutdown)
                         }
                         if (targetDevice.online && !targetDevice.supportsPower) SheetNote("被控端未提供远程电源控制。")
-                        if (targetDevice.online && targetDevice.supportsPower) {
-                            listOf(PowerActionKind.Lock, PowerActionKind.Sleep).forEach { action ->
-                                AuroraSettingRow(action.label) { onRequestPower(action) }
-                            }
-                        }
                         if (targetDevice.online && targetDevice.supportsPrivacy) {
                             AuroraSettingRow("隐私屏保壁纸", showChevron = true) {
                                 onOpenSheet(SheetKind.Screensaver, targetDevice.id)
                             }
-                        }
-                        val details = buildList {
-                            if (!targetDevice.certSha256Hex.isNullOrBlank()) add("已配对")
-                            targetDevice.rttMs?.takeIf { targetDevice.online }?.let { add("延迟 ${it} ms") }
-                        }
-                        if (details.isNotEmpty()) {
-                            HorizontalDivider(color = AuroraColors.Line, modifier = Modifier.padding(vertical = 4.dp))
-                            SheetNote(details.joinToString(" · "))
                         }
                     }
                 }
@@ -189,16 +182,36 @@ fun AuroraSheetHost(
                     var automatic by remember(targetDevice.id) {
                         mutableStateOf(state.unlockEnableAfterSave || profile.autoUnlockEnabled)
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("连接时自动解锁", Modifier.weight(1f), color = AuroraColors.Ink, fontSize = 14.sp)
-                        Switch(checked = automatic, onCheckedChange = { automatic = it })
+                    val inStream = state.activeSession != null
+                    if (!inStream) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("锁屏时自动解锁", Modifier.weight(1f), color = AuroraColors.Ink, fontSize = 14.sp)
+                            AuroraSwitch(checked = automatic, onCheckedChange = { automatic = it })
+                        }
                     }
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            unfocusedBorderColor = AuroraColors.Line,
+                            focusedBorderColor = AuroraColors.Blue,
+                            unfocusedContainerColor = AuroraColors.Paper,
+                            focusedContainerColor = AuroraColors.White,
+                        ),
                         singleLine = true,
-                        placeholder = { Text(if (saved) "留空以保留已保存密码" else "输入锁屏密码或 PIN", fontSize = 13.sp) },
+                        placeholder = {
+                            val hint = when {
+                                !saved -> "输入锁屏密码或 PIN"
+                                inStream -> "输入新密码"
+                                else -> "留空保留原密码"
+                            }
+                            Text(hint, fontSize = 13.sp)
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
@@ -210,52 +223,30 @@ fun AuroraSheetHost(
                             }
                         },
                     )
-                    AuroraPrimaryButton("保存", onClick = {
-                        if (onSaveUnlock(targetDevice, password, automatic)) {
-                            password = ""
-                            onDismiss()
-                        }
-                    }, modifier = Modifier.fillMaxWidth(), enabled = saved || password.isNotEmpty())
-                    AuroraSecondaryButton("取消", onClick = {
-                        password = ""
-                        onDismiss()
-                    }, modifier = Modifier.fillMaxWidth())
-                    if (saved) AuroraDangerButton("清除已保存密码", onClick = {
-                        if (onClearUnlock(targetDevice)) {
-                            password = ""
-                            onDismiss()
-                        }
-                    }, modifier = Modifier.fillMaxWidth())
-                }
-            }
-
-            SheetKind.DeviceApps -> {
-                if (targetDevice == null || !targetDevice.online || !targetDevice.canStream) {
-                    SheetNote("设备当前无法串流。")
-                } else {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 18.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        targetDevice.apps.forEach { app ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .border(1.dp, AuroraColors.Line, RoundedCornerShape(10.dp))
-                                    .clickable(role = Role.Button) { onLaunchApp(targetDevice, app) }
-                                    .padding(horizontal = 12.dp, vertical = 11.dp),
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(text = app.title, color = AuroraColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                    if (app.subtitle.isNotBlank()) {
-                                        Text(text = app.subtitle, color = AuroraColors.Muted, fontSize = 11.sp)
+                        if (saved) Box(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                "清除密码",
+                                Modifier.clickable(role = Role.Button) {
+                                    if (onClearUnlock(targetDevice)) {
+                                        password = ""
+                                        onDismiss()
                                     }
-                                }
-                                Text(text = "连接", color = AuroraColors.Blue, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            }
+                                }.padding(vertical = 14.dp),
+                                color = AuroraColors.DestructiveRowText,
+                                fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium,
+                            )
                         }
+                        AuroraPrimaryButton("保存", onClick = {
+                            if (onSaveUnlock(targetDevice, password, automatic)) {
+                                password = ""
+                                onDismiss()
+                            }
+                        }, modifier = Modifier.widthIn(min = 88.dp), enabled = saved || password.isNotEmpty())
                     }
                 }
             }
@@ -271,7 +262,6 @@ fun AuroraSheetHost(
                         PowerActionKind.Shutdown -> "关机将断开当前连接。重新开机后才能再次连接，请先保存远端工作。"
                         PowerActionKind.Restart -> "重启将断开当前连接，请先保存远端工作。"
                         PowerActionKind.Lock -> "远端设备将进入锁屏状态。"
-                        PowerActionKind.Sleep -> "睡眠将断开当前连接，请先保存远端工作。"
                     }
                     ConfirmAction(note, "确认${action.label}", onDismiss, onConfirmPower)
                 }

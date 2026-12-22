@@ -101,7 +101,8 @@ func TestTsnetPresenceBetweenSameOwnerNodes(t *testing.T) {
 	copy(template[:], presenceMagic)
 	template[presenceKind] = 2
 	template[presenceNonceEnd] = 66
-	if err := host.publishPresence(hostAccount, template[:]); err != nil {
+	events := make(chan peerInquiry, 1)
+	if err := host.publishPresence(hostAccount, template[:], events); err != nil {
 		t.Fatal(err)
 	}
 	defer host.stopPublisher()
@@ -117,6 +118,14 @@ func TestTsnetPresenceBetweenSameOwnerNodes(t *testing.T) {
 	for {
 		result, err := peer.handlePresence(ctx, params)
 		if err == nil {
+			select {
+			case event := <-events:
+				if event.Peer != string(peerAccount.account.id) || event.Address != peerIP.String() || event.Self != string(hostAccount.account.id) {
+					t.Fatalf("wrong inquiry: %+v", event)
+				}
+			case <-ctx.Done():
+				t.Fatal("missing inquiry")
+			}
 			packet := result.([]byte)
 			if packet[presenceKind+1] != 77 || packet[presenceNonceEnd] != 66 {
 				t.Fatalf("unexpected presence reply: nonce %d, identity %d", packet[presenceKind+1], packet[presenceNonceEnd])
@@ -164,7 +173,7 @@ func TestTsnetGrantChannelBindsTheActualPeer(t *testing.T) {
 	})
 	dial := handle(peer, "pair-open", map[string]any{
 		"includeScope": true,
-		"key": dialKey, "peerId": peerSnapshot.peers[hostIP], "address": hostIP.String(),
+		"key":          dialKey, "peerId": peerSnapshot.peers[hostIP], "address": hostIP.String(),
 	})
 	reply, err := json.Marshal(dial)
 	if err != nil {

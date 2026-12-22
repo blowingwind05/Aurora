@@ -2,6 +2,7 @@
 #pragma once
 
 #include "StreamCommand.h"
+#include "ControlDiagnostic.h"
 #include "ServerInfoClient.h"
 
 #include <QDeadlineTimer>
@@ -36,6 +37,7 @@ struct Authorization
     QString safetySessionId;
     SessionSafetyAction safetyAction = SessionSafetyAction::Status;
     std::optional<int> audioGain;
+    bool pinnedPlayback = false;
 };
 
 // Operate on the caller's Qt event-loop thread, shared with any stream lease.
@@ -58,8 +60,10 @@ public:
     void setPlaybackSender(PlaybackSender sender, std::function<void()> logFailure = {});
     void playbackReply(const QUuid &token, int exitCode, const QByteArray &output);
     void playbackRetired();
+    static std::optional<Diagnostic> playbackDiagnostic(const QByteArray &line);
 
 signals:
+    void controlResult(const Aurora::Stream::Control::Diagnostic &result);
     void finished(const QUuid &token, const Aurora::Stream::Control::Result &result);
 
 private:

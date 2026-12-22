@@ -409,6 +409,11 @@ bool SessionSupervisor::sendUnlockInput(const QByteArray &passwordUtf8, UnlockIn
 void SessionSupervisor::launchWorker(const Stream::Command &command, bool probing, bool bindSurface)
 {
     probing_ = probing;
+    decoderChromaAvailable_ = false;
+    confirmedChroma_.clear();
+    initialChromaPending_ = !probing && platform_ == Stream::RuntimePlatform::Windows;
+    if (initialChromaPending_)
+        controls_.display().reset();
     unlockAckPending_ = false;
     unlockWakeAckPending_ = false;
     companionUiReady_ = false;
@@ -562,6 +567,11 @@ void SessionSupervisor::handleLine(QByteArray line)
         line.chop(1);
     if (line.contains('\0') || phase_ == Phase::Stopping)
         return;
+    if (platform_ == Stream::RuntimePlatform::MacOS && line.startsWith(StreamSession::ControlSummary)) {
+        if (const auto result = Stream::Control::Adapter::playbackDiagnostic(line))
+            emit controlResult(*result);
+        return;
+    }
     if (line == StreamSession::UnlockInputDelivered || line == StreamSession::UnlockInputRejected) {
         if (std::exchange(unlockAckPending_, false))
             emit unlockInputAcknowledged(line == StreamSession::UnlockInputDelivered);
@@ -602,6 +612,11 @@ void SessionSupervisor::handleLine(QByteArray line)
             // playback exit should hide the owner before the child destroys its video.
             if (!videoChange_ && view_.owner && phase_ == Phase::Streaming)
                 view_.owner->hide();
+            return;
+        }
+        if (line == StreamSession::VideoChromaAvailable) {
+            decoderChromaAvailable_ = true;
+            updateVideoChroma();
             return;
         }
         if (line == StreamSession::DisplayPaused || line == StreamSession::DisplayPauseDenied) {
@@ -918,6 +933,8 @@ void SessionSupervisor::completeFinish()
     networkPoorSince_.invalidate();
     switchState_ = SwitchState::Unavailable;
     confirmedVideoSettings_ = {};
+    confirmedChroma_.clear();
+    initialChromaPending_ = decoderChromaAvailable_ = false;
     videoOption_.clear();
     videoMessage_.clear();
     pendingFinish_.reset();

@@ -21,7 +21,6 @@ Item {
         readonly property var state: ({generalSettings: page.preferences})
     }
     Component { id: sessionWindow; Stream.NativeSessionWindow { session: null } }
-    SignalSpy { id: requests; target: page; signalName: "muteOnFocusLossRequested" }
     SignalSpy { id: pictures; target: page; signalName: "pictureRequested" }
     SignalSpy { id: revealRequests; target: page; signalName: "fullScreenTopBarRevealRequested" }
     SignalSpy { id: floatingBallRequests; target: page; signalName: "fullScreenFloatingBallRequested" }
@@ -32,11 +31,9 @@ Item {
 
         function init() {
             page.preferences = {closeToTray: true, startupEnabled: true, startupAvailable: true,
-                                trayAvailable: true, sleepMode: "System", muteOnFocusLoss: false}
+                                trayAvailable: true, sleepMode: "System"}
             page.updating = false
             page.startupFeedback = ""
-            page.muteOnFocusLossFeedback = ""
-            requests.clear()
             revealRequests.clear()
             floatingBallRequests.clear()
         }
@@ -64,15 +61,9 @@ Item {
             })
             page.startupFeedback = "此系统或应用包无法登记开机自启动。"
             const startup = findChild(page, "startupFeedback")
-            const mute = findChild(page, "muteOnFocusLossFeedback")
-            page.muteOnFocusLossFeedback = "无法保存串流失焦静音设置。"
-            compare(mute.text, page.muteOnFocusLossFeedback)
             compare(startup.text, page.startupFeedback)
-            tryCompare(mute, "text", "", 5300)
             tryCompare(startup, "text", "", 5300)
             verify(!findChild(page, "startupSwitch").enabled)
-            page.preferences = Object.assign({}, page.preferences, {acknowledgedRequestId: 1})
-            compare(mute.text, page.muteOnFocusLossFeedback)
         }
 
         function test_fullScreenTopBarReveal() {
@@ -128,33 +119,9 @@ Item {
             compare(floatingBallRequests.signalArguments[1][0], true)
         }
 
-        function test_switchWaitsForSavedPreference() {
-            const control = findChild(page, "muteOnFocusLossSwitch")
-            verify(control && control.enabled)
-            control.forceActiveFocus(Qt.TabFocusReason)
-            page.revealControl(control)
-            waitForRendering(control)
-            compare(control.checked, false)
-
-            mouseClick(control)
-            compare(requests.count, 1)
-            compare(requests.signalArguments[0][0], true)
-            compare(control.checked, false)
-
+        function test_legacyMutePreferenceHasNoControl() {
             page.preferences = Object.assign({}, page.preferences, {muteOnFocusLoss: true})
-            compare(control.checked, true)
-            mouseClick(control)
-            compare(requests.count, 2)
-            compare(requests.signalArguments[1][0], false)
-            compare(control.checked, true)
-        }
-
-        function test_switchIsDisabledWhileSaving() {
-            const control = findChild(page, "muteOnFocusLossSwitch")
-            page.updating = true
-            compare(control.enabled, false)
-            mouseClick(control)
-            compare(requests.count, 0)
+            compare(findChild(page, "muteOnFocusLossSwitch"), null)
         }
     }
 }

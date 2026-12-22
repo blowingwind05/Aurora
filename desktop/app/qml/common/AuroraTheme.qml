@@ -41,6 +41,13 @@ QtObject {
     readonly property color subtleSurface: "#F3F5F8"
     readonly property color scrim: "#5919283F"
 
+    // Desktop update affordance and modal.
+    readonly property color updateHover: Qt.rgba(blue.r, blue.g, blue.b, 0.09)
+    readonly property color updatePressed: Qt.rgba(blue.r, blue.g, blue.b, 0.15)
+    readonly property color updateTrack: Qt.rgba(blue.r, blue.g, blue.b, 0.16)
+    readonly property color updateBackdrop: Qt.rgba(ink.r, ink.g, ink.b, 0.22)
+    readonly property color updateShadow: Qt.rgba(ink.r, ink.g, ink.b, 0.018)
+
     // Component-specific colors.
     readonly property color avatarBackground: "#DEECFA"
     readonly property color closeButtonHover: "#C42B1C"

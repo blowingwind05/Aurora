@@ -26,6 +26,18 @@ git submodule update --init -- desktop/upstream/moonlight-aurora desktop/upstrea
 
 ### Windows
 
+本地构建优先使用仓库根目录下的 `.local/`，该目录不提交。显式传入的工具路径优先，未配置本地工具时仍可使用系统安装或 CI 提供的路径。
+
+| 目录 | 内容 |
+|---|---|
+| `.local/toolchains/` | `qt/6.6.3/msvc2019_64`、`msys64`、`go/1.27.4`、`inno`、`android` |
+| `.local/deps/` | `tailscale` 源码、`sunshine` 下的 Boost、FFmpeg、NVENC 头文件，以及 `ViGEmBus` 和 `MttVDD-26.12.3` |
+| `.local/cache/go/` | 桌面和移动端共用的 `modules` 下载缓存与可重建的 `build` 编译缓存 |
+| `desktop/obj/`、`mobile/obj/` | 生成的源码镜像、构建目录与测试产物。清理前先检查未入库的实验和归档。 |
+| `dist/` | 可交付的安装包与便携目录 |
+
+使用本地工具时可省略下面的 `-Qmake`、`-Msys2Root` 和 `-Windres`。Android Studio 的 SDK 目录指向 `.local/toolchains/android`，路径记录在不提交的 `mobile/android/local.properties`。更新工具版本时一并核对工作流和构建脚本。NVENC 的 11、12、13、13.1 各有独立编译目标，不能仅按版本高低裁剪。
+
 在 Visual Studio x64 开发者 PowerShell 中执行。按本机路径修改 `$qmake` 和 `$msys2`，再把前两步产出的部署目录填入 `$streamer` 和 `$sunshine`：
 
 ```powershell

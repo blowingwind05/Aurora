@@ -6,6 +6,7 @@ import io.github.blowingwind05.aurora.model.ActiveStreamSession
 import io.github.blowingwind05.aurora.model.HostResolutionMode
 import io.github.blowingwind05.aurora.model.PrivacyProtectionMode
 import io.github.blowingwind05.aurora.model.StreamPreferences
+import io.github.blowingwind05.aurora.model.chromaText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -25,11 +26,17 @@ internal class DisplaySession(
     private val notice: (String) -> Unit,
     private val prepareResize: (Int, Int, Int) -> Boolean = { _, _, _ -> false },
     private val armResize: (Int, Long, Int, Int, Int) -> Unit = { _, _, _, _, _ -> },
-    private val finishResize: (Boolean) -> Unit = {},
+    private val finishResize: (Boolean) -> Boolean = { false },
+    private val supports444: (Int, Int, Int) -> Boolean = { _, _, _ -> false },
+    private val saveChroma: (Int) -> Unit = {},
+    private var initialChroma: Int? = null,
     private val saveResolution: (HostResolutionMode) -> Unit = {},
+    private val onIdle: () -> Unit = {},
 ) {
     private var job: Job? = null
     private var inventory: DisplayInventory? = null
+    // After a failed switch, a late list must not substitute for local presentation.
+    private var rejectedChroma: Int? = null
     private var closed = false
     private var topology: ByteArray? = null
     private val timing = IntArray(2)
@@ -88,23 +95,47 @@ internal class DisplaySession(
         val active = session() ?: return
         val snapshot = inventory ?: return
         val display = snapshot.active ?: return
-        if (source.streamEpoch != epoch || active.watchOnly || active.switchingDisplay ||
+        if (source.streamEpoch != epoch || active.watchOnly || active.changingAdaptive || active.switchingDisplay ||
             active.pendingFps != null || source.activeDisplayId != display.id ||
             active.activeDisplayId != display.id || !snapshot.canResize) return
         val (width, height) = mode.resolveDimensions(display.width, display.height, screenWidth, screenHeight)
-        val fps = snapshot.videoFps
-        val command = DisplayQuery.build("configure", display.id, fps = fps, width = width, height = height) ?: return
         if (snapshot.videoWidth == width && snapshot.videoHeight == height) {
             publish(active.copy(metrics = active.metrics.copy(width = width, height = height)))
             saveResolution(mode)
             return
         }
+        configure(active, snapshot, width, height, mode, null)
+    }
+
+    private fun canChange(snapshot: DisplayInventory): Boolean =
+        snapshot.available && snapshot.active != null && snapshot.canConfigure && snapshot.canConfigureChroma &&
+            snapshot.videoChroma != rejectedChroma &&
+            snapshot.videoChroma != null && (snapshot.videoChroma == 444 ||
+                supports444(snapshot.videoWidth, snapshot.videoHeight, snapshot.videoFps))
+
+    fun chroma(source: ActiveStreamSession, value: Int) {
+        val active = session() ?: return
+        val snapshot = inventory ?: return
+        if (source.streamEpoch != epoch || active.watchOnly || active.changingAdaptive || active.switchingDisplay ||
+            active.pendingFps != null || active.pendingBitrateKbps != null || source.activeDisplayId != snapshot.activeId ||
+            active.activeDisplayId != snapshot.activeId || value !in StreamPreferences.chromaOptions ||
+            value == snapshot.videoChroma || !canChange(snapshot)) return
+        initialChroma = null
+        configure(active, snapshot, snapshot.videoWidth, snapshot.videoHeight, null, value)
+    }
+
+    private fun configure(active: ActiveStreamSession, snapshot: DisplayInventory, width: Int, height: Int,
+                          mode: HostResolutionMode?, chroma: Int?) {
+        val display = snapshot.active ?: return
+        val fps = snapshot.videoFps
+        val command = DisplayQuery.build("configure", display.id, fps = fps, width = width,
+            height = height, chroma = chroma ?: 0) ?: return
         if (!prepareResize(width, height, fps)) {
-            notice("当前播放器无法切换分辨率，串流继续")
+            notice(if (chroma != null) "当前播放器无法切换色度采样，串流继续" else "当前播放器无法切换分辨率，串流继续")
             return
         }
         job?.cancel()
-        publish(active.copy(switchingDisplay = true, pendingResolution = mode))
+        publish(active.copy(switchingDisplay = true, pendingResolution = mode, pendingChroma = chroma))
         resizeDeadline = scope.launch {
             delay(25_000)
             job?.cancel()
@@ -129,7 +160,10 @@ internal class DisplaySession(
                 if (flow.present && reply?.generation != null && reply.firstFrame != null)
                     armResize(reply.generation, reply.firstFrame, width, height, fps)
                 if (!flow.busy) {
-                    completeResize(reply.takeUnless { flow.failed })
+                    completeResize(reply?.takeIf {
+                        !flow.failed && (chroma == null || (it.videoChroma == chroma &&
+                            it.failedId != display.id && it.videoFps == fps))
+                    })
                     return@launch
                 }
                 next = list
@@ -138,27 +172,38 @@ internal class DisplaySession(
         }
     }
 
-    private fun completeResize(applied: DisplayInventory?) {
+    private fun completeResize(reply: DisplayInventory?) {
         resizeDeadline?.cancel()
         resizeDeadline = null
         val active = session()
         val mode = active?.pendingResolution
-        finishResize(applied != null && mode != null)
-        if (active == null || mode == null) return
+        val chroma = active?.pendingChroma
+        val presented = finishResize(reply != null && (mode != null || chroma != null))
+        if (active == null || (mode == null && chroma == null)) return
+        val applied = reply.takeIf { presented }
+        if (chroma != null) rejectedChroma = chroma.takeIf { applied == null }
         inventory = applied
         publish(active.copy(
-            pendingResolution = null, switchingDisplay = false,
+            pendingResolution = null, pendingChroma = null, switchingDisplay = false,
+            videoChroma = applied?.videoChroma ?: active.videoChroma,
+            canConfigureChroma = applied?.let(::canChange) == true,
             canResize = applied?.canResize == true, canSetFps = applied?.canSetFps == true,
             metrics = applied?.let { active.metrics.copy(width = it.videoWidth, height = it.videoHeight,
-                fps = it.videoFps) } ?: active.metrics,
+                fps = it.videoFps, chromaLabel = it.videoChroma?.chromaText() ?: active.metrics.chromaLabel) } ?: active.metrics,
         ))
-        if (applied != null) saveResolution(mode) else notice("远端未确认分辨率，串流继续")
+        when {
+            applied == null -> notice(if (chroma != null) "色度采样切换失败" else "分辨率调整失败")
+            chroma != null -> saveChroma(chroma)
+            mode != null -> saveResolution(mode)
+        }
         observe("list", list)
+        // A failed configure invalidates inventory. Revalidate queued work on the first list.
+        if (applied != null) onIdle()
     }
 
     fun request(source: ActiveStreamSession, operation: String, id: String? = null, fps: Int? = null) {
         val active = session() ?: return
-        if (source.streamEpoch != epoch || active.watchOnly || active.switchingDisplay ||
+        if (source.streamEpoch != epoch || active.watchOnly || active.changingAdaptive || active.switchingDisplay ||
             (active.pendingFps != null && operation != "select")) return
         val snapshot = inventory ?: return
         if (source.activeDisplayId != active.activeDisplayId) return
@@ -225,7 +270,7 @@ internal class DisplaySession(
             if (flow.selecting && target != null && intent != null && !selectableAfterCadence(target, intent)) {
                 val active = session() ?: return@launch
                 publish(active.copy(switchingDisplay = false, pendingFps = null))
-                notice("远端未确认显示器更改")
+                notice("显示器操作失败")
                 flow = DisplayInventory.Flow("list", null, null)
                 next = list
             }
@@ -270,20 +315,38 @@ internal class DisplaySession(
                 inventory = if (flow.cadence && reply?.available != true) inventory else reply
                 val snapshot = inventory
                 val available = snapshot?.available == true
+                val sampling = snapshot?.videoChroma?.takeIf { available && it != rejectedChroma }
+                if (sampling != null) rejectedChroma = null
+                val supported = snapshot?.let(::canChange) == true && !active.watchOnly
+                val waiting = flow.cadence && flow.busy && !available
                 publish(active.copy(
+                    videoChroma = sampling ?: active.videoChroma,
+                    canConfigureChroma = if (waiting) active.canConfigureChroma else supported,
                     activeDisplay = snapshot?.active?.takeIf { available } ?: active.activeDisplay,
                     activeDisplayId = if (snapshot != null && snapshot.activeId == null) null
                         else if (available) snapshot.activeId else active.activeDisplayId,
                     sessionDisplays = snapshot?.displays ?: active.sessionDisplays,
                     canCreateDisplay = available && snapshot.canCreate,
-                    canResize = snapshot?.canResize == true,
-                    canSetFps = available && snapshot.canSetFps,
+                    canResize = if (waiting) active.canResize else snapshot?.canResize == true,
+                    canSetFps = if (waiting) active.canSetFps else available && snapshot.canSetFps,
                     pendingFps = intent.takeIf { flow.cadence || flow.selecting },
                     switchingDisplay = flow.busy && !flow.cadence,
-                    metrics = confirmed?.let { active.metrics.copy(fps = it) } ?: active.metrics,
+                    metrics = active.metrics.copy(fps = confirmed ?: active.metrics.fps,
+                        chromaLabel = sampling?.chromaText() ?: active.metrics.chromaLabel),
                 ))
                 if (confirmed != null) confirm(confirmed)
-                if (flow.failed) notice(if (wasCadence) "远端未确认帧率，串流继续" else "远端未确认显示器更改")
+                // Apply once after negotiation. Never replay a rejected mutation.
+                val preferred = initialChroma
+                if (!flow.busy) onIdle()
+                if (active.choices.chroma != null) initialChroma = null
+                if (active.choices.empty && preferred != null && supported && !active.changingAdaptive && !flow.busy && sampling != null && active.pendingBitrateKbps == null) {
+                    initialChroma = null
+                    if (preferred != sampling) {
+                        session()?.let { chroma(it, preferred) }
+                        if (resizeDeadline != null) return@launch
+                    }
+                }
+                if (flow.failed) notice(if (wasCadence) "帧率调整失败" else "显示器操作失败")
                 if (refreshUntil != 0L && System.nanoTime() < refreshUntil)
                     wait = minOf(wait, timing[1].toLong())
                 delay(wait)

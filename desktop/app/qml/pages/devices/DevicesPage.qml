@@ -25,9 +25,10 @@ Item {
     signal toolRequested(string deviceId, string action)
     signal saveAutoUnlockRequested(string deviceId, bool autoUnlockEnabled, string passwordText)
     signal clearUnlockPasswordRequested(string deviceId)
-    signal powerConfirmationRequested(DeviceCard device, bool restart, int epoch, Item source)
+    signal powerConfirmationRequested(DeviceCard device, string action, int epoch, Item source)
     signal accountRequested()
 
+    readonly property bool preview: accessState === "preview"
     readonly property bool ready: accessState === "ready"
     readonly property int inset: compact ? 8 : narrow ? 13 : 21
     readonly property int verticalInset: narrow ? 16 : 20
@@ -118,7 +119,7 @@ Item {
             id: cards
             x: AuroraTheme.panelEdge(page, page.inset, Screen.devicePixelRatio)
             objectName: "deviceCards"
-            visible: page.ready && deviceRepeater.count > 0
+            visible: (page.ready || page.preview) && deviceRepeater.count > 0
             width: page.contentWidth
             columns: page.columns
             rowSpacing: 14
@@ -126,12 +127,13 @@ Item {
 
             Repeater {
                 id: deviceRepeater
-                model: page.ready ? page.deviceModel : null
+                model: page.ready || page.preview ? page.deviceModel : null
                 delegate: DeviceCard {
                     id: deviceCard
+                    enabled: !page.preview
                     required property int index
                     required property var model
-                    deviceEpoch: page.deviceEpoch
+                    deviceEpoch: page.preview ? -1 : page.deviceEpoch
                     supportsPower: model.supportsPower === true || model.canQueryPower === true
                     ipv6Address: model.ipv6Address || ""
                     autoUnlockEnabled: model.autoUnlockEnabled === true
@@ -149,8 +151,8 @@ Item {
                         unlockDialog.lookupError = model.unlockPasswordError || ""
                         unlockDialog.openFor(deviceId, displayName, autoUnlockEnabled, hasSavedPassword)
                     }
-                    onPowerConfirmationRequested: function(restart, epoch, source) {
-                        page.powerConfirmationRequested(deviceCard, restart, epoch, source)
+                    onPowerConfirmationRequested: function(action, epoch, source) {
+                        page.powerConfirmationRequested(deviceCard, action, epoch, source)
                     }
                     onCopyRequested: function(address) {
                         clipboard.text = address

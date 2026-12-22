@@ -155,7 +155,7 @@ func (f testTransport) RoundTrip(r *http.Request) (*http.Response, error) { retu
 func TestSinglePresenceCallKeepsWhoIsAlive(t *testing.T) {
 	ip := netip.MustParseAddr("100.65.1.2")
 	var checked bool
-	node := &embeddedNode{client: &local.Client{OmitAuth: true, Transport: testTransport(func(r *http.Request) (*http.Response, error) {
+	node := &embeddedNode{ctx: t.Context(), client: &local.Client{OmitAuth: true, Transport: testTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path != "/localapi/v0/whois" {
 			t.Fatal(r.URL.Path)
 		}
@@ -286,5 +286,34 @@ func TestAvatarProviders(t *testing.T) {
 		if accountAvatar(good) != good {
 			t.Fatal("missing avatar")
 		}
+	}
+}
+
+func TestMobileRelayDiagnosticCounters(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	manager := &MobileTailnetManager{}
+	defer relayObserver.Store(nil)
+	request := `{"id":1,"method":"trace-relay","params":{}}`
+	if response := manager.CallJSON(request); !strings.Contains(response, `"ok":true`) {
+		t.Fatal(response)
+	}
+	send := relayTrace(listener)
+	if send == nil {
+		t.Fatal("missing trace receiver")
+	}
+	writer := &observedWriter{Writer: io.Discard, label: "up", trace: send}
+	if _, err := writer.Write([]byte("private")); err != nil {
+		t.Fatal(err)
+	}
+	response := manager.CallJSON(request)
+	if !strings.Contains(response, `"Bytes":7`) || !strings.Contains(response, `"Event":"up"`) || strings.Contains(response, "private") {
+		t.Fatal(response)
+	}
+	if strings.Contains(manager.CallJSON(request), `"Bytes"`) {
+		t.Fatal("event returned twice")
 	}
 }

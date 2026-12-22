@@ -9,14 +9,17 @@
 #include <QSslConfiguration>
 #include <QTcpServer>
 #include <functional>
+#include <memory>
 #include <optional>
 
 class QDir;
 class QSslSocket;
 
+namespace Aurora { class ClipboardEndpoint; }
 namespace Aurora::Host {
 
 constexpr int CompanionChunkLimit = 256 * 1024;
+constexpr int ClipboardFrameLimit = 3 * 1024 * 1024;
 
 struct CompanionPlatform {
     // Empty error indicates success. Providers perform the sensitive-format check
@@ -26,11 +29,26 @@ struct CompanionPlatform {
     std::function<QString(const QString &)> power;
     std::function<QString(bool &locked, bool &supported)> lockState;
     std::function<std::optional<bool>()> passwordFocus;
+    std::function<std::shared_ptr<ClipboardEndpoint>()> clipboardEndpoint;
 };
 
 CompanionPlatform nativeCompanionPlatform();
 QString readClipboardText(QString &text, const std::function<bool(const QString &)> &hasFormat,
                           const std::function<QString(QString &)> &readText);
+
+// Owned by the connection's I/O thread. Only the queued GUI work touches the endpoint.
+class ClipboardSession final {
+public:
+    ClipboardSession();
+    ~ClipboardSession();
+    ClipboardSession(const ClipboardSession &) = delete;
+    ClipboardSession &operator=(const ClipboardSession &) = delete;
+    bool submit(const CompanionPlatform &platform, QJsonObject params,
+                std::function<void(QJsonObject)> complete, std::shared_ptr<QByteArray> body = {});
+private:
+    struct State;
+    std::shared_ptr<State> state_;
+};
 
 struct CompanionTimeouts {
     int requestMs = 15000;
@@ -62,6 +80,8 @@ private:
     QSslConfiguration identity_;
     QHash<QByteArray, QDeadlineTimer> grants_;
     QHash<QSslSocket *, QByteArray> sockets_; // Scope accepted during the handshake.
+    class Subscription;
+    QHash<QSslSocket *, Subscription *> subscriptions_;
 };
 
 } // namespace Aurora::Host

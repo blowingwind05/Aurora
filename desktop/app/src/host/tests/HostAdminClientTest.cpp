@@ -31,6 +31,8 @@ struct HostAdminClientFixture
         return HostAdminClient::openAtPort(profile, password, port, error);
     }
 
+    static bool publishing(const HostAdminClient &admin) { return admin.wallpaperBusy_; }
+
     static quint16 port(const HostAdminClient &admin)
     {
         return admin.port_;
@@ -239,6 +241,49 @@ void spinFor(int milliseconds)
     QEventLoop loop;
     QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
     loop.exec();
+}
+
+void testWallpaper(const QString &profile, const Identity &pinned, const Identity &other)
+{
+    HttpsFixture server(pinned);
+    auto admin = openFixture(profile, server);
+    const auto current = [] { return true; };
+    const QByteArray jpeg(512 * 1024, char(0xff));
+    const auto wait = [&] {
+        QElapsedTimer clock;
+        clock.start();
+        while (HostAdminClientFixture::publishing(*admin) && clock.elapsed() < 6000)
+            spinFor(10);
+        require(!HostAdminClientFixture::publishing(*admin), QStringLiteral("Wallpaper hung."));
+    };
+    require(!admin->publishWallpaper(jpeg + 'x', current) &&
+            !admin->publishWallpaper(jpeg, [] { return false; }), QStringLiteral("Invalid upload accepted."));
+    const auto ok = reply(200, R"({"status":true})");
+    server.responses.enqueue(ok);
+    server.responses.enqueue(ok);
+    require(admin->publishWallpaper(jpeg, current) && !admin->publishWallpaper(jpeg, current),
+            QStringLiteral("Wallpaper single flight failed."));
+    expect(read(*admin), Error::None, 200, QStringLiteral("Concurrent config"));
+    wait();
+    require(server.requests.size() == 2, QStringLiteral("Expected two independent requests."));
+    const auto &post = server.requests.at(server.requests.first().body.isEmpty() ? 1 : 0);
+    require(post.startLine == "POST /api/aurora/wallpaper HTTP/1.1" &&
+            post.authorization == "Basic " + (QByteArray("aurora-local:") + fixturePassword).toBase64() &&
+            post.body == QByteArray("{\"jpeg\":\"") + jpeg.toBase64() + "\"}" &&
+            !admin->publishWallpaper(jpeg, current), QStringLiteral("Wallpaper contract or dedup failed."));
+    server.responses.enqueue(reply(200, R"({"status":false})"));
+    server.responses.enqueue(ok);
+    for (int i = 0; i < 2; ++i) {
+        require(admin->publishWallpaper({}, current), QStringLiteral("Clear or retry refused."));
+        wait();
+        require(server.requests.last().body == R"({"jpeg":""})", QStringLiteral("Incorrect clear."));
+    }
+    require(!admin->publishWallpaper({}, current), QStringLiteral("Duplicate clear."));
+    HttpsFixture wrong(other);
+    admin = openFixture(profile, wrong);
+    require(admin->publishWallpaper(jpeg, current), QStringLiteral("Pin test refused."));
+    wait();
+    require(wrong.decryptedBytes == 0, QStringLiteral("Wrong pin received wallpaper."));
 }
 
 void testOpen(const QString &profile, const QString &certPath, const Identity &pinned)
@@ -595,6 +640,7 @@ int main(int argc, char **argv)
             QStringLiteral("Could not create isolated fixture profile."));
     const auto certPath = QDir(profile.path()).filePath(QStringLiteral("credentials/cacert.pem"));
     testOpen(profile.path(), certPath, pinned);
+    testWallpaper(profile.path(), pinned, other);
     testReadAndErrors(profile.path(), pinned, other);
     testSave(profile.path(), pinned);
     testWrongPinAndCancellation(profile.path(), pinned, other);

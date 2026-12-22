@@ -119,10 +119,7 @@
   function render() {
     const deferred = applyScenario.value === 'deferred';
     const gainAvailable = safetyScenario.value !== 'legacy';
-    const adjustment = requests.get('adjustment');
-    const pendingQuality = adjustment?.view === 'quality' ? adjustment : null;
-    const displayValue = name => pendingQuality?.name === name ? pendingQuality.value : values.get(name);
-    qualityView.setAttribute('aria-busy', String(Boolean(adjustment)));
+    const displayValue = name => requests.get(name)?.value ?? values.get(name);
     const liveLimit = liveBitrateLimit();
     const mouseImmediate = session.dataset.platform === 'macos';
     for (const field of fields) {
@@ -130,7 +127,6 @@
       if (field.type === 'radio') field.checked = field.value === value;
       else if (field.type === 'checkbox') field.checked = value;
       else if (field.value !== value) field.value = value;
-      if (qualityView.contains(field)) field.disabled = Boolean(adjustment);
     }
     updateRange(bitrate);
     updateRange(gain);
@@ -146,7 +142,7 @@
       feedback('clipboard', '剪贴板通道暂不可用。', 'info');
     } else feedback('clipboard');
     summary('quality', resolution.selectedOptions[0].textContent + ' · ' + displayValue('fps') + ' FPS');
-    summary('audio', gainAvailable ? values.get('gain') + '%' : '');
+    summary('audio', gainAvailable ? displayValue('gain') + '%' : '');
     summary('input', relative ? '锁定鼠标' : '桌面指针');
     refreshUnlock();
     renderManualUnlock();
@@ -156,7 +152,7 @@
     const name = key(field);
     const view = field.closest('[data-control-view]').dataset.controlView;
     const audioGain = field === gain;
-    const domain = audioGain ? 'gain' : 'adjustment';
+    const domain = name;
     const line = audioGain ? 'gain' : view;
     if (view === 'quality') {
       field.closest('.control-group').append(menu.querySelector('#quality-feedback'));
@@ -164,19 +160,8 @@
     const deferred = view !== 'quality' && !audioGain && (applyScenario.value === 'deferred' || name === 'legacy-mute');
     const liveBitrate = field === bitrate && Number(value) <= liveBitrateLimit();
     const fails = name !== 'adaptive-bitrate' && (applyScenario.value === 'failed' || (view === 'quality' && applyScenario.value === 'deferred'));
-    if (requests.has(domain)) {
-      if (!audioGain) return;
-      clearTimeout(requests.get(domain).timer);
-    }
-    if (domain === 'adjustment' && requests.has('gain')) {
-      render();
-      feedback(line, '等待采集音量确认后重试。', 'info');
-      return;
-    }
-    const message = deferred ? '正在保存…'
-      : audioGain || liveBitrate ? '正在应用…' : '正在应用，等待新画面…';
-    if (view === 'quality') feedback(line);
-    else feedback(line, message, 'pending');
+    clearTimeout(requests.get(domain)?.timer);
+    feedback(line);
     const timer = setTimeout(() => {
       requests.delete(domain);
       if (!fails) values.set(name, value);
@@ -205,7 +190,7 @@
     if (!fields.includes(field) || field.disabled) return;
     const name = key(field);
     const value = read(field);
-    if (value === values.get(name) && !(field === gain && requests.has('gain'))) return;
+    if (value === (requests.get(name)?.value ?? values.get(name))) return;
     if (['quality', 'audio'].includes(field.closest('[data-control-view]').dataset.controlView)) {
       request(field, value);
       return;

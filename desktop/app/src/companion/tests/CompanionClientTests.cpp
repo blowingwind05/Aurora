@@ -11,6 +11,7 @@
 #include <QSslKey>
 #include <QSslSocket>
 #include <QTemporaryDir>
+#include <QUuid>
 #include <QtTest>
 
 using namespace Aurora;
@@ -152,14 +153,14 @@ private slots:
         QTRY_VERIFY(client.isReady());
         QList<bool> replies;
         auto done = [&](bool accepted, QString) { replies.append(accepted); };
-        client.requestPower(true, [] { return true; }, done);
+        client.requestPower("restart", [] { return true; }, done);
         QTRY_COMPARE(replies.size(), 1);
         QVERIFY(replies.last());
-        client.requestPower(false, [] { return false; }, done);
+        client.requestPower("shutdown", [] { return false; }, done);
         QTRY_COMPARE(replies.size(), 2);
         QVERIFY(!replies.last());
         QCOMPARE(calls.size(), 1);
-        client.requestPower(false, [] { return true; }, done);
+        client.requestPower("shutdown", [] { return true; }, done);
         QTRY_COMPARE(replies.size(), 3);
         QVERIFY(!replies.last());
         QCOMPARE(calls, (QStringList{"restart", "shutdown"}));
@@ -167,12 +168,51 @@ private slots:
         CompanionClient unsupported("127.0.0.1", server.serverPort(), pin, identity);
         unsupported.start();
         QTRY_VERIFY(unsupported.isReady());
-        unsupported.requestPower(true, [] { return true; }, [&](bool ok, QString reason) {
+        unsupported.requestPower("restart", [] { return true; }, [&](bool ok, QString reason) {
             QCOMPARE(reason, QStringLiteral("unsupported"));
             replies.append(ok);
         });
         QTRY_COMPARE(replies.size(), 4);
         QVERIFY(!replies.last());
+        client.requestPower("lock", [] { return true; }, done);
+        QTRY_COMPARE(replies.size(), 5);
+        QVERIFY(replies.last());
+        QCOMPARE(calls.last(), QStringLiteral("lock"));
+        client.requestPower("sleep", [] { return true; }, done);
+        QCOMPARE(replies.size(), 6);
+        QVERIFY(!replies.last());
+        QCOMPARE(calls.size(), 3);
+    }
+    void bulkFailureLeavesControlReady() {
+        CompanionClient client("127.0.0.1", server.serverPort(), pin, identity);
+        QSignalSpy connections(&client, &CompanionClient::connected);
+        QSignalSpy failed(&client, &CompanionClient::clipboardFailed);
+        QSignalSpy blocks(&client, &CompanionClient::clipboardBlock);
+        client.start();
+        QTRY_VERIFY(client.isReady());
+        const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const auto stale = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        client.transferClipboard(stale, "../bad", 1);
+        client.transferClipboard(stale, id, -1);
+        QCOMPARE(failed.size(), 2);
+        int invalid = 0;
+        for (const auto &message : {QJsonObject{}, QJsonObject{{"chunk",QJsonObject{}}},
+                                    QJsonObject{{"offer",QJsonObject{{"inline","AA=="}}}}}) {
+            client.syncClipboard(message, [&](QJsonObject, QString error) {
+                if (error == "Invalid clipboard request") ++invalid;
+            });
+        }
+        QCOMPARE(invalid, 3);
+        client.transferClipboard(stale, id, 123);
+        bool pong = false;
+        client.ping([&](QString protocol, QString error) {
+            pong = error.isEmpty() && protocol == "AURORA/AGENT/1";
+        });
+        QTRY_VERIFY(pong);
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 3, 7000);
+        QCOMPARE(blocks.size(), 0);
+        QCOMPARE(connections.size(), 1);
+        QVERIFY(client.isReady());
     }
     void clipboardPayloadBounds() {
         CompanionClient client("127.0.0.1", server.serverPort(), pin, identity);

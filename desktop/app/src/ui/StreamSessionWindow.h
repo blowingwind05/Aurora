@@ -33,6 +33,7 @@ public:
                     Aurora::Session::SessionSupervisor &session, Aurora::Session::SessionView &view);
     Q_INVOKABLE QPoint cursorPosition() const;
     void show();
+    void showProgress(const QString &detail);
     void openUnlockDialog(const QUuid &attempt, const QString &deviceName, bool enableAfterSave);
     void closeUnlockDialog();
     void close(const QUuid &attempt);
@@ -41,6 +42,7 @@ signals:
     void companionStateChanged();
     void unlockDialogClosed();
     void activated();
+    void cancelStartup();
     void clipboardSyncRequested(bool enabled);
     void autoUnlockRequested(bool enabled);
     void manageUnlockPasswordRequested(bool enableAfterSave);
@@ -48,6 +50,7 @@ signals:
     void clearUnlockPasswordRequested();
 
 private:
+    void attachView(Aurora::Session::SessionView &view);
     QVariantMap companionState_;
     QQmlEngine &engine_;
     const QUrl source_;

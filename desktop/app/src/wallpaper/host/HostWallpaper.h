@@ -51,7 +51,7 @@ private:
     std::optional<Source> lastSource_;
 };
 
-// The caller decides when the bundled host is running in the foreground.
+// The caller decides when the host is ready.
 // Source lookup is synchronous on the GUI thread, and conversion and saving
 // run on a private worker.
 class HostWallpaperUpdater final : public QObject
@@ -67,7 +67,11 @@ public:
 
     // A true return schedules one completion. Requests are limited to one
     // active update and at most one attempt every 45 seconds.
-    bool refreshIfAllowed(bool foregroundHostRunning);
+    bool refreshIfAllowed(bool hostRunning);
+#ifdef Q_OS_WIN
+    // Unset until the first check. Empty bytes mean no usable preview.
+    const std::optional<QByteArray> &preview() const { return preview_; }
+#endif
     const QString &wallpaperPath() const { return cache_.wallpaperPath(); }
 
 signals:
@@ -75,6 +79,9 @@ signals:
 
 private:
     HostWallpaperCache cache_;
+#ifdef Q_OS_WIN
+    std::optional<QByteArray> preview_;
+#endif
     const SourceFile source_;
     QThreadPool worker_;
     QElapsedTimer lastAttempt_;

@@ -39,6 +39,17 @@ void ClientGrantCache::remember(const QString &peer, const QByteArray &hostFinge
     receipts_.insert(peer, Receipt{hostFingerprint, std::move(instance), std::move(clientFingerprint), renewBy});
 }
 
+std::optional<QDeadlineTimer> ClientGrantCache::playbackDeadline(const QString &peer, const QByteArray &host,
+                                                                 const QByteArray &client) const
+{
+    const auto found = receipts_.constFind(peer);
+    if (found == receipts_.cend() || host.size() != 32 || client.size() != 32 ||
+        found->instance.isEmpty() || found->hostFingerprint != host || found->clientFingerprint != client ||
+        found->renewBy.hasExpired())
+        return {};
+    return found->renewBy;
+}
+
 bool ClientGrantCache::hasRecentGrant(const QString &peer) const
 {
     const auto found = receipts_.constFind(peer);

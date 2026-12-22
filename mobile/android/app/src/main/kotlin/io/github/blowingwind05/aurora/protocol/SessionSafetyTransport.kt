@@ -40,7 +40,10 @@ internal class SessionSafetyTransport(
                 connection.outputStream.close()
                 val code = connection.responseCode
                 if (code == 404) return@withContext code to byteArrayOf()
-                if (code != 200 && code != 202) return@withContext null
+                if (code != 200 && code != 202) {
+                    io.github.blowingwind05.aurora.diagnostics.TraceLog.event("safety", "response", "status" to code)
+                    return@withContext null
+                }
                 val bytes = ByteArray(65)
                 var size = 0
                 connection.inputStream.use { input ->
@@ -56,7 +59,8 @@ internal class SessionSafetyTransport(
             }
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            io.github.blowingwind05.aurora.diagnostics.TraceLog.fault("safety", "request_failed", e)
             null
         }
     }

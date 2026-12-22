@@ -44,6 +44,7 @@ private val folderSyncPath = svgPath(
         "M22 18l-1.535 1.605a5 5 0 0 1-8-1.5",
 )
 
+private val fileDownPath = svgPath("M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z M14 2v5a1 1 0 0 0 1 1h5 M12 18v-6 M9 15l3 3 3-3")
 private val refreshPath = svgPath(
     "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" +
         "M21 3v5h-5" +
@@ -57,7 +58,7 @@ private val gearPath = svgPath(
 
 enum class AuroraIconKind {
     Monitor,
-    Refresh,
+    Refresh, FileDown,
     Gear,
     AppsDiamond,
     KeyRound,
@@ -80,6 +81,7 @@ enum class AuroraIconKind {
     QuestionCircle,
     MessageSquare,
     Info,
+    Lock,
     RotateCcw,
     Power,
     Mail,
@@ -125,6 +127,9 @@ fun AuroraIcon(
                 drawLine(tint, Offset(sx(4f), sy(19f)), Offset(sx(20f), sy(19f)), strokeWidth = stroke.width, cap = StrokeCap.Round)
             }
 
+            AuroraIconKind.FileDown -> scale(w / 24f, h / 24f, pivot = Offset.Zero) {
+                drawPath(fileDownPath, tint, style = vectorStroke)
+            }
             AuroraIconKind.Refresh -> scale(w / 24f, h / 24f, pivot = Offset.Zero) {
                 drawPath(refreshPath, tint, style = vectorStroke)
             }
@@ -305,6 +310,12 @@ fun AuroraIcon(
                 drawCircle(tint, radius = sx(9.5f), center = Offset(sx(12f), sy(12f)), style = stroke)
                 drawLine(tint, Offset(sx(12f), sy(16f)), Offset(sx(12f), sy(11.5f)), strokeWidth = stroke.width, cap = StrokeCap.Round)
                 drawCircle(tint, radius = sx(1.1f), center = Offset(sx(12f), sy(8f)))
+            }
+
+            AuroraIconKind.Lock -> {
+                drawRoundRect(tint, Offset(sx(3f), sy(10f)), Size(sx(18f), sy(12f)), CornerRadius(sx(2f)), style = stroke)
+                drawArc(tint, 180f, 180f, false, Offset(sx(7f), sy(2f)), Size(sx(10f), sy(10f)), style = stroke)
+                for (x in listOf(7f, 17f)) drawLine(tint, Offset(sx(x), sy(7f)), Offset(sx(x), sy(10f)), strokeWidth = stroke.width)
             }
 
             AuroraIconKind.RotateCcw -> {

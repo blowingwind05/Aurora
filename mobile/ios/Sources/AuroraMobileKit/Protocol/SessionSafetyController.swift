@@ -41,6 +41,8 @@ final class SessionSafetyController {
 
     func revoke() {
         revoked = true
+        state.desired.removeAll()
+        state.desiredGain = nil
         safetyTask?.cancel()
         gainTask?.cancel()
     }
@@ -68,8 +70,13 @@ final class SessionSafetyController {
                 for setting in SessionSafetySetting.allCases {
                     guard let target = preferences.switches[setting.rawValue],
                           state.snapshot?.view(setting, target: target).change == true else { continue }
-                    await write(setting, target: target, restoring: true)
-                    guard active, state.snapshot != nil else { return }
+                    state.desired[setting] = target
+                }
+                if !state.desired.isEmpty {
+                    state.phase = .changing
+                    publish(state)
+                    await drainSwitches(restoring: true)
+                    guard active, state.phase == .changing else { return }
                 }
             }
             state.phase = .ready
@@ -79,22 +86,56 @@ final class SessionSafetyController {
     }
 
     func set(_ setting: SessionSafetySetting, enabled: Bool) {
-        guard active, state.phase == .ready, state.snapshot?.view(setting, target: enabled).change == true else { return }
+        guard active, state.canChange(setting), state.selection(setting) != enabled else { return }
+        let running = state.phase == .changing
+        state.desired[setting] = enabled
         state.phase = .changing
         publish(state)
+        guard !running else { return }
         safetyTask = Task {
-            await write(setting, target: enabled, restoring: false)
-            guard active, state.snapshot != nil else { return }
+            await drainSwitches(restoring: false)
+            guard active, state.phase == .changing else { return }
             state.phase = .ready
             publish(state)
         }
     }
 
+    private func drainSwitches(restoring: Bool) async {
+        while active, state.phase == .changing,
+              let key = SessionSafetySetting.allCases.first(where: { state.desired[$0] != nil }),
+              let target = state.desired[key] {
+            if state.canChange(key), state.snapshot?[key] != target {
+                let saved = restoring && preferences.switches[key.rawValue] == target
+                await write(key, target: target, restoring: saved)
+                guard active else { return }
+            }
+            if state.desired[key] == target { state.desired[key] = nil }
+            publish(state)
+        }
+    }
+
     func setGain(_ value: Int) {
-        guard active, state.canChangeGain, state.gainView(value).change else { return }
+        guard active, state.canChangeGain, (state.desiredGain ?? state.gain) != value,
+              state.gainView(value).change || value == state.gain else { return }
+        let running = state.gainPhase == .changing
+        state.desiredGain = value
         state.gainPhase = .changing
         publish(state)
-        gainTask = Task { await writeGain(value, restoring: false) }
+        guard !running else { return }
+        gainTask = Task { await drainGain(restoring: false) }
+    }
+
+    private func drainGain(restoring: Bool) async {
+        while active, state.canChangeGain, let target = state.desiredGain, target != state.gain {
+            await writeGain(target, restoring: restoring && preferences.gain == target)
+            guard active else { return }
+            if state.desiredGain == target { break }
+            publish(state)
+        }
+        guard active else { return }
+        state.desiredGain = nil
+        if state.gainPhase == .changing { state.gainPhase = .ready }
+        publish(state)
     }
 
     private func startGain() {
@@ -111,7 +152,10 @@ final class SessionSafetyController {
             if restoreGain, let target = preferences.gain, state.gainView(target).change,
                state.snapshot != nil {
                 restoreGain = false
-                await writeGain(target, restoring: true)
+                state.desiredGain = target
+                state.gainPhase = .changing
+                publish(state)
+                await drainGain(restoring: true)
                 return
             }
             restoreGain = false
@@ -125,8 +169,10 @@ final class SessionSafetyController {
         let (reply, matched) = await exchange(.set(setting, target))
         guard active else { return }
         guard case let .ok(snapshot) = reply else {
-            unconfirmed(reply, gain: false)
-            report("被控端未确认安全设置")
+            if reply == .unsupported || reply == .rejected {
+                unconfirmed(reply, gain: false)
+            }
+            report("安全设置未生效")
             return
         }
         state.snapshot = snapshot
@@ -145,29 +191,29 @@ final class SessionSafetyController {
         let (reply, matched) = await exchange(.gain(target))
         guard active else { return }
         guard case let .gain(value) = reply else {
-            unconfirmed(reply, gain: true)
-            report("被控端未确认采集音量")
+            if reply == .unsupported || reply == .rejected {
+                unconfirmed(reply, gain: true)
+            }
+            report("采集音量调整失败")
             return
         }
         state.gain = value
-        state.gainPhase = .ready
         if !matched {
             report("被控端未应用所选采集音量")
         } else if !restoring {
             preferences.gain = value
             persist(preferences)
         }
-        publish(state)
     }
 
     private func unconfirmed(_ reply: SessionSafetyReply, gain: Bool) {
         let phase: SessionSafetyState.Phase = reply == .unsupported ? .unsupported : .unconfirmed
         if gain {
             state.gainPhase = phase
-            state.gain = nil
+            state.desiredGain = nil
         } else {
             state.phase = phase
-            state.snapshot = nil
+            state.desired.removeAll()
         }
         publish(state)
     }

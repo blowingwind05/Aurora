@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "PairingClient.h"
+#include <QElapsedTimer>
 #include "../PairingWire.h"
 #include "StreamIdentity.h"
 #include "StreamProcess.h"
@@ -169,6 +170,7 @@ struct Coordinator::Attempt : QObject
             socket->flush();
         clearSecret(outgoing);
         phase = writingGrant ? Phase::GrantReply : Phase::Offer;
+        replyClock.start();
         armStage(timeouts.offerMs, Status::OfferTimeout);
         readFrames();
     }
@@ -236,6 +238,7 @@ struct Coordinator::Attempt : QObject
             }
             if (!readTo(GrantChallengeFrameSize))
                 return;
+            finishWait();
             const auto offer = parseGrantChallenge(frame);
             if (!offer || reader->bytesAvailable()) {
                 stop(Status::InvalidOffer);
@@ -294,6 +297,7 @@ struct Coordinator::Attempt : QObject
         if (frame.at(0) != 0 && !readTo(OfferSize))
             return;
 
+        finishWait();
         auto offer = parseOffer(frame);
         clearSecret(frame);
         if (offer.state == Offer::State::Rejected) {
@@ -457,8 +461,16 @@ struct Coordinator::Attempt : QObject
             control->abort();
     }
 
+    void finishWait()
+    {
+        if (!replyClock.isValid()) return;
+        (phase == Phase::GrantReply ? grantReplyMs : offerMs) = replyClock.elapsed();
+        replyClock.invalidate();
+    }
+
     void stop(Status status)
     {
+        finishWait();
         if (phase == Phase::Stopping)
             return;
         phase = Phase::Stopping;
@@ -486,7 +498,7 @@ struct Coordinator::Attempt : QObject
         owner->complete(this, {terminal, verified ? pin : QByteArray{}, verified ? publicIpv6 : QList<QHostAddress>{},
             terminal == Status::ClientGranted || (verified && supportsClientGrant),
             verified ? grantInstance : QByteArray{},
-            terminal == Status::ClientGranted ? clientCertificateSha256 : QByteArray{}});
+            terminal == Status::ClientGranted ? clientCertificateSha256 : QByteArray{}, offerMs, grantReplyMs});
     }
 
     const quint64 id;
@@ -498,6 +510,8 @@ struct Coordinator::Attempt : QObject
     QPointer<QTcpSocket> socket;
     QByteArray key;
     const Timeouts timeouts;
+    QElapsedTimer replyClock;
+    qint64 offerMs = -1, grantReplyMs = -1;
     const QDeadlineTimer overall;
     QDeadlineTimer stage{QDeadlineTimer::Forever};
     QTimer overallAlarm;

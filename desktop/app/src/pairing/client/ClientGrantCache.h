@@ -21,6 +21,9 @@ public:
     void noteSupport(const QString &peer, const QByteArray &hostFingerprint);
     void remember(const QString &peer, const QByteArray &hostFingerprint, QByteArray instance,
                   QByteArray clientFingerprint, QDeadlineTimer renewBy);
+    // A hint to try the already authorized HTTPS path, never proof of authorization.
+    std::optional<QDeadlineTimer> playbackDeadline(const QString &peer, const QByteArray &hostFingerprint,
+                                                   const QByteArray &clientFingerprint) const;
     bool hasRecentGrant(const QString &peer) const;
     std::optional<QDeadlineTimer> reuse(const QString &peer, const QByteArray &hostFingerprint,
         const QByteArray &instance, const QByteArray &clientFingerprint) const;

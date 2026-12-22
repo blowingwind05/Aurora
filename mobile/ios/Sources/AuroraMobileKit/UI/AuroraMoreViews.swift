@@ -1,12 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
+import UniformTypeIdentifiers
 
 private let repository = "https://github.com/blowingwind05/Aurora"
+
+struct AuroraLogDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.plainText] }
+    let data: Data
+
+    init(data: Data) { self.data = data }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let bytes = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        data = bytes
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+
+    static func cancelled(_ error: Error) -> Bool {
+        error is CancellationError || (error as? CocoaError)?.code == .userCancelled ||
+            (error as? URLError)?.code == .cancelled
+    }
+}
 
 struct MoreView: View {
     @ObservedObject var store: AuroraMobileStore
     let onOpenURL: (String) -> Void
     let onPorts: () -> Void
+    @State private var preparingLog = false
+    @State private var export: AuroraMobileLog.Export?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -15,6 +39,7 @@ struct MoreView: View {
                 HomeRow(title: "设置", icon: .gear, next: true, large: true) { store.navigate(.settings) }
                 HomeRow(title: store.checkingUpdate ? "正在检查更新" : "检查更新", icon: .refresh,
                         busy: store.checkingUpdate, large: true, action: store.checkUpdates)
+                HomeRow(title: "导出日志", icon: .fileDown, busy: preparingLog, large: true) { preparingLog = true }
                 HomeRow(title: "开源地址", icon: .github, large: true) { onOpenURL(repository) }
                 HomeRow(title: "帮助", icon: .help, large: true) {
                     onOpenURL(repository + "#从极光窗口开始")
@@ -30,23 +55,40 @@ struct MoreView: View {
                     next: true, enabled: MobileView.portForward.isAvailable, action: onPorts)
                 .padding(6).homeCard()
         }
+        .task(id: preparingLog) {
+            guard preparingLog else { return }
+            defer { preparingLog = false }
+            do {
+                let snapshot = try await store.log.export()
+                guard !Task.isCancelled else { return }
+                export = snapshot
+            } catch {
+                if !Task.isCancelled { exportFailed(error, stage: "prepare") }
+            }
+        }
+        .fileExporter(isPresented: Binding(get: { export != nil }, set: { if !$0 { export = nil } }),
+                      document: export.map { AuroraLogDocument(data: $0.data) },
+                      contentType: .plainText, defaultFilename: export?.filename) { result in
+            switch result {
+            case .success:
+                store.log.record("log.export", .ok)
+                store.showToast("日志已导出")
+            case .failure(let error):
+                exportFailed(error, stage: "save")
+            }
+        }
+    }
+
+    private func exportFailed(_ error: Error, stage: StaticString) {
+        guard !AuroraLogDocument.cancelled(error) else { return }
+        store.log.record("log.export", .failed("file_io"), .init("stage", stage), .init("code", (error as NSError).code))
+        store.showToast("日志导出失败，请检查保存位置后重试。")
     }
 }
 
 enum HomePreference: String {
-    case resolution = "默认分辨率"
+    case codec = "编码格式"
     case input = "默认输入方式"
-}
-
-private extension HostResolutionMode {
-    var homeTitle: String {
-        switch self {
-        case .followHost: return "跟随主机"
-        case .p720: return "720p"
-        case .p1080: return "1080p"
-        default: return rawValue
-        }
-    }
 }
 
 private extension TouchInputMode {
@@ -66,25 +108,30 @@ struct HomeSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SubpageHeader(title: "设置") { store.navigate(.more) }
+            HomeHeading(title: "画面")
+            VStack(spacing: 0) {
+                videoRow(.codec, store.defaultCodec == .auto ? "自动" : store.defaultCodec.rawValue)
+                settingSwitch("HDR", $store.defaultHDR)
+                    .disabled(store.defaultCodec == .h264 || !AuroraAppleStreamEngine.detectHardwareCodecs().hevc)
+            }
+            .padding(.horizontal, 9).padding(.vertical, 5).homeCard()
             HomeHeading(title: "串流")
             VStack(spacing: 0) {
-                HomeRow(title: HomePreference.resolution.rawValue, value: store.defaultResolution.homeTitle,
-                        next: true) { preference = .resolution }
-                    .dialogTrigger(preference == .resolution)
                 HomeRow(title: HomePreference.input.rawValue, value: store.defaultInputMode.homeTitle,
                         next: true) { preference = .input }
                     .dialogTrigger(preference == .input)
-                settingSwitch("显示性能统计", $store.defaultShowStats)
             }
             .padding(.horizontal, 9).padding(.vertical, 5).homeCard()
 
             HomeHeading(title: "高级设置")
             settingSwitch("硬件解码低延迟优先", Binding(get: { store.lowLatencyDecode }, set: store.setLowLatencyDecode))
                 .padding(.horizontal, 9).padding(.vertical, 5).homeCard()
-            Text("默认设置用于新设备。已单独保存的设备设置可在串流时调整。")
-                .font(.system(size: 12)).foregroundStyle(AuroraPalette.muted)
-                .padding(.top, 10)
         }
+    }
+
+    private func videoRow(_ option: HomePreference, _ value: String) -> some View {
+        HomeRow(title: option.rawValue, value: value, next: true) { preference = option }
+            .dialogTrigger(preference == option)
     }
 
     private func settingSwitch(_ title: String, _ binding: Binding<Bool>) -> some View {
@@ -102,12 +149,15 @@ struct PreferenceDialog: View {
     var body: some View {
         CenteredDialog(title: preference.rawValue, dismiss: dismiss) {
             switch preference {
-            case .resolution:
-                ForEach([HostResolutionMode.followHost, .p720, .p1080, .p1440], id: \.rawValue) { mode in
-                    ChoiceModalRow(title: mode.homeTitle, selected: store.defaultResolution == mode) {
-                        store.defaultResolution = mode
+            case .codec:
+                ForEach([VideoCodecOption.auto, .h264, .hevc], id: \.rawValue) { codec in
+                    let enabled = codec != .hevc || AuroraAppleStreamEngine.detectHardwareCodecs().hevc
+                    ChoiceModalRow(title: codec == .auto ? "自动" : codec.rawValue, selected: store.defaultCodec == codec) {
+                        store.defaultCodec = codec
+                        if codec == .h264 { store.defaultHDR = false }
                         dismiss()
                     }
+                    .disabled(!enabled).opacity(enabled ? 1 : AuroraPalette.disabledControlOpacity)
                 }
             case .input:
                 ForEach(TouchInputMode.allCases, id: \.rawValue) { mode in

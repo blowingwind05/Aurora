@@ -6,8 +6,29 @@
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "%d: %s\n", __LINE__, #expr); return 1; } } while (0)
 #define STEP(event, sample) aurora_clipboard_step(state, event, sample)
 
+static int test_image_transfer(void)
+{
+    CHECK(acb_image_size(8192,4096) && !acb_image_size(8193,4096));
+    CHECK(!acb_image_size(1,16385) && !acb_image_size(-1,-1));
+    CHECK(acb_transfer_window(ACB_BLOCK_BYTES + 1) == 2);
+    CHECK(acb_valid_offer(ACB_TEXT, 6, 6));
+    CHECK(!acb_valid_offer(ACB_TEXT, 6, 2));
+    CHECK(!acb_valid_offer(ACB_TEXT, 6, -1));
+    CHECK(!acb_valid_offer(ACB_TEXT, ACB_MAX_BYTES+1, ACB_MAX_BYTES+1));
+    CHECK(acb_valid_offer(ACB_PNG, ACB_PNG_BYTES, -1));
+    CHECK(!acb_valid_offer(ACB_PNG, ACB_PNG_BYTES+1, -1));
+    CHECK(!acb_valid_offer(ACB_PNG, 100, 0));
+    CHECK(!acb_valid_offer(ACB_PNG, -1, -1));
+    CHECK(!acb_valid_offer(0, 500, -1));
+    CHECK(!acb_valid_chunk(10, 0, 4, 6));
+    CHECK(!acb_valid_chunk(10, 3, 3, 8));
+    CHECK(acb_valid_chunk(10, 3, 3, 7));
+    return 0;
+}
+
 int main(void)
 {
+    CHECK(test_image_transfer() == 0);
     static char payload[ACB_MAX_BYTES + 1];
     memset(payload, 'x', sizeof payload);
     CHECK(!aurora_clipboard_valid_text(NULL, 0));

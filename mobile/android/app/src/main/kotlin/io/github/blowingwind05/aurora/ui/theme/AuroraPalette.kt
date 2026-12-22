@@ -26,6 +26,9 @@ object AuroraColors {
     val Blue = Color(0xFF087CF5)
     val PrimarySolid = Color(0xFF076BD3)
     val StrongBlue = Color(0xFF2350B4)
+    val SignalWarning = Color(0xFFA56814)
+    val LatencyFill = Blue.copy(alpha = 0.18f)
+    val LatencyHalo = Blue.copy(alpha = 0.12f)
     val StatusOnline = Color(0xFF244FC5)
     val AvatarBg = Color(0xFFDCE8FA)
 
@@ -98,7 +101,8 @@ object AuroraColors {
     val TerminalInput = StreamRailBg
     val TerminalInputText = StreamText
     const val DisabledActionOpacity = .45f
-    const val DisabledChoiceOpacity = .48f
+    fun choiceForeground(color: Color, enabled: Boolean) =
+        if (enabled) color else color.copy(alpha = .48f)
     const val DisabledControlOpacity = .50f
     const val DisabledSliderOpacity = .55f
 }

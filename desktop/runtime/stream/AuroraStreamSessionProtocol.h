@@ -7,6 +7,7 @@ enum class UnlockInputMode { Generic, Direct, WindowsFallback };
 
 namespace StreamSession {
 
+constexpr int AuthorizationExpired = 45;
 constexpr int TransportLost = 76;
 constexpr int RouteSwitched = 77;
 constexpr char PlaybackReady[] = "aurora-playback/1,ready";
@@ -45,9 +46,11 @@ constexpr char DisplayReleased[] = "aurora-display/1,released";
 constexpr char DisplayReleaseDenied[] = "aurora-display/1,release-denied";
 constexpr char VideoFormatPrepare[] = "aurora-video-format-prepare,";
 constexpr char VideoCadence[] = "aurora-video-cadence,";
+constexpr char VideoChromaAvailable[] = "aurora-video-chroma/1,available";
 constexpr char VideoFormatPrepared[] = "aurora-video-format-prepared";
 constexpr char VideoFormatPrepareDenied[] = "aurora-video-format-prepare-denied";
 constexpr char PairedControlAvailable[] = "aurora-control/1,ready";
+constexpr char ControlSummary[] = "aurora-control/1,summary\t";
 constexpr char PairedControlRequest[] = "aurora-control/1,request\t";
 constexpr char PairedControlResponse[] = "aurora-control/1,result\t";
 constexpr int PairedControlRequestLimit = 512;

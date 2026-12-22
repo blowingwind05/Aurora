@@ -223,6 +223,10 @@ int aurora_ml_send_gamepad_motion(
 int      aurora_ml_send_display_barrier(uint32_t generation, uint32_t presented_frame);
 bool     aurora_ml_get_rtt_info(uint32_t* out_rtt_ms, uint32_t* out_variance_ms);
 bool     aurora_ml_get_receive_stats(int *fps_hundredths, int *received_kbps);
+// Atomic snapshot of the last complete window, with optional oldest-to-newest
+// RTT history. Missing RTT/decode data and holes in the timeline are -1.
+#define AURORA_RTT_SAMPLES 31
+bool aurora_ml_performance(aurora_network_sample_t *out, int32_t *history);
 // Poll once per receive window. -1 requests a fresh status, 0 holds, a
 // positive result is temporary and must use the supplied status revision.
 int      aurora_ml_adaptive_target(const char *status, size_t size, int ceiling_kbps);
@@ -231,6 +235,7 @@ void     aurora_ml_video_decoded(uint32_t decode_us);
 // UTF-8 static label for an embedded Tailscale route. NULL only checks expiry.
 const char *aurora_ml_path_label(const char *value, int64_t requested_ms, int64_t now_ms);
 uint32_t aurora_ml_get_host_features(void);
+bool aurora_ml_supports_native_touch(void);
 
 /* ============================================================================
  * 8. Wake-on-LAN Magic Packet & UU-Grade vkplan Wheel Vector Engine

@@ -16,7 +16,7 @@ void check(bool value, const char* message)
 void configTests(const std::filesystem::path& profile)
 {
     const std::string pins =
-        "port = 48989\norigin_web_ui_allowed = pc\nlan_encryption_mode = 2\nwan_encryption_mode = 2\n"
+        "port = 48989\naddress_family = both\norigin_web_ui_allowed = pc\nlan_encryption_mode = 2\nwan_encryption_mode = 2\n"
         "upnp = disabled\nsystem_tray = disabled\ncert = credentials/cacert.pem\npkey = credentials/cakey.pem\n"
         "file_state = sunshine_state.json\ncredentials_file = account.json\nfile_apps = apps.json\nlog_path = sunshine.log\n";
     auto input = std::string("  encoder = nvenc\r\nadapter_name = GPU 2\noutput_name = display\n"

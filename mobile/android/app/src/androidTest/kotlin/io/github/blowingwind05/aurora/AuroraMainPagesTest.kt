@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora
 
+import android.content.Context
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.blowingwind05.aurora.model.ActiveStreamSession
+import io.github.blowingwind05.aurora.model.HostStreamProfile
+import io.github.blowingwind05.aurora.ui.screens.VideoSettings
+import io.github.blowingwind05.aurora.model.HostResolutionMode
+import io.github.blowingwind05.aurora.viewmodel.readHostPicture
+import io.github.blowingwind05.aurora.viewmodel.writeHostPicture
+import io.github.blowingwind05.aurora.viewmodel.savedChroma
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -9,13 +18,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.toArgb
+import io.github.blowingwind05.aurora.ui.theme.AuroraColors
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import io.github.blowingwind05.aurora.model.AccountProfile
 import io.github.blowingwind05.aurora.model.AuroraDevice
 import io.github.blowingwind05.aurora.model.AuroraUiState
-import io.github.blowingwind05.aurora.model.HostResolutionMode
 import io.github.blowingwind05.aurora.model.PortForwardRuleItem
 import io.github.blowingwind05.aurora.ui.screens.MorePage
 import io.github.blowingwind05.aurora.model.SheetKind
@@ -45,7 +56,7 @@ class AuroraMainPagesTest {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 DevicesPage(
                     state = AuroraUiState(devices = listOf(host, offline)), onRefresh = {},
-                    onConnectDevice = { actions += it.id }, onOpenDeviceApps = {},
+                    onConnectDevice = { actions += it.id },
                     onDeviceTool = { device, tool -> actions += "${device.id} $tool" },
                     onOpenDeviceMore = { actions += "${it.id} 更多工具" },
                 )
@@ -77,7 +88,7 @@ class AuroraMainPagesTest {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 io.github.blowingwind05.aurora.ui.screens.InputSettings(
                     session, emptyList(), false, false, onMode = {}, onPlan = {}, onEdit = {},
-                    onDualStick = {}, onKeyboard = {}, onStats = {}, onOpenText = { textOpened = true },
+                    onDualStick = {}, onKeyboard = {}, onOpenText = { textOpened = true },
                     clipboardReady = true, onClipboardSync = { toggled = it },
                 )
             }
@@ -86,6 +97,20 @@ class AuroraMainPagesTest {
         ui.onNodeWithText("同步剪贴板").performScrollTo().assertIsOff().performClick()
         ui.onNodeWithText("发送文字").performScrollTo().performClick()
         ui.runOnIdle { assertEquals(true, toggled && textOpened) }
+    }
+
+    @Test
+    fun performanceRouteAndSecondColumnShareTheSameLeadingEdge() {
+        val session = ActiveStreamSession(host, HostStreamProfile(host.id), "192.168.1.10", 48984)
+        ui.setContent {
+            io.github.blowingwind05.aurora.ui.screens.PerformanceDetails(
+                "Tailscale · P2P", session,
+                io.github.blowingwind05.aurora.core.AuroraNative.ReceiveStats(5994, 19200, 8, 0, 2100), "HEVC")
+        }
+        fun left(text: String) = ui.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
+        val start = left("Tailscale · P2P")
+        for (label in listOf("网络丢帧", "接收帧率", "平均解码耗时")) assertEquals(start, left(label), 1f)
+        check(left("连接路径") < start)
     }
 
     @Test
@@ -103,6 +128,7 @@ class AuroraMainPagesTest {
             MorePage(AuroraUiState(portForwards = listOf(rule)), { error("disabled") }, {}, {}, {}, {}, {})
         }
         ui.onNodeWithText("端口映射").assertIsNotEnabled()
+        ui.onNodeWithText("导出日志").assertIsEnabled()
     }
 
     @Test
@@ -130,11 +156,37 @@ class AuroraMainPagesTest {
     fun unlockPasswordSheetOpensFromDeviceTools() {
         showTools(host) {}
         ui.onNodeWithText("自动解锁").performClick()
-        ui.onNodeWithText("连接时自动解锁").assertIsDisplayed()
+        ui.onNodeWithText("自动解锁").assertIsDisplayed()
+        ui.onNodeWithText("锁屏时自动解锁").assertIsDisplayed()
         ui.onNodeWithText("输入锁屏密码或 PIN").assertIsDisplayed()
         ui.onNodeWithText("保存").assertIsNotEnabled()
         ui.onNodeWithContentDescription("显示密码").assertIsDisplayed()
-        ui.onNodeWithText("清除已保存密码").assertDoesNotExist()
+        ui.onNodeWithText("清除密码").assertDoesNotExist()
+        ui.onNodeWithText("取消").assertDoesNotExist()
+        ui.onNodeWithText(host.name).assertDoesNotExist()
+        ui.onNodeWithContentDescription("关闭菜单").performClick()
+        ui.onNodeWithText("保存").assertDoesNotExist()
+    }
+
+    @Test
+    fun streamPasswordSheetKeepsSavedActionsAndOmitsAutomaticSwitch() {
+        val session = ActiveStreamSession(
+            host, HostStreamProfile(host.id, hasSavedPassword = true), "192.168.1.10", 48984,
+        )
+        showTools(host, model = mutableStateOf(AuroraUiState(
+            devices = listOf(host), selectedDeviceId = host.id,
+            activeSession = session, activeSheet = SheetKind.UnlockPassword,
+        ))) {}
+        ui.onNodeWithText("更新解锁密码").assertIsDisplayed()
+        ui.onNodeWithText("输入新密码").assertIsDisplayed()
+        ui.onNode(isToggleable()).assertDoesNotExist()
+        ui.onNodeWithText("取消").assertDoesNotExist()
+        val clear = ui.onNodeWithText("清除密码").performScrollTo().assertHasClickAction()
+        val save = ui.onNodeWithText("保存").performScrollTo().assertIsEnabled()
+        val left = clear.fetchSemanticsNode().boundsInRoot
+        val right = save.fetchSemanticsNode().boundsInRoot
+        assertEquals(true, left.right <= right.left)
+        assertEquals(left.center.y, right.center.y, 1f)
     }
 
     @Test
@@ -173,25 +225,119 @@ class AuroraMainPagesTest {
     }
 
     @Test
+    fun resolutionChipsKeepTheirFillAcrossRefreshAndSelectionChanges() {
+        var active by mutableStateOf(ActiveStreamSession(host, HostStreamProfile(host.id),
+            "127.0.0.1", 55000, canResize = true))
+        ui.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                VideoSettings(active, {}, {}, {}, { _, _, _ -> }, {}, {})
+            }
+        }
+        fun checkFill(title: String, selected: Boolean) {
+            val node = ui.onNodeWithText(title).performScrollTo()
+            if (selected) node.assertIsSelected() else node.assertIsNotSelected()
+            val pixels = node.captureToImage().toPixelMap()
+            val expected = if (selected) AuroraColors.Selected else AuroraColors.Paper
+            assertEquals(expected.toArgb(), pixels[pixels.width / 2, pixels.height / 8].toArgb())
+        }
+        for (mode in listOf(null, HostResolutionMode.P720, null)) {
+            ui.runOnIdle { active = active.copy(pendingResolution = mode, switchingDisplay = mode != null) }
+            checkFill("跟随主机", mode == null)
+            checkFill("720p", mode != null)
+        }
+    }
+
+    @Test
+    fun streamControlsShowLatestChoiceAndAllowReversalWhileWaiting() {
+        var active by mutableStateOf(ActiveStreamSession(host, HostStreamProfile(host.id),
+            "127.0.0.1", 55000, safetySessionId = "test", videoChroma = 420))
+        var requested: Boolean? = null
+        ui.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                VideoSettings(active, {}, {}, {}, { _, _, chroma ->
+                    active = active.copy(choices = active.choices.copy(chroma = chroma))
+                }, {}, {
+                    requested = it
+                    active = if (active.changingAdaptive) active.copy(choices = active.choices.copy(adaptive = it))
+                        else active.copy(changingAdaptive = true)
+                })
+            }
+        }
+        val toggle = ui.onNodeWithText("自适应码率")
+        toggle.performScrollTo().assertIsOn().performClick()
+        toggle.assertIsOff().assertIsEnabled()
+        ui.runOnIdle { assertEquals(false, requested) }
+        toggle.performClick().assertIsOn()
+        ui.runOnIdle {
+            assertEquals(true, requested)
+            active = active.copy(changingAdaptive = false, hostProfile = active.hostProfile.copy(adaptiveBitrate = false))
+        }
+        toggle.assertIsOn().assertIsEnabled()
+        ui.onNodeWithText("4:4:4").assertIsNotEnabled()
+        ui.runOnIdle {
+            active = active.copy(canConfigureChroma = true, pendingChroma = 444, switchingDisplay = true)
+        }
+        toggle.assertIsEnabled()
+        ui.onNodeWithText("4:4:4").assertIsSelected()
+        ui.onNodeWithText("4:2:0").performScrollTo().assertIsEnabled().performClick()
+        ui.runOnIdle {
+            active = active.copy(pendingChroma = null, switchingDisplay = false, videoChroma = 444)
+        }
+        ui.onNodeWithText("4:2:0").assertIsSelected()
+        ui.onNodeWithText("4:4:4").assertIsNotSelected()
+    }
+
+    @Test
+    fun pictureSettingsAreIsolatedByHostAndOnlyConfirmedChromaIsRemembered() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "picture-test-${java.util.UUID.randomUUID()}"
+        val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+        try {
+            val first = prefs.readHostPicture("first")
+            assertEquals(HostResolutionMode.FollowHost, first.resolutionMode)
+            assertEquals(60, first.fps)
+            assertNull(first.bitrateOverrideKbps)
+            assertNull(prefs.savedChroma("first"))
+            assertEquals(true, first.adaptiveBitrate)
+            val saved = first.copy(resolutionMode = HostResolutionMode.P1080, fps = 120,
+                bitrateOverrideKbps = 18000, yuv444Enabled = true, adaptiveBitrate = false)
+            prefs.edit().writeHostPicture(saved, 444).apply()
+            assertEquals(saved, prefs.readHostPicture("first"))
+            assertEquals(first.copy(hostKey = "second"), prefs.readHostPicture("second"))
+            prefs.edit().writeHostPicture(first, null).apply()
+            assertEquals(444, prefs.savedChroma("first"))
+            prefs.edit().writeHostPicture(first, 420).apply()
+            assertEquals(420, prefs.savedChroma("first"))
+            assertEquals(first, prefs.readHostPicture("first"))
+        } finally {
+            context.deleteSharedPreferences(name)
+        }
+    }
+
+    @Test
     fun preferencesUseTheSelectedValuesAndDismiss() {
         var state by mutableStateOf(AuroraUiState())
         ui.setContent {
-            SettingsPage(
-                state, onBack = {},
-                onResolution = { state = state.copy(defaultResolution = it) },
-                onInput = { state = state.copy(defaultInputMode = it) },
-                onToggleHwLowLatency = { state = state.copy(lowLatencyHwDecode = it) },
-                onToggleStats = { state = state.copy(defaultShowStats = it) },
-            )
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                SettingsPage(
+                    state, onBack = {},
+                    onVideo = { state = state.copy(defaultVideo = it) },
+                    onInput = { state = state.copy(defaultInputMode = it) },
+                    onToggleHwLowLatency = { state = state.copy(lowLatencyHwDecode = it) },
+                )
+            }
         }
-        ui.onNodeWithText("默认分辨率").performClick()
-        ui.onNodeWithText("720p").performScrollTo().performClick()
-        ui.onNodeWithText("默认输入方式").performClick()
+        listOf("默认分辨率", "默认帧率", "默认码率", "色度采样", "自适应码率").forEach {
+            ui.onNodeWithText(it).assertDoesNotExist()
+        }
+        ui.onNodeWithText("编码格式").assertExists()
+        ui.onNodeWithText("HDR 10-bit").performScrollTo().performClick().assertIsOn()
+        ui.onNodeWithText("默认输入方式").performScrollTo().performClick()
         ui.onNodeWithText("游戏键位").performScrollTo().performClick()
         ui.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
-        ui.onNodeWithText("显示性能统计").performClick().assertIsOn()
+        ui.onNodeWithText("显示性能统计").assertDoesNotExist()
         ui.runOnIdle {
-            assertEquals(HostResolutionMode.P720, state.defaultResolution)
+            assertEquals(true, state.defaultVideo.hdr)
             assertEquals(TouchInputMode.GamingVkPlan, state.defaultInputMode)
         }
     }
@@ -228,7 +374,6 @@ class AuroraMainPagesTest {
                 onOpenSheet = { kind, id -> state = state.copy(activeSheet = kind,
                     selectedDeviceId = id ?: state.selectedDeviceId) },
                 onNavigateTool = { _, _ -> }, onCopyAddress = onCopy,
-                onLaunchApp = { _, _ -> },
                 onRequestPower = { state = state.copy(activeSheet = SheetKind.DevicePower, pendingPowerAction = it) },
                 onConfirmPower = {}, onSelectDraftWallpaper = {},
                 onImportWallpaperClick = {}, onRestoreWallpaper = {}, onSaveWallpaper = {},

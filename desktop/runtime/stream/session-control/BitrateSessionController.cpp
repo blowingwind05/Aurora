@@ -47,8 +47,9 @@ void BitrateSessionController::refresh()
             complete({Control::Status::StartFailed});
         return;
     }
-    if (context.liveBitrateSupported && context.displayAvailable && !flow_.reported && !poll_.isActive())
-        start(Control::Operation::BitrateStatus);
+    if (context.liveBitrateSupported && context.displayAvailable && !flow_.reported && !poll_.isActive() &&
+        start(Control::Operation::BitrateStatus))
+        emit changed({});
 }
 
 void BitrateSessionController::setAdaptiveEnabled(bool enabled)
@@ -75,7 +76,8 @@ void BitrateSessionController::observeNetwork(qint64 now, NetworkSample sample)
     if (!target) return;
     adaptiveWrite_ = start(Control::Operation::BitrateSet,
         Stream::BitrateChange{live.session, target, live.revision});
-    if (!adaptiveWrite_) retryAfter_ = now + 10000;
+    if (adaptiveWrite_) emit changed({});
+    else retryAfter_ = now + 10000;
 }
 
 BitrateSessionController::Change BitrateSessionController::requestChange(int requestedKbps, int savedKbps)

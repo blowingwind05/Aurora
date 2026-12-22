@@ -5,6 +5,7 @@ import io.github.blowingwind05.aurora.core.AuroraNative
 
 /** Immutable snapshot of the shared preference specs. UI order never determines defaults. */
 internal object StreamPreferences {
+    val chromaOptions get() = get("chroma").choices.map(String::toInt)
     data class Spec(val scope: Int, val launch: Boolean, val default: String?,
                     val range: IntRange, val choices: List<String>)
 
@@ -44,4 +45,15 @@ internal object StreamPreferences {
     }
 
     fun restoreFps(saved: Int?) = saved?.takeIf { it in fpsOptions } ?: defaultFps
+}
+
+data class VideoDefaults(
+    val codec: VideoCodecOption = StreamPreferences.defaultCodec,
+    val hdr: Boolean = StreamPreferences.defaultHdr,
+)
+
+internal fun Int.chromaText() = when (this) {
+    420 -> "4:2:0"
+    444 -> "4:4:4"
+    else -> error("Unsupported chroma")
 }

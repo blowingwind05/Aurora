@@ -159,7 +159,7 @@ void SafetySessionController::retryUnconfirmedSessionSafety()
 
 void SafetySessionController::requestSafety(const QString &option, bool enabled)
 {
-    if (safetyUnsupported_ || !canUseActiveSafetyControls() || safetyChanges_.contains(option))
+    if (safetyUnsupported_ || !canUseActiveSafetyControls())
         return;
 
     for (const auto &setting : StreamSession::SafetyOptions) {
@@ -167,7 +167,10 @@ void SafetySessionController::requestSafety(const QString &option, bool enabled)
             continue;
         if (!safetyState_) return;
         const auto state = StreamSession::nativeSafety(*safetyState_);
-        if (!aurora_safety_view(&state, -1, setting.id, enabled, false).change)
+        const auto view = aurora_safety_view(&state, -1, setting.id, enabled, false);
+        const auto previous = safetyChanges_.constFind(option);
+        // A reversal can match the old snapshot while an opposite write is in flight.
+        if (!view.available || (previous == safetyChanges_.cend() ? !view.change : previous->enabled == enabled))
             return;
         safetyChanges_.insert(option, {enabled, true});
         safetyMessageTimer_.stop();
@@ -289,6 +292,7 @@ void SafetySessionController::revokeSessionSafety()
 {
     safetyRefresh_.stop();
     safetyReadBackoff_.reset();
+    safetyChanges_.clear();
     safetyState_.reset();
     safetyConfirmed_ = false;
     safetyUnsupported_ = false;
@@ -302,7 +306,7 @@ void SafetySessionController::revokeSessionSafety()
 aurora_safety_view_t SafetySessionController::gainView(int target) const
 {
     const bool blocked = !canUseActiveSafetyControls() || !safetyState_ || safetyState_->starting ||
-        (!audioGainRequest_.isNull() && !writingAudioGain_);
+        (!audioGainRequest_.isNull() && !writingAudioGain_ && !verifyingAudioGain_);
     return aurora_safety_view(nullptr, confirmedAudioGain_.value_or(-1), AURORA_SAFETY_GAIN, target, blocked);
 }
 
@@ -316,7 +320,7 @@ QVariantMap SafetySessionController::audioGain() const
             {QStringLiteral("pending"), verifyingAudioGain_.has_value() ||
                 (!confirmedAudioGain_ && (!audioGainRequest_.isNull() || audioGainRefresh_.isActive()))},
             {QStringLiteral("confirmedValue"), confirmedAudioGain_ ? QVariant(*confirmedAudioGain_) : QVariant()},
-            {QStringLiteral("value"), queuedAudioGain_.value_or(writingAudioGain_.value_or(confirmedAudioGain_.value_or(0)))},
+            {QStringLiteral("value"), queuedAudioGain_.value_or(writingAudioGain_.value_or(verifyingAudioGain_.value_or(confirmedAudioGain_.value_or(0))))},
             {QStringLiteral("message"), audioGainMessage_}};
 }
 
@@ -393,6 +397,8 @@ void SafetySessionController::completeAudioGain(const Control::Result &result)
     unsupportedGainStatusSeen_ = next.previous_unsupported;
 
     if (next.confirmed) {
+        if (verifyingAudioGain_ && !next.matched && !queuedAudioGain_)
+            reportAudioGainFailure(SessionControlText::tr("采集音量未生效。"));
         verifyingAudioGain_.reset();
         audioGainReadBackoff_.reset();
         confirmedAudioGain_ = result.audioGain;
@@ -400,24 +406,23 @@ void SafetySessionController::completeAudioGain(const Control::Result &result)
             audioGainMessageTimer_.stop();
             audioGainMessage_.clear();
         }
-        if (next.matched && (written || !queuedAudioGain_))
+        if (next.matched && (!queuedAudioGain_ || queuedAudioGain_ == confirmedAudioGain_))
             emit preferenceChangeRequested(QStringLiteral("capture-audio-gain"), QString::number(*result.audioGain));
         if (!written)
             restoreAudioGain();
         sendQueuedAudioGain();
     } else if (next.verify_now) {
-        reportAudioGainFailure(SessionControlText::tr("被控端未确认采集音量调整。"));
         // A lost reply may follow a successful write. Read back before sending any queued value.
         audioGainReadBackoff_.reset();
         if (!startAudioGain()) {
-            confirmedAudioGain_.reset();
+            reportAudioGainFailure(SessionControlText::tr("采集音量调整失败。"));
             queuedAudioGain_.reset();
         } else {
             verifyingAudioGain_ = written;
         }
     } else {
         qWarning() << "Session capture audio gain unconfirmed, result:" << static_cast<int>(result.status);
-        confirmedAudioGain_.reset();
+        if (!verifyingAudioGain_ || next.unsupported) confirmedAudioGain_.reset();
         if (next.refresh) {
             audioGainProbed_ = false;
             audioGainRefresh_.start(next.delay_ms);

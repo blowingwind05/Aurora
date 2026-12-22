@@ -327,6 +327,105 @@ Item {
             compare(surface.y, 44)
         }
 
+        function test_qualityLatestPerSetting() {
+            menu("quality")
+            function send(fps) {
+                chrome.videoSettingsPending = true
+                chrome.pendingPreferences = {fps: String(fps)}
+            }
+            chrome.frameRateRequested.connect(send)
+            try {
+                click("frameRate:30")
+                click("frameRate:120")
+                click("frameRate:144")
+                verify(lookup("frameRate:144").selected)
+                compare(fpsSpy.count, 1)
+                const slider = lookup("bitrateSlider")
+                slider.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Right)
+                keyClick(Qt.Key_Right)
+                compare(slider.value, 21000)
+                compare(bitrateSpy.count, 0)
+                click("adaptiveBitrate")
+                verify(!lookup("adaptiveBitrate").Accessible.checked)
+                compare(hdrSpy.count, 0)
+                chrome.closePanel(false)
+                chrome.preferences = Object.assign({}, chrome.preferences, {
+                    frameRate: Object.assign({}, chrome.preferences.frameRate, {value: 30})})
+                chrome.pendingPreferences = ({})
+                chrome.videoSettingsPending = false
+                tryCompare(fpsSpy, "count", 2)
+                compare(fpsSpy.signalArguments[1][0], 144)
+                menu("quality")
+                verify(lookup("frameRate:144").selected)
+                compare(lookup("bitrateSlider").value, 21000)
+                // Rejection leaves the confirmed 30 FPS in place.
+                chrome.pendingPreferences = ({})
+                chrome.videoSettingsPending = false
+                tryCompare(bitrateSpy, "count", 1)
+                compare(bitrateSpy.signalArguments[0][0], 21000)
+                tryCompare(hdrSpy, "count", 1)
+                verify(lookup("frameRate:30").selected)
+                tryCompare(lookup("bitrateSlider"), "value", 20000)
+            } finally {
+                chrome.frameRateRequested.disconnect(send)
+                chrome.pendingPreferences = ({})
+                chrome.videoSettingsPending = false
+            }
+        }
+
+        function test_qualityResolutionReturnToConfirmed() {
+            menu("quality")
+            const spy = []
+            function collect(value) { spy.push(value) }
+            chrome.resolutionRequested.connect(collect)
+            try {
+                chrome.videoSettingsPending = true
+                chrome.pendingPreferences = {resolution: "2560x1440"}
+                choose("resolution", 0)
+                compare(lookup("resolutionSelect").displayText, "720p")
+                choose("resolution", 1)
+                compare(lookup("resolutionSelect").displayText, "1080p")
+                chrome.pendingPreferences = ({})
+                chrome.videoSettingsPending = false
+                wait(20)
+                compare(spy.length, 0)
+            } finally {
+                chrome.resolutionRequested.disconnect(collect)
+                chrome.pendingPreferences = ({})
+                chrome.videoSettingsPending = false
+            }
+        }
+
+        function test_qualityRevokedAndDisconnected() {
+            menu("quality")
+            const original = chrome.preferences
+            try {
+                chrome.bitratePending = true
+                click("frameRate:120")
+                chrome.preferences = Object.assign({}, original, {
+                    frameRate: Object.assign({}, original.frameRate, {writable: false}),
+                    bitrate: Object.assign({}, original.bitrate, {writable: false})})
+                verify(!lookup("frameRate:30").enabled)
+                verify(!lookup("adaptiveBitrate").enabled)
+                verify(!lookup("bitrateSlider").enabled)
+                chrome.bitratePending = false
+                tryVerify(() => lookup("frameRate:60").selected)
+                compare(fpsSpy.count, 0)
+                chrome.preferences = original
+                chrome.bitratePending = true
+                click("frameRate:144")
+                chrome.phase = Stream.StreamSessionChrome.Connecting
+                chrome.phase = Stream.StreamSessionChrome.Connected
+                chrome.bitratePending = false
+                menu("quality")
+                verify(lookup("frameRate:60").selected)
+                compare(fpsSpy.count, 0)
+            } finally {
+                chrome.bitratePending = false
+            }
+        }
+
         function test_keyboardAndControlRequests() {
             chrome.focusControls()
             keyClick(Qt.Key_Return)
@@ -473,7 +572,7 @@ Item {
             const note = lookup("sessionSafetyMessage")
             const status = lookup("sessionSafetyStatus")
             verify(mute.visible && lock.visible && !mute.enabled)
-            verify(!note.visible && status.visible)
+            verify(!note.visible && !status.visible)
             const unconfirmed = status.text
             chrome.sessionSafety = ({commandAvailable: false, unsupported: true})
             verify(status.visible && status.text !== unconfirmed)
@@ -492,7 +591,7 @@ Item {
                                      requested: { muted: true }})
             compare(lookup("sessionSafetyMute"), mute)
             compare(mute.y, originalY)
-            verify(mute.visible && mute.setting.value && !mute.enabled)
+            verify(mute.visible && mute.setting.value && mute.enabled)
             verify(lock.enabled && !note.visible)
 
             chrome.sessionSafety = ({confirmed: true, muted: true, muteAvailable: true,

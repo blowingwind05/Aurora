@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "TailnetExchange.h"
+#include <QElapsedTimer>
 
 #include "EmbeddedStatusClient.h"
 #ifdef Q_OS_WIN
@@ -60,6 +61,8 @@ struct TailnetExchange::Attempt
     bool cancelled = false;
     bool retryStartup = false;
     size_t startupRetries = 0;
+    QElapsedTimer total, round;
+    qint64 channelMs = -1;
 };
 
 TailnetExchange::TailnetExchange(EmbeddedStatusClient *tailnet, QObject *parent)
@@ -106,6 +109,7 @@ quint64 TailnetExchange::start(Request request, Discovery::NetworkSnapshot netwo
     const auto id = ++nextExchange_;
     attempt_.reset(new Attempt{id, std::move(request), std::move(network), std::move(account), embedded,
         std::move(stillCurrent)});
+    attempt_->total.start();
     attempt_->retryStartup = retryStartup && attempt_->request.kind != RequestKind::Pair;
     QTimer::singleShot(0, this, [this, id] {
         if (attempt_ && attempt_->id == id)
@@ -118,6 +122,10 @@ void TailnetExchange::open()
 {
     if (!current())
         return finish({Status::AuthorizationChanged, {}});
+    attempt_->round.start();
+    attempt_->channelMs = -1;
+    emit timing(attempt_->id, int(attempt_->startupRetries + 1), int(attempt_->request.kind),
+                attempt_->embedded, -1, -1, -1, -1, 0, attempt_->total.elapsed(), 0);
     attempt_->deadline.setRemainingTime(attempt_->request.kind == RequestKind::HostRoutes ? 2500 : 6000);
     coordinator_.setAuthorization(attempt_->request.epoch, true);
     if (attempt_->embedded) {
@@ -182,6 +190,7 @@ void TailnetExchange::startLoopback()
     const auto &lease = attempt_->lease;
     if (!lease || !lease->isValid() || !lease->localPort() || attempt_->deadline.hasExpired())
         return finish({Status::LeaseClosed, {}});
+    attempt_->channelMs = attempt_->round.elapsed();
     const auto started = coordinator_.startLoopback(attempt_->network, attempt_->request, attempt_->socket,
         *lease->localPort(), std::exchange(attempt_->key, {}));
     attempt_->protocol = started.request;
@@ -197,6 +206,7 @@ void TailnetExchange::startStdio(quint64 relay, QIODevice *channel)
         return;
     if (!current())
         return finish({Status::AuthorizationChanged, {}});
+    attempt_->channelMs = attempt_->round.elapsed();
     const auto started = coordinator_.startStdio(attempt_->network, attempt_->request, channel, channel);
     attempt_->protocol = started.request;
     if (!started.request)
@@ -231,9 +241,16 @@ void TailnetExchange::finish(Result result)
     else if (attempt_->lease && !attempt_->lease->isValid())
         result = {Status::LeaseClosed, {}};
     const auto id = attempt_->id;
-    if (attempt_->retryStartup && startupRetryable(result.status) &&
-        attempt_->startupRetries < startupBackoffMs.size()) {
-        const int delay = startupBackoffMs[attempt_->startupRetries++];
+    const int delay = attempt_->retryStartup && startupRetryable(result.status) &&
+        attempt_->startupRetries < startupBackoffMs.size() ? startupBackoffMs[attempt_->startupRetries] : 0;
+    if (attempt_->round.isValid()) {
+        emit timing(id, int(attempt_->startupRetries + 1), int(attempt_->request.kind), attempt_->embedded,
+                    int(result.status), attempt_->channelMs, result.offerMs, result.grantReplyMs,
+                    attempt_->round.elapsed(), attempt_->total.elapsed(), delay);
+        attempt_->round.invalidate();
+    }
+    if (delay) {
+        ++attempt_->startupRetries;
         closeTransport(*attempt_);
         // Open a new authenticated channel and obtain a new challenge. The exact
         // peer, expected certificate, account epoch and route lease stay bound.

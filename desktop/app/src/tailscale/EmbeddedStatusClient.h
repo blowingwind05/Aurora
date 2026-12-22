@@ -108,7 +108,7 @@ public:
     bool requestPublish(quint64 generation, bool enabled, std::optional<AccountIdentity> account = {},
                         const QByteArray &packet = {});
     quint64 requestPresence(quint64 generation, const QString &peerId, const QHostAddress &address,
-                            const QByteArray &packet);
+                            const QByteArray &packet, bool once = false);
     quint64 requestOpen(quint64 generation, const QString &peerId, const QHostAddress &address);
     bool cancelOpen(quint64 requestId);
     bool requestClose(const StreamLease &lease);
@@ -129,6 +129,7 @@ signals:
     void logoutFinished(quint64 generation, aurora::tailscale::StatusError error);
     void hostFinished(quint64 generation, aurora::tailscale::StatusError error);
     void publishFinished(quint64 generation, aurora::tailscale::StatusError error);
+    void peerInquiry(quint64 generation, const QString &peerId);
     void presenceFinished(quint64 generation, quint64 requestId, const aurora::tailscale::PresenceResult &result);
     void openFinished(quint64 generation, quint64 requestId, const aurora::tailscale::OpenResult &result);
     // The ID is the original open request ID, including canceled allocations.

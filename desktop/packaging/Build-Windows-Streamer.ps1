@@ -6,6 +6,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$localRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../.local'))
+$localQt = Join-Path $localRoot 'toolchains/qt/6.6.3/msvc2019_64/bin/qmake.exe'
+if (!$PSBoundParameters.ContainsKey('Qmake') -and (Test-Path -LiteralPath $localQt)) { $Qmake = $localQt }
 if (-not $IsWindows -or -not (Get-Command cl.exe -ErrorAction SilentlyContinue) -or
     $env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
     throw 'Run from the Visual Studio x64 developer shell.'

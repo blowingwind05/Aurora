@@ -29,7 +29,17 @@ AppVersion={#AuroraVersion}
 VersionInfoVersion={#AuroraVersion}
 DefaultDirName={autopf}\Aurora
 UsePreviousAppDir=yes
+#ifdef AuroraPatchFrom
+DisableDirPage=yes
+DisableReadyPage=yes
+DisableFinishedPage=yes
+Uninstallable=PatchAccepted
+CreateUninstallRegKey=PatchAccepted
+CloseApplications=no
+RestartApplications=no
+#else
 DisableDirPage=no
+#endif
 DisableProgramGroupPage=yes
 UninstallFilesDir={app}\Installer
 UninstallDisplayIcon={app}\Aurora.exe
@@ -42,12 +52,20 @@ AlwaysRestart=no
 RestartIfNeededByRun=no
 SetupLogging=yes
 UninstallLogging=yes
-OutputBaseFilename=AuroraSetup
+#ifdef AuroraPatchFrom
+OutputBaseFilename=Aurora-{#AuroraPatchFrom}-to-{#AuroraVersion}-Patch
+#else
+OutputBaseFilename=Aurora-{#AuroraVersion}-Setup
+#endif
 WizardStyle=modern
 Compression=lzma2/fast
 SolidCompression=yes
 
 [Files]
+#ifdef AuroraPatchFrom
+Source: "{#AuroraPatchDir}\AuroraBase.txt"; Flags: dontcopy
+#include AuroraPatchDir + "\AuroraDelta.iss"
+#else
 Source: "{#AuroraPrivacyOverlay}"; Flags: dontcopy
 #ifdef AuroraVirtualDisplay
 Source: "{#AuroraSourceDir}\Install Virtual Display.exe"; Flags: dontcopy
@@ -69,10 +87,13 @@ Name: "{commonpf64}\Aurora"; Flags: uninsalwaysuninstall
 [Icons]
 Name: "{autoprograms}\Aurora"; Filename: "{app}\Aurora.exe"; WorkingDir: "{app}"
 #endif
+#endif
 
+#ifndef AuroraPatchFrom
 #ifdef AuroraHostServicePayload
 [Files]
 Source: "{#AuroraHostServicePayload}"; Flags: dontcopy
+#endif
 #endif
 
 [Code]
@@ -227,6 +248,9 @@ var
 #endif
 
 #include "PrivacyOverlaySetup.issinc"
+#ifdef AuroraPatchFrom
+#include "WindowsPatch.issinc"
+#endif
 
 #ifdef AuroraVirtualDisplay
 function ExtractVirtualDisplayHelper: String;
@@ -253,6 +277,9 @@ end;
 
 procedure InitializeWizard;
 begin
+#ifdef AuroraPatchFrom
+  Exit;
+#endif
 #ifdef AuroraVirtualDisplay
   try
     FoundOtherVirtualDisplay := ProbeVirtualDisplay(ExtractVirtualDisplayHelper, '/probe-conflicts');
@@ -343,6 +370,31 @@ var
   AppPath: String;
 begin
   Result := '';
+#ifdef AuroraPatchFrom
+  VerifiedBase := False;
+  try
+    VerifiedBase := VerifyBase;
+  except
+    Log('Patch verification failed: ' + GetExceptionMessage);
+  end;
+  if not VerifiedBase then
+  begin
+    Log('Patch base mismatch. Full Setup required.');
+    { Inno otherwise creates even a rejected /DIR during the empty run. }
+    WizardForm.DirEdit.Text := ExpandConstant('{tmp}');
+  end;
+  Exit;
+#endif
+  { A silent fallback must not convert a portable copy or move the
+    registered install to a different copy of Aurora. }
+  if WizardSilent and
+     (FileExists(AddBackslash(WizardDirValue) + 'Components\Host\portable-host-setup') or
+      ((RegisteredUninstaller <> '') and
+       (CompareText(ExtractFileDir(RegisteredUninstaller), AddBackslash(WizardDirValue) + 'Installer') <> 0))) then
+  begin
+    Result := 'Run full Setup interactively to change the Aurora installation directory.';
+    Exit;
+  end;
   PrivacyWarning := '';
   HostServiceDeferred := False;
   AppPath := Lowercase(AddBackslash(WizardDirValue));
@@ -462,6 +514,13 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+#ifdef AuroraPatchFrom
+  if (CurStep = ssPostInstall) and VerifiedBase then
+  begin
+#include AuroraPatchDir + "\AuroraRemoved.iss"
+  end;
+  Exit;
+#endif
   if CurStep = ssDone then
     FinishUninstallerMigration;
   if CurStep <> ssPostInstall then Exit;
@@ -559,6 +618,10 @@ end;
 function GetCustomSetupExitCode: Integer;
 begin
   Result := 0;
+#ifdef AuroraPatchFrom
+  if not VerifiedBase then Result := 42;
+  Exit;
+#endif
   if GamepadRestartPending then
     Result := RestartRequired;
 #ifdef AuroraVirtualDisplay

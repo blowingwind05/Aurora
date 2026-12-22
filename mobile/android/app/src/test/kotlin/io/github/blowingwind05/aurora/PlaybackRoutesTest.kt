@@ -5,6 +5,7 @@ import io.github.blowingwind05.aurora.core.RoutePolicy
 import io.github.blowingwind05.aurora.network.AuroraTailnetClient.StreamRelayLease
 import io.github.blowingwind05.aurora.protocol.AuroraProtocolClient
 import io.github.blowingwind05.aurora.protocol.PlaybackRoute
+import io.github.blowingwind05.aurora.protocol.LaunchTls
 import io.github.blowingwind05.aurora.protocol.PlaybackRoutes
 import kotlinx.coroutines.*
 import org.junit.Assert.*
@@ -187,6 +188,70 @@ class PlaybackRoutesTest {
     }
 
     @get:Rule val files = TemporaryFolder()
+
+    @Test fun launchUsesOneAuthenticatedSocketAndRejectsWrongPin() = runBlocking {
+        val identity = AuroraIdentityStore(files.newFolder("original")).loadOrCreate()
+        val other = files.newFolder("after-switch")
+        val client = AuroraProtocolClient(AuroraIdentityStore(other))
+        val host = AuroraIdentityStore(files.newFolder("server")).loadOrCreate()
+        val pin = host.certificateSha256.joinToString("") { "%02x".format(it) }
+        val id = identity.certificateSha256.take(8).joinToString("") { "%02X".format(it) }
+        val keys = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null)
+            setKeyEntry("host", host.privateKey, charArrayOf(), arrayOf(host.certificate))
+        }
+        val paired = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null)
+            setCertificateEntry("allowed", identity.certificate)
+        }
+        val km = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
+        km.init(keys, charArrayOf())
+        val tm = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+        tm.init(paired)
+        val tls = SSLContext.getInstance("TLS").apply { init(km.keyManagers, tm.trustManagers, null) }
+        val listener = tls.serverSocketFactory.createServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))
+        (listener as SSLServerSocket).use { server ->
+            server.needClientAuth = true
+            server.soTimeout = 5000
+            val pool = LaunchTls(identity, pin)
+            val result = async(Dispatchers.IO) {
+                var denied = false
+                assertNull(client.probePairedServerInfo("127.0.0.1", server.localPort, pin,
+                    boundIdentity = identity, launchTls = pool, onUnauthorized = { denied = true }))
+                assertTrue(denied)
+                client.probePairedServerInfo("127.0.0.1", server.localPort, pin,
+                    boundIdentity = identity, launchTls = pool)
+            }
+            (server.accept() as SSLSocket).use { socket ->
+                socket.soTimeout = 5000
+                socket.startHandshake()
+                assertEquals(identity.certificate, socket.session.peerCertificates.first())
+                val input = socket.inputStream.bufferedReader()
+                for (body in listOf("<root status_code='401'/>",
+                    "<root status_code='200'><uniqueid>Host</uniqueid><PairStatus>1</PairStatus><hostname>Aurora</hostname><appversion/></root>")) {
+                    assertTrue(input.readLine().startsWith("GET /serverinfo?uniqueid=$id&uuid="))
+                    while (!input.readLine().isNullOrEmpty()) Unit
+                    socket.outputStream.write(("HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\n\r\n$body").encodeToByteArray())
+                    socket.outputStream.flush()
+                }
+                assertEquals("Host", result.await()?.uniqueId)
+                pool.close()
+            }
+            val bad = "00".repeat(32)
+            val wrong = LaunchTls(identity, bad)
+            val rejected = async(Dispatchers.IO) {
+                client.probePairedServerInfo("127.0.0.1", server.localPort, bad,
+                    boundIdentity = identity, launchTls = wrong)
+            }
+            (server.accept() as SSLSocket).use { socket ->
+                socket.soTimeout = 5000
+                runCatching { socket.startHandshake() }
+            }
+            assertNull(rejected.await())
+            assertTrue(wrong.mismatch)
+            wrong.close()
+        }
+    }
 
     @Test fun pinnedProbeUsesOriginalIdentityAndRejectsWrongPin() = runBlocking {
         val identity = AuroraIdentityStore(files.newFolder("original")).loadOrCreate()

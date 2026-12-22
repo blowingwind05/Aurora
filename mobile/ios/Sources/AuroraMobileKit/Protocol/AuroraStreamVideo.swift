@@ -62,6 +62,7 @@ struct AuroraResizeFormat: Equatable {
     let width: Int32
     let height: Int32
     let fps: Int32
+    var chroma: VideoChroma? = nil
 
     var valid: Bool {
         (1...7680).contains(width) && width.isMultiple(of: 2) &&
@@ -112,6 +113,7 @@ final class AuroraStreamVideo: @unchecked Sendable {
     @MainActor let layer = AVSampleBufferDisplayLayer()
     @MainActor private var recent: [Frame] = []
     @MainActor private weak var presented: Stream?
+    @MainActor var onFirstPresentation: (@MainActor @Sendable () -> Void)?
     @MainActor var hasVideo: Bool {
         guard let presented else { return false }
         return lock.withLock { active && stream === presented }
@@ -141,6 +143,7 @@ final class AuroraStreamVideo: @unchecked Sendable {
     private func reset(active: Bool) {
         lock.withLock {
             self.active = active
+            chromaPresented = false
             prepared = nil
             rollback = nil
             confirmedDuration = nil
@@ -166,17 +169,29 @@ final class AuroraStreamVideo: @unchecked Sendable {
             prepared = nil
             rollback = nil
             barrier.cancel()
+            chromaPresented = false
             let initial = AuroraResizeFormat(width: width, height: height, fps: fps)
             stream = AuroraVideoCodec(format: format).map { Stream(codec: $0, format: initial) }
             DispatchQueue.main.async { [weak self] in self?.clearLayer() }
         }
     }
 
-    func prepareResize(width: Int32, height: Int32, fps: Int32) -> Bool {
-        let target = AuroraResizeFormat(width: width, height: height, fps: fps)
+    var liveCodec: VideoCodecOption? {
+        lock.withLock {
+            guard let stream else { return nil }
+            return stream.decoder.codec == .hevc ? .hevc : .h264
+        }
+    }
+
+    private var chromaPresented = false
+    var confirmedChromaFrame: Bool { lock.withLock { chromaPresented } }
+
+    func prepareResize(width: Int32, height: Int32, fps: Int32, chroma: VideoChroma? = nil) -> Bool {
+        let target = AuroraResizeFormat(width: width, height: height, fps: fps, chroma: chroma)
         return lock.withLock {
             guard active, let stream, stream.format.width > 0, stream.format.height > 0,
                   target.valid, prepared == nil, !barrier.pending else { return false }
+            chromaPresented = false
             prepared = target
             return true
         }
@@ -187,12 +202,14 @@ final class AuroraStreamVideo: @unchecked Sendable {
     func armResize(generation: UInt32, firstFrame: UInt32, width: Int32, height: Int32, fps: Int32) -> Bool {
         lock.withLock {
             guard let stream, let prepared, rollback == nil,
-                  prepared == AuroraResizeFormat(width: width, height: height, fps: fps) else { return false }
-            let next = Stream(codec: stream.decoder.codec, format: prepared, first: firstFrame)
+                  prepared.width == width, prepared.height == height, prepared.fps == fps else { return false }
+            var format = prepared
+            if format.chroma == nil { format.chroma = stream.format.chroma }
+            let next = Stream(codec: stream.decoder.codec, format: format, first: firstFrame)
             guard barrier.arm(generation: generation, first: firstFrame, source: ObjectIdentifier(next))
                 else { return false }
             rollback = AuroraResizeFormat(width: stream.format.width, height: stream.format.height,
-                                          fps: (confirmedDuration ?? stream.duration).timescale)
+                                          fps: (confirmedDuration ?? stream.duration).timescale, chroma: stream.format.chroma)
             replace(with: next)
             return true
         }
@@ -202,7 +219,10 @@ final class AuroraStreamVideo: @unchecked Sendable {
         lock.withLock {
             guard prepared != nil else { return false }
             defer { prepared = nil; rollback = nil }
-            guard let rollback, let stream else { return false }
+            guard let rollback, let stream else {
+                // An early IDR may already have invalidated the original decoder.
+                return !applied && prepared?.chroma != nil
+            }
             barrier.cancel()
             guard !applied else { return false }
             replace(with: Stream(codec: stream.decoder.codec, format: rollback, first: stream.minimumFrame))
@@ -257,6 +277,10 @@ final class AuroraStreamVideo: @unchecked Sendable {
     private func acceptsDecoded(_ image: CVPixelBuffer, from source: Stream) -> Bool {
         lock.withLock {
             guard stream === source else { return false }
+            if let expected = source.format.chroma, VideoChroma.output(image) != expected { return false }
+            if rollback == nil, let target = prepared?.chroma, VideoChroma.output(image) == target {
+                return false // The new IDR arrived before its generation was armed.
+            }
             // An encoder can change before its control reply arrives.
             return (prepared == nil && source.minimumFrame == nil) || source.format.matches(image)
         }
@@ -440,8 +464,15 @@ final class AuroraStreamVideo: @unchecked Sendable {
             guard active, stream === frame.stream else { return }
             presented = frame.stream
             barrier.displayed(frame.number, source: ObjectIdentifier(frame.stream)) { generation, number in
-                AuroraNativeBridge.shared.sendDisplayBarrier(generation: generation, firstFrameIndex: number)
+                let sent = AuroraNativeBridge.shared.sendDisplayBarrier(generation: generation, firstFrameIndex: number)
+                if sent && frame.stream.format.chroma != nil { self.chromaPresented = true }
+                return sent
             }
+        }
+        // Notify outside the decoder lock, only for this live stream.
+        if let callback = onFirstPresentation, hasVideo {
+            onFirstPresentation = nil
+            callback()
         }
     }
 }

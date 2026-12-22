@@ -49,7 +49,7 @@ private fun activeLinks() = buildList<Pair<InetAddress, Int>> {
 
 // Separate source sockets keep each reply tied to the subnet that sent the request.
 internal suspend fun <T : Any> scanLanReplies(
-    request: ByteArray, timeoutMs: Int, decode: (String, ByteArray) -> T?,
+    request: ByteArray, timeoutMs: Int, onHit: suspend (T) -> Unit = {}, decode: (String, ByteArray) -> T?,
 ): List<T> = coroutineScope {
     val links = activeLinks()
     val probes = LanProbe.plans(links)
@@ -75,7 +75,10 @@ internal suspend fun <T : Any> scanLanReplies(
                         if (packet.length != AuroraNative.PRESENCE_PACKET_SIZE || !probe.accepts(packet.address)) continue
                         val source = packet.address.hostAddress ?: continue
                         if (links.any { it.first == packet.address }) continue
-                        hits[source] = decode(source, buffer.copyOf(packet.length)) ?: continue
+                        if (source in hits) continue
+                        val hit = decode(source, buffer.copyOf(packet.length)) ?: continue
+                        hits[source] = hit
+                        onHit(hit)
                     }
                 }
             } catch (_: IOException) {

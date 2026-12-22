@@ -34,6 +34,7 @@ android {
     applicationId = "io.github.blowingwind05.aurora"
     minSdk = 26
     targetSdk = 37
+    manifestPlaceholders["auroraLabel"] = "@string/app_name"
     versionCode = 800
     versionName = "0.8.0"
 
@@ -66,7 +67,16 @@ android {
   }
 
   buildTypes {
+    debug {
+      val trace = providers.gradleProperty("auroraDiagnostics").orNull == "true"
+      buildConfigField("boolean", "DIAGNOSTICS", trace.toString())
+      if (trace) {
+        versionNameSuffix = "-diagnostic.6"
+        manifestPlaceholders["auroraLabel"] = "Aurora 诊断版"
+      }
+    }
     release {
+      buildConfigField("boolean", "DIAGNOSTICS", "false")
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
@@ -116,6 +126,7 @@ dependencies {
 
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.serialization.json)
+  implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
   implementation(libs.androidx.navigation3.ui)
   implementation(libs.androidx.navigation3.runtime)

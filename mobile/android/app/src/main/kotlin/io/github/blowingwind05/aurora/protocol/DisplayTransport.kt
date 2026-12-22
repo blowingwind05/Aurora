@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.protocol
 
+import io.github.blowingwind05.aurora.diagnostics.TraceLog
 import io.github.blowingwind05.aurora.core.AuroraNative
 import java.net.URI
 import javax.net.ssl.HttpsURLConnection
@@ -14,14 +15,14 @@ internal class ResizeRejected : Exception()
 internal data class DisplayQuery(val path: String, val query: String, val legacy: String) {
     companion object {
         fun build(operation: String, target: String? = null, inventory: DisplayInventory? = null, fps: Int = 0,
-            width: Int = inventory?.videoWidth ?: 0, height: Int = inventory?.videoHeight ?: 0): DisplayQuery? {
+            width: Int = inventory?.videoWidth ?: 0, height: Int = inventory?.videoHeight ?: 0, chroma: Int = 0): DisplayQuery? {
             val id = when {
                 target != null -> target.toUIntOrNull()?.takeIf { it != 0u }?.toInt() ?: return null
                 operation == "create" -> kotlin.random.Random.nextInt().let { if (it == 0) 1 else it }
                 else -> 0
             }
             val (path, query, legacy) = AuroraNative.displayQuery(operation, id,
-                width, height, fps) ?: return null
+                width, height, fps, chroma) ?: return null
             return DisplayQuery(path, query, legacy)
         }
     }
@@ -47,6 +48,7 @@ internal class DisplayTransport(
             for ((resource, parameters) in listOf(endpoint to query, legacyPath to legacyQuery)) {
                 currentCoroutineContext().ensureActive()
                 val url = URI("https", null, host, httpsPort, "/$resource", parameters, null).toURL()
+                val start = TraceLog.now()
                 val conn = url.openConnection() as HttpsURLConnection
                 try {
                     conn.sslSocketFactory = tls.socketFactory
@@ -63,6 +65,12 @@ internal class DisplayTransport(
                     currentCoroutineContext().ensureActive()
                     conn.outputStream.close()
                     val status = conn.responseCode
+                    fun record(step: String): DisplayInventory? {
+                        TraceLog.event("display", step, "op" to query.substringAfter("operation=", "").substringBefore('&'),
+                            "status" to status, "ms" to (TraceLog.now() - start))
+                        return null
+                    }
+                    if (status !in listOf(200, 202)) record("response")
                     // An authenticated command rejection is final, unlike a dropped response.
                     if (query.startsWith("operation=configure&") && (status in 400..499 || status == 503))
                         throw ResizeRejected()
@@ -84,10 +92,11 @@ internal class DisplayTransport(
                             size += count
                         }
                     }
-                    if (size == 0 || size == bytes.size) return@withContext null
+                    if (size == 0 || size == bytes.size) return@withContext record("invalid_reply")
                     val snapshot = bytes.decodeToString(endIndex = size, throwOnInvalidSequence = true)
-                    if ('\u0000' in snapshot) return@withContext null
-                    val inventory = DisplayInventory.parse(snapshot) ?: return@withContext null
+                    if ('\u0000' in snapshot) return@withContext record("invalid_reply")
+                    val inventory = DisplayInventory.parse(snapshot) ?: return@withContext record("invalid_reply")
+                    if (status == 200 || status == 202) record("response")
                     return@withContext if (status == 200) inventory else inventory.copy(settled = false)
                 } finally {
                     conn.disconnect()
@@ -98,7 +107,8 @@ internal class DisplayTransport(
             throw rejected
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            TraceLog.fault("display", "request_failed", e)
             null
         }
     }

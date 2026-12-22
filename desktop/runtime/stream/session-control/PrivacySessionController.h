@@ -35,7 +35,7 @@ public:
     void cancelAppearance();
     void complete(const Stream::Control::Result &result);
     void revoke();
-    void clearRequest() { privacyRequest_ = {}; privacyTarget_.reset(); appearanceRequest_.reset(); aurora_privacy_revoke(&session_); }
+    void clearRequest() { privacyRequest_ = {}; queuedMode_.clear(); lastReportedMode_.clear(); privacyTarget_.reset(); appearanceRequest_.reset(); aurora_privacy_revoke(&session_); }
 
 signals:
     void changed();
@@ -55,6 +55,7 @@ private:
     aurora_privacy_session_t session_ = aurora_privacy_initial();
     QUuid privacyRequest_;
     std::optional<Stream::Control::PrivacyState> privacyTarget_;
+    QString queuedMode_, lastReportedMode_;
     bool privacyPreferencePending_ = false;
     bool privacyDisplayOffConfirmed_ = false;
     QTimer privacyFeedbackTimer_{this};

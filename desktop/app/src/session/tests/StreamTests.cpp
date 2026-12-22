@@ -220,6 +220,21 @@ void checkCommands(const QDir &root)
     CHECK(result.command && result.command->arguments.join('|') ==
         QStringLiteral("--aurora-runtime|display-control|192.0.2.4:48989|") + uuid +
         QStringLiteral("|configure|4|1728|1080|60"));
+    for (const auto platform : {windows, mac}) {
+        for (const int chroma : {420, 444}) {
+            display.display.chroma = chroma;
+            result = makeCommand(program, display, platform);
+            CHECK(result.command && result.command->arguments.join('|').endsWith(
+                QStringLiteral("|configure|4|1728|1080|60|") + QString::number(chroma)));
+        }
+        display.display.chroma = 422;
+        CHECK(makeCommand(program, display, platform).error == CommandError::InvalidArguments);
+        display.display.chroma = 444;
+        display.display.operation = QStringLiteral("cadence");
+        CHECK(makeCommand(program, display, platform).error == CommandError::InvalidArguments);
+        display.display.operation = QStringLiteral("configure");
+    }
+    display.display.chroma = 0;
     display.display.fps = 241;
     CHECK(makeCommand(program, display, windows).error == CommandError::InvalidArguments);
 

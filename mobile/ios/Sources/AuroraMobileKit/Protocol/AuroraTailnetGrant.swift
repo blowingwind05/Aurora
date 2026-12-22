@@ -26,7 +26,8 @@ public enum AuroraTailnetGrant {
 
     /// Discovery can reuse this authenticated response instead of opening another TLS relay.
     static func authorizeWithServerInfo(peerID: String, address: String, expectedHostCertHex: String?,
-                                        expectedHostUUID: String?, existingClient: Data? = nil) async throws
+                                        expectedHostUUID: String?, existingClient: Data? = nil,
+                                        startup: AuroraProtocolService.StartupConnection? = nil) async throws
         -> (pin: String, info: AuroraProtocolService.ServerInfo, publicIPv6: String?) {
         try Task.checkCancellation()
         let current = { try currentScope(peerID: peerID, address: address) }
@@ -39,12 +40,27 @@ public enum AuroraTailnetGrant {
         } else {
             identity = try AuroraClientIdentity.loadOrCreate()
         }
+        let start = MobileMediaRoute.uptimeMs
+        var stage: StaticString = "exchange"
+        var complete = false
+        defer {
+            if !complete && !Task.isCancelled {
+                AuroraMobileLog.shared.record("grant.request", .failed("unconfirmed"),
+                    .init("stage", stage), .init("elapsed_ms", MobileMediaRoute.uptimeMs - start))
+            }
+        }
         let grant = try await requestGrant(peerID: peerID, address: address, scope: scope,
                                          expectedPin: expectedHostCertHex, identity: identity)
+        let verify = MobileMediaRoute.uptimeMs
+        stage = "verify"
         let info = try await confirm(scope: scope, current: current) {
             try await AuroraProtocolService.verifyGrant(host: address, pin: grant.pin,
-                                                        uuid: expectedHostUUID, client: identity)
+                                                        uuid: expectedHostUUID, client: identity, startup: startup)
         }
+        complete = true
+        let end = MobileMediaRoute.uptimeMs
+        AuroraMobileLog.shared.record("grant.request", .ok, .init("exchangeMs", verify - start),
+            .init("verifyMs", end - verify), .init("elapsed_ms", end - start))
         return (grant.pin, info, grant.publicIPv6)
     }
 
@@ -68,10 +84,10 @@ public enum AuroraTailnetGrant {
             uuid = device.hostUuid
         }
 
-        func renew(client: Data) async throws -> (info: AuroraProtocolService.ServerInfo, publicIPv6: String?) {
+        func renew(client: Data, startup: AuroraProtocolService.StartupConnection? = nil) async throws -> (info: AuroraProtocolService.ServerInfo, publicIPv6: String?) {
             let grant = try await AuroraTailnetGrant.authorizeWithServerInfo(
                 peerID: peerID, address: address, expectedHostCertHex: pin, expectedHostUUID: uuid,
-                existingClient: client)
+                existingClient: client, startup: startup)
             guard grant.pin == pin else { throw Failure.trustMismatch }
             return (grant.info, grant.publicIPv6)
         }

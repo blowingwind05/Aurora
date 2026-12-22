@@ -35,7 +35,7 @@ struct StreamVideoSurface: View {
         let scale = video.width > 0 ? viewport.width / video.width : 1
         ZStack {
             #if canImport(UIKit)
-            UIKitVideoLayerBridge(engine: store.streamEngine, enabled: enabled, direct: mode == .directTouch)
+            UIKitVideoLayerBridge(engine: store.streamEngine, epoch: enabled ? session.displayEpoch : nil, mode: mode)
                 .frame(width: video.width, height: video.height)
             #else
             AuroraPalette.clear
@@ -75,6 +75,8 @@ struct StreamVideoSurface: View {
                 moved = false
             }, including: enabled && mode == .touchpad ? .all : .subviews)
         .onChange(of: enabled) { _ in lastPoint = nil; moved = false }
+        .onChange(of: mode) { _ in lastPoint = nil; moved = false }
+        .onChange(of: session.displayEpoch) { _ in lastPoint = nil; moved = false }
         .accessibilityLabel("远端桌面")
     }
 }
@@ -92,24 +94,61 @@ private struct StreamCursor: Shape {
     }
 }
 
+@MainActor protocol StreamTouchSurface: AnyObject {
+    func cancelContacts()
+}
+
+// Bind a contact to its original input channel until up or cancellation.
+struct StreamContacts<Key: Hashable> {
+    enum Channel: Equatable { case mouse, finger(UInt32), pencil }
+    private var active: [Key: Channel] = [:]
+    var keys: [Key] { Array(active.keys) }
+    subscript(key: Key) -> Channel? { active[key] }
+
+    mutating func begin(_ key: Key, mode: TouchInputMode, pencil: Bool) -> Bool {
+        guard active[key] == nil else { return false }
+        switch mode {
+        case .directTouch:
+            guard active.isEmpty, !pencil else { return false }
+            active[key] = .mouse
+        case .nativeTouch:
+            if pencil {
+                guard !active.values.contains(.pencil) else { return false }
+                active[key] = .pencil
+            } else {
+                guard let id = (UInt32(0)..<10).first(where: { !active.values.contains(.finger($0)) })
+                    else { return false }
+                active[key] = .finger(id)
+            }
+        default: return false
+        }
+        return true
+    }
+
+    mutating func end(_ key: Key) { active.removeValue(forKey: key) }
+}
+
 #if canImport(UIKit)
 private struct UIKitVideoLayerBridge: UIViewRepresentable {
     let engine: AuroraAppleStreamEngine
-    let enabled: Bool
-    let direct: Bool
+    let epoch: UUID?
+    let mode: TouchInputMode
 
     func makeUIView(context: Context) -> AppleTouchPencilVideoView {
         let view = AppleTouchPencilVideoView()
         view.engine = engine
+        engine.touchSurface?.cancelContacts()
+        engine.touchSurface = view
         view.isMultipleTouchEnabled = true
         view.layer.addSublayer(engine.displayLayer)
         return view
     }
 
     func updateUIView(_ view: AppleTouchPencilVideoView, context: Context) {
-        if !enabled || direct != view.direct { view.cancelContacts() }
-        view.isUserInteractionEnabled = enabled
-        view.direct = direct
+        if epoch != view.epoch || mode != view.mode { view.cancelContacts() }
+        view.epoch = epoch
+        view.mode = mode
+        view.isUserInteractionEnabled = epoch != nil
     }
 
     static func dismantleUIView(_ view: AppleTouchPencilVideoView, coordinator: ()) {
@@ -118,10 +157,25 @@ private struct UIKitVideoLayerBridge: UIViewRepresentable {
     }
 }
 
-private final class AppleTouchPencilVideoView: UIView {
+private final class AppleTouchPencilVideoView: UIView, StreamTouchSurface {
     weak var engine: AuroraAppleStreamEngine?
-    var direct = false
-    private var contacts: [UITouch: UInt32] = [:]
+    var epoch: UUID?
+    var mode: TouchInputMode = .touchpad
+    private var contacts = StreamContacts<UITouch>()
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        cancelContacts()
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: UIWindow.didResignKeyNotification, object: nil)
+        center.removeObserver(self, name: UIScene.willDeactivateNotification, object: nil)
+        if let window {
+            center.addObserver(self, selector: #selector(lostFocus(_:)), name: UIWindow.didResignKeyNotification, object: window)
+            center.addObserver(self, selector: #selector(lostFocus(_:)), name: UIScene.willDeactivateNotification, object: window.windowScene)
+        }
+    }
+
+    @objc private func lostFocus(_ notification: Notification) { cancelContacts() }
 
     // AURORA_TOUCH_* values passed unchanged through aurora_ml_send_touch.
     private enum Phase: UInt8 { case down = 1, up = 2, move = 3, cancel = 4 }
@@ -135,9 +189,10 @@ private final class AppleTouchPencilVideoView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches where direct || touch.type == .pencil {
-            guard let id = (UInt32(0)..<10).first(where: { !contacts.values.contains($0) }) else { break }
-            contacts[touch] = id
+        guard let epoch, engine?.connected(to: epoch) == true, engine?.touchSurface === self,
+              window?.isKeyWindow == true, window?.windowScene?.activationState == .foregroundActive else { return }
+        for touch in touches where touch.type == .direct || touch.type == .pencil {
+            guard contacts.begin(touch, mode: mode, pencil: touch.type == .pencil) else { continue }
             forward(touch, .down)
         }
     }
@@ -155,19 +210,24 @@ private final class AppleTouchPencilVideoView: UIView {
     }
 
     func cancelContacts() {
-        for touch in Array(contacts.keys) { forward(touch, .cancel) }
+        for touch in contacts.keys { forward(touch, .cancel) }
     }
 
     private func forward(_ touch: UITouch, _ phase: Phase) {
-        guard let id = contacts[touch] else { return }
-        if phase == .up || phase == .cancel { contacts.removeValue(forKey: touch) }
+        guard let channel = contacts[touch] else { return }
+        if phase == .up || phase == .cancel { contacts.end(touch) }
+        guard let epoch, engine?.connected(to: epoch) == true else { return }
         // UIKit has already converted the contact to the fitted view's local coordinates.
         let (x, y) = AuroraNativeBridge.shared.mapPointer(viewport: bounds, point: touch.location(in: self))
-        if touch.type == .pencil {
+        switch channel {
+        case .mouse:
+            if phase != .cancel { engine?.sendAbsoluteMouse(x: x, y: y) }
+            if phase != .move { engine?.sendMouseButton(button: 1, pressed: phase == .down) }
+        case .pencil:
             let pressure = touch.maximumPossibleForce > 0 ? Float(min(1, max(0, touch.force / touch.maximumPossibleForce))) : 0.5
             engine?.sendApplePencil(eventType: phase.rawValue, normX: x, normY: y, pressure: pressure,
                                     altitudeRadians: Float(touch.altitudeAngle))
-        } else {
+        case .finger(let id):
             engine?.sendNativeTouch(eventType: phase.rawValue, pointerId: id, normX: x, normY: y)
         }
     }

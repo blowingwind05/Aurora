@@ -135,10 +135,9 @@ Item {
             field.displayedChanged.connect(trackReadout)
             mouseRelease(slider, slider.width * 0.8, slider.height / 2)
             compare(submitted, dragged)
-            compare(slider.enabled, false)
+            compare(slider.enabled, true)
             compare(field.displayed, dragged)
             verify(slider.Accessible.description.length > 0)
-            keyClick(Qt.Key_Right)
             compare(requests, 1)
             menu.controlState = Object.assign({}, initial, data.success
                 ? {preferences: Object.assign({}, initial.preferences, {bitrate: String(submitted)})}
@@ -163,7 +162,7 @@ Item {
                 pending[key] = value
                 menu.controlState = Object.assign({}, initial, {pendingPreferences: pending, videoSettingsPending: true})
                 const control = findChild(menu, name)
-                compare(control.enabled, false)
+                compare(control.enabled, true)
                 compare(control.displayText, expected)
                 menu.controlState = Object.assign({}, initial, {videoSettingsErrorKey: key, videoSettingsMessage: "应用受限"})
                 compare(findChild(menu, key + "Error").text, "应用受限")
@@ -186,7 +185,7 @@ Item {
             compare(slider.value, 20500)
             wait(20)
             compare(slider.value, 20500)
-            compare(slider.enabled, false)
+            compare(slider.enabled, true)
             menu.controlState = Object.assign({}, initial, {
                 preferences: Object.assign({}, initial.preferences, {bitrate: "20500"})})
             for (const legacyMessage of ["正在应用…", "已应用。"]) {
@@ -195,6 +194,95 @@ Item {
                 compare(slider.value, 20500)
             }
             menu.bitrateRequested.disconnect(receive)
+            finishSettings()
+        }
+
+        function test_chroma() {
+            startSettings()
+            const initial = menu.controlState
+            const full = findChild(menu, "chroma:444")
+            verify(full && !full.enabled)
+            verify(findChild(menu, "chroma:420").selected)
+            menu.controlState = Object.assign({}, initial, {canConfigureChroma: true})
+            const events = []
+            function record(key, value) { events.push(key + "=" + value) }
+            menu.settingRequested.connect(record)
+            tryCompare(full, "enabled", true)
+            click(menu, "chroma:444")
+            compare(events.join(","), "chroma=444")
+            menu.controlState = Object.assign({}, initial, {canConfigureChroma: true,
+                preferences: Object.assign({}, initial.preferences, {chroma: "444"})})
+            tryCompare(full, "selected", true)
+            menu.settingRequested.disconnect(record)
+            finishSettings()
+        }
+
+        function test_qualityEncoderBusyAndAdaptiveEcho() {
+            startSettings()
+            const initial = Object.assign({}, menu.controlState, {canReleaseMouse: true,
+                inputWritable: true, liveVideoBitrateLimit: 50000})
+            menu.controlState = initial
+            menu.controlState = Object.assign({}, initial, {bitrateWritable: false})
+            settings.clear()
+            verify(findChild(menu, "bitrateSlider").enabled)
+            click(menu, "adaptiveBitrate")
+            compare(settings.count, 0)
+            menu.controlState = initial
+            tryCompare(settings, "count", 1)
+            compare(Array.from(settings.signalArguments[0]), ["adaptive-bitrate", "off"])
+            click(menu, "adaptiveBitrate")
+            verify(findChild(menu, "adaptiveBitrate").Accessible.checked)
+            menu.controlState = Object.assign({}, initial, {companion: {adaptiveBitrateEnabled: false}})
+            verify(findChild(menu, "adaptiveBitrate").Accessible.checked)
+            tryCompare(settings, "count", 2)
+            compare(Array.from(settings.signalArguments[1]), ["adaptive-bitrate", "on"])
+            finishSettings()
+        }
+
+        function test_qualityReadOnlyAndSessionEnd() {
+            startSettings()
+            const initial = Object.assign({}, menu.controlState, {canReleaseMouse: true,
+                inputWritable: true, canConfigureChroma: true})
+            menu.controlState = initial
+            settings.clear()
+            menu.controlState = Object.assign({}, initial, {videoSettingsPending: true})
+            click(menu, "frameRate:144")
+            menu.controlState = Object.assign({}, initial, {inputWritable: false, settingsWritable: false})
+            verify(!findChild(menu, "bitrateSlider").enabled)
+            verify(!findChild(menu, "adaptiveBitrate").enabled)
+            verify(!findChild(menu, "frameRate:30").enabled)
+            tryVerify(() => findChild(menu, "frameRate:60").selected)
+            menu.controlState = initial
+            menu.controlState = Object.assign({}, initial, {videoSettingsPending: true})
+            click(menu, "chroma:444")
+            menu.controlState = Object.assign({}, initial, {canReleaseMouse: false})
+            menu.controlState = initial
+            wait(20)
+            compare(settings.count, 0)
+            verify(findChild(menu, "chroma:420").selected)
+            finishSettings()
+        }
+
+        function test_qualityMaskedWhilePending() {
+            startSettings()
+            const initial = Object.assign({}, menu.controlState, {canReleaseMouse: true,
+                inputWritable: true, canConfigureChroma: true})
+            menu.controlState = initial
+            settings.clear()
+            menu.controlState = Object.assign({}, initial, {videoSettingsPending: true,
+                pendingPreferences: {fps: "120"}, settingsWritable: false,
+                bitrateWritable: false, canConfigureChroma: false})
+            verify(findChild(menu, "bitrateSlider").enabled)
+            verify(findChild(menu, "adaptiveBitrate").enabled)
+            click(menu, "chroma:444")
+            verify(findChild(menu, "chroma:444").selected)
+            click(menu, "frameRate:30")
+            click(menu, "frameRate:144")
+            compare(settings.count, 0)
+            menu.controlState = Object.assign({}, initial, {canConfigureChroma: false})
+            tryCompare(settings, "count", 1)
+            compare(Array.from(settings.signalArguments[0]), ["fps", "144"])
+            verify(!findChild(menu, "chroma:444").enabled)
             finishSettings()
         }
 
@@ -212,7 +300,7 @@ Item {
             menu.settingRequested.connect(receive)
             click(menu, "frameRate:120")
             verify(findChild(menu, "frameRate:120").selected)
-            verify(!findChild(menu, "frameRate:60").enabled)
+            verify(findChild(menu, "frameRate:60").enabled)
             compare(findChild(menu, "controlPage:quality").summary, "1080p · 120 FPS")
             compare(findChild(menu, "fpsError").visible, false)
             menu.controlState = Object.assign({}, initial, {videoSettingsErrorKey: "fps", videoSettingsMessage: "帧率受限"})

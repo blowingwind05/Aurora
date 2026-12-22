@@ -451,11 +451,11 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_launchUrl(
 
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_io_github_blowingwind05_aurora_core_AuroraNative_displayQuery(
-    JNIEnv *env, jobject, jstring operation, jint id, jint width, jint height, jint fps) {
+    JNIEnv *env, jobject, jstring operation, jint id, jint width, jint height, jint fps, jint chroma) {
     const char *name = env->GetStringUTFChars(operation, nullptr);
     if (!name) return nullptr;
     aurora_display_query_t request{};
-    const bool valid = aurora_display_query_build(name, id, width, height, fps, &request);
+    const bool valid = aurora_display_query_build_chroma(name, id, width, height, fps, chroma, &request);
     env->ReleaseStringUTFChars(operation, name);
     if (!valid) return nullptr;
     auto cls = env->FindClass("java/lang/String");
@@ -927,7 +927,8 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_normalizeServerInfo(
     if (!aurora_serverinfo_normalize(values.data(), count, http, https, &s) ||
         !s.http_port || !s.https_port) return nullptr;
     const jint data[] = {s.paired, s.probing, s.power, s.privacy, s.display_off, s.displays,
-                         s.width, s.height, s.http_port, s.https_port, s.codecs, s.current_game};
+                         s.width, s.height, s.http_port, s.https_port, s.codecs, s.current_game,
+                         s.desktop_app_id, s.rtsp_batch};
     constexpr jsize size = sizeof(data) / sizeof(data[0]);
     if (env->GetArrayLength(numbers) != size) return nullptr;
     env->SetIntArrayRegion(numbers, 0, size, data);
@@ -945,6 +946,7 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_normalizeServerInfo(
 }
 
 #include "aurora_clipboard.h"
+
 #include "aurora_unlock.h"
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -1004,6 +1006,20 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_unlockStep(
     return output;
 }
 
+static_assert(ACB_TEXT == 1 && ACB_PNG == 2 && ACB_PNG_BYTES == 33554432);
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_00024Clipboard_checkOffer(
+    JNIEnv *, jclass, jint kind, jlong size, jlong textBytes) {
+    return acb_valid_offer(kind, size, textBytes);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_00024Clipboard_checkImage(
+    JNIEnv *, jclass, jint width, jint height) {
+    return acb_image_size(width, height);
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_io_github_blowingwind05_aurora_core_AuroraNative_00024Clipboard_validTextBytes(
     JNIEnv *env, jclass, jbyteArray bytes) {
@@ -1015,38 +1031,6 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_00024Clipboard_validTextBy
     const bool valid = aurora_clipboard_valid_text(reinterpret_cast<const char *>(data), size);
     env->ReleaseByteArrayElements(bytes, data, JNI_ABORT);
     return valid;
-}
-
-extern "C" JNIEXPORT jlong JNICALL
-Java_io_github_blowingwind05_aurora_core_AuroraNative_clipCreate(JNIEnv *, jobject) {
-    return reinterpret_cast<jlong>(aurora_clipboard_create());
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_io_github_blowingwind05_aurora_core_AuroraNative_clipDestroy(JNIEnv *, jobject, jlong handle) {
-    aurora_clipboard_destroy(reinterpret_cast<aurora_clipboard_t *>(handle));
-}
-
-extern "C" JNIEXPORT jintArray JNICALL
-Java_io_github_blowingwind05_aurora_core_AuroraNative_clipStep(
-    JNIEnv *env, jobject, jlong handle, jint event, jint bytes, jbyteArray digest, jboolean concealed, jboolean failed) {
-    static_assert(ACB_ENABLE_FRESH == 9 && ACB_MAX_BYTES == 262144 && ACB_POLL_MS == 1200);
-    if (!handle || event < 0 || event > ACB_ENABLE_FRESH || bytes < 0) return nullptr;
-    aurora_clipboard_sample_t sample{};
-    sample.bytes = bytes;
-    sample.concealed = concealed;
-    sample.failed = failed;
-    if (aurora_clipboard_needs_digest(sample)) {
-        if (!digest || env->GetArrayLength(digest) != 32) return nullptr;
-        env->GetByteArrayRegion(digest, 0, 32, reinterpret_cast<jbyte *>(sample.sha256));
-        if (env->ExceptionCheck()) return nullptr;
-    }
-    const auto result = aurora_clipboard_step(reinterpret_cast<aurora_clipboard_t *>(handle),
-        static_cast<aurora_clipboard_event_t>(event), sample);
-    const jint values[] = {result.action, result.retry_ms};
-    auto output = env->NewIntArray(2);
-    if (output) env->SetIntArrayRegion(output, 0, 2, values);
-    return output;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

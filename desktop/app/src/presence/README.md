@@ -52,7 +52,17 @@ with a null address.
   releases the listener sockets.
 - `probeLan()` broadcasts once per allowed link using a socket bound to its
   local address. `probePeers(targets)` sends only to eligible supplied
-  addresses and groups them by family. `scanFinished(requestId, result)`
+  addresses and groups them by family. Unicast requests retry missing peers
+  once after 240 ms within the existing deadline. Broadcasts are not repeated.
+  The desktop scans online computers immediately on the first authenticated
+  inventory. Online phones receive one separate startup datagram on their
+  preferred address, without retries or a wait for phone replies. Later scans
+  keep polling online computers. Newly online computers get 1500 ms to ask
+  first. An authorized inquiry consumes that peer's wait before the return
+  probe is queued. Otherwise the peer gets a fresh probe at its deadline.
+  Both system UDP and embedded tsnet use this schedule.
+  `firstReply` can populate an empty catalog before the final results arrive.
+  `scanFinished(requestId, result)`
   asynchronously returns observations for the ID from either method. An
   unchanged policy allows concurrent requests. An access-policy change
   invalidates outstanding results with `ScanStatus::AccessChanged`.

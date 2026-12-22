@@ -18,6 +18,15 @@ on:
         type: choice
         options: [arm64, x64, both]
         default: arm64
+      sparkle_prefix:
+        description: 'Build signed Sparkle artifacts. HTTPS asset directory ending in / with {arch} for dual builds'
+        type: string
+      sparkle_notes:
+        description: Optional plain text to display in the Sparkle update dialog
+        type: string
+      previous_mac_release:
+        description: Optional previous release tag containing the signed integrated ZIP
+        type: string
 
 permissions:
   contents: read
@@ -502,6 +511,57 @@ jobs:
           path: |
             dist/Aurora-macOS-${{ matrix.architecture }}-integrated.dmg
             dist/Aurora-macOS-${{ matrix.architecture }}-integrated.dmg.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Prepare optional Sparkle differential base
+        if: github.ref == 'refs/heads/main' && inputs.sparkle_prefix
+        env:
+          PREVIOUS_TAG: ${{ inputs.previous_mac_release }}
+          GH_TOKEN: ${{ github.token }}
+          PREFIX: ${{ inputs.sparkle_prefix }}
+        run: |
+          set -euo pipefail
+          if [[ "${{ inputs.architecture }}" == both && "$PREFIX" != *'{arch}'* ]]; then
+            echo 'Use {arch} in the release directory to avoid delta filename collisions.' >&2
+            exit 1
+          fi
+          mkdir -p desktop/obj/sparkle-base
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            [[ "$PREVIOUS_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
+            gh release download "$PREVIOUS_TAG" --dir desktop/obj/sparkle-base \
+              --pattern "Aurora-macOS-$AURORA_ARCHITECTURE-integrated.zip"
+          fi
+          python -m pip install --only-binary=:all: cryptography==46.0.5
+
+      - name: Generate and verify Sparkle feed
+        if: github.ref == 'refs/heads/main' && inputs.sparkle_prefix
+        env:
+          AURORA_MAC_SIGNING_CERT_SHA1: ${{ vars.AURORA_MAC_SIGNING_CERT_SHA1 }}
+          AURORA_SPARKLE_PRIVATE_KEY: ${{ secrets.AURORA_SPARKLE_PRIVATE_KEY }}
+          AURORA_SPARKLE_NOTES: ${{ inputs.sparkle_notes }}
+          PREFIX: ${{ inputs.sparkle_prefix }}
+          PREVIOUS_TAG: ${{ inputs.previous_mac_release }}
+        run: |
+          set -euo pipefail
+          archive="Aurora-macOS-$AURORA_ARCHITECTURE-integrated.zip"
+          options=()
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            options+=(--previous "desktop/obj/sparkle-base/$archive")
+          fi
+          token='{arch}'
+          python desktop/packaging/Generate-Mac-Appcast.py "$AURORA_ARCHITECTURE" "dist/$archive" \
+            "${PREFIX//$token/$AURORA_ARCHITECTURE}" desktop/obj/sparkle-output "${options[@]}"
+
+      - name: Keep verified Sparkle update artifacts
+        if: github.ref == 'refs/heads/main' && inputs.sparkle_prefix
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-macOS-${{ matrix.architecture }}-sparkle
+          path: |
+            desktop/obj/sparkle-output/macos-${{ matrix.architecture }}.xml
+            desktop/obj/sparkle-output/Aurora-macOS-${{ matrix.architecture }}-integrated.zip
+            desktop/obj/sparkle-output/*.delta
           if-no-files-found: error
           compression-level: 0
 

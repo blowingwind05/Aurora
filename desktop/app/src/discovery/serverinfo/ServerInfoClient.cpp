@@ -94,6 +94,8 @@ private:
             finish(Status::Unavailable);
         } else if (state == Detail::HttpBody::Result::Complete) {
             auto parsed = parse(body_.body(), remote_, embedded_);
+            if (parsed)
+                parsed->recentlyReached.setRemainingTime(3000);
             const auto status = parsed ? Status::Complete : Status::Unavailable;
             finish(status, std::move(parsed));
         }

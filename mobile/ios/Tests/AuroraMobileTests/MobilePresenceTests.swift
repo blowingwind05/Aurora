@@ -3,6 +3,20 @@ import XCTest
 @testable import AuroraMobileKit
 
 final class MobilePresenceTests: XCTestCase {
+    func testKnownPeerSurvivesNoReplyButRemovedPeerCannotReturnThroughLAN() async {
+        let peer = CompanionPeer(id: "pc", hostname: "Studio", ipv4: "100.64.0.2", online: false, os: "")
+        let binding = CompanionBinding(peerID: peer.id, hostUUID: UUID().uuidString,
+                                       pin: String(repeating: "ab", count: 32), name: "Studio", platform: "windows")
+        var inventory = CompanionInventory()
+        inventory.attach("192.168.1.9", to: binding)
+        let client = AuroraAgentClient()
+        let rows = await CompanionDiscovery.discover([peer], known: inventory.known, client: client, replies: [:])
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.device.online, false)
+        let removed = await inventory.merge(rows, peers: [], client: client)
+        XCTAssertTrue(removed.isEmpty)
+    }
+
     func testTailnetServicesNeverBecomeDiscoveryOrLANRoutes() {
         for address in ["100.100.100.100", "100.115.92.1", "100.101.102.103",
                         "fd7a:115c:a1e0::53", "[fd7a:115c:a1e0:b1a::1]"] {

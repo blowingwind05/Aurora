@@ -8,27 +8,47 @@ struct DevicesView: View {
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 14) {
             HomeHeader(title: "我的设备", refreshLabel: "刷新设备列表",
-                       refreshing: store.devicesRefreshing, refresh: store.refreshDevices)
+                       refreshing: store.devicesRefreshing || store.accountRefreshing,
+                       refresh: store.refreshDevices)
 
-            if store.devices.isEmpty {
-                if !store.signedIn {
-                    TailnetSignIn(store: store, devices: true)
-                } else {
-                    VStack(spacing: 12) {
-                        HomeIcon.monitor.image(35).foregroundStyle(AuroraPalette.muted)
-                        Text("还没有发现其他 Aurora 设备").font(.system(size: 17, weight: .bold))
-                        Text("请在另一台设备上打开 Aurora，并登录同一个 Tailscale 账户。")
-                            .font(.system(size: 13)).foregroundStyle(AuroraPalette.muted)
-                    }
-                    .multilineTextAlignment(.center).padding(12)
-                    .frame(maxWidth: .infinity, minHeight: 220).homeCard()
+            if let message = store.home.phase.message {
+                ForEach(Array(store.home.cards.enumerated()), id: \.offset) { _, card in
+                    VStack(spacing: 0) {
+                        DeviceCover(name: card.name, wallpaper: card.wallpaper, online: false,
+                                    image: store.coverImage(card.coverKey), waiting: store.waitingForCover(card.coverKey))
+                            .task(id: card.coverKey) { await store.loadStartupCover(card.coverKey) }
+                        HStack(spacing: 2) {
+                            placeholder("文件传输", .folderSync)
+                            placeholder("终端", .terminal)
+                            placeholder("端口映射", .panels)
+                            placeholder("更多工具", .apps)
+                        }.padding(3).accessibilityHidden(true)
+                    }.padding(1).homeCard(radius: 14)
+                }
+                if !store.home.refreshingCards {
+                    ProgressView(message).frame(maxWidth: .infinity).padding()
+                }
+            } else if store.home.phase == .signedOut {
+                TailnetSignIn(store: store, devices: true)
+            } else if store.devices.isEmpty {
+                VStack(spacing: 12) {
+                    HomeIcon.monitor.image(35).foregroundStyle(AuroraPalette.muted)
+                    Text("还没有发现其他 Aurora 设备").font(.system(size: 17, weight: .bold))
+                    Text("请在另一台设备上打开 Aurora，并登录同一个 Tailscale 账户。")
+                        .font(.system(size: 13)).foregroundStyle(AuroraPalette.muted)
+                }
+                .multilineTextAlignment(.center).padding(12)
+                .frame(maxWidth: .infinity, minHeight: 220).homeCard()
+            } else {
+                ForEach(store.devices) { device in
+                    DeviceCardView(store: store, device: device) { onPorts(device) }
                 }
             }
-
-            ForEach(store.devices) { device in
-                DeviceCardView(store: store, device: device) { onPorts(device) }
-            }
         }
+    }
+
+    private func placeholder(_ name: String, _ icon: HomeIcon) -> some View {
+        DeviceToolLabel(name: name, icon: icon, enabled: false)
     }
 }
 
@@ -53,10 +73,6 @@ private struct DeviceCardView: View {
                         .accessibilityLabel(device.name)
                         .accessibilityValue(device.online ? "在线，串流不可用" : "离线")
                 }
-                if connectable, device.apps.count > 1 {
-                    coverAction("应用") { store.openSheet(.deviceApps, deviceId: device.id) }
-                        .dialogTrigger(selected && store.activeSheet == .deviceApps)
-                }
             }
 
             HStack(spacing: 2) {
@@ -79,15 +95,38 @@ private struct DeviceCardView: View {
     }
 
     private var cover: some View {
-        WallpaperBackdropView(wallpaperId: device.wallpaperId)
+        let key = store.coverKey(for: device)
+        return DeviceCover(name: device.name, wallpaper: device.wallpaperId, online: device.online,
+                           image: store.coverImage(key), waiting: store.waitingForCover(key))
+    }
+
+    private func tool(_ name: String, _ icon: HomeIcon, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) { DeviceToolLabel(name: name, icon: icon, enabled: enabled) }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(device.name) \(name)")
+            .disabled(!enabled)
+    }
+}
+
+private struct DeviceCover: View {
+    let name: String
+    let wallpaper: String
+    let online: Bool
+    let image: CGImage?
+    let waiting: Bool
+
+    var body: some View {
+        LinearGradient(colors: AuroraPalette.wallpaperFallback, startPoint: .topLeading, endPoint: .bottomTrailing)
             .aspectRatio(1.85, contentMode: .fit)
             .overlay {
-                if let image = store.coverImage(for: device) {
+                if let image {
                     Image(decorative: image, scale: 1).resizable().scaledToFill()
+                } else if !waiting {
+                    WallpaperBackdropView(wallpaperId: wallpaper)
                 }
             }
             .clipped()
-            .overlay { if !device.online { AuroraPalette.wallpaperOffline } }
+            .overlay { if !online { AuroraPalette.wallpaperOffline } }
             .overlay {
                 LinearGradient(stops: [
                     .init(color: AuroraPalette.wallpaperGradientStart, location: 0.34),
@@ -96,17 +135,17 @@ private struct DeviceCardView: View {
             }
             .overlay(alignment: .topLeading) {
                 HStack(spacing: 5) {
-                    if device.online { Circle().frame(width: 6, height: 6) }
+                    if online { Circle().frame(width: 6, height: 6) }
                     else { Circle().strokeBorder(lineWidth: 1).frame(width: 6, height: 6) }
-                    Text(device.online ? "在线" : "离线").font(.system(size: 12, weight: .semibold))
+                    Text(online ? "在线" : "离线").font(.system(size: 12, weight: .semibold))
                 }
-                .foregroundStyle(device.online ? AuroraPalette.statusOnline : AuroraPalette.muted)
+                .foregroundStyle(online ? AuroraPalette.statusOnline : AuroraPalette.muted)
                 .padding(.horizontal, 7).padding(.vertical, 3)
                 .background(AuroraPalette.onlineBadgeBg, in: RoundedRectangle(cornerRadius: 6))
                 .padding(10)
             }
             .overlay(alignment: .bottomLeading) {
-                Text(device.name)
+                Text(name)
                     .font(.system(size: 17, weight: .semibold)).foregroundStyle(AuroraPalette.white)
                     .lineLimit(2).multilineTextAlignment(.leading)
                     .padding(.horizontal, 13).padding(.bottom, 10)
@@ -114,29 +153,20 @@ private struct DeviceCardView: View {
             .contentShape(Rectangle())
     }
 
-    private func coverAction(_ name: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(AuroraPalette.white)
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .background(AuroraPalette.wallpaperAppBadge, in: RoundedRectangle(cornerRadius: 6))
-                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).padding(.trailing, 10)
-        .accessibilityLabel("\(device.name) \(name)")
-    }
+}
 
-    private func tool(_ name: String, _ icon: HomeIcon, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                icon.image(17)
-                Text(name).font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.85)
-            }
-            .foregroundStyle(enabled ? AuroraPalette.ink : AuroraPalette.disabledText)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .contentShape(Rectangle())
+private struct DeviceToolLabel: View {
+    let name: String
+    let icon: HomeIcon
+    let enabled: Bool
+
+    var body: some View {
+        VStack(spacing: 3) {
+            icon.image(17)
+            Text(name).font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.85)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(device.name) \(name)")
-        .disabled(!enabled)
+        .foregroundStyle(enabled ? AuroraPalette.ink : AuroraPalette.disabledText)
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .contentShape(Rectangle())
     }
 }

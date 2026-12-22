@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include <QDeadlineTimer>
 #include <QHash>
+#include <QSet>
 #include <QHostAddress>
 #include <QJsonObject>
 #include <QList>
@@ -15,6 +17,14 @@
 namespace Aurora::Discovery {
 
 inline constexpr quint16 BundledSunshinePort = 48989;
+
+// Unknown platforms remain discoverable. Phones only get a startup probe.
+inline bool shouldProbeDesktop(bool online, const QString &platform)
+{
+    return online && platform.compare(QStringLiteral("android"), Qt::CaseInsensitive) != 0 &&
+        platform.compare(QStringLiteral("ios"), Qt::CaseInsensitive) != 0 &&
+        platform.compare(QStringLiteral("ipados"), Qt::CaseInsensitive) != 0;
+}
 
 struct Endpoint
 {
@@ -33,6 +43,7 @@ struct StreamHost
     bool supportsSessionPrivacy = false;
     bool publicIpv6 = false;
     bool supportsSessionPrivacyDisplayOff = true;  // Legacy privacy-capable hosts supported display-off.
+    QDeadlineTimer recentlyReached{0}; // Reachability only, never an identity or authorization decision.
 };
 
 struct PresentDevice
@@ -61,6 +72,78 @@ struct Device
     bool canConnect() const;
     bool supportsPower() const;
     bool canQueryPower() const { return online && tailnetVisible && canConnect() && !address.isNull(); }
+};
+
+struct ProbePlan
+{
+    QList<Device> desktops;
+    QList<Device> phones;
+};
+
+// A missed presence reply is not an offline transition. Preserve the
+// original deadline even if the inventory is refreshed during the wait.
+class ProbeSchedule
+{
+public:
+    static constexpr int WaitMs = 1500;
+
+    ProbePlan update(const QList<Device> &devices, qint64 now)
+    {
+        ProbePlan plan;
+        QSet<QString> online;
+        for (const auto &peer : devices) {
+            if (!peer.online || peer.id.isEmpty() || (peer.address.isNull() && peer.alternateAddress.isNull()))
+                continue;
+            if (!shouldProbeDesktop(true, peer.platform)) {
+                if (initial) plan.phones.append(peer);
+                continue;
+            }
+            online.insert(peer.id);
+            if (!initial && !previous.contains(peer.id))
+                pending.insert(peer.id, now + WaitMs);
+            if (!pending.contains(peer.id))
+                plan.desktops.append(peer);
+        }
+        for (auto it = pending.begin(); it != pending.end(); ) {
+            if (!online.contains(it.key())) it = pending.erase(it);
+            else ++it;
+        }
+        previous = online;
+        initial = false;
+        return plan;
+    }
+
+    bool waiting() const { return !pending.isEmpty(); }
+    int remaining(qint64 now) const
+    {
+        qint64 delay = WaitMs;
+        for (auto due : pending) delay = qMin(delay, due - now);
+        return int(qMax<qint64>(0, delay));
+    }
+
+    QList<Device> release(const QList<Device> &devices, qint64 now, const QString &caller = {})
+    {
+        QSet<QString> due;
+        for (auto it = pending.begin(); it != pending.end(); ) {
+            if (it.key() == caller || it.value() <= now) {
+                due.insert(it.key());
+                it = pending.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        QList<Device> ready;
+        for (const auto &peer : devices) {
+            if (due.remove(peer.id) && shouldProbeDesktop(peer.online, peer.platform))
+                ready.append(peer);
+        }
+        return ready;
+    }
+
+private:
+    bool initial = true;
+    QSet<QString> previous;
+    QHash<QString, qint64> pending;
 };
 
 struct NetworkSnapshot

@@ -88,8 +88,9 @@ void dragPermissionApp()
 #endif
 }
 
-NativeDesktop::NativeDesktop(const QString &version, const QString &dataDirectory, StreamSessionWindow &streamWindow)
-    : directory(dataDirectory), sessionWindow(streamWindow),
+NativeDesktop::NativeDesktop(const QString &version, const QString &dataDirectory, StreamSessionWindow &streamWindow,
+                             DesktopLog &log)
+    : directory(dataDirectory), diagnostics(log), sessionWindow(streamWindow),
       secretStore_(Aurora::createNativeSecretStore(directory)), preferences(directory), streamPreferences(directory),
       sleepPrevention(Aurora::Platform::parseHostSleepMode(sleepModeName(preferences.sleepMode()))
                           .value_or(HostSleepMode::System)),
@@ -100,7 +101,10 @@ NativeDesktop::NativeDesktop(const QString &version, const QString &dataDirector
 {
 }
 
-NativeDesktop::~NativeDesktop() = default;
+NativeDesktop::~NativeDesktop()
+{
+    releaseWallpaperPreview();
+}
 
 void NativeDesktop::start(bool packaged)
 {
@@ -112,10 +116,11 @@ void NativeDesktop::start(bool packaged)
     if (!directory.isEmpty()) {
         accountAvatar = std::make_unique<Aurora::Ui::AvatarLoader>();
         connect(accountAvatar.get(), &Aurora::Ui::AvatarLoader::dataUriChanged, this, [this] {
-            snapshot.insert(QStringLiteral("accountAvatar"), accountAvatar->dataUri());
+            if (!tailnetSwitch && catalogAccount == tailnetStatus.account)
+                homePreview.updateAvatar(accountAvatar->dataUri(), snapshot);
             emit stateChanged(snapshot);
         });
-        localPresence = std::make_unique<NativeDevicePresence>(directory);
+        localPresence = std::make_unique<NativeDevicePresence>(directory, diagnostics);
         connect(localPresence.get(), &NativeDevicePresence::changed, this, [this] {
             updateDeviceCatalog(tailnetStatus);
             emit stateChanged(snapshot);
@@ -207,6 +212,12 @@ void NativeDesktop::start(bool packaged)
         deviceRefreshPoll.setInterval(80);
         connect(&deviceRefreshPoll, &QTimer::timeout, this, &NativeDesktop::checkDeviceRefresh);
         connect(&tailnetPoll, &QTimer::timeout, this, [this] {
+            // Poll only while the desktop is visible. Never restart an in-flight probe.
+            const bool warming = !discoveryWarmup.hasExpired() && !connection && localPresence &&
+                localPresence->lan().devices.isEmpty() && localPresence->tailnet().devices.isEmpty() &&
+                snapshot.value(QStringLiteral("windowVisible")).toBool();
+            const int interval = warming ? 450 : 3000;
+            if (tailnetPoll.interval() != interval) tailnetPoll.setInterval(interval);
             // An idle status poll would retire the probe's generation.
             if (tailnetSwitch || manualRefresh || publicIpv6Probe || devicePower || (connection && !connection->launched))
                 return;
@@ -217,7 +228,9 @@ void NativeDesktop::start(bool packaged)
                 (tailnetStatus.state != BackendState::Stopped || !embeddedSelected))
                 readTailnet(false);
         });
-        tailnetPoll.start(3000);
+        homePreview.load(directory, embeddedSelected);
+        discoveryWarmup.setRemainingTime(8000);
+        tailnetPoll.start(450);
         readTailnet();
         initializeHost();
     }
@@ -259,6 +272,8 @@ void NativeDesktop::initializeHost()
         connect(host.get(), &LifecycleController::stateChanged, this, &NativeDesktop::publishHostState);
         connect(host.get(), &LifecycleController::shutdownFinished, this, &quitDesktop);
 #ifdef Q_OS_MACOS
+        hostWallpaperPoll.setTimerType(Qt::PreciseTimer);
+        connect(&hostWallpaperPoll, &QTimer::timeout, this, &NativeDesktop::refreshHostWallpaper);
         connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
             if (state == Qt::ApplicationActive)
                 publishHostState();
@@ -276,6 +291,14 @@ void NativeDesktop::initializeHost()
         });
         initializePairingHost();
 #ifdef Q_OS_WIN
+        if (hostWallpaper) {
+            serviceWallpaperPoll.setTimerType(Qt::PreciseTimer);
+            connect(&serviceWallpaperPoll, &QTimer::timeout, this, &NativeDesktop::refreshHostWallpaper);
+            connect(hostWallpaper.get(), &Aurora::Wallpaper::HostWallpaperUpdater::finished, this, [this] {
+                if (hostWallpaper->preview())
+                    host->publishWallpaper(*hostWallpaper->preview());
+            });
+        }
         initializeHostProvisioning();
 #endif
     }
@@ -284,10 +307,39 @@ void NativeDesktop::initializeHost()
 
 void NativeDesktop::refreshHostWallpaper()
 {
-    if (hostWallpaper && devicesForeground && snapshot.value(QStringLiteral("windowVisible")).toBool()) {
-        const auto state = host->state();
-        hostWallpaper->refreshIfAllowed(state.phase == LifecycleController::Phase::Ready);
+    if (!hostWallpaper || !host)
+        return;
+    const auto state = host->state();
+    const bool ready = state.phase == LifecycleController::Phase::Ready;
+#ifdef Q_OS_WIN
+    const bool service = state.backend == LifecycleController::Backend::WindowsService;
+    if (service && ready && !state.settingsSession.isEmpty()) {
+        const bool newSession = serviceWallpaperSession != state.settingsSession;
+        serviceWallpaperSession = state.settingsSession;
+        if (newSession)
+            serviceWallpaperPoll.start(46000);
+        // A service restart can fall inside the updater's 45-second cooldown.
+        if (!hostWallpaper->refreshIfAllowed(true) && newSession && hostWallpaper->preview())
+            host->publishWallpaper(*hostWallpaper->preview());
+        return;
     }
+    serviceWallpaperPoll.stop();
+    serviceWallpaperSession.clear();
+    if (service)
+        return;
+#endif
+#ifdef Q_OS_MACOS
+    // The bundled host keeps serving paired peers while the UI is in the tray.
+    if (!ready) {
+        hostWallpaperPoll.stop();
+        return;
+    }
+    if (hostWallpaper->refreshIfAllowed(true) || !hostWallpaperPoll.isActive())
+        hostWallpaperPoll.start(46000);
+#else
+    if (devicesForeground && snapshot.value(QStringLiteral("windowVisible")).toBool())
+        hostWallpaper->refreshIfAllowed(ready);
+#endif
 }
 
 void NativeDesktop::publishHostState()
@@ -321,6 +373,7 @@ void NativeDesktop::publishHostState()
     const bool allowed = serviceMode ? current.serviceActive : portableHostAvailable && preferences.managedHostAllowed();
     constexpr bool provisioning = false;
 #endif
+    diagnostics.host(current, available);
     const bool busy = detecting || provisioning || current.phase == Phase::Starting ||
         current.phase == Phase::Restarting || current.phase == Phase::Stopping;
     QString status;
@@ -666,6 +719,51 @@ bool NativeDesktop::handleHostSettingsAction(const QString &action, const QJsonO
     return true;
 }
 
+bool NativeDesktop::updateBusy() const
+{
+    // Connection spans pairing, deferred retries and transport handoffs. The
+    // supervisor can still own the player after cancellation clears connection.
+    if (connection || (sessionSupervisor &&
+        sessionSupervisor->phase() != Aurora::Session::SessionSupervisor::Phase::Idle))
+        return true;
+#ifdef Q_OS_WIN
+    if (hostProvision)
+        return true;
+#endif
+    if (!host)
+        return false;
+    using Phase = LifecycleController::Phase;
+    using Backend = LifecycleController::Backend;
+    const auto current = host->state();
+    if (current.backend == Backend::Detecting || current.cleanupPending ||
+        current.phase == Phase::Starting || current.phase == Phase::Restarting || current.phase == Phase::Stopping)
+        return true;
+    const bool service = current.backend == Backend::WindowsService;
+    if (!service && current.phase != Phase::Ready)
+        return false;
+
+    // /api/clients/list reports pairing, not activity. Sunshine holds the
+    // video/control/audio sockets from start_broadcast to end_broadcast.
+    // Inspect even when the locked service has no authenticated GUI session.
+    if (!deferHostUpdate.hasExpired())
+        return true;
+    const auto sockets = Aurora::Host::inspectStreamSockets(service ? 0 : current.portableProcessId,
+                                                            Aurora::Host::bundledPorts().udp.mid(0, 3));
+    if (sockets.status != Aurora::Host::PortCheck::Status::Available) {
+        if (sockets.status == Aurora::Host::PortCheck::Status::Occupied)
+            hostStreamObserved = true;
+        deferHostUpdate.setRemainingTime(1000);
+        return true;
+    }
+    // Start the resume window at the first observed disconnect, even when
+    // update checks are infrequent. Never cache an idle result.
+    if (std::exchange(hostStreamObserved, false)) {
+        deferHostUpdate.setRemainingTime(45000);
+        return true;
+    }
+    return false;
+}
+
 void NativeDesktop::requestExit()
 {
     cancelPublicIpv6Probe();
@@ -709,9 +807,10 @@ void NativeDesktop::startTailnetRefresh(RefreshTarget target)
         readTailnet(false);
 }
 
-void NativeDesktop::finishTailnetRefresh(const QString &text, bool failed)
+void NativeDesktop::finishTailnetRefresh(const QString &text, bool failed, const char *reason)
 {
     const auto target = manualRefresh->target;
+    diagnostics.refresh(target == RefreshTarget::Devices, failed ? reason : nullptr);
     manualRefresh.reset();
     deviceRefreshPoll.stop();
     if (target == RefreshTarget::Devices) {
@@ -731,11 +830,11 @@ void NativeDesktop::checkDeviceRefresh()
     if (!manualRefresh || !manualRefresh->deviceDeadline)
         return;
     if (!tailnetStatus.account || tailnetSwitch) {
-        finishTailnetRefresh(tr("Tailscale 账号已变化，请重新刷新设备列表。"), true);
+        finishTailnetRefresh(tr("Tailscale 账号已变化，请重新刷新设备列表。"), true, "AccountChanged");
     } else if (localPresence && localPresence->scanning()) {
         if (!manualRefresh->deviceDeadline->hasExpired())
             return;
-        finishTailnetRefresh(tr("刷新设备列表超时，请重试。"), true);
+        finishTailnetRefresh(tr("刷新设备列表超时，请重试。"), true, "Timeout");
     } else if (connection) {
         finishTailnetRefresh(tr("网络状态已刷新，结束远控后会重新发现设备。"), false);
     } else {
@@ -761,12 +860,15 @@ void NativeDesktop::readTailnet(bool showRefresh)
     cancelPublicIpv6Probe();
     const auto next = nextTailnetStatusGeneration();
     bool accepted = false;
+    diagnostics.beginPoll(embeddedSelected ? "account.poll.embedded" : "account.poll.system");
+    bool waitingForLogin = false;
     if (embeddedSelected && tailnet && tailnet->isAvailable()) {
         // Reading status starts tsnet. A fresh installation waits for an explicit login.
         if (QFileInfo(QDir(directory).filePath(QStringLiteral("Tailnet"))).isDir())
             accepted = tailnet->requestStatus(next);
         else {
             tailnetStatus.state = BackendState::Stopped;
+            waitingForLogin = true;
             if (tailnetSwitch && tailnetSwitch->statusDeadline)
                 finishTailnetSwitch(true);
         }
@@ -775,6 +877,12 @@ void NativeDesktop::readTailnet(bool showRefresh)
     else if (!embeddedSelected && systemTailnet)
         accepted = systemTailnet->requestStatus(next);
 #endif
+    if (!accepted) {
+        if (waitingForLogin)
+            diagnostics.account(true, {StatusError::None, aurora::tailscale::Status{BackendState::Stopped}});
+        else
+            diagnostics.account(embeddedSelected, {StatusError::Unavailable, {}});
+    }
     if (accepted) {
         tailnetGeneration = next;
         tailnetBusy = true;
@@ -803,6 +911,13 @@ void NativeDesktop::receiveTailnetStatus(quint64 generation, const aurora::tails
     // desktop's pending status request may complete its refresh or account action.
     if (generation != tailnetGeneration || !tailnetBusy)
         return;
+    const bool providerCheck = tailnetVerification && tailnetVerification->change == TailnetChange::Provider;
+    diagnostics.account(providerCheck ? tailnetVerification->target == "embedded" : embeddedSelected, result);
+    applyTailnetStatus(generation, result);
+}
+
+void NativeDesktop::applyTailnetStatus(quint64 generation, const aurora::tailscale::StatusResult &result)
+{
     tailnetBusy = false;
     tailnetRefreshing = false;
     const auto fresh = result.status.value_or(aurora::tailscale::Status{});
@@ -863,6 +978,10 @@ void NativeDesktop::receiveTailnetStatus(quint64 generation, const aurora::tails
     }
     const bool contextChanged = !(tailnetStatus.account == fresh.account) || tailnetStatus.state != fresh.state;
     tailnetStatus = fresh;
+    if (contextChanged && fresh.state == BackendState::Connected && fresh.account && !connection) {
+        discoveryWarmup.setRemainingTime(8000);
+        tailnetPoll.start(450);
+    }
     if (fresh.state == BackendState::Connected || fresh.state == BackendState::NeedsApproval ||
         fresh.state == BackendState::Stopped) {
         tailnetRuntimeNeedsLogin = false;
@@ -914,9 +1033,9 @@ void NativeDesktop::receiveTailnetStatus(quint64 generation, const aurora::tails
                 : fresh.state == BackendState::NeedsApproval ? tr("Tailscale 正在等待批准。")
                 : fresh.state == BackendState::Stopped ? tr("Tailscale 尚未连接。")
                 : tr("Tailscale 正在启动。");
-            finishTailnetRefresh(message, true);
+            finishTailnetRefresh(message, true, "NotConnected");
         } else if (!fresh.account) {
-            finishTailnetRefresh(tr("Tailscale 已连接，但未能确认此设备身份。"), true);
+            finishTailnetRefresh(tr("Tailscale 已连接，但未能确认此设备身份。"), true, "MissingIdentity");
         } else if (manualRefresh->target == RefreshTarget::Account) {
             finishTailnetRefresh(tr("刷新完成，Tailscale 已连接。"), false);
         } else {
@@ -1015,6 +1134,7 @@ void NativeDesktop::beginTailnetProviderSwitch()
     }
     const auto generation = tailnetGeneration + 1;
     const bool embedded = pending.intent.target == QLatin1String("embedded");
+    diagnostics.beginPoll(embedded ? "account.poll.embedded" : "account.poll.system");
     bool accepted = embedded && tailnet && tailnet->requestStatus(generation);
 #ifdef Q_OS_WIN
     if (!embedded && systemTailnet)
@@ -1027,6 +1147,7 @@ void NativeDesktop::beginTailnetProviderSwitch()
         tailnetRefreshing = true;
         publishTailnetStatus(tailnetStatus);
     } else {
+        diagnostics.account(embedded, {StatusError::Unavailable, {}});
         tailnetFeedback = tr("无法检查所选 Tailscale 运行方式，请重试。");
         finishTailnetSwitch(false);
         publishTailnetStatus(tailnetStatus);
@@ -1059,6 +1180,7 @@ void NativeDesktop::verifyTailnetProfile(TailnetIntent intent)
 
 void NativeDesktop::clearTailnetContext()
 {
+    homePreview.clear();
     resetPublicIpv6();
     clientGrantCache.clear();
     settleDevicePower();
@@ -1142,8 +1264,7 @@ void NativeDesktop::changeTailnetProvider(bool embedded, const aurora::tailscale
         tailnetSwitch->statusDeadline.emplace(6000);
     if (!pendingAdvertisement) {
         // The destination was just read successfully. Reuse that reply after persisting the selection.
-        tailnetBusy = true;
-        receiveTailnetStatus(tailnetGeneration, verified);
+        applyTailnetStatus(tailnetGeneration, verified);
     } else {
         refreshAfterRetirement = true;
         publishTailnetStatus(tailnetStatus);
@@ -1154,7 +1275,12 @@ void NativeDesktop::changeTailnetProvider(bool embedded, const aurora::tailscale
 void NativeDesktop::readSystemProfiles()
 {
     wantSystemProfiles = false;
-    if (!embeddedSelected && systemTailnet && !tailnetBusy && systemTailnet->requestProfiles(tailnetGeneration)) {
+    if (!embeddedSelected && systemTailnet && !tailnetBusy) {
+        diagnostics.beginPoll("account.profiles");
+        if (!systemTailnet->requestProfiles(tailnetGeneration)) {
+            diagnostics.profiles(StatusError::Unavailable, 0);
+            return;
+        }
         profilesRequest = tailnetGeneration;
         tailnetBusy = true;
         tailnetRefreshing = true;
@@ -1167,6 +1293,7 @@ void NativeDesktop::receiveSystemProfiles(quint64 generation, const aurora::tail
     if (embeddedSelected || !profilesRequest || *profilesRequest != generation)
         return;
     profilesRequest.reset();
+    diagnostics.profiles(result.error, result.profiles.size());
     profiles = result.error == StatusError::None ? result.profiles : QVector<aurora::tailscale::system::Profile>{};
     profilesGeneration = generation;
     ++accountRevision;
@@ -1504,6 +1631,13 @@ void NativeDesktop::updateDeviceCatalog(const aurora::tailscale::Status &status)
     snapshot.insert(QStringLiteral("deviceAccess"), account ? QStringLiteral("ready")
         : signedOut ? QStringLiteral("signedOut") : QStringLiteral("loading"));
     snapshot.insert(QStringLiteral("devices"), rows);
+    if (!tailnetSwitch) {
+        homePreview.project(status, embeddedSelected, !discoveryWarmup.hasExpired(), snapshot);
+    } else {
+        snapshot.insert(QStringLiteral("accountAvatar"), QString{});
+        snapshot.insert(QStringLiteral("accountName"), QString{});
+        snapshot.insert(QStringLiteral("accountSubtitle"), QString{});
+    }
     snapshot.insert(QStringLiteral("deviceEpoch"), deviceEpoch);
     schedulePublicIpv6Probe();
 }
@@ -1528,6 +1662,10 @@ void NativeDesktop::initializeTray()
 
 void NativeDesktop::activate(const QString &page)
 {
+    if (!snapshot.value(QStringLiteral("windowVisible")).toBool() && tailnetPoll.isActive() && !connection) {
+        discoveryWarmup.setRemainingTime(8000);
+        tailnetPoll.start(450);
+    }
     snapshot.insert(QStringLiteral("windowPage"), page);
     snapshot.insert(QStringLiteral("windowVisible"), true);
     snapshot.insert(QStringLiteral("windowActivation"),
@@ -1609,12 +1747,10 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
     QString closeFeedback;
     QString startupFeedback;
     QString sleepFeedback;
-    QString muteOnFocusLossFeedback;
     QString floatingBallFeedback;
     QString fullScreenTopBarRevealFeedback;
     QString adaptiveFeedback;
     QString pictureFeedback;
-    const auto muteOnFocusLossOption = QStringLiteral("mute-on-focus-loss");
     if (action == QLatin1String("set-close-to-tray")) {
         if (!trayAvailable || !value.isBool() || !preferences.setCloseToTray(value.toBool()))
             closeFeedback = tr("无法更改关闭窗口的设置。");
@@ -1641,11 +1777,6 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
                 sleepPrevention.applyMode(*platformMode);
         } else {
             sleepFeedback = tr("无法保存自动休眠设置。");
-        }
-    } else if (action == QLatin1String("set-mute-on-focus-loss")) {
-        if (!value.isBool() || !streamPreferences.set(muteOnFocusLossOption,
-                value.toBool() ? QStringLiteral("on") : QStringLiteral("off"))) {
-            muteOnFocusLossFeedback = tr("无法保存串流失焦静音设置。");
         }
     } else if (action == QLatin1String("set-startup-enabled")) {
         if (!startup || !value.isBool() || startup->change(value.toBool()) != StartupResult::Ok)
@@ -1697,9 +1828,7 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
         {QStringLiteral("sleepMode"), sleepModeName(preferences.sleepMode())},
         {QStringLiteral("closeFeedback"), closeFeedback},
         {QStringLiteral("startupFeedback"), startupFeedback},
-        {QStringLiteral("sleepFeedback"), sleepFeedback},
-        {QStringLiteral("muteOnFocusLoss"), picture.value(muteOnFocusLossOption) == QLatin1String("on")},
-        {QStringLiteral("muteOnFocusLossFeedback"), muteOnFocusLossFeedback}
+        {QStringLiteral("sleepFeedback"), sleepFeedback}
     });
     if (sessionSupervisor && connection && connection->launched)
         publishCompanionState();

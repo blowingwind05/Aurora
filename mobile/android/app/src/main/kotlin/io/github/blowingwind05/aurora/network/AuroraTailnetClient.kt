@@ -7,6 +7,8 @@ import android.net.LinkProperties
 import android.net.Network
 import android.os.Build
 import android.util.Log
+import io.github.blowingwind05.aurora.diagnostics.TraceLog
+import io.github.blowingwind05.aurora.BuildConfig
 import io.github.blowingwind05.aurora.core.AuroraNative
 import io.github.blowingwind05.aurora.model.AccountProfile
 import kotlinx.coroutines.CancellationException
@@ -56,6 +58,7 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
 
     private val tailnetRootDir = File(appContext.filesDir, "tailnet")
     private val nextId = AtomicLong(1L)
+    private val firstPaths = FirstPaths()
     private val json = Json { ignoreUnknownKeys = true }
     private val initMutex = Mutex()
     private val netScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -158,6 +161,15 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
         bytesTransferred = get("bytesTransferred")?.jsonPrimitive?.longOrNull ?: 0L,
     )
 
+    fun prewarm() {
+        netScope.launch {
+            runCatching { ensureInitialized() }.onFailure { TraceLog.event("network", "prewarm_failed") }
+        }
+    }
+
+    @Volatile var cellularOnly = false
+        private set
+
     suspend fun ensureInitialized(): Boolean = withContext(Dispatchers.IO) {
         if (initialized) return@withContext true
         initMutex.withLock {
@@ -175,6 +187,7 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
                 logWarn("tailnetInit failed: $err")
                 return@withLock false
             }
+            TraceLog.event("network", "initialized")
             initialized = true
             pushAndroidNetworkSnapshot()
             registerAndroidNetworkCallback()
@@ -249,6 +262,17 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
             runCatching { cm.allNetworks }.getOrNull()?.forEach { add(it) }
         }
 
+        // A cellular default alone does not rule out a concurrent local Wi-Fi link.
+        cellularOnly = activeNetwork != null && runCatching {
+            networks.all { net ->
+                val caps = cm.getNetworkCapabilities(net) ?: return@all false
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            }
+        }.getOrDefault(false)
+
         val byName = LinkedHashMap<String, Pair<Int, MutableList<String>>>()
         for (net in networks) {
             val lp = runCatching { cm.getLinkProperties(net) }.getOrNull() ?: continue
@@ -307,6 +331,8 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
                 networkRevision++
                 routeChanges.trySend(Unit)
             }
+            TraceLog.event("network", "snapshot", "revision" to networkRevision,
+                "interfaces" to byName.size, "connected" to (activeNetwork != null), "cellularOnly" to cellularOnly)
             lastDefaultNetwork = activeNetwork
             lastNetworkSnapshot = snapshot
         }
@@ -314,7 +340,19 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
 
     suspend fun readStatus(): TailnetStatusSnapshot? = withContext(Dispatchers.IO) {
         if (!ensureInitialized()) return@withContext null
-        rpc("account-status", buildJsonObject {})?.let { json.decodeFromJsonElement<TailnetStatusSnapshot>(it) }
+        rpc("account-status", buildJsonObject {})?.let { raw ->
+            val status = json.decodeFromJsonElement<TailnetStatusSnapshot>(raw)
+            val events = raw.jsonObject["pathEvents"] as? kotlinx.serialization.json.JsonArray
+            events?.forEach {
+                val event = it.jsonObject
+                val id = event["Peer"]?.jsonPrimitive?.contentOrNull
+                val peer = status.peers.firstOrNull { p -> p.id == id }
+                TraceLog.event("path", event.getValue("Event").jsonPrimitive.content,
+                    "peer" to peer?.let { p -> TraceLog.peer(p.ipv4) },
+                    "ageMs" to event["AgeMs"]?.jsonPrimitive?.longOrNull)
+            }
+            status
+        }
     }
 
     private suspend fun accountCall(method: String, params: JsonObject = buildJsonObject {}) =
@@ -328,22 +366,69 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
     suspend fun switchProfile(profileId: String) = accountCall("switch-profile", buildJsonObject { put("profileId", profileId) })
     suspend fun addProfile(name: String) = accountCall("add-profile", buildJsonObject { put("name", name) })
 
-    suspend fun probePeerPresence(peerId: String, peerIp: String, requestPacket192: ByteArray): ByteArray? =
+    suspend fun probePeerPresence(peerId: String, peerIp: String, requestPacket192: ByteArray, warm: Boolean = false): ByteArray? =
         withContext(Dispatchers.IO) {
             if (!ensureInitialized()) return@withContext null
             val b64 = Base64.getEncoder().encodeToString(requestPacket192)
-            val res = rpc("presence", buildJsonObject {
-                put("peerId", peerId)
-                put("address", peerIp)
-                put("packet", b64)
-            }) ?: return@withContext null
-            val encoded = res.jsonPrimitive.contentOrNull ?: return@withContext null
-            runCatching { Base64.getDecoder().decode(encoded) }.getOrNull()
+            val started = TraceLog.now()
+            val result = runCatching {
+                val method = when {
+                    !warm -> "presence"
+                    firstPaths.claim(peerId, networkRevision) -> "presence-prime"
+                    else -> "presence-warm"
+                }
+                val value = call(method, buildJsonObject {
+                    put("peerId", peerId)
+                    put("address", peerIp)
+                    put("packet", b64)
+                })
+                val packet = if (value is JsonObject) {
+                    TraceLog.event("path", "disco", "peer" to TraceLog.peer(peerIp),
+                        "via" to value["path"]?.jsonPrimitive?.contentOrNull,
+                        "ms" to value["ms"]?.jsonPrimitive?.longOrNull,
+                        "trace" to presenceTrace(requestPacket192))
+                    value["packet"]
+                } else value
+                packet?.jsonPrimitive?.contentOrNull?.let { Base64.getDecoder().decode(it) }
+            }
+            val reply = result.getOrNull()
+            val status = presenceOutcome(result.exceptionOrNull()?.message, reply != null)
+            TraceLog.event("discovery", "probe", "peer" to TraceLog.peer(peerIp),
+                "warm" to warm, "trace" to presenceTrace(requestPacket192), "result" to status, "ms" to (TraceLog.now() - started))
+            reply
         }
+
+    // Read only connection timings and byte counts, never forwarded data.
+    private fun drainRelayEvents() {
+        runCatching {
+            call("trace-relay", buildJsonObject {}).jsonArray.forEach { raw ->
+                val event = raw.jsonObject
+                TraceLog.event("relay", event.getValue("Event").jsonPrimitive.content,
+                    "flow" to event["ID"]?.jsonPrimitive?.longOrNull,
+                    "port" to event["Port"]?.jsonPrimitive?.intOrNull,
+                    "ms" to event["Millis"]?.jsonPrimitive?.longOrNull,
+                    "bytes" to event["Bytes"]?.jsonPrimitive?.intOrNull)
+            }
+        }.onFailure { TraceLog.fault("relay", "trace_failed", it) }
+    }
+
+    private var traceWindow: kotlinx.coroutines.Job? = null
+    @Synchronized private fun traceNextConnection() {
+        if (!BuildConfig.DIAGNOSTICS) return
+        traceWindow?.cancel()
+        drainRelayEvents()
+        traceWindow = netScope.launch {
+            repeat(120) {
+                kotlinx.coroutines.delay(500)
+                drainRelayEvents()
+            }
+        }
+    }
 
     suspend fun openStreamRelay(peerIpv4: String, remotePort: Int = AuroraNative.GAMESTREAM_HTTP_PORT): StreamRelayLease? =
         withContext(Dispatchers.IO) {
             if (!ensureInitialized()) return@withContext null
+            traceNextConnection()
             val obj = rpc("open", buildJsonObject {
                 put("address", peerIpv4)
                 put("port", remotePort)
@@ -394,8 +479,13 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
         }
     }
 
-    private fun rpc(method: String, params: JsonObject): JsonElement? =
-        runCatching { call(method, params) }.onFailure { logWarn("tailnet RPC '$method' failed: ${it.message}") }.getOrNull()
+    private fun rpc(method: String, params: JsonObject): JsonElement? {
+        val start = TraceLog.now()
+        val result = runCatching { call(method, params) }
+        result.exceptionOrNull()?.let { TraceLog.fault("tailnet", method, it) }
+        TraceLog.event("tailnet", method, "ok" to result.isSuccess, "ms" to (TraceLog.now() - start))
+        return result.getOrNull()
+    }
 
     private fun call(method: String, params: JsonObject): JsonElement {
         val id = nextId.getAndIncrement()
@@ -413,7 +503,38 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
     }
 
     private fun logWarn(msg: String) {
+        TraceLog.event("tailnet", "warning", "operation" to msg.substringBefore(" "))
         runCatching { Log.w("AuroraTailnet", msg) }
     }
 
+}
+
+// Match Windows UDP responder events without logging addresses, packets or account IDs.
+// Only the first eligible cellular probe per peer and network may wait for Disco.
+internal class FirstPaths {
+    private val peers = mutableSetOf<String>()
+    private var revision = -1L
+
+    @Synchronized fun claim(peer: String, network: Long): Boolean {
+        if (network < revision) return false
+        if (network != revision) {
+            peers.clear()
+            revision = network
+        }
+        return peers.add(peer)
+    }
+}
+
+internal fun presenceTrace(packet: ByteArray): String =
+    java.security.MessageDigest.getInstance("SHA-256").digest(packet).take(6).joinToString("") { "%02x".format(it) }
+
+internal fun presenceOutcome(error: String?, replied: Boolean): String = when {
+    replied -> "reply"
+    error == null -> "no_reply"
+    error.contains("peer identity changed") -> "identity_changed"
+    error.contains("not an untagged device") -> "identity_unconfirmed"
+    error.startsWith("dial presence") -> "dial_failed"
+    error.startsWith("write presence") -> "send_failed"
+    error.startsWith("read presence") -> "receive_failed"
+    else -> "rpc_failed"
 }

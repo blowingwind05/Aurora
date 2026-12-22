@@ -40,7 +40,7 @@ theme = QML / 'common/AuroraTheme.qml'
 audit(ANDROID / 'kotlin', '*.kt', android_palette,
       r'\bColor\s*[.(]|\bColorUtils\.|\bcopy\s*\(\s*alpha\s*=|\.alpha\([^)]*?(?<!\d)\.\d+f')
 audit(KIT, '*.swift', ios_palette,
-      r'\b(?:NS|UI|CG)?Color\s*[.(]|(?<!\w)\.(?:white|black|clear|cyan|green|red|gray|orange|purple|blue|yellow|pink|indigo|mint|teal|brown)\b'
+      r'\b(?:NS|UI|CG)?Color\s*[.(]|(?<!\w)\.(?:white|black|clear(?!\s*\()|cyan|green|red|gray|orange|purple|blue|yellow|pink|indigo|mint|teal|brown)\b'
       r'|\.withAlphaComponent\(|\.opacity\([^)]*?\.\d+')
 audit(QML, '*.qml', theme,
       r'["\x27](?:#[\da-fA-F]{3,8}|transparent|white|black|red|green|blue|gray)["\x27]'

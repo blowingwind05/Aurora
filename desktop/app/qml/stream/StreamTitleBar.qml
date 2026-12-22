@@ -19,8 +19,11 @@ FocusScope {
     component CenteredTitleText: StreamText {
         id: label
         FontMetrics { id: metrics; font: label.font }
-        readonly property rect inkBounds: metrics.tightBoundingRect(text)
-        readonly property real inkCenter: baselineOffset + inkBounds.y + inkBounds.height / 2
+        readonly property string visibleLabel: Aurora.AuroraTheme.windows && truncated
+            ? metrics.elidedText(text, elide, width) : text
+        readonly property rect inkBounds: metrics.tightBoundingRect(visibleLabel)
+        readonly property real renderBaseline: Aurora.AuroraTheme.windows ? Math.round(baselineOffset) : baselineOffset
+        readonly property real inkCenter: renderBaseline + inkBounds.y + inkBounds.height / 2
         anchors.alignWhenCentered: false
         anchors.verticalCenter: parent.verticalCenter
         anchors.verticalCenterOffset: text.length ? height / 2 - inkCenter : 0

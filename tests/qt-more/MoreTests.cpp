@@ -1,11 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "AuroraMore.h"
+#include "../desktop/HomePreview.h"
+#include "../desktop/DesktopLog.h"
+#include "../discovery/serverinfo/ServerInfoClient.h"
+#include "../presence/UdpPresenceTransport.h"
+#include "../session/control/ControlDiagnostic.h"
+#ifdef MORE_STREAM_CONTROL
+#include "ControlAdapter.h"
+#endif
 
 #include <QGuiApplication>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QSslSocket>
 #include <QTest>
@@ -147,6 +159,301 @@ private slots:
         openSucceeded = true;
     }
 
+    void homePreview()
+    {
+        using namespace aurora::tailscale;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        HomePreview preview;
+        preview.load(root.path(), true);
+        Status status;
+        status.state = BackendState::Connected;
+        status.account = AccountIdentity{23, "node", "network"};
+        status.displayName = "Alice";
+        status.loginName = "alice@github";
+        const QString photo = "data:image/png;base64,AQID";
+        QVERIFY(QDir(root.path()).mkdir("Wallpapers"));
+        QFile cover(root.filePath("Wallpapers/" + QString(64, 'A') + ".jpg"));
+        QVERIFY(cover.open(QIODevice::WriteOnly));
+        cover.close();
+        QVariantMap live{{"devices", QVariantList{QVariantMap{{"displayName", "Studio"},
+            {"deviceId", "private-host"}, {"online", true}, {"lanAddress", "192.0.2.1"},
+            {"wallpaperUrl", QUrl::fromLocalFile(cover.fileName()).toString()}, {"canConnect", true}}}}};
+        preview.project(status, true, false, live);
+        preview.updateAvatar(photo, live);
+        QFile file(root.filePath("home-preview-v1.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto data = file.readAll();
+        file.close();
+        QVERIFY(!data.contains("private-host") && !data.contains("192.0.2.1") && !data.contains("online"));
+
+        HomePreview cold;
+        cold.load(root.path(), true);
+        QVariantMap view;
+        cold.project({}, true, true, view);
+        QCOMPARE(view.value("accountName").toString(), QStringLiteral("Alice"));
+        QCOMPARE(view.value("accountAvatar").toString(), photo);
+        QCOMPARE(view.value("deviceAccess").toString(), QStringLiteral("preview"));
+        const auto card = view.value("devices").toList().value(0).toMap();
+        QCOMPARE(card.value("displayName").toString(), QStringLiteral("Studio"));
+        QCOMPARE(card.value("online").toBool(), false);
+        QVERIFY(!card.value("canConnect").toBool());
+        QCOMPARE(QUrl(card.value("wallpaperUrl").toString()).toLocalFile(), cover.fileName());
+        view.clear();
+        cold.project(status, true, true, view);
+        QCOMPARE(view.value("devices").toList().size(), 1);
+        HomePreview other;
+        other.load(root.path(), false);
+        view.clear();
+        other.project({}, false, true, view);
+        QVERIFY(view.isEmpty());
+        status.account->ownerId++;
+        status.displayName = "Bob";
+        cold.project(status, true, true, view);
+        QVERIFY(view.value("devices").toList().isEmpty());
+        QVERIFY(view.value("accountAvatar").toString().isEmpty());
+        status.state = BackendState::NeedsLogin;
+        cold.project(status, true, false, view);
+        QVERIFY(!file.exists());
+    }
+
+    void exportLogs()
+    {
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        DesktopLog log;
+        log.start(data.path(), "0.8.0+build-private");
+        OfflineNetwork network;
+        AuroraMore more(network, fakeOpen);
+        QSignalSpy notices(&more, &AuroraMore::notice);
+        QString suggested, destination;
+        int calls = 0;
+        more.setLogExport(log, [&](const QString &name) {
+            ++calls;
+            suggested = name;
+            return destination;
+        });
+        more.request("exportLogs?path=ignored");
+        QCOMPARE(calls, 0);
+        more.request("exportLogs");
+        QCOMPARE(calls, 1);
+        QVERIFY(notices.isEmpty());
+        QVERIFY(QRegularExpression("^Aurora-[0-9]{8}-[0-9]{6}\\.txt$").match(suggested).hasMatch());
+        QCOMPARE(DesktopLog::suggestedName(QDateTime(QDate(2026, 1, 2), QTime(3, 4, 5))),
+                 QStringLiteral("Aurora-20260102-030405.txt"));
+
+        destination = data.filePath("missing/" + suggested);
+        more.request("exportLogs");
+        QCOMPARE(notices.count(), 1);
+        QVERIFY(notices.takeFirst().first().toString().contains(QStringLiteral("失败")));
+        QVERIFY(!QFileInfo::exists(destination));
+
+        destination = data.filePath(suggested);
+        more.request("exportLogs");
+        QCOMPARE(notices.count(), 1);
+        QCOMPARE(notices.takeFirst().first().toString(), QStringLiteral("日志已导出"));
+        QCOMPARE(network.requests, 0);
+        QVERIFY(openedUrls.isEmpty());
+        QFile file(destination);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto lines = QString::fromUtf8(file.readAll()).split('\n');
+        QVERIFY(lines.size() >= 8);
+        QVERIFY(lines[0].startsWith(QStringLiteral("导出时间：")));
+        QVERIFY(QDateTime::fromString(lines[0].section(QChar(0xff1a), 1), Qt::ISODateWithMs).isValid());
+        QCOMPARE(lines[1], QStringLiteral("Aurora 版本：0.8.0"));
+        QVERIFY(lines[2].startsWith(QStringLiteral("设备型号：")) && lines[2].size() > 5);
+        QVERIFY(lines[3].startsWith(QStringLiteral("系统版本：") + QSysInfo::prettyProductName()));
+#ifdef Q_OS_WIN
+        QVERIFY(lines[3].contains(QSysInfo::kernelVersion()));
+#endif
+        QCOMPARE(lines[4], QStringLiteral("架构：") + QSysInfo::currentCpuArchitecture());
+        QVERIFY(lines[5].isEmpty());
+        QVERIFY(QDateTime::fromString(lines[6].section(' ', 0, 0), Qt::ISODateWithMs).isValid());
+        QVERIFY(lines[6].endsWith(" app.start version=0.8.0"));
+        QVERIFY(!lines.join('\n').contains("build-private"));
+    }
+
+    void structuredEvents()
+    {
+        using namespace aurora::tailscale;
+        using Aurora::Presence::ScanStatus;
+        using Lifecycle = Aurora::Host::LifecycleController;
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        DesktopLog log;
+        log.start(data.path(), "0.8.0");
+        Status status;
+        status.state = BackendState::Connected;
+        status.account = AccountIdentity{123456789, "private-node", "private-network"};
+        status.loginUrl = QUrl("https://example.invalid/login?secret=private-token");
+        status.loginName = "private-user@example.invalid";
+        status.displayName = "private-owner";
+        status.peers.append(Peer{"private-peer", "private-machine", "Windows", QHostAddress("100.81.1.2"), {}, true});
+        log.account(true, {StatusError::None, status});
+        log.account(true, {StatusError::None, status});
+        log.account(true, {StatusError::Timeout, {}});
+        log.account(false, {StatusError::None, status});
+        log.account(true, {StatusError::None, status});
+        log.profiles(StatusError::Transport, 0);
+        log.profiles(StatusError::None, 2);
+        log.devices(true, ScanStatus::SocketError, 0);
+        log.devices(false, ScanStatus::Complete, 0);
+        log.devices(true, ScanStatus::Complete, 1);
+        log.embeddedDevices(StatusError::Timeout, 2, 0);
+        log.embeddedDevices(StatusError::None, 0, 3);
+        log.routes(Aurora::Discovery::ServerInfo::Status::Timeout, 0);
+        log.routes(Aurora::Discovery::ServerInfo::Status::Complete, 1);
+        log.refresh(true, "Timeout");
+        log.refresh(true, nullptr);
+        Lifecycle::State state;
+        state.phase = Lifecycle::Phase::Failed;
+        state.error = QStringLiteral("内置 Sunshine 已退出。日志位于 C:/Users/private-owner/log.txt\nprivate-password");
+        state.settingsSession = "private-session";
+        log.host(state, true);
+        log.host(state, true);
+        state.error = QStringLiteral("无法启动 Aurora 锁屏服务（Windows 错误 1067）。");
+        log.host(state, true);
+        state.phase = Lifecycle::Phase::Ready;
+        state.error.clear();
+        log.host(state, true);
+        log.stream("Connecting", "entered");
+        log.exchange(2, 1, "HostRoutes", false, "OfferTimeout", 6, 20, 2200, -1, 2220, 2220, 500);
+        log.exchange(2, 2, "HostRoutes", false, "HostIdentityVerified", 12, 25, 80, -1, 105, 2825, 0);
+        log.performance({{"latency", "12 ms"}, {"bitrate", "private-token"}}, false);
+        log.performance({{"latency", "16 ms"}}, true);
+        log.performance({{"latency", "18 ms"}}, false);
+        log.control({"PrivacyStatus", "TimedOut", "empty", 4, true});
+        log.sessionEnd("RelayLost", 76, false, 0, StatusError::Transport);
+        qWarning("private-clipboard --private-argument 100.81.1.2");
+        QFile unrelated(data.filePath("Logs/worker.log"));
+        QVERIFY(unrelated.open(QIODevice::WriteOnly));
+        unrelated.write("private-stderr");
+        unrelated.close();
+        QFile output(data.filePath("output.txt"));
+        QVERIFY(log.save(output.fileName()));
+        QVERIFY(output.open(QIODevice::ReadOnly));
+        const auto text = output.readAll();
+        QCOMPARE(text.count("account.poll.embedded result=ok state=Connected peers=1"), 1);
+        QVERIFY(text.contains("account.poll.embedded result=summary state=Connected peers=1 repeats=1"));
+        QVERIFY(text.contains("outageMs="));
+        QVERIFY(text.contains("account.poll.embedded result=failed state=Unknown peers=0 reason=Timeout code=5"));
+        QVERIFY(text.contains("account.poll.system result=ok"));
+        QVERIFY(text.contains("channelMs=20 offerMs=2200 retryInMs=500"));
+        QVERIFY(text.contains("channelMs=25 offerMs=80 recovered=1"));
+        QVERIFY(text.contains("stream.metrics result=poor latency=16 ms"));
+        QVERIFY(text.contains("stream.metrics result=recovered latency=18 ms"));
+        QVERIFY(!text.contains("private-token"));
+        QVERIFY(text.contains("account.poll.embedded result=recovered"));
+        QVERIFY(text.contains("account.profiles result=recovered count=2"));
+        QVERIFY(text.contains("devices.poll.lan result=failed count=0 reason=SocketError"));
+        QVERIFY(text.contains("devices.poll.lan result=recovered count=1"));
+        QVERIFY(text.contains("devices.poll.system result=ok count=0"));
+        QVERIFY(text.contains("devices.poll.embedded result=failed count=0 errors=2 reason=Timeout"));
+        QVERIFY(text.contains("devices.poll.embedded result=recovered count=3"));
+        QVERIFY(text.contains("devices.routes result=recovered hosts=1"));
+        QVERIFY(text.contains("devices.refresh result=failed reason=Timeout"));
+        QVERIFY(text.contains("devices.refresh result=recovered"));
+        QCOMPARE(text.count("host.state"), 3);
+        QVERIFY(text.contains("reason=HostExited"));
+        QVERIFY(text.contains("reason=WindowsError code=1067"));
+        QVERIFY(text.contains("host.state phase=Ready"));
+        QVERIFY(text.contains("stream stage=Connecting"));
+        QVERIFY(text.contains("control operation=PrivacyStatus status=TimedOut viaPlayback=1 exitCode=4 detail=empty"));
+        QVERIFY(text.contains("stream.end reason=RelayLost forced=0 exitCode=76 relayError=Transport relayCode=4"));
+        for (const auto *secret : {"private-", "example.invalid", "100.81.1.2", "123456789", "C:/Users/"})
+            QVERIFY(!text.contains(secret));
+    }
+
+    void rollingFilesAndAtomicSave()
+    {
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        QDir logs(data.filePath("Logs"));
+        const auto current = logs.filePath("desktop-0.log");
+        // Simulate full files at real production sizes without thousands of appends.
+        for (int i = 0; i < 4; ++i) {
+            DesktopLog log;
+            log.start(data.path(), QStringLiteral("0.8.%1").arg(i));
+            QFile file(current);
+            QVERIFY(file.open(QIODevice::Append));
+            const QByteArray padding(int(DesktopLog::fileLimit - file.size() - 1), ' ');
+            QCOMPARE(file.write(padding), padding.size());
+            QCOMPARE(file.write("\n"), 1);
+            file.close();
+            QCOMPARE(file.size(), DesktopLog::fileLimit);
+        }
+        DesktopLog log;
+        log.start(data.path(), "0.8.4");
+        QCOMPARE(logs.entryList(QDir::Files).size(), 3);
+        for (const auto &info : logs.entryInfoList(QDir::Files))
+            QVERIFY(info.size() > 0 && info.size() <= 2 * 1024 * 1024);
+        QFile output(data.filePath("combined.txt"));
+        QVERIFY(log.save(output.fileName()));
+        QVERIFY(output.open(QIODevice::ReadOnly));
+        const auto text = output.readAll();
+        output.close();
+        QCOMPARE(text.count("app.start"), 3);
+        QVERIFY(!text.contains("version=0.8.0"));
+        QVERIFY(!text.contains("version=0.8.1"));
+        QVERIFY(text.indexOf("version=0.8.2") < text.indexOf("version=0.8.3"));
+        QVERIFY(text.indexOf("version=0.8.3") < text.indexOf("version=0.8.4"));
+        QVERIFY(!log.save(current));
+        QFile bad(logs.filePath("desktop-1.log"));
+        QVERIFY(bad.open(QIODevice::Append));
+        QCOMPARE(bad.write("!"), 1);
+        bad.close();
+        QVERIFY(!log.save(output.fileName()));
+        QVERIFY(output.open(QIODevice::ReadOnly));
+        QCOMPARE(output.readAll(), text);
+        DesktopLog disabled;
+        disabled.start({}, "0.8.0");
+        QVERIFY(!disabled.save(output.fileName()));
+    }
+
+#ifdef MORE_STREAM_CONTROL
+    void controlResultWithoutPayload()
+    {
+        using namespace Aurora::Stream::Control;
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        DesktopLog log;
+        log.start(data.path(), "0.8.0");
+        Adapter adapter;
+        connect(&adapter, &Adapter::controlResult, this, [&](const Diagnostic &summary) { log.control(summary); });
+        Authorization request;
+        request.token = QUuid::createUuid();
+        request.operation = Operation::AppearanceSave;
+        request.executable = "private-path";
+        request.appearanceFile = "private-image";
+        request.safetySessionId = "private-token";
+        // No authorization callback, so the adapter must reject before launching any process.
+        QVERIFY(adapter.start(request));
+        QTRY_VERIFY(!adapter.busy());
+        QFile output(data.filePath("output.txt"));
+        QVERIFY(log.save(output.fileName()));
+        QVERIFY(output.open(QIODevice::ReadOnly));
+        const auto text = output.readAll();
+        QVERIFY(text.contains("control operation=AppearanceSave status=InvalidAuthorization"));
+        QVERIFY(!text.contains("private-"));
+        QVERIFY(!text.contains(request.token.toString(QUuid::WithoutBraces).toLatin1()));
+    }
+
+    void macControlSummary()
+    {
+        using Aurora::Stream::Control::Adapter;
+        const QByteArray prefix("aurora-control/1,summary\t");
+        const auto summary = Adapter::playbackDiagnostic(prefix + "0\t1");
+        QVERIFY(summary && summary->viaPlayback);
+        QCOMPARE(QByteArray(summary->operation), QByteArray("Privacy"));
+        QCOMPARE(QByteArray(summary->status), QByteArray("PrivacyReported"));
+        QVERIFY(!summary->exitCode && !summary->detail);
+        for (const auto *invalid : {"", "5\t1", "1\t-1", "1\t99", "0\t1\tsecret", "0\t1\n",
+                                    "00\t1", "0\tx", "1\t1 secret", "private\t1"})
+            QVERIFY(!Adapter::playbackDiagnostic(prefix + invalid));
+        QVERIFY(!Adapter::playbackDiagnostic("aurora-control/1,result\tprivate-token"));
+    }
+#endif
+
     void fixedLinks()
     {
         OfflineNetwork network;
@@ -282,13 +589,20 @@ private slots:
         more.setApplicationVersion("0.8.0.0");
         QSignalSpy notices(&more, &AuroraMore::notice);
         more.request("checkUpdates");
+        QSignalSpy details(&more, &AuroraMore::showUpdateDetails);
         if (!body.isEmpty())
             network.reply->push(body);
         network.reply->complete(status, status == 404 ? QNetworkReply::ContentNotFoundError : QNetworkReply::NoError);
         QCOMPARE(network.requests, 1);
         QVERIFY(!more.checking());
-        QCOMPARE(notices.size(), 1);
-        QCOMPARE(notices.first().first().toString(), expected);
+        if (expected.startsWith(QStringLiteral("发现新版本"))) {
+            QCOMPARE(details.count(), 1);
+            QCOMPARE(QStringLiteral("发现新版本 %1。").arg(more.updateVersion()), expected);
+            QVERIFY(notices.isEmpty());
+        } else {
+            QCOMPARE(notices.size(), 1);
+            QCOMPARE(notices.first().first().toString(), expected);
+        }
     }
 
     void unknownVersion()
@@ -303,6 +617,129 @@ private slots:
         QVERIFY(!more.checking());
         QCOMPARE(notices.size(), 1);
         QCOMPARE(notices.first().first().toString(), QStringLiteral("无法读取当前版本。"));
+    }
+
+    static QByteArray releaseWithFiles()
+    {
+        auto asset = [](const QString &name, const QByteArray &body) {
+            return QJsonObject{{"name", name}, {"size", int(body.size())},
+                {"digest", "sha256:" + QString::fromLatin1(QCryptographicHash::hash(body, QCryptographicHash::Sha256).toHex())},
+                {"browser_download_url", "https://untrusted.invalid/other.exe"}};
+        };
+        return QJsonDocument(QJsonObject{{"tag_name","v0.9.0"}, {"prerelease",false}, {"draft",false},
+            {"body","版本说明"}, {"assets",QJsonArray{asset("Aurora-0.9.0-Setup.exe","complete"),
+                asset("Aurora-0.7.0-to-0.9.0-Patch.exe","wrong"), asset("Aurora-0.8.0-to-0.9.0-Patch.exe","delta")}}}).toJson();
+    }
+
+    void downloadAndDefer_data()
+    {
+        QTest::addColumn<bool>("damage");
+        QTest::newRow("exact-base") << false;
+        QTest::newRow("corrupt-delta") << true;
+    }
+
+    void downloadAndDefer()
+    {
+        QFETCH(bool, damage);
+        OfflineNetwork network;
+        bool busy = true;
+        AuroraMore more(network, fakeOpen);
+        more.setApplicationVersion("0.8.0.0");
+        more.watchSessions([&] { return busy; });
+        QByteArray received;
+        int calls = 0;
+        more.setInstaller([&](const QString &path, const QByteArray &, const QByteArray &) {
+            QFile payload(path);
+            if (payload.open(QIODevice::ReadOnly)) received = payload.readAll();
+            ++calls;
+            return false; // No installer or desktop is launched by this fixture.
+        });
+        QSignalSpy details(&more, &AuroraMore::showUpdateDetails);
+        more.request("checkUpdates");
+        network.reply->push(releaseWithFiles());
+        network.reply->complete(200);
+        QCOMPARE(details.count(), 1);
+        QVERIFY(more.canInstallUpdate());
+        QCOMPARE(more.updateNotes(), QStringLiteral("版本说明"));
+        more.request("openUpdate");
+        QCOMPARE(details.count(), 2);
+        QCOMPARE(network.requests, 1);
+        more.request("installUpdate");
+        more.request("installUpdate");
+        QCOMPARE(network.requests, 2);
+        QCOMPARE(network.reply->url(), QUrl("https://github.com/blowingwind05/Aurora/releases/download/v0.9.0/Aurora-0.8.0-to-0.9.0-Patch.exe"));
+        network.reply->push("de");
+        QCOMPARE(more.updateProgress(), 40);
+        network.reply->push(damage ? "ad!" : "lta");
+        network.reply->complete(200);
+        if (damage) {
+            QCOMPARE(network.requests, 3);
+            QVERIFY(network.reply->url().path().endsWith("Aurora-0.9.0-Setup.exe"));
+            network.reply->push("complete");
+            network.reply->complete(200);
+        }
+        QCOMPARE(more.updateProgress(), 101);
+        QCOMPARE(calls, 0);
+        busy = false;
+        QTRY_COMPARE(calls, 1);
+        QCOMPARE(received, damage ? QByteArray("complete") : QByteArray("delta"));
+        QCOMPARE(more.updateProgress(), -1);
+    }
+
+    void mismatchRetriesOnlyApprovedFull()
+    {
+        OfflineNetwork network;
+        AuroraMore more(network, fakeOpen);
+        more.setApplicationVersion("0.8.0");
+        QSignalSpy details(&more, &AuroraMore::showUpdateDetails);
+        more.setInstaller([](const QString &,const QByteArray &,const QByteArray &){return false;});
+        more.startChecks(QCryptographicHash::hash("complete", QCryptographicHash::Sha256).toHex());
+        QTRY_COMPARE(network.requests, 1);
+        network.reply->push(releaseWithFiles());
+        network.reply->complete(200);
+        QCOMPARE(details.count(), 0);
+        QVERIFY(network.reply->url().path().endsWith("Aurora-0.9.0-Setup.exe"));
+        network.reply->push("tampered");
+        network.reply->complete(200);
+        QCOMPARE(network.requests, 2);
+        QCOMPARE(more.updateProgress(), -1);
+    }
+
+    void automaticDiscoveryDoesNotOpenOrDownload()
+    {
+        OfflineNetwork network;
+        AuroraMore more(network, fakeOpen);
+        more.setApplicationVersion("0.8.0");
+        QSignalSpy details(&more, &AuroraMore::showUpdateDetails);
+        QSignalSpy notices(&more, &AuroraMore::notice);
+        more.startChecks({}, 0);
+        QTRY_COMPARE(network.requests, 1);
+        network.reply->push(releaseWithFiles());
+        network.reply->complete(200);
+        QVERIFY(more.updateAvailable());
+        QVERIFY(details.isEmpty() && notices.isEmpty());
+        more.request("openUpdate");
+        QCOMPARE(details.size(), 1);
+        QCOMPARE(network.requests, 1);
+        more.request("checkUpdates");
+        network.reply->push(release("v0.8.0"));
+        network.reply->complete(200);
+        QVERIFY(!more.updateAvailable());
+        QCOMPARE(notices.size(), 1);
+    }
+
+    void portableUsesReleasePage()
+    {
+        OfflineNetwork network;
+        AuroraMore more(network, fakeOpen);
+        more.setApplicationVersion("0.8.0");
+        more.request("checkUpdates");
+        network.reply->push(releaseWithFiles());
+        network.reply->complete(200);
+        QVERIFY(!more.canInstallUpdate());
+        more.request("installUpdate");
+        QCOMPARE(openedUrls, QList<QUrl>{QUrl("https://github.com/blowingwind05/Aurora/releases/latest")});
+        QCOMPARE(network.requests, 1);
     }
 
     void sizeLimit()
@@ -380,7 +817,21 @@ private slots:
         auto *spinner = window->findChild<QObject *>("updateRing");
         auto *notice = window->findChild<QObject *>("moreNotice");
         auto *source = window->findChild<QObject *>("moreSourceMenu");
-        QVERIFY(button && menu && update && spinner && notice && source);
+        auto *exportLogs = window->findChild<QObject *>("exportLogs");
+        QVERIFY(button && menu && update && spinner && notice && source && exportLogs);
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        DesktopLog log;
+        log.start(data.path(), "0.8.0");
+        QString destination;
+        more.setLogExport(log, [&](const QString &name) { return destination = data.filePath(name); });
+        QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(exportLogs, "triggered"));
+        QTRY_VERIFY(!menu->property("opened").toBool());
+        QVERIFY(QFileInfo::exists(destination));
+        QCOMPARE(window->property("moreNoticeText").toString(), QStringLiteral("日志已导出"));
+        QVERIFY(notice->property("visible").toBool());
         QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
         QTRY_VERIFY(menu->property("opened").toBool());
         QVERIFY(QMetaObject::invokeMethod(update, "clicked"));
@@ -396,8 +847,11 @@ private slots:
         QCOMPARE(update->property("text").toString(), QStringLiteral("检查更新"));
         QVERIFY(update->property("enabled").toBool());
         QVERIFY(!spinner->property("visible").toBool());
-        QCOMPARE(window->property("moreNoticeText").toString(), QStringLiteral("发现新版本 0.9.0。"));
-        QVERIFY(notice->property("visible").toBool());
+        QCOMPARE(more.updateVersion(), QStringLiteral("0.9.0"));
+        auto *details = window->findChild<QObject *>("updateDetails");
+        QVERIFY(details);
+        QTRY_VERIFY(details->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(details, "close"));
         QVERIFY(QMetaObject::invokeMethod(source, "triggered"));
         QCOMPARE(openedUrls.size(), 1);
         QCOMPARE(openedUrls.first(), QUrl("https://github.com/blowingwind05/Aurora"));

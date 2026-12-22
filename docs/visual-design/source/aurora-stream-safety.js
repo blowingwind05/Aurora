@@ -28,15 +28,14 @@
       const request = pending.get(option);
       const unavailable = legacy || (option === 'restore-audio' && scenario.value === 'limited');
       input.checked = request?.value ?? confirmed[option];
-      input.disabled = !active || Boolean(request) || unavailable || unconfirmed;
+      input.disabled = !active || unavailable || unconfirmed;
       const note = menu.querySelector('#' + input.getAttribute('aria-describedby'));
-      if (request) show(note, '等待被控端确认…', 'pending');
-      else if (unavailable) show(note, notes[option], 'info');
-      else if (errors.has(option)) show(note, '未能应用，已恢复确认状态。可重试。', 'error');
+      if (unavailable) show(note, notes[option], 'info');
+      else if (errors.has(option)) show(note, '设置未生效，已恢复原值。', 'error');
       else show(note);
     }
     legacyMute.hidden = !legacy;
-    show(groupNote, unconfirmed ? '安全设置状态暂未确认。' : '', 'info');
+    show(groupNote);
   }
 
   function reset() {
@@ -51,6 +50,7 @@
     input.addEventListener('change', () => {
       const option = input.dataset.safetyOption;
       const value = input.checked;
+      clearTimeout(pending.get(option)?.timer);
       errors.delete(option);
       const timer = setTimeout(() => {
         pending.delete(option);

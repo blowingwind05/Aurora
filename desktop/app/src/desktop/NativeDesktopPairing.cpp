@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NativeDesktop.h"
+#include "ui/StreamSessionWindow.h"
 #include "StreamIdentity.h"
 #include "pairing/PairingWire.h"
 #include "aurora_identity.h"
@@ -13,11 +14,52 @@ using Aurora::Pairing::RequestKind;
 using Aurora::Pairing::Client::TailnetExchange;
 using GrantStatus = Aurora::Pairing::Client::Status;
 
+const char *exchangeName(RequestKind kind)
+{
+    switch (kind) {
+    case RequestKind::HostRoutes: return "HostRoutes";
+    case RequestKind::ClientGrant: return "ClientGrant";
+    case RequestKind::HostIdentity: return "HostIdentity";
+    case RequestKind::Pair: return "Pair";
+    }
+    return "Unknown";
+}
+
+const char *pairingStatus(GrantStatus status)
+{
+    switch (status) {
+    case GrantStatus::Paired: return "Paired";
+    case GrantStatus::Cancelled: return "Cancelled";
+    case GrantStatus::AuthorizationChanged: return "AuthorizationChanged";
+    case GrantStatus::LeaseClosed: return "LeaseClosed";
+    case GrantStatus::TransportError: return "TransportError";
+    case GrantStatus::BridgeTimeout: return "BridgeTimeout";
+    case GrantStatus::OfferTimeout: return "OfferTimeout";
+    case GrantStatus::Timeout: return "Timeout";
+    case GrantStatus::Rejected: return "Rejected";
+    case GrantStatus::InvalidOffer: return "InvalidOffer";
+    case GrantStatus::RuntimeFailed: return "RuntimeFailed";
+    case GrantStatus::TrustMissing: return "TrustMissing";
+    case GrantStatus::TrustFailed: return "TrustFailed";
+    case GrantStatus::HostIdentityVerified: return "HostIdentityVerified";
+    case GrantStatus::ClientGranted: return "ClientGranted";
+    case GrantStatus::GrantUnsupported: return "GrantUnsupported";
+    case GrantStatus::GrantUnavailable: return "GrantUnavailable";
+    }
+    return "Unknown";
+}
 }
 
 void NativeDesktop::initializePairingClient()
 {
     pairingClient = std::make_unique<TailnetExchange>(tailnet.get());
+    connect(pairingClient.get(), &TailnetExchange::timing, this,
+        [this](quint64 id, int attempt, int kind, bool embedded, int status, qint64 channel,
+               qint64 offer, qint64 reply, qint64 elapsed, qint64 total, int retry) {
+            diagnostics.exchange(id, attempt, exchangeName(RequestKind(kind)), embedded,
+                status < 0 ? "started" : pairingStatus(GrantStatus(status)), status,
+                channel, offer, reply, elapsed, total, retry);
+        });
     connect(pairingClient.get(), &TailnetExchange::finished, this, &NativeDesktop::pairingFinished);
     publicIpv6Client = std::make_unique<TailnetExchange>(tailnet.get());
     publicIpv6ProbeTimer.setSingleShot(true);
@@ -30,8 +72,12 @@ void NativeDesktop::initializePairingClient()
         if (canProbePublicIpv6()) {
             checkedPublicIpv6Peers.insert(probe->peerId,
                 {probe->tailnetAddress, QDeadlineTimer(AURORA_ROUTE_RECHECK_MS)});
-            if (result.status == GrantStatus::HostIdentityVerified)
+            if (result.status == GrantStatus::HostIdentityVerified) {
+                auto &check = checkedPublicIpv6Peers[probe->peerId];
+                check.hostPin = result.pinnedSha256;
+                check.grantInstance = result.grantInstance;
                 rememberPublicIpv6(probe->peerId, result.publicIpv6);
+            }
         }
         schedulePublicIpv6Probe();
     });
@@ -136,6 +182,11 @@ void NativeDesktop::updatePublicRoutes(const Aurora::Pairing::Client::Result &re
         // A comparison still in progress owns a copy of the old candidates.
         if (routeQuality && routeQuality->mode == RouteCheckMode::Playing)
             endRouteQuality();
+    }
+    if (!result.grantInstance.isEmpty() && result.status == GrantStatus::ClientGranted) {
+        const auto address = connection->tailnetFallback ? connection->tailnetFallback->endpoint.address : QHostAddress{};
+        checkedPublicIpv6Peers.insert(connection->peerId, {address, QDeadlineTimer(AURORA_ROUTE_RECHECK_MS),
+                                                          result.pinnedSha256, result.grantInstance});
     }
     connection->publicCertificateSha256 = result.pinnedSha256;
     connection->publicRoutes = std::move(routes);
@@ -264,7 +315,7 @@ bool NativeDesktop::beginTailscaleExchange(const QHostAddress &peerAddress, Requ
         sessionSupervisor->phase() == Aurora::Session::SessionSupervisor::Phase::Streaming;
     pairingAttempt.emplace(PairingAttempt{generation, kind, exchange, {}, renewal});
     if (!renewal)
-        reportConnection(kind == RequestKind::Pair ? tr("正在与被控端自动配对…") : tr("正在核对被控端证书…"), false);
+        sessionWindow.showProgress(tr("正在验证设备…"));
     return true;
 }
 
@@ -276,6 +327,7 @@ void NativeDesktop::pairingFinished(quint64 request, const Aurora::Pairing::Clie
     const auto cancellation = pairingAttempt->cancellation;
     const auto kind = pairingAttempt->kind;
     const bool renewal = pairingAttempt->renewingGrant;
+    if (renewal) diagnostics.stream("RenewGrant", pairingStatus(result.status), int(result.status));
     const auto interrupted = std::move(pairingAttempt->interruptedPlayback);
     const bool current = ownsConnection() && pairingAttempt->generation == tailnetGeneration;
     pairingAttempt.reset();
@@ -323,6 +375,12 @@ void NativeDesktop::pairingFinished(quint64 request, const Aurora::Pairing::Clie
                     cancelConnection(tr("内置串流组件无法生成客户端授权证明。"));
                     break;
                 case GrantStatus::GrantUnsupported:
+                    if (!connection->clientGrantRequired && !clientGrantCache.knowsPeer(connection->peerId) &&
+                        !connection->requestedHostRoutes && !connection->recoveringRoute) {
+                        connection->requestedHostRoutes = true;
+                        if (beginHostIdentity(RequestKind::HostIdentity))
+                            return;
+                    }
                     cancelConnection(tr("被控端不支持此客户端授权。"));
                     break;
                 default:

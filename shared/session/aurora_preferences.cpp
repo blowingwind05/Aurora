@@ -11,11 +11,26 @@
 #include <cstring>
 #include <iterator>
 
+bool aurora_native_touch_available(const char *platform, bool supported)
+{
+    if (!supported || !platform) return false;
+    std::string_view name(platform);
+    constexpr std::string_view windows = "windows";
+    if (name.size() != windows.size()) return false;
+    for (size_t i = 0; i < name.size(); ++i) {
+        const char c = name[i];
+        if ((c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c) != windows[i]) return false;
+    }
+    return true;
+}
+
 namespace {
 constexpr const char *enabled[] = {"on", "off"};
 constexpr const char *disabled[] = {"off", "on"};
 constexpr const char *absolute[] = {"on"};
+constexpr const char *alwaysOff[] = {"off"};
 constexpr const char *resolutions[] = {"host", "1280x720", "1920x1080", "2560x1440", "3840x2160"};
+constexpr const char *chroma[] = {"420", "444"};
 constexpr const char *rates[] = {"60", "30", "120", "144"};
 constexpr const char *display[] = {"windowed", "fullscreen", "borderless"};
 constexpr const char *audio[] = {"stereo", "5.1-surround", "7.1-surround"};
@@ -41,6 +56,7 @@ constexpr aurora_preference_spec_t remote(const char *key, const char *const (&v
 constexpr aurora_preference_spec_t specs[] = {
     option("resolution", resolutions, AURORA_PREF_VIDEO),
     option("fps", rates, AURORA_PREF_VIDEO),
+    {"chroma", AURORA_PREF_VIDEO, false, chroma[0], chroma, std::size(chroma), 0, 0},
     {"bitrate", AURORA_PREF_VIDEO, true, nullptr, nullptr, 0,
      AURORA_BITRATE_MIN_KBPS, AURORA_BITRATE_MAX_KBPS},
     option("display-mode", display, AURORA_PREF_SESSION),
@@ -48,7 +64,8 @@ constexpr aurora_preference_spec_t specs[] = {
     option("frame-pacing", disabled),
     option("audio-config", audio, AURORA_PREF_PLAYBACK),
     option("audio-on-host", disabled, AURORA_PREF_PLAYBACK),
-    option("mute-on-focus-loss", disabled, AURORA_PREF_SESSION),
+    // Override any saved player preference when launching AuroraStream.
+    option("mute-on-focus-loss", alwaysOff, AURORA_PREF_SESSION),
     option("keep-awake", enabled),
     // Ignore relative-mode overrides even in legacy device profiles.
     option("absolute-mouse", absolute, AURORA_PREF_PLAYBACK),

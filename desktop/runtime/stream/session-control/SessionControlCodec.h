@@ -88,14 +88,17 @@ inline std::optional<DisplayArguments> displayArguments(const DisplayChange &d)
     const bool create = d.operation == QLatin1String("create");
     const bool configure = d.operation == QLatin1String("configure") || d.operation == QLatin1String("cadence");
     if ((create ? d.id : d.createRequest) || (!configure && (d.width || d.height || d.fps)) ||
+        (d.chroma && (d.operation != QLatin1String("configure") || (d.chroma != 420 && d.chroma != 444))) ||
         d.operation.contains(QChar::Null)) return {};
     const auto id = create ? d.createRequest : d.id;
     aurora_display_query_t query{};
-    if (!aurora_display_query_build(d.operation.toLatin1().constData(), id, d.width, d.height, d.fps, &query))
+    if (!aurora_display_query_build_chroma(d.operation.toLatin1().constData(), id, d.width, d.height,
+                                           d.fps, d.chroma, &query))
         return {};
     DisplayArguments args;
     if (id) args.id = QString::number(id);
     if (configure) args.format = QStringList{QString::number(d.width), QString::number(d.height), QString::number(d.fps)};
+    if (d.chroma) args.format.append(QString::number(d.chroma));
     return args;
 }
 

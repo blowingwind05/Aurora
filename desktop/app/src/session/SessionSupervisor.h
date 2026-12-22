@@ -61,6 +61,7 @@ struct SessionControlRoute
     Discovery::StreamHost selected;
     std::optional<Discovery::ServerInfo::CheckResult> revalidated;
     std::optional<Discovery::Endpoint> checkedRelay;
+    bool pinnedPlayback = false;
 };
 
 // The coordinator issues this for a PreparedSession after current-route and
@@ -194,6 +195,7 @@ public:
     Q_INVOKABLE void refreshVideoBitrate();
 
 signals:
+    void controlResult(const Aurora::Stream::Control::Diagnostic &result);
     void prepared(const Aurora::Session::PreparedSession &session);
     void finished(const QUuid &attempt, quint64 generation, const Aurora::Session::SessionResult &result);
     void routeSwitchDenied(const QUuid &attempt);
@@ -241,6 +243,8 @@ private:
     void launchPlayback();
     void playbackReady();
     void playbackFailed(SessionResult result);
+    void updateVideoChroma();
+    bool canConfigureChroma() const;
     bool applyVideoSettings(SessionPlaybackSettings settings, bool allowHotFormat);
     bool beginVideoReplacement();
     void finishVideoFormatChange(bool applied, bool fallback, const QString &message);
@@ -321,6 +325,9 @@ private:
     SessionView view_;
     std::optional<VideoChange> videoChange_;
     QJsonObject confirmedVideoSettings_;
+    QString confirmedChroma_;
+    bool decoderChromaAvailable_ = false;
+    bool initialChromaPending_ = false;
     QString videoOption_;
     QString videoMessage_;
     QMetaObject::Connection ownerStateChanged_;

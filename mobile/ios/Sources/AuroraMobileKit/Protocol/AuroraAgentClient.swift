@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AuroraCoreC
-import Security
 import Foundation
-import Network
 
 public struct AuroraAgentDisplayInfo: Decodable, Sendable {
     public let id: String
@@ -154,20 +152,6 @@ public struct AuroraAgentFileEntry: Decodable, Sendable {
     }
 }
 
-public struct AuroraSunshineApp: Sendable {
-    public let id: Int
-    public let title: String
-    public let isHdrSupported: Bool
-    public let isDesktop: Bool
-
-    public init(id: Int, title: String, isHdrSupported: Bool, isDesktop: Bool) {
-        self.id = id
-        self.title = title
-        self.isHdrSupported = isHdrSupported
-        self.isDesktop = isDesktop
-    }
-}
-
 public actor AuroraAgentClient {
     public static let DEFAULT_PORT: UInt16 = 43827
     private static let chunkSize = 48 * 1024
@@ -286,22 +270,10 @@ public actor AuroraAgentClient {
         return false
     }
 
-    public static func querySunshineAppList(host: String, httpsPort: Int = 48984, expectedCertSha256Hex: String) async -> [AuroraSunshineApp]? {
-        guard let data = await AuroraProtocolService.sendPinnedControl(host: host, httpsPort: httpsPort, certSha256Hex: expectedCertSha256Hex, path: "applist", query: "", method: "GET"),
-              let xml = String(data: data, encoding: .utf8), !xml.contains("<!DOCTYPE") else { return nil }
-        let delegate = AuroraAgentAppListParser()
-        let parser = XMLParser(data: data)
-        parser.shouldResolveExternalEntities = false
-        parser.delegate = delegate
-        guard parser.parse(), delegate.valid else { return nil }
-        return delegate.apps
-    }
-
     static func frame(id: Int64, method: String, params: [String: Any]) throws -> Data {
         let envelope: [String: Any] = ["jsonrpc": AURORA_AGENT_JSONRPC, "id": id, "method": method, "params": params]
-        var data = try JSONSerialization.data(withJSONObject: envelope)
-        guard data.count <= AuroraAgentExchange.maxFrameBytes else { throw AuroraAgentTransportError.frameTooLarge }
-        data.append(10)
+        let data = try JSONSerialization.data(withJSONObject: envelope, options: .withoutEscapingSlashes)
+        guard data.count <= AgentSocket.maxFrameBytes else { throw AuroraAgentTransportError.frameTooLarge }
         return data
     }
 
@@ -311,17 +283,17 @@ public actor AuroraAgentClient {
         nextId = nextId == Int64.max ? 1 : nextId + 1
         let requestId = nextId
         let request = try Self.frame(id: requestId, method: method, params: params)
-        guard let pin = AuroraHostPin(certSha256Hex),
-              let identity = try? AuroraClientIdentity.loadOrCreate().identity,
-              let route = AuroraTLSRoute.open(host: host, port: port) else {
-            throw AuroraAgentTransportError.unauthenticated
-        }
-        defer { route.close() }
-        try Task.checkCancellation()
-        let exchange = try AuroraAgentExchange(route: route, pin: pin, identity: identity, request: request)
-        let response = try await exchange.run()
-        try Task.checkCancellation()
-        return try Self.decodeResult(response, requestId: requestId)
+        let socket = try AgentSocket(host: host, port: port, fingerprint: certSha256Hex)
+        defer { socket.cancel() }
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            socket.start(request, id: requestId)
+            for try await response in socket.messages {
+                try Task.checkCancellation()
+                return try Self.decodeResult(response, requestId: requestId)
+            }
+            throw URLError(.networkConnectionLost)
+        } onCancel: { socket.cancel() }
     }
 
     static func decodeResult<Value: Decodable>(_ response: Data, requestId: Int64) throws -> Value {
@@ -375,137 +347,5 @@ public actor AuroraAgentClient {
 }
 
 private enum AuroraAgentTransportError: Error {
-    case unauthenticated, invalidResponse, frameTooLarge, disconnected, timedOut
-}
-
-private final class AuroraAgentExchange: @unchecked Sendable {
-    static let maxFrameBytes = 4 * 1024 * 1024
-    private let sendLock = NSLock()
-    private var cancelled = false
-    private let handshake = CompanionHandshake()
-    private var sent = false
-    private let queue = DispatchQueue(label: "io.github.blowingwind05.aurora.agent.rpc")
-    private let connection: NWConnection
-    private let request: Data
-    private var buffer = Data()
-    private var continuation: CheckedContinuation<Data, Error>?
-    private var finished = false
-    private var timeout: DispatchWorkItem?
-
-    init(route: AuroraTLSRoute, pin: AuroraHostPin, identity: SecIdentity, request: Data) throws {
-        guard let parameters = handshake.parameters(pin: pin, identity: identity, queue: queue),
-              let port = NWEndpoint.Port(rawValue: route.port) else { throw AuroraAgentTransportError.unauthenticated }
-        connection = NWConnection(host: NWEndpoint.Host(route.host), port: port, using: parameters)
-        self.request = request
-    }
-
-    func run() async throws -> Data {
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
-                queue.async { self.start(continuation) }
-            }
-        } onCancel: {
-            // A ready callback may already be queued. Retire its permission
-            // synchronously before dispatching cleanup to the network queue.
-            self.sendLock.withLock { self.cancelled = true }
-            self.queue.async { self.finish(.failure(CancellationError())) }
-        }
-    }
-
-    private func start(_ continuation: CheckedContinuation<Data, Error>) {
-        guard !finished else {
-            continuation.resume(throwing: CancellationError())
-            return
-        }
-        self.continuation = continuation
-        let timeout = DispatchWorkItem { [weak self] in self?.finish(.failure(AuroraAgentTransportError.timedOut)) }
-        self.timeout = timeout
-        queue.asyncAfter(deadline: .now() + 8, execute: timeout)
-        connection.stateUpdateHandler = { [weak self] state in
-            guard let self, !self.finished else { return }
-            switch state {
-            case .ready:
-                guard self.handshake.authenticated, !self.sent else {
-                    self.finish(.failure(AuroraAgentTransportError.unauthenticated))
-                    return
-                }
-                self.sendLock.withLock {
-                    guard !self.cancelled else { return }
-                    self.sent = true
-                    self.connection.send(content: self.request, completion: .contentProcessed { [weak self] error in
-                        guard let self, !self.finished else { return }
-                        if let error { self.finish(.failure(error)) } else { self.receive() }
-                    })
-                }
-            case .failed(let error): self.finish(.failure(error))
-            case .cancelled: self.finish(.failure(AuroraAgentTransportError.disconnected))
-            default: break
-            }
-        }
-        connection.start(queue: queue)
-    }
-
-    private func receive() {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, complete, error in
-            guard let self, !self.finished else { return }
-            if let data { self.buffer.append(data) }
-            if let newline = self.buffer.firstIndex(of: 10) {
-                guard newline <= Self.maxFrameBytes else {
-                    self.finish(.failure(AuroraAgentTransportError.frameTooLarge))
-                    return
-                }
-                self.finish(.success(Data(self.buffer[..<newline])))
-            } else if self.buffer.count > Self.maxFrameBytes {
-                self.finish(.failure(AuroraAgentTransportError.frameTooLarge))
-            } else if let error {
-                self.finish(.failure(error))
-            } else if complete {
-                self.finish(.failure(AuroraAgentTransportError.disconnected))
-            } else {
-                self.receive()
-            }
-        }
-    }
-
-    private func finish(_ result: Result<Data, Error>) {
-        guard !finished else { return }
-        finished = true
-        timeout?.cancel()
-        timeout = nil
-        connection.stateUpdateHandler = nil
-        connection.cancel()
-        continuation?.resume(with: result)
-        continuation = nil
-    }
-}
-
-private final class AuroraAgentAppListParser: NSObject, XMLParserDelegate {
-    var apps = [AuroraSunshineApp]()
-    var valid = true
-    private var fields: [String: String]?
-    private var text = ""
-
-    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName: String?, attributes attributeDict: [String: String]) {
-        text = ""
-        if elementName == "root", let status = attributeDict["status_code"], status != "200" { valid = false }
-        if elementName == "App" { fields = [:] }
-    }
-
-    func parser(_ parser: XMLParser, foundCharacters string: String) { text += string }
-
-    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
-        guard let string = String(data: CDATABlock, encoding: .utf8) else { valid = false; return }
-        text += string
-    }
-
-    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName: String?) {
-        if elementName == "App" {
-            guard let fields, let idText = fields["ID"], let id = Int(idText), let title = fields["AppTitle"] else { valid = false; return }
-            apps.append(AuroraSunshineApp(id: id, title: title, isHdrSupported: ["1", "true"].contains(fields["IsHdrSupported"] ?? ""), isDesktop: title.caseInsensitiveCompare("Desktop") == .orderedSame))
-            self.fields = nil
-        } else if fields != nil {
-            fields?[elementName] = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        text = ""
-    }
+    case invalidResponse, frameTooLarge
 }

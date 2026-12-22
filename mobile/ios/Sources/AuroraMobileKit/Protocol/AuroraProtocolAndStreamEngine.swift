@@ -25,6 +25,7 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     private let streamAudio = AuroraStreamAudio()
     private let connectionLock = NSLock()
     @MainActor private var playbackCookie: UInt?
+    @MainActor weak var touchSurface: StreamTouchSurface?
     private var attempt = UUID()
     private var pendingStream: UUID?
     private var connectedStream: UUID?
@@ -47,11 +48,12 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     }
 
     public func onStreamTerminated(error: Int32) {
+        if error != 0 { AuroraMobileLog.shared.streamTermination(error) }
         connectionLock.withLock {
             lostTransport = aurora_route_transport_lost(error) ? connectedStream : nil
             pendingStream = nil
             connectedStream = nil
-            if let changed = connectionChanged { notify(changed, connected: false, attempt: attempt) }
+            notify(connectionChanged, connected: false, attempt: attempt)
             connectionChanged = nil
         }
     }
@@ -83,13 +85,16 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         #endif
     }
 
-    private func notify(_ changed: @escaping @MainActor @Sendable (Bool) -> Void,
+    private func notify(_ changed: (@MainActor @Sendable (Bool) -> Void)?,
                         connected: Bool, attempt id: UUID) {
         Task { @MainActor [weak self] in
             guard let self, self.connectionLock.withLock({
                 self.attempt == id && (self.connectedStream != nil) == connected
             }) else { return }
-            changed(connected)
+            #if os(iOS)
+            self.refreshGamepad()
+            #endif
+            changed?(connected)
         }
     }
 
@@ -109,6 +114,7 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         riAesKey16: Data,
         riAesIv16: Data,
         epoch: UUID = UUID(),
+        firstPresentation: (@MainActor @Sendable () -> Void)? = nil,
         connectionChanged: (@MainActor @Sendable (Bool) -> Void)? = nil
     ) {
         if playbackCookie != nil { stopSession() }
@@ -123,6 +129,7 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         self.watchOnly = watchOnly
         streamAudio.beginSession(watchOnly: watchOnly)
         video.begin()
+        video.onFirstPresentation = firstPresentation
         let mask = plan.formats
         let hdr = plan.hdr
 
@@ -155,18 +162,17 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
                 guard self.attempt == id, self.pendingStream == epoch else { return }
                 self.pendingStream = nil
                 if result == 0 { self.connectedStream = epoch }
-                else { self.connectionChanged = nil }
-                if let connectionChanged { self.notify(connectionChanged, connected: result == 0, attempt: id) }
+                else {
+                    AuroraMobileLog.shared.record("stream.start", .failed("moonlight_start"), .init("code", result))
+                    self.connectionChanged = nil
+                }
+                self.notify(connectionChanged, connected: result == 0, attempt: id)
             }
         })
     }
 
     public func setAudioMuted(_ muted: Bool) {
         streamAudio.setMuted(muted)
-    }
-
-    public func setStreamVolume(_ percent: Int) {
-        streamAudio.setVolume(percent)
     }
 
     public func setGyroAimingEnabled(_ enabled: Bool) {
@@ -220,7 +226,9 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         streamAudio.submit(opusPayload)
     }
 
-    public func onStageStatus(stage: Int32, errorCode: Int32, stageName: String) {}
+    public func onStageStatus(stage: Int32, errorCode: Int32, stageName: String) {
+        if errorCode != 0 { AuroraMobileLog.shared.streamStageFailure(stage, code: errorCode) }
+    }
 
     public func onRumble(controllerNumber: UInt16, lowFreq: UInt16, highFreq: UInt16) {
         guard !watchOnly else { return }
@@ -254,8 +262,15 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     public func confirmCadence(_ fps: Int32) { video.confirmCadence(fps) }
 
     public func prepareResize(width: Int32, height: Int32, fps: Int32) -> Bool {
+        prepareResize(width: width, height: height, fps: fps, chroma: nil)
+    }
+
+    var liveCodec: VideoCodecOption? { video.liveCodec }
+    var confirmedChromaFrame: Bool { video.confirmedChromaFrame }
+
+    func prepareResize(width: Int32, height: Int32, fps: Int32, chroma: VideoChroma?) -> Bool {
         connectionLock.withLock {
-            connectedStream != nil && video.prepareResize(width: width, height: height, fps: fps)
+            connectedStream != nil && video.prepareResize(width: width, height: height, fps: fps, chroma: chroma)
         }
     }
 
@@ -284,6 +299,14 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     public func sendRelativeMouse(dx: Int16, dy: Int16) {
         guard !watchOnly, dx != 0 || dy != 0 else { return }
         _ = AuroraNativeBridge.shared.sendMouseMove(dx: dx, dy: dy)
+    }
+
+    func sendAbsoluteMouse(x: Float, y: Float) {
+        guard !watchOnly else { return }
+        func coordinate(_ value: Float) -> Int16 {
+            Int16((min(1, max(0, value)) * 10000).rounded())
+        }
+        _ = aurora_ml_send_mouse_position(coordinate(x), coordinate(y), 10000, 10000)
     }
 
     public func sendMouseButton(button: UInt8, pressed: Bool) {
@@ -358,16 +381,73 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         }
     }
 
-    public func sendGamepadState(
+    #if os(iOS)
+    @MainActor private var controller: StreamController?
+    @MainActor private weak var padWindow: StreamClipboardFocusView?
+    @MainActor private var focusedEpoch: UUID?
+    @MainActor private var padEpoch: UUID?
+    @MainActor private var hardware = StreamPad()
+    @MainActor private var touch = StreamPad()
+    @MainActor private var sent = StreamPad()
+
+    @MainActor func focusGamepad(_ view: StreamClipboardFocusView, epoch: UUID?) {
+        guard epoch != nil || padWindow === view else { return }
+        if padWindow !== view { releaseGamepad() }
+        padWindow = epoch == nil ? nil : view
+        focusedEpoch = epoch
+        refreshGamepad()
+    }
+
+    @MainActor private func refreshGamepad() {
+        guard let epoch = focusedEpoch, !watchOnly, connected(to: epoch),
+              padWindow?.focused == true else { releaseGamepad(); return }
+        guard epoch != padEpoch else { return }
+        releaseGamepad()
+        padEpoch = epoch
+        controller = StreamController { [weak self] state in
+            guard let self, self.padEpoch == epoch else { return }
+            guard self.padWindow?.focused == true else { self.releaseGamepad(); return }
+            self.hardware = state
+            self.flushGamepad()
+        }
+    }
+
+    @MainActor private func releaseGamepad() {
+        controller?.stop()
+        controller = nil
+        hardware = StreamPad()
+        touch = StreamPad()
+        flushGamepad()
+        sent = StreamPad()
+        padEpoch = nil
+    }
+
+    @MainActor private func flushGamepad() {
+        let state = hardware.combined(with: touch)
+        guard let epoch = padEpoch, state != sent, !watchOnly, connected(to: epoch) else { return }
+        if AuroraNativeBridge.shared.sendGamepad(buttonFlags: state.flags, leftTrigger: state.lt,
+            rightTrigger: state.rt, lx: state.lx, ly: state.ly, rx: state.rx, ry: state.ry) {
+            sent = state
+        }
+    }
+    #endif
+
+    @MainActor public func sendGamepadState(
         buttonFlags: Int32,
         leftTrigger: UInt8,
         rightTrigger: UInt8,
         lx: Int16,
         ly: Int16,
         rx: Int16,
-        ry: Int16
+        ry: Int16,
+        epoch: UUID? = nil
     ) {
         guard !watchOnly else { return }
+        #if os(iOS)
+        guard let current = padEpoch, epoch == nil || current == epoch, padWindow?.focused == true else { return }
+        touch = StreamPad(flags: buttonFlags, lt: leftTrigger, rt: rightTrigger, lx: lx, ly: ly, rx: rx, ry: ry)
+        flushGamepad()
+        #else
         _ = AuroraNativeBridge.shared.sendGamepad(
             buttonFlags: buttonFlags,
             leftTrigger: leftTrigger,
@@ -377,9 +457,14 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
             rx: rx,
             ry: ry
         )
+        #endif
     }
 
     @MainActor public func stopSession() {
+        touchSurface?.cancelContacts()
+        #if os(iOS)
+        releaseGamepad()
+        #endif
         // Revoke callbacks before touching the media pipelines. Never take the
         // lifecycle lock while holding connectionLock (callbacks take both).
         if let playbackCookie { AuroraNativeBridge.shared.playback.stop(playbackCookie) }
@@ -387,6 +472,7 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         onStreamTerminated()
         streamAudio.stop()
         updateMotionUpdates(shouldRun: false)
+        video.onFirstPresentation = nil
         video.stop()
     }
 
@@ -397,7 +483,7 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     }
 }
 
-/// One ephemeral control session per request, with a paired client and a pinned PC.
+/// A pinned control session, scoped to one request or one stream startup.
 public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 
     public struct StreamLaunchSnapshot: Sendable {
@@ -413,19 +499,26 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
     private let identity: SecIdentity
     private let endpoint: AuroraTLSRoute
     private let lock = NSLock()
+    private var rejected = false
     private var verified = false
     private var presented = false
 
-    private init(pin: AuroraHostPin, identity: SecIdentity, endpoint: AuroraTLSRoute) {
+    init(pin: AuroraHostPin, identity: SecIdentity, endpoint: AuroraTLSRoute) {
         self.pin = pin
         self.identity = identity
         self.endpoint = endpoint
     }
 
-    private var authenticated: Bool {
+    var trustRejected: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return verified && presented
+        return rejected
+    }
+
+    var authenticated: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !rejected && verified && presented
     }
 
     public func urlSession(
@@ -444,12 +537,18 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         guard challenge.previousFailureCount == 0,
               !space.isProxy(), space.port == Int(endpoint.port),
               AuroraTLSRoute.literal(space.host) == endpoint.host else {
+            lock.lock()
+            rejected = true
+            lock.unlock()
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
         switch space.authenticationMethod {
         case NSURLAuthenticationMethodServerTrust:
             guard let trust = space.serverTrust, pin.verify(trust) else {
+                lock.lock()
+                rejected = true
+                lock.unlock()
                 completionHandler(.cancelAuthenticationChallenge, nil)
                 return
             }
@@ -467,6 +566,43 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         }
     }
 
+    /// Never shared across hosts or playback epochs. URLSession may reuse the
+    /// authenticated socket when the host supports keep-alive.
+    public final class StartupConnection: Sendable {
+        let host: String
+        let port: UInt16
+        let client: AuroraClientIdentity
+        let delegate: AuroraProtocolService
+        let session: URLSession
+
+        init?(host: String, port: UInt16 = 48984, pin: AuroraHostPin,
+              client: AuroraClientIdentity) {
+            guard let endpoint = AuroraTLSRoute.open(host: host, port: port) else { return nil }
+            self.host = host
+            self.port = port
+            self.client = client
+            let service = AuroraProtocolService(pin: pin, identity: client.identity, endpoint: endpoint)
+            delegate = service
+            session = URLSession(configuration: AuroraProtocolService.pinnedConfiguration(30),
+                                 delegate: service, delegateQueue: nil)
+        }
+
+        deinit {
+            session.invalidateAndCancel()
+            delegate.endpoint.close()
+        }
+    }
+
+    enum StreamAction {
+        case launch, resume, busy
+
+        // Only the paired server's current game determines the wire operation.
+        static func resolve(currentGame: Int, appID: Int) -> Self {
+            if currentGame == 0 { return .launch }
+            return currentGame == appID ? .resume : .busy
+        }
+    }
+
     public struct ServerInfo: Sendable {
         public let currentGame: Int
         public let uniqueId: String
@@ -477,6 +613,14 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         public let privacy: Bool
         public let privacyDisplayOff: Bool
         public let mac: String?
+        public let desktopAppID: Int
+        public let rtspBatch: Bool
+
+        func launchAppID(requested: Int?, continuing: Int?) -> Int {
+            if let continuing { return continuing }
+            if let requested { return requested }
+            return desktopAppID > 0 ? desktopAppID : AuroraDevice.desktopAppID
+        }
     }
 
     public static func probeServerInfo(host: String, port: Int = 48984, certSha256Hex: String,
@@ -489,11 +633,11 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
     }
 
     static func verifyGrant(host: String, pin: String, uuid: String?,
-                            client: AuroraClientIdentity) async throws -> ServerInfo {
+                            client: AuroraClientIdentity, startup: StartupConnection? = nil) async throws -> ServerInfo {
         let start = MobileMediaRoute.uptimeMs
         guard let response = await pinnedHTTP(host: host, httpsPort: 48984, certSha256Hex: pin,
             path: "serverinfo", query: "", method: "GET", body: nil, contentType: nil, timeoutSeconds: 4,
-            includeUniqueId: true, responseLimit: Int(AURORA_SERVERINFO_MAX_BYTES), client: client)
+            includeUniqueId: true, responseLimit: Int(AURORA_SERVERINFO_MAX_BYTES), client: client, startup: startup)
         else { throw AuroraTailnetGrant.Failure.unavailable }
         if response.status == 408 || response.status == 429 || response.status >= 500 {
             throw AuroraTailnetGrant.Failure.unavailable
@@ -506,29 +650,110 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
     }
 
     static func parsePairedServerInfo(_ data: Data, host: String, expectedUUID: String?, rtt: Int) -> ServerInfo? {
+        guard case let .paired(info) = classifyServerInfo(data, expectedUUID: expectedUUID, rtt: rtt)
+        else { return nil }
+        return info
+    }
+
+    enum StartupProbe: Sendable {
+        case paired(ServerInfo), unauthorized, mismatch, unavailable
+    }
+
+    typealias StartupResult = (probe: StartupProbe, connection: StartupConnection?)
+
+    // Only race read-only probes. Grant and launch are dispatched once, after
+    // cancellation has drained any in-flight certificate challenges.
+    static func selectStartup(_ candidates: [String], stagger: Duration = .milliseconds(200),
+                              probe: @escaping @Sendable (String, TimeInterval) async -> StartupResult) async -> StartupResult {
+        guard let first = candidates.first, !Task.isCancelled else { return (.unavailable, nil) }
+        guard candidates.count > 1 else { return await probe(first, 4) }
+        let fallback = candidates[1]
+        return await withTaskGroup(of: StartupResult?.self) { group in
+            group.addTask { await probe(first, Double(AURORA_ROUTE_PROBE_MS) / 1000) }
+            group.addTask {
+                try? await Task.sleep(for: stagger)
+                return nil
+            }
+            var completed = 0
+            var startedFallback = false
+            var winner: StartupResult?
+            while let event = await group.next() {
+                if Task.isCancelled { group.cancelAll(); return (.unavailable, nil) }
+                if let event {
+                    completed += 1
+                    switch event.probe {
+                    case .mismatch:
+                        group.cancelAll()
+                        return (.mismatch, nil)
+                    case .paired, .unauthorized:
+                        if winner == nil { winner = event }
+                        group.cancelAll()
+                    case .unavailable: break
+                    }
+                }
+                if completed == 2 { group.cancelAll(); break }
+                if winner == nil && !startedFallback {
+                    startedFallback = true
+                    group.addTask { await probe(fallback, 4) }
+                }
+            }
+            return winner ?? (.unavailable, nil)
+        }
+    }
+
+    static func startupConnection(host: String, pin: AuroraHostPin, client: AuroraClientIdentity) async -> StartupConnection? {
+        // Opening a tsnet forward is synchronous. Keep it off the UI actor.
+        guard !Task.isCancelled else { return nil }
+        return StartupConnection(host: host, pin: pin, client: client)
+    }
+
+    static func startupProbe(_ connection: StartupConnection, uuid: String, timeout: TimeInterval) async -> StartupProbe {
+        let start = MobileMediaRoute.uptimeMs
+        let reply = await pinnedHTTP(host: connection.host, httpsPort: Int(connection.port),
+            certSha256Hex: connection.delegate.pin.hex, path: "serverinfo", query: "", method: "GET",
+            body: nil, contentType: nil, timeoutSeconds: timeout, includeUniqueId: true,
+            responseLimit: Int(AURORA_SERVERINFO_MAX_BYTES), startup: connection)
+        if connection.delegate.trustRejected { return .mismatch }
+        guard let reply else { return .unavailable }
+        if reply.status == 401 || reply.status == 403 { return .unauthorized }
+        guard reply.status == 200 else { return .unavailable }
+        return classifyServerInfo(reply.data, expectedUUID: uuid, rtt: max(1, Int(MobileMediaRoute.uptimeMs - start)))
+    }
+
+    static func classifyServerInfo(_ data: Data, expectedUUID: String?, rtt: Int) -> StartupProbe {
         guard data.count <= Int(AURORA_SERVERINFO_MAX_BYTES), let xml = String(data: data, encoding: .utf8),
-              !xml.contains("<!DOCTYPE"), !xml.utf8.contains(0) else { return nil }
+              !xml.contains("<!DOCTYPE"), !xml.utf8.contains(0) else { return .unavailable }
         let parser = XMLParser(data: data)
         let response = PairedServerResponse()
         parser.shouldProcessNamespaces = true
         parser.shouldResolveExternalEntities = false
         parser.delegate = response
-        guard parser.parse(), parser.parserError == nil, response.valid else { return nil }
+        guard parser.parse(), parser.parserError == nil, response.valid else { return .unavailable }
+        if let expectedUUID, let claimed = response.fields["uniqueid"],
+           claimed.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != expectedUUID.lowercased() {
+            return .mismatch
+        }
+        if response.status == "401" || response.status == "403" { return .unauthorized }
+        guard response.status == "200" else { return .unavailable }
 
         let values: [UnsafeMutablePointer<CChar>?] = response.names.map { name in
             response.fields[name].flatMap { strdup($0) }
         }
         defer { for value in values { free(value) } }
         var info = aurora_serverinfo()
-        guard aurora_serverinfo_normalize(values, values.count, 0, 0, &info), info.paired else { return nil }
+        guard aurora_serverinfo_normalize(values, values.count, 0, 0, &info) else { return .unavailable }
         let uid = String(cString: info.id)
-        guard UUID(uuidString: uid) != nil,
-              expectedUUID == nil || uid.lowercased() == expectedUUID?.lowercased() else { return nil }
-        return ServerInfo(currentGame: Int(info.current_game),
+        guard UUID(uuidString: uid) != nil else { return .mismatch }
+        if !info.paired {
+            return response.fields["PairStatus"]?.trimmingCharacters(in: .whitespacesAndNewlines) == "0"
+                ? .unauthorized : .unavailable
+        }
+        return .paired(ServerInfo(currentGame: Int(info.current_game),
                           uniqueId: uid.lowercased(), hostname: String(cString: info.hostname),
                           rttMs: rtt, appVersion: String(cString: info.app_version),
                           codecSupport: info.codecs, privacy: info.privacy, privacyDisplayOff: info.display_off,
-                          mac: info.mac.map { String(cString: $0) })
+                          mac: info.mac.map { String(cString: $0) },
+                          desktopAppID: Int(info.desktop_app_id), rtspBatch: info.rtsp_batch))
     }
 
     // Only accept a single, direct child for each identity field. In particular a comment,
@@ -536,6 +761,7 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
     private final class PairedServerResponse: NSObject, XMLParserDelegate {
         var fields = [String: String]()
         var valid = true
+        var status: String?
         private var depth = 0
         private var text = ""
         let names = (0..<aurora_serverinfo_count()).map { String(cString: aurora_serverinfo_name($0)) }
@@ -545,7 +771,8 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
                     qualifiedName: String?, attributes attributeDict: [String: String]) {
             depth += 1
             if depth == 1 {
-                valid = (namespaceURI ?? "").isEmpty && elementName == "root" && attributeDict["status_code"] == "200"
+                valid = (namespaceURI ?? "").isEmpty && elementName == "root"
+                status = attributeDict["status_code"]
             } else if depth == 2 && (namespaceURI ?? "").isEmpty && names.contains(elementName) {
                 if fields[elementName] != nil { valid = false }
                 reading = elementName
@@ -573,37 +800,24 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         }
     }
 
-    public static func queryAppList(
-        host: String,
-        httpsPort: Int = 48984,
-        certSha256Hex: String
-    ) async -> [(id: Int, title: String, isDesktop: Bool, hdrSupported: Bool)] {
-        guard let data = await sendPinnedControl(
-            host: host,
-            httpsPort: httpsPort,
-            certSha256Hex: certSha256Hex,
-            path: "applist",
-            query: "",
-            method: "GET",
-            includeUniqueId: true
-        ), let xml = String(data: data, encoding: .utf8) else {
-            return []
-        }
-        var results: [(Int, String, Bool, Bool)] = []
-        var searchRange = xml.startIndex..<xml.endIndex
-        while let appStart = xml.range(of: "<App>", range: searchRange),
-              let appEnd = xml.range(of: "</App>", range: appStart.upperBound..<xml.endIndex) {
-            let chunk = String(xml[appStart.upperBound..<appEnd.lowerBound])
-            if let idStr = extractTag(xml: chunk, tag: "ID"),
-               let idVal = Int(idStr),
-               let title = extractTag(xml: chunk, tag: "AppTitle") {
-                let hdr = extractTag(xml: chunk, tag: "IsHdrSupported") == "1"
-                let isDesk = title.caseInsensitiveCompare("Desktop") == .orderedSame
-                results.append((idVal, title, isDesk, hdr))
-            }
-            searchRange = appEnd.upperBound..<xml.endIndex
-        }
-        return results
+    // Reserve controller zero for hot-plug in every touch mode, including resume.
+    static func launchFields(width: Int, height: Int, fps: Int, hdrEnabled: Bool,
+                             yuv444Enabled: Bool, muteHostSpeakers: Bool, surround51: Bool) -> String? {
+        let capacity = Int(AURORA_LAUNCH_FIELDS_SIZE)
+        var fields = [CChar](repeating: 0, count: capacity)
+        guard aurora_mobile_launch_fields(&fields, capacity, Int32(clamping: width), Int32(clamping: height),
+                                         Int32(clamping: fps), hdrEnabled, yuv444Enabled, muteHostSpeakers,
+                                         surround51, 1) else { return nil }
+        return String(cString: fields)
+    }
+
+    // Preserve the core's legacy offer. A hint can fill a missing request
+    // parameter, never change a returned RTSP endpoint.
+    static func launchExtensions(core: String, advertised: Bool) -> String {
+        guard advertised, !core.split(separator: "&").contains(where: {
+            $0.prefix(while: { $0 != "=" }) == "auroraBatch"
+        }) else { return core }
+        return core + "&auroraBatch=1"
     }
 
     public static func launchOrResumeApp(
@@ -620,16 +834,13 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         muteHostSpeakers: Bool = true,
         resume: Bool = false,
         safetySessionID: String? = nil,
-        timeoutSeconds: TimeInterval = 30
+        timeoutSeconds: TimeInterval = 30,
+        rtspBatchAdvertised: Bool = false,
+        startup: StartupConnection? = nil
     ) async -> StreamLaunchSnapshot? {
         if let safetySessionID, !SessionSafetyBinding.validID(safetySessionID) { return nil }
         let safetyQuery = safetySessionID.map { "&auroraSafetySession=\($0)" } ?? ""
-        var resolvedAppId = appId
-        if resolvedAppId <= 0 {
-            let apps = await queryAppList(host: host, httpsPort: httpsPort, certSha256Hex: certSha256Hex)
-            resolvedAppId = (apps.first(where: \.isDesktop) ?? apps.first)?.id ?? 1
-        }
-
+        let resolvedAppId = appId > 0 ? appId : AuroraDevice.desktopAppID
         var riKey = Data(count: 16)
         _ = riKey.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
         let riKeyHex = riKey.map { String(format: "%02x", $0) }.joined()
@@ -638,14 +849,13 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         var idBe = riKeyId.bigEndian
         withUnsafeBytes(of: &idBe) { riIv.replaceSubrange(0..<4, with: $0) }
 
-        let capacity = Int(AURORA_LAUNCH_FIELDS_SIZE)
-        var fields = [CChar](repeating: 0, count: capacity)
-        guard aurora_mobile_launch_fields(&fields, capacity, Int32(clamping: width), Int32(clamping: height),
-                                         Int32(clamping: fps), hdrEnabled, yuv444Enabled, muteHostSpeakers,
-                                         surround51, -1) else { return nil }
-        let query = "appid=\(resolvedAppId)\(String(cString: fields))" +
+        guard let fields = launchFields(width: width, height: height, fps: fps, hdrEnabled: hdrEnabled,
+                                        yuv444Enabled: yuv444Enabled, muteHostSpeakers: muteHostSpeakers,
+                                        surround51: surround51) else { return nil }
+        let query = "appid=\(resolvedAppId)\(fields)" +
             "&rikey=\(riKeyHex)&rikeyid=\(riKeyId)" +
-            safetyQuery + AuroraNativeBridge.shared.launchQueryParameters()
+            safetyQuery + launchExtensions(core: AuroraNativeBridge.shared.launchQueryParameters(),
+                                           advertised: rtspBatchAdvertised)
 
         guard let respData = await sendPinnedControl(
             host: host,
@@ -655,7 +865,7 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
             query: query,
             method: "GET",
             timeoutSeconds: timeoutSeconds,
-            includeUniqueId: true
+            includeUniqueId: true, startup: startup
         ), let xml = String(data: respData, encoding: .utf8) else {
             return nil
         }
@@ -696,7 +906,13 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         guard parser.parse(), parser.parserError == nil, response.depth == 0,
               let url0 = withUnsafePointer(to: &response.reply, { reply in
                   aurora_launch_url(reply, response.status, resume).map { String(cString: $0) }
-              }) else { return nil }
+              }) else {
+            if let code = Int32(response.status), code != 200 {
+                AuroraMobileLog.shared.record("stream.launch", .failed("host_status"),
+                                              .init("stage", resume ? "resume" : "launch"), .init("code", code))
+            }
+            return nil
+        }
         return StreamLaunchSnapshot(sessionUrl0: url0, riKey16: riKey, riIv16: riIv,
                                     safetySessionID: safetySessionID, resolvedAppID: resolvedAppId)
     }
@@ -719,6 +935,18 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         // Only the shared builder can supply the legacy create query.
         guard !Task.isCancelled, let request = command.requestFields(),
               var reply = await pinnedPost(request.path, request.query) else { return nil }
+        defer {
+            if !Task.isCancelled, !(200...299).contains(reply.status) {
+                AuroraMobileLog.shared.record("display.http", .failed("http_status"),
+                                              .display(command), .init("code", reply.status))
+            }
+        }
+        if case .configure(let plan) = command, plan.chroma != nil, [400, 404].contains(reply.status) {
+            // Explicit protocol rejection is terminal. Never retry without chroma.
+            guard !Task.isCancelled, reply.data.count <= displaySnapshotLimit,
+                  let result = DisplayInventory.parse(reply.data), result.rejected else { return nil }
+            return result
+        }
         if reply.status == 404 {
             guard !Task.isCancelled, !request.legacy.isEmpty,
                   let legacy = DisplayInventory.Command.list.requestFields(),
@@ -741,12 +969,15 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         body: Data? = nil,
         contentType: String? = nil,
         timeoutSeconds: TimeInterval = 6.0,
-        includeUniqueId: Bool = false
+        includeUniqueId: Bool = false, startup: StartupConnection? = nil
     ) async -> Data? {
-        guard let (code, data) = await pinnedResponse(host: host, httpsPort: httpsPort,
+        guard let (code, data, _) = await pinnedHTTP(host: host, httpsPort: httpsPort,
             certSha256Hex: certSha256Hex, path: path, query: query, method: method, body: body,
-            contentType: contentType, timeoutSeconds: timeoutSeconds, includeUniqueId: includeUniqueId),
-              (200...299).contains(code) else { return nil }
+            contentType: contentType, timeoutSeconds: timeoutSeconds, includeUniqueId: includeUniqueId, startup: startup) else { return nil }
+        guard (200...299).contains(code) else {
+            AuroraMobileLog.shared.controlFailure(endpoint: path, httpStatus: code)
+            return nil
+        }
         if path == "aurora-privacy-appearance", method == "POST",
            aurora_privacy_save_result(Int32(code), nil, data.count) != Int32(AURORA_PRIVACY_SAVED) {
             return nil
@@ -803,28 +1034,23 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         guard let info = await pinnedHTTP(host: host, httpsPort: 48984, certSha256Hex: binding.pin,
             path: "serverinfo", query: "", method: "GET", body: nil, contentType: nil,
             timeoutSeconds: timeout, includeUniqueId: true, responseLimit: Int(AURORA_SERVERINFO_MAX_BYTES),
-            client: identity), info.status == 200,
-            parsePairedServerInfo(info.data, host: host, expectedUUID: binding.hostUUID, rtt: 0) != nil
+            client: identity) else { return nil }
+        guard info.status == 200 else {
+            // A server error is not evidence that the client needs another grant.
+            return (info.status == 204 ? 502 : info.status, Data())
+        }
+        guard parsePairedServerInfo(info.data, host: host, expectedUUID: binding.hostUUID, rtt: 0) != nil
         else { return nil }
         let remaining = timeout - (ProcessInfo.processInfo.systemUptime - start)
+        // Pairing was verified. A transfer timeout does not require another grant.
         guard remaining > 0, let reply = await pinnedHTTP(host: host, httpsPort: 48984, certSha256Hex: binding.pin,
             path: "aurora-wallpaper", query: query, method: "GET", body: nil, contentType: nil,
             timeoutSeconds: remaining, includeUniqueId: false, responseLimit: Int(AURORA_WALLPAPER_MAX_BYTES),
-            client: identity) else { return nil }
+            client: identity) else { return (408, Data()) }
         return (reply.status, reply.data)
     }
 
-    private static func pinnedHTTP(
-        host: String, httpsPort: Int, certSha256Hex: String, path: String, query: String,
-        method: String, body: Data?, contentType: String?, timeoutSeconds: TimeInterval,
-        includeUniqueId: Bool, responseLimit: Int? = nil, client: AuroraClientIdentity? = nil
-    ) async -> (status: Int, data: Data, apply: String?)? {
-        guard !Task.isCancelled, let pin = AuroraHostPin(certSha256Hex),
-              let port = UInt16(exactly: httpsPort), port > 0,
-              let identity = try? (client ?? AuroraClientIdentity.loadOrCreate()).identity,
-              let route = AuroraTLSRoute.open(host: host, port: port) else { return nil }
-        defer { route.close() }
-        let delegate = AuroraProtocolService(pin: pin, identity: identity, endpoint: route)
+    static func pinnedConfiguration(_ timeoutSeconds: TimeInterval) -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForResource = timeoutSeconds
         configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
@@ -832,8 +1058,45 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.connectionProxyDictionary = [:]
-        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
+        return configuration
+    }
+
+    private static func pinnedHTTP(
+        host: String, httpsPort: Int, certSha256Hex: String, path: String, query: String,
+        method: String, body: Data?, contentType: String?, timeoutSeconds: TimeInterval,
+        includeUniqueId: Bool, responseLimit: Int? = nil, client: AuroraClientIdentity? = nil,
+        startup: StartupConnection? = nil
+    ) async -> (status: Int, data: Data, apply: String?)? {
+        guard !Task.isCancelled, let pin = AuroraHostPin(certSha256Hex),
+              let port = UInt16(exactly: httpsPort), port > 0 else { return nil }
+        let delegate: AuroraProtocolService
+        let session: URLSession
+        if let startup {
+            guard startup.host == host, startup.port == port, startup.delegate.pin == pin,
+                  !startup.delegate.trustRejected,
+                  client == nil || client?.certificateDER == startup.client.certificateDER else { return nil }
+            delegate = startup.delegate
+            session = startup.session
+        } else {
+            guard let identity = try? (client ?? AuroraClientIdentity.loadOrCreate()).identity,
+                  let route = AuroraTLSRoute.open(host: host, port: port) else { return nil }
+            delegate = AuroraProtocolService(pin: pin, identity: identity, endpoint: route)
+            session = URLSession(configuration: pinnedConfiguration(timeoutSeconds), delegate: delegate, delegateQueue: nil)
+        }
+        let route = delegate.endpoint
+        defer {
+            if startup == nil {
+                session.invalidateAndCancel()
+                route.close()
+            }
+        }
+        // A shared session has the longer launch resource budget. Bound the
+        // entire probe even when response bytes keep resetting the idle timer.
+        let deadline: Task<Void, Never>? = startup != nil && path == "serverinfo" ? Task {
+            do { try await Task.sleep(for: .seconds(timeoutSeconds)) } catch { return }
+            if !Task.isCancelled { session.invalidateAndCancel() }
+        } : nil
+        defer { deadline?.cancel() }
         let formatted = route.host.contains(":") ? "[\(route.host)]" : route.host
         let uid = UserDefaults.standard.string(forKey: "aurora.client.uniqueid") ?? {
             let fresh = (0..<8).map { _ in String(format: "%02X", UInt8.random(in: 0...255)) }.joined()
@@ -883,6 +1146,9 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
                   let code = (response as? HTTPURLResponse)?.statusCode else { return nil }
             return (code, data, nil)
         } catch {
+            if !Task.isCancelled, let failure = error as? URLError {
+                AuroraMobileLog.shared.controlFailure(endpoint: path, error: failure)
+            }
             return nil
         }
     }

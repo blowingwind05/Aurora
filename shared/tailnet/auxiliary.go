@@ -29,9 +29,10 @@ type auxiliaryLease struct {
 }
 
 type presencePublisher struct {
-	template atomic.Pointer[[presenceSize]byte]
-	account  nodeAccount
-	stop     func()
+	inquiries chan<- peerInquiry
+	template  atomic.Pointer[[presenceSize]byte]
+	account   nodeAccount
+	stop      func()
 }
 
 func (n *embeddedNode) handleAux(ctx context.Context, method string, raw json.RawMessage) (any, error) {
@@ -42,6 +43,7 @@ func (n *embeddedNode) handleAux(ctx context.Context, method string, raw json.Ra
 			Owner   tailcfg.UserID       `json:"owner"`
 			NodeID  tailcfg.StableNodeID `json:"nodeId"`
 			Packet  []byte               `json:"packet"`
+			Notify  bool                 `json:"notify"`
 		}
 		if err := decodeParams(raw, &args); err != nil {
 			return nil, err
@@ -60,7 +62,11 @@ func (n *embeddedNode) handleAux(ctx context.Context, method string, raw json.Ra
 		if err != nil {
 			return nil, err
 		}
-		if err := n.publishPresence(snapshot, args.Packet); err != nil {
+		var sink chan peerInquiry
+		if args.Notify {
+			sink, _ = ctx.Value(inquirySinkKey{}).(chan peerInquiry)
+		}
+		if err := n.publishPresence(snapshot, args.Packet, sink); err != nil {
 			return nil, err
 		}
 		return map[string]bool{"enabled": true}, nil
@@ -194,8 +200,8 @@ func (n *embeddedNode) stopPublisher() {
 	}
 }
 
-func (n *embeddedNode) publishPresence(snapshot *nodeSnapshot, template []byte) error {
-	if n.publisher != nil && n.publisher.account == snapshot.account {
+func (n *embeddedNode) publishPresence(snapshot *nodeSnapshot, template []byte, sink chan<- peerInquiry) error {
+	if n.publisher != nil && n.publisher.account == snapshot.account && n.publisher.inquiries == sink {
 		packet := [presenceSize]byte(template)
 		n.publisher.template.Store(&packet)
 		return nil
@@ -222,7 +228,7 @@ func (n *embeddedNode) publishPresence(snapshot *nodeSnapshot, template []byte) 
 
 	ctx, cancel := context.WithCancel(n.ctx)
 	var workers sync.WaitGroup
-	pub := &presencePublisher{account: snapshot.account}
+	pub := &presencePublisher{account: snapshot.account, inquiries: sink}
 	packet := [presenceSize]byte(template)
 	pub.template.Store(&packet)
 	pub.stop = func() {
@@ -242,14 +248,26 @@ func (n *embeddedNode) publishPresence(snapshot *nodeSnapshot, template []byte) 
 					return
 				}
 				addr, ok := source.(*net.UDPAddr)
-				if !ok || !validPresence(request[:count], 1) ||
-					!n.allowInbound(pub.account, addr.AddrPort().Addr().Unmap()) {
+				if !ok || addr.Port <= 0 || !validPresence(request[:count], 1) {
+					continue
+				}
+				ip := addr.AddrPort().Addr().Unmap()
+				peer := n.inboundPeer(pub.account, ip)
+				if peer == "" {
 					continue
 				}
 				reply := *pub.template.Load()
 				copy(reply[presenceKind+1:presenceNonceEnd], request[presenceKind+1:presenceNonceEnd])
 				_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
 				_, _ = conn.WriteTo(reply[:], source)
+				// A busy desktop must never stall the responder. Dropped
+				// notifications are covered by the independent fallback.
+				if sink != nil {
+					select {
+					case sink <- peerInquiry{"presence-inquiry", string(pub.account.id), string(peer), ip.String()}:
+					default:
+					}
+				}
 			}
 		})
 	}

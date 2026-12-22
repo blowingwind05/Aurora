@@ -32,6 +32,11 @@ struct MobileMediaRoute: Sendable {
         let port: UInt16
     }
 
+    static func startupCandidates(lan: String?, tailnet: String?) -> [String] {
+        candidates(lan: lan.flatMap { MobileAddressKind($0) == .lan ? $0 : nil },
+                   tailnet: tailnet.flatMap { MobileAddressKind($0) == .tailnetNode ? $0 : nil })
+    }
+
     static func candidates(lan: String?, tailnet: String?) -> [String] {
         (0...1).compactMap { index -> String? in
             switch aurora_route_initial(lan != nil, tailnet != nil, UInt32(index)) {
@@ -40,6 +45,15 @@ struct MobileMediaRoute: Sendable {
             default: return nil
             }
         }
+    }
+
+    static func powerRoutes(active: String?, lan: String?, tailnet: String?) -> [String] {
+        var routes = candidates(lan: lan, tailnet: tailnet)
+        if let active, !active.isEmpty {
+            routes.removeAll { $0 == active }
+            routes.insert(active, at: 0)
+        }
+        return routes
     }
 
     static func open(_ host: String) async -> Self? {

@@ -314,12 +314,15 @@ void sessionControl(const QString &directory)
     const QJsonObject defaults{
         {"clipboardSync", QJsonObject{{"value", true}, {"writable", true}}},
         {"autoUnlock", QJsonObject{{"value", false}, {"writable", true}}},
-        {"resolution", "host"}, {"fps", "60"}, {"bitrate", "10000"}, {"video-codec", "auto"},
+        {"resolution", "host"}, {"fps", "60"}, {"chroma", "420"}, {"bitrate", "10000"}, {"video-codec", "auto"},
         {"hdr", "off"}, {"performance-overlay", "off"}, {"audio-config", "stereo"},
         {"audio-on-host", "off"}, {"mute-on-focus-loss", "off"}, {"absolute-mouse", "on"},
         {"mouse-buttons-swap", "off"}, {"reverse-scroll-direction", "off"}, {"display-mode", "windowed"}
     };
     CHECK(fresh.sessionControlSnapshot() == defaults);
+    CHECK(!fresh.launchOptions().contains("chroma"));
+    CHECK((SessionControlChange{"chroma", "444"}.isVideoSetting()));
+    CHECK(!(SessionControlChange{"chroma", "422"}.isVideoSetting()));
     CHECK(!QFileInfo::exists(directory));
 
     for (const auto &line : {QString(), QStringLiteral("aurora-stream-setting/2\tfps\t30"),

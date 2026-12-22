@@ -4,6 +4,7 @@
 #include "PresenceProbe.h"
 
 #include <QObject>
+#include <QSet>
 
 class QUdpSocket;
 
@@ -61,10 +62,14 @@ public:
 
     // Requests always complete asynchronously, including empty target sets and bind failures.
     quint64 probeLan();
-    quint64 probePeers(const QList<QHostAddress> &targets);
+    quint64 probePeers(const QList<QHostAddress> &targets, bool retry = true);
     void cancelScan(quint64 requestId);
 
 signals:
+    // The trace is a short digest of the random probe, never a peer identifier.
+    void probeHandled(const QByteArray &trace, bool allowed, bool built, bool sent, int error, bool hosting);
+    void peerInquiry(const QString &peerId);
+    void firstReply(quint64 requestId, const Aurora::Presence::Response &reply);
     void scanFinished(quint64 requestId, const Aurora::Presence::ScanResult &result);
 
 private:

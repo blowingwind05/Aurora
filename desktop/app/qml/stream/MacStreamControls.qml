@@ -46,15 +46,36 @@ StreamPanel {
     // The native toolbar connects to this signal when loading the panel.
     signal releaseMouseRequested()
 
+    // The native toolbar masks all three writable flags while applying a setting.
+    // Only retain previously advertised capabilities for an active, editable session.
+    property var qualityAccess: ({})
+    onControlStateChanged: {
+        const state = controlState
+        if (state.canReleaseMouse === false || state.inputWritable === false) {
+            qualityAccess = ({})
+            return
+        }
+        const editable = state.canReleaseMouse === true && state.inputWritable === true
+        if (editable && state.videoSettingsPending) return
+        // With a live limit and editable preferences the native toolbar masks
+        // bitrateWritable during status reads and automatic encoder writes.
+        const encoderBusy = editable && state.settingsWritable === true
+            && state.bitrateWritable === false && state.liveVideoBitrateLimit > 0
+            && qualityAccess.bitrateWritable === true
+        qualityAccess = {settingsWritable: state.settingsWritable, canConfigureChroma: state.canConfigureChroma,
+            bitrateWritable: state.bitrateWritable || encoderBusy, encoderBusy: encoderBusy}
+    }
     StreamControlPreferences {
         id: controlPreferences
+        chromaWritable: menu.qualityAccess.canConfigureChroma === true
         values: Object.assign({}, menu.controlState.preferences || {}, menu.controlState.companion ? {
             "auto-unlock": menu.controlState.companion.autoUnlockEnabled ? "on" : "off",
             "clipboard-sync": menu.controlState.companion.clipboardEnabled ? "on" : "off"
         } : {})
         writable: menu.controlState.settingsWritable === true
         inputWritable: menu.controlState.inputWritable === true
-        bitrateWritable: menu.controlState.bitrateWritable === true
+        qualityWritable: menu.qualityAccess.settingsWritable === true
+        bitrateWritable: qualityWritable && menu.qualityAccess.bitrateWritable === true
         bitrateMaximum: menu.controlState.bitrateMaximum || 150000
     }
 
@@ -78,12 +99,14 @@ StreamPanel {
         readonly property bool fullScreen: menu.fullScreen
         readonly property bool canSetFullScreen: true
         readonly property bool canDisconnect: true
+        readonly property QtObject qualitySession: menu.controlState.preferences && menu.controlState.canReleaseMouse !== false ? menu : null
+        readonly property bool asyncAdaptive: true
         readonly property var preferences: controlPreferences.settings
         readonly property bool videoSettingsApplyDuringSession: menu.controlState.canReconfigure === true
         readonly property bool inputSettingsApplyDuringSession: menu.controlState.inputSettingsApplyDuringSession !== false
         readonly property var pendingPreferences: menu.controlState.pendingPreferences || ({})
         readonly property bool videoSettingsPending: menu.controlState.videoSettingsPending === true
-        readonly property bool bitratePending: menu.controlState.bitratePending === true
+        readonly property bool bitratePending: menu.controlState.bitratePending === true || menu.qualityAccess.encoderBusy === true
         readonly property string bitrateError: menu.controlState.bitrateError || ""
         readonly property string videoSettingsErrorKey: menu.controlState.videoSettingsErrorKey || ""
         readonly property int liveVideoBitrateLimit: menu.controlState.liveVideoBitrateLimit || 0
@@ -98,6 +121,7 @@ StreamPanel {
         function fullScreenRequested(enabled) { menu.toggleFullscreenRequested() }
         function disconnectRequested() { menu.disconnectRequested() }
         function resolutionRequested(value) { menu.settingRequested("resolution", value) }
+        function chromaRequested(value) { menu.settingRequested("chroma", value) }
         function frameRateRequested(value) { menu.settingRequested("fps", String(value)) }
         function bitrateRequested(value) { menu.bitrateRequested(value) }
         readonly property bool adaptiveBitrateEnabled: companion.adaptiveBitrateEnabled !== false

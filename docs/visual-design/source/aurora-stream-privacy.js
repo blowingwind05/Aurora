@@ -25,6 +25,7 @@ let saved = defaultChoice;
 let editorTrigger;
 let draft = defaultChoice;
 let mode = 'off';
+let requestedMode = null;
 let switching = null;
 let saving = false;
 let modeFailed = false;
@@ -51,13 +52,12 @@ function renderSafety() {
   const showDisplayOff = scenario.value !== 'no-display-off';
   for (const button of modeButtons) {
     button.hidden = button.dataset.privacyMode === 'display-off' && !showDisplayOff;
-    button.disabled = !active || !supported || switching !== null;
-    button.setAttribute('aria-pressed', String(supported && button.dataset.privacyMode === mode));
+    button.disabled = !active || !supported;
+    button.setAttribute('aria-pressed', String(supported && button.dataset.privacyMode === (requestedMode ?? mode)));
   }
   openEditor.disabled = !active || !editable || switching !== null;
   const state = safety.querySelector('[data-privacy-state]');
-  state.textContent = switching !== null ? '正在切换隐私模式…'
-    : modeFailed ? '未能切换，已保留当前模式。可重试。' : '';
+  state.textContent = modeFailed ? '未能切换，已保留当前模式。可重试。' : '';
   state.dataset.state = switching !== null ? 'pending' : modeFailed ? 'error' : '';
   state.hidden = !state.textContent;
   const capability = safety.querySelector('[data-privacy-capability]');
@@ -110,11 +110,14 @@ function select(choice) {
 for (const button of modeButtons) {
   button.addEventListener('click', () => {
     const next = button.dataset.privacyMode;
-    if (mode === next) return;
+    if ((requestedMode ?? mode) === next) return;
+    clearTimeout(switching);
+    requestedMode = next;
     modeFailed = false;
     switching = setTimeout(() => {
       modeFailed = scenario.value === 'mode-failed';
       if (!modeFailed) mode = next;
+      requestedMode = null;
       switching = null;
       renderSafety();
     }, 500);
@@ -199,6 +202,7 @@ save.addEventListener('click', () => {
 
 scenario.addEventListener('change', () => {
   clearTimeout(switching);
+  requestedMode = null;
   switching = null;
   mode = 'off';
   modeFailed = false;
@@ -206,6 +210,7 @@ scenario.addEventListener('change', () => {
 });
 session.addEventListener('preview-session-closed', () => {
   clearTimeout(switching);
+  requestedMode = null;
   switching = null;
   mode = 'off';
   modeFailed = false;

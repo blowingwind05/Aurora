@@ -10,7 +10,9 @@
 artifacts/
 dist/
 desktop/bin/
+/obj/
 desktop/obj/
+mobile/ios/obj/
 mobile/obj/
 mobile/android/.gradle/
 mobile/android/.kotlin/
@@ -26,3 +28,5 @@ mobile/ios/*.xcodeproj/
 *.app/
 tests/windows-visual/bin/
 tests/windows-visual/obj/
+
+/.local/

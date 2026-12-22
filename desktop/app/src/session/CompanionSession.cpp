@@ -3,6 +3,9 @@
 #include "aurora_session.h"
 #include <QDebug>
 #include <QJsonArray>
+#include <QPointer>
+#include <QUuid>
+#include <utility>
 
 namespace Aurora::Session {
 namespace {
@@ -25,14 +28,9 @@ const char *safeConnectionError(const QString &error)
 CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin, QSslConfiguration identity,
                                    LocalClipboardAdapter local, LocalSecretStore &store, DeviceSecretKey key,
                                    AutoUnlockController::SendUnlockSecret send, AutoUnlockController::SendUnlockWake wake)
-    : client_(std::move(address), port, std::move(pin), std::move(identity)),
-      clipboard_(std::move(local), {
-          [this](RemoteClipboardTransport::ReadDone done) {
-              client_.readClipboard([done](QString text, QString error) { done(error, text); });
-          },
-          [this](const QString &text, RemoteClipboardTransport::WriteDone done) {
-              client_.writeClipboard(text, [done](bool, QString error) { done(error); });
-          }}),
+    : makeEndpoint_(local.endpoint),
+      client_(std::move(address), port, std::move(pin), std::move(identity)),
+      clipboard_(std::move(local), {}),
       unlock_(store, [this](AutoUnlockController::LockReply reply) {
           client_.lockState([reply](CompanionClient::LockState state, QString error) {
               reply(state.locked, state.supported, state.focusSupported, state.passwordFocused,
@@ -40,6 +38,37 @@ CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin
           });
       }, std::move(send), std::move(wake)), key_(std::move(key))
 {
+    pump_.setSingleShot(true);
+    connect(&pump_, &QTimer::timeout, this, [this] { pumpClipboard(); });
+    retry_.setSingleShot(true);
+    connect(&retry_, &QTimer::timeout, this, &CompanionSession::applyPreferences);
+    connect(&client_, &CompanionClient::clipboardChanged, this, &CompanionSession::receiveClipboard);
+    connect(&client_, &CompanionClient::clipboardBlock, this,
+            [this](const QString &id, qint64 offset, const QByteArray &bytes) {
+        if (id != incoming_) return;
+        // HTTP is streamed in bounded blocks. The endpoint decodes one complete
+        // PNG, while file data goes straight to the manifest-backed store.
+        if (png_) {
+            if (!acb_valid_chunk(itemSize_, downloadPng_.size(), offset, bytes.size()))
+                return clipboardFailure();
+            if (!offset) downloadPng_.reserve(int(itemSize_));
+            downloadPng_.append(bytes);
+            if (downloadPng_.size() < itemSize_) return;
+            pumpClipboard({{"chunk", QJsonObject{{"id",id}, {"offset",0}}}},
+                          std::exchange(downloadPng_, QByteArray{}));
+        } else {
+            pumpClipboard({{"chunk", QJsonObject{{"id",id}, {"offset",double(offset)}}}}, bytes);
+        }
+    });
+    connect(&client_, &CompanionClient::clipboardUploaded, this, [this](const QString &id) {
+        if (id == outgoing_) pumpClipboard({{"applied",id}});
+    });
+    connect(&client_, &CompanionClient::clipboardFailed, this, [this](const QString &id) {
+        if (id != incoming_ && id != outgoing_) return;
+        resetItem();
+        sendClipboard({{"reject",id}});
+        pumpClipboard({{"reject",id}});
+    });
     connect(&client_, &CompanionClient::connected, this, [this] {
         loggedConnectionErrors_.clear();
         client_.capabilities([this](QJsonObject caps, QString error) {
@@ -60,7 +89,7 @@ CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin
                 aurora_agent_feature(&features, name.constData(), name.size());
             }
             capabilitiesKnown_ = true;
-            clipboardSupported_ = features.clipboard;
+            clipboardSupported_ = makeEndpoint_ && caps.value("features").toArray().contains(QStringLiteral("clipboardV3"));
             lockSupported_ = features.lock_state;
             unlock_.setRemoteIsWindows(caps.value("os").toString().compare("windows", Qt::CaseInsensitive) == 0);
             connectionMessageTimer_.stop();
@@ -75,19 +104,6 @@ CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin
             qWarning() << "Companion connection failed:" << reason;
             reportConnectionFailure(tr("无法连接到被控端辅助服务"));
         }
-    });
-    connect(&clipboard_, &ClipboardSyncEngine::statusMessageChanged, this, [this] {
-        const auto message = clipboard_.statusMessage();
-        if (message == QStringLiteral("剪贴板文本超过 256 KB，已跳过同步"))
-            qWarning() << "Companion clipboard sync: clipboard text exceeds size limit";
-        else if (!message.isEmpty())
-            qWarning() << "Companion clipboard sync failed:" << safeConnectionError(message);
-        clipboardStatusTimer_.stop();
-        clipboardStatus_ = message.isEmpty() || message == QStringLiteral("剪贴板文本超过 256 KB，已跳过同步")
-            ? message : tr("无法同步剪贴板");
-        if (!message.isEmpty())
-            clipboardStatusTimer_.start();
-        emit stateChanged();
     });
     for (auto *timer : {&connectionMessageTimer_, &clipboardStatusTimer_, &unlockStatusTimer_}) {
         timer->setSingleShot(true);
@@ -138,6 +154,7 @@ CompanionSession::~CompanionSession()
     unlockStatusTimer_.stop();
     unlock_.resetSession();
     clipboardEnabled_ = unlockEnabled_ = false;
+    enableRichClipboard(false);
     clipboard_.setEnabled(false);
     client_.stop(); // Drain callbacks while their receivers still exist.
 }
@@ -188,9 +205,174 @@ void CompanionSession::setPreferences(bool clipboardEnabled, bool unlockEnabled)
     applyPreferences();
 }
 
+void CompanionSession::resetItem()
+{
+    client_.cancelTransfer();
+    outgoing_.clear();
+    incoming_.clear();
+    png_ = false;
+    downloadPng_.clear();
+    uploadBlock_.clear();
+    uploadOffset_ = 0;
+    itemSize_ = 0;
+}
+
+void CompanionSession::enableRichClipboard(bool enabled)
+{
+    if (!enabled) retry_.stop();
+    if (enabled == bool(endpoint_) || retry_.isActive()) return;
+    const auto generation = ++clipboardGeneration_;
+    pump_.stop();
+    resetItem();
+    session_.clear();
+    if (endpoint_) {
+        endpoint_->wake = {};
+        endpoint_->cancel();
+        endpoint_.reset();
+        if (client_.isReady())
+            client_.syncClipboard({{"stop",true}}, [](QJsonObject,QString){});
+        return;
+    }
+
+    // Snapshot the current revision before subscribing. Changes during the
+    // handshake are picked up only after the host grants a session.
+    endpoint_ = makeEndpoint_();
+    if (!endpoint_) return clipboardFailure();
+    endpoint_->wake = [this] { pump_.start(0); };
+    client_.subscribeClipboard([this,generation](QJsonObject result, QString error) {
+        if (generation != clipboardGeneration_ || !client_.isReady()) return;
+        if (!error.isEmpty()) return clipboardFailure();
+        session_ = result.value("session").toString();
+        pump_.start(0);
+    });
+}
+
+void CompanionSession::clipboardFailure()
+{
+    enableRichClipboard(false);
+    if (client_.isReady() && clipboardEnabled_ && videoReady_) retry_.start(1200);
+    clipboardStatus_ = tr("无法同步剪贴板");
+    clipboardStatusTimer_.start();
+    emit stateChanged();
+}
+
+void CompanionSession::sendClipboard(QJsonObject message)
+{
+    if (session_.isEmpty() || message.isEmpty()) return;
+    const auto generation = clipboardGeneration_;
+    client_.syncClipboard(message, [this,generation](QJsonObject result, QString error) {
+        if (generation != clipboardGeneration_ || !client_.isReady()) return;
+        if (!error.isEmpty()) return clipboardFailure();
+        receiveClipboard(result);
+    });
+}
+
+void CompanionSession::receiveClipboard(QJsonObject incoming)
+{
+    if (session_.isEmpty()) return;
+    if (!incoming.take("ok").toBool()) return clipboardFailure();
+    for (auto it = incoming.constBegin(); it != incoming.constEnd(); ++it) {
+        if (it.key() == "offer") continue;
+        if (it.key() == "cancel" && it.value().isBool()) continue;
+        if (it.key() != "pull" && it.key() != "applied" && it.key() != "reject" && it.key() != "offered")
+            return clipboardFailure();
+        const auto id = it.value().toString();
+        if (id.size() != 36 || QUuid(id).isNull()) return clipboardFailure();
+    }
+    if (incoming.value("cancel").toBool() || incoming.contains("offer")) resetItem();
+    if (incoming.contains("offer")) {
+        auto offer = incoming.value("offer").toObject();
+        const auto id = offer.value("id").toString();
+        if (id.size() != 36 || QUuid(id).isNull() || offer.contains("inline")) return clipboardFailure();
+        const auto size = offer.value("size").toDouble(-1);
+        if (size < 0 || size > (16LL << 30) || qint64(size) != size) return clipboardFailure();
+        incoming_ = id;
+        itemSize_ = qint64(size);
+        const auto kind = offer.value("kind").toString();
+        if (kind == "text") {
+            if (offer.size() != 4 || !offer.value("text").isString()) return clipboardFailure();
+            const auto text = offer.take("text").toString().toUtf8();
+            if (text.size() != itemSize_ || text.size() > ACB_MAX_BYTES)
+                return clipboardFailure();
+            offer.insert("inline", QString::fromLatin1(text.toBase64()));
+            incoming.insert("offer",offer);
+        } else if (kind == "png") {
+            if (offer.size() != 3 || !acb_valid_offer(ACB_PNG, itemSize_, -1)) return clipboardFailure();
+            png_ = true;
+        } else if (kind != "files" || offer.size() != 4 || !offer.value("entries").isArray()) {
+            return clipboardFailure();
+        }
+    }
+    if (incoming.contains("reject")) {
+        const auto id = incoming.value("reject").toString();
+        if (!id.isEmpty() && (id == outgoing_ || id == incoming_)) resetItem();
+        clipboardStatus_ = tr("剪贴板内容未能同步");
+        clipboardStatusTimer_.start();
+        QPointer<CompanionSession> guard(this);
+        emit stateChanged();
+        if (!guard) return;
+    }
+    incoming.remove("offered");
+    if (!incoming.isEmpty()) pumpClipboard(incoming);
+}
+
+void CompanionSession::pumpClipboard(const QJsonObject &incoming, QByteArray body)
+{
+    if (!endpoint_ || session_.isEmpty() || !client_.isReady()) return;
+    const auto generation = clipboardGeneration_;
+    auto endpoint = endpoint_;
+    QPointer<CompanionSession> guard(this);
+    auto message = endpoint->exchange(incoming, &body);
+    if (!guard || generation != clipboardGeneration_) return;
+    if (!message.take("ok").toBool()) return clipboardFailure();
+
+    // The endpoint's blocks are a local adapter only. Neither inline data nor
+    // chunk messages are ever sent over the control connection.
+    if (message.contains("offer") || message.value("cancel").toBool()) resetItem();
+    if (message.contains("offer")) {
+        auto offer = message.value("offer").toObject();
+        outgoing_ = offer.value("id").toString();
+        itemSize_ = qint64(offer.value("size").toDouble());
+        png_ = offer.value("kind") == "png";
+        const auto encoded = offer.take("inline");
+        if (offer.value("kind") == "text")
+            offer.insert("text",QString::fromUtf8(QByteArray::fromBase64(encoded.toString().toLatin1())));
+        message.insert("offer",offer);
+    }
+    const auto pull = message.take("pull").toString();
+    if (!pull.isEmpty() && pull == incoming_) client_.transferClipboard(session_, pull, itemSize_);
+
+    if (message.contains("chunk")) {
+        const auto chunk = message.take("chunk").toObject();
+        const auto id = chunk.value("id").toString();
+        if (id != outgoing_ || !uploadBlock_.isEmpty() || body.isEmpty() ||
+            chunk.value("offset").toDouble(-1) != double(uploadOffset_) ||
+            (png_ && body.size() != itemSize_)) return clipboardFailure();
+        uploadBlock_ = std::move(body);
+        if (!uploadOffset_) {
+            client_.transferClipboard(session_, id, itemSize_, [this,guard,generation,id](qint64 offset) -> QByteArray {
+                if (!guard || generation != clipboardGeneration_ || id != outgoing_) return {};
+                if (offset != uploadOffset_) return {};
+                if (uploadBlock_.isEmpty()) pumpClipboard();
+                if (!guard || generation != clipboardGeneration_ || id != outgoing_) return {};
+                // Keep TLS backpressure and cancellation even for a whole PNG.
+                auto bytes = png_ ? uploadBlock_.mid(int(offset), ACB_BLOCK_BYTES)
+                                  : std::exchange(uploadBlock_, QByteArray{});
+                uploadOffset_ += bytes.size();
+                if (uploadOffset_ == itemSize_) uploadBlock_.clear();
+                return bytes;
+            });
+        }
+    }
+    const auto rejected = message.value("reject").toString();
+    if (!rejected.isEmpty() && (rejected == incoming_ || rejected == outgoing_)) resetItem();
+    sendClipboard(message);
+}
+
 void CompanionSession::applyPreferences()
 {
-    clipboard_.setEnabled(clipboardEnabled_ && clipboardSupported_);
+    const bool clipboard = clipboardEnabled_ && clipboardSupported_;
+    enableRichClipboard(clipboard && videoReady_);
     unlock_.playbackReady(key_, unlockEnabled_, videoReady_ && lockSupported_);
     emit stateChanged();
 }

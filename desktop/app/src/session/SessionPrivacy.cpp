@@ -24,6 +24,16 @@ bool SessionSupervisor::matchesControlRoute(const SessionControlRoute &route) co
     }
 
     const Endpoint workerEndpoint{resolved_.address, quint16(resolved_.port)};
+    if (!checked && route.pinnedPlayback) {
+        if (!verifiesHostIdentity_ || resolved_.certificateSha256.size() != 32)
+            return false;
+        if (const auto *embedded = std::get_if<EmbeddedRoute>(&candidate_.route)) {
+            return lease_ && lease_->isValid() && route.checkedRelay &&
+                sameEndpoint(*route.checkedRelay, workerEndpoint) &&
+                sameEndpoint(selected.endpoint, {embedded->address, Discovery::BundledSunshinePort});
+        }
+        return !route.checkedRelay && sameEndpoint(selected.endpoint, workerEndpoint);
+    }
     if (!checked) {
         return selected.publicIpv6 && !selected.viaEmbeddedTailnet && !route.checkedRelay &&
             workerEndpoint.address.protocol() == QAbstractSocket::IPv6Protocol &&

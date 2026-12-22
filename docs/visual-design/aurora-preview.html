@@ -11,6 +11,8 @@
   <script src="source/aurora-preview-preferences.js" defer></script>
   <script src="source/aurora-desktop.js" defer></script>
   <script src="source/aurora-desktop-tooltip.js" defer></script>
+  <link rel="stylesheet" href="source/aurora-export-preview.css">
+  <script src="source/aurora-export-preview.js" defer></script>
 </head>
 <body>
 <div id="aurora-unified" data-provider-platform="windows" lang="zh-CN" aria-label="Aurora 主窗口视觉预览">
@@ -20,6 +22,14 @@
         <img class="logo" data-window-logo src="data:image/png;base64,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"" alt="">
         <span class="title-text"><span class="latin" lang="en">Aurora</span><span class="han">远程桌面</span></span>
       </div>
+      <button class="release-trigger" type="button" data-release aria-haspopup="dialog" hidden
+              aria-label="查看 0.9.0 更新详情" data-tooltip="查看 0.9.0 更新详情" data-tooltip-placement="bottom">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="10" fill="currentColor" class="release-disc"/>
+          <path class="release-arrow" d="M12 6.8v9.7m-4-4 4 4 4-4"/>
+          <circle class="release-progress" cx="12" cy="12" r="9" pathLength="100" transform="rotate(-90 12 12)"/>
+        </svg>
+      </button>
       <div class="caption" data-windows-only role="group" aria-label="窗口控制"><button type="button" class="project-caption-button" data-window-minimize aria-label="最小化"><i data-lucide="minus" aria-hidden="true"></i></button><button type="button" class="project-caption-button" data-window-maximize aria-label="最大化"><i data-lucide="square" aria-hidden="true"></i></button><button type="button" class="project-caption-button" data-window-close aria-label="关闭"><i data-lucide="x" aria-hidden="true"></i></button></div>
       <div class="caption mac-controls" data-macos-only role="group" aria-label="窗口控制">
         <button type="button" class="mac-control mac-close project-caption-button" data-window-close aria-label="关闭"></button>
@@ -46,6 +56,22 @@
           </button>
           <div class="nav-more-popover" id="aurora-nav-more" data-nav-more-panel role="group" aria-label="更多操作" hidden>
             <button type="button" data-project-updates><span class="update-check-icon" aria-hidden="true"><i data-lucide="refresh-cw" aria-hidden="true"></i></span><span data-update-label>检查更新</span></button>
+            <button type="button" data-export-logs><svg aria-hidden="true"
+  xmlns="http://www.w3.org/2000/svg"
+  width="16"
+  height="16"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" />
+  <path d="M14 2v5a1 1 0 0 0 1 1h5" />
+  <path d="M12 18v-6" />
+  <path d="m9 15 3 3 3-3" />
+</svg><span>导出日志</span></button>
             <a href="https://github.com/blowingwind05/Aurora" target="_blank" rel="noopener noreferrer"><i class="nav-github-icon" aria-hidden="true"></i><span>开源地址</span></a>
             <a href="https://github.com/blowingwind05/Aurora#从极光窗口开始" target="_blank" rel="noopener noreferrer"><i class="nav-support-icon" aria-hidden="true"></i><span>帮助</span></a>
             <button type="button" data-more-page="feedback"><i class="nav-feedback-icon" aria-hidden="true"></i><span>反馈</span></button>
@@ -96,7 +122,22 @@
                   <div class="device-tool-menu" id="aurora-device-tools-study" hidden>
                     <div data-device-tools-root>
                       <button type="button" data-device-copy-open aria-controls="aurora-device-tools-study-ip" aria-expanded="false"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg><span>复制 IP 地址</span><svg class="device-menu-icon device-menu-next" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-                      <div class="device-power-actions" role="group" aria-label="电源操作">
+                      <button type="button" data-device-unlock aria-haspopup="dialog"><svg class="device-menu-icon" aria-hidden="true"
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+  <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+</svg><span>自动解锁</span></button>
+                      <div class="device-power-actions" role="group" aria-label="设备控制">
+                        <button type="button" data-device-power="lock"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>锁屏</span></button>
                         <button type="button" data-device-power="restart"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg><span>重启</span></button>
                         <button type="button" data-device-power="shutdown"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.77.04" /></svg><span>关机</span></button>
                       </div>
@@ -129,7 +170,22 @@
                   <div class="device-tool-menu" id="aurora-device-tools-studio" hidden>
                     <div data-device-tools-root>
                       <button type="button" data-device-copy-open aria-controls="aurora-device-tools-studio-ip" aria-expanded="false"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg><span>复制 IP 地址</span><svg class="device-menu-icon device-menu-next" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-                      <div class="device-power-actions" role="group" aria-label="电源操作">
+                      <button type="button" data-device-unlock aria-haspopup="dialog"><svg class="device-menu-icon" aria-hidden="true"
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+  <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+</svg><span>自动解锁</span></button>
+                      <div class="device-power-actions" role="group" aria-label="设备控制">
+                        <button type="button" data-device-power="lock"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>锁屏</span></button>
                         <button type="button" data-device-power="restart"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg><span>重启</span></button>
                         <button type="button" data-device-power="shutdown"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.77.04" /></svg><span>关机</span></button>
                       </div>
@@ -160,7 +216,22 @@
                   <div class="device-tool-menu" id="aurora-device-tools-laptop" hidden>
                     <div data-device-tools-root>
                       <button type="button" data-device-copy-open aria-controls="aurora-device-tools-laptop-ip" aria-expanded="false"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg><span>复制 IP 地址</span><svg class="device-menu-icon device-menu-next" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-                      <div class="device-power-actions" role="group" aria-label="电源操作">
+                      <button type="button" data-device-unlock aria-haspopup="dialog"><svg class="device-menu-icon" aria-hidden="true"
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+  <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+</svg><span>自动解锁</span></button>
+                      <div class="device-power-actions" role="group" aria-label="设备控制">
+                        <button type="button" data-device-power="lock" aria-disabled="true" aria-label="锁屏（设备暂不可远程锁屏）" data-tooltip="设备暂不可远程锁屏"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>锁屏</span></button>
                         <button type="button" data-device-power="restart" aria-disabled="true" aria-label="重启（设备暂不可远程重启或关机）" data-tooltip="设备暂不可远程重启或关机"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg><span>重启</span></button>
                         <button type="button" data-device-power="shutdown" aria-disabled="true" aria-label="关机（设备暂不可远程重启或关机）" data-tooltip="设备暂不可远程重启或关机"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.77.04" /></svg><span>关机</span></button>
                       </div>
@@ -190,7 +261,22 @@
                   <div class="device-tool-menu" id="aurora-device-tools-living" hidden>
                     <div data-device-tools-root>
                       <button type="button" data-device-copy-open aria-controls="aurora-device-tools-living-ip" aria-expanded="false"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg><span>复制 IP 地址</span><svg class="device-menu-icon device-menu-next" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-                      <div class="device-power-actions" role="group" aria-label="电源操作">
+                      <button type="button" data-device-unlock aria-haspopup="dialog"><svg class="device-menu-icon" aria-hidden="true"
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+  <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+</svg><span>自动解锁</span></button>
+                      <div class="device-power-actions" role="group" aria-label="设备控制">
+                        <button type="button" data-device-power="lock" aria-disabled="true" aria-label="锁屏（设备离线）" data-tooltip="设备离线"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>锁屏</span></button>
                         <button type="button" data-device-power="restart" aria-disabled="true" aria-label="重启（设备离线）" data-tooltip="设备离线"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg><span>重启</span></button>
                         <button type="button" data-device-power="shutdown" aria-disabled="true" aria-label="关机（设备离线）" data-tooltip="设备离线"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.77.04" /></svg><span>关机</span></button>
                       </div>
@@ -484,14 +570,12 @@
             <section class="panel stream-section" aria-labelledby="aurora-stream-group-playback">
               <div class="group-head"><h3 id="aurora-stream-group-playback">音频播放</h3></div>
               <label class="setting-row"><span>串流时将目标电脑的扬声器静音</span><input class="switch" type="checkbox" role="switch" checked></label>
-              <label class="setting-row"><span>串流窗口失去焦点时静音</span><input class="switch" type="checkbox" role="switch"></label>
             </section>
           </div>
           <div class="stream-settings-list" role="tabpanel" id="aurora-panel-interface" aria-labelledby="aurora-tab-interface" hidden>
             <section class="panel stream-section" aria-labelledby="aurora-stream-window">
               <div class="group-head"><h3 id="aurora-stream-window">Aurora 窗口</h3></div>
               <label class="setting-row"><span>关闭窗口时</span><select class="field" data-window-close-mode><option value="resident" selected>最小化到托盘</option><option value="exit">退出极光</option></select></label>
-              <label class="setting-row"><span>自适应码率</span><input class="switch" type="checkbox" role="switch" data-adaptive-bitrate checked></label>
               <label class="setting-row" data-windows-only><span>全屏时顶边呼出顶栏</span><input class="switch" type="checkbox" role="switch" data-fullscreen-top-bar checked></label>
             </section>
             <section class="panel stream-section" aria-labelledby="aurora-stream-group-language-window">
@@ -551,6 +635,36 @@
         </section>
       </main>
     </div>
+    <dialog class="device-password" aria-labelledby="device-password-heading">
+      <header><h2 id="device-password-heading">自动解锁</h2>
+      </header>
+      <label>锁屏时自动解锁<input class="switch" type="checkbox" role="switch"></label>
+      <div class="device-secret-field">
+        <input type="password" aria-label="解锁密码" placeholder="输入锁屏密码或 PIN" autocomplete="off">
+        <button type="button" class="icon-button" data-password-eye aria-label="显示密码"><img src="assets/icons/lucide/eye.svg" width="17" height="17" alt=""></button>
+      </div>
+      <footer><button type="button" data-password-clear>清除密码</button>
+        <button type="button" class="button" data-password-close>取消</button>
+        <button type="button" class="button primary" data-password-save>保存</button></footer>
+    </dialog>
+    <dialog class="release-dialog" aria-labelledby="release-title" aria-describedby="release-version">
+      <div class="release-head">
+        <img width="44" height="44" alt="" src="assets/brand/Aurora-transparent-512.png">
+        <div><h2 id="release-title">发现新版本</h2><p id="release-version">Aurora 0.8.0 <span aria-hidden="true">→</span> <strong>0.9.0</strong></p></div>
+      </div>
+      <section class="release-notes">
+        <h3>更新内容</h3>
+        <ul>
+          <li>支持公网 IPv6 直连，网络变化时自动切换路线。</li>
+          <li>精简声音设置，保留采集音量调节。</li>
+          <li>修复串流窗口顶部偶尔出现蓝边的问题。</li>
+        </ul>
+      </section>
+      <div class="release-actions">
+        <button type="button" class="button" data-release-later>稍后</button>
+        <button type="button" class="button primary" data-release-now>更新并重启</button>
+      </div>
+    </dialog>
     <div class="update-notice" role="status" aria-atomic="true">
       <div class="update-notice-card" data-update-notice>
         <i class="update-notice-check" aria-hidden="true"></i>

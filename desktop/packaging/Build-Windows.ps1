@@ -9,12 +9,16 @@ param(
     [string] $VirtualDisplayDriverDirectory,
     [switch] $SkipVirtualDisplayDriver,
     [switch] $Setup,
+    [string] $PatchBaseDirectory,
     [string] $InnoSetupCompiler,
     [string] $OutputDirectory,
     [string] $OpenSsl3BinDir
 )
 
 $ErrorActionPreference = 'Stop'
+$localRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../.local'))
+$localQt = Join-Path $localRoot 'toolchains/qt/6.6.3/msvc2019_64/bin/qmake.exe'
+if (!$PSBoundParameters.ContainsKey('Qmake') -and (Test-Path -LiteralPath $localQt)) { $Qmake = $localQt }
 $desktop = Split-Path -Parent $PSScriptRoot
 if (-not $IsWindows -or $env:VSCMD_ARG_TGT_ARCH -ne 'x64' -or
     -not (Get-Command cl.exe -CommandType Application -ErrorAction SilentlyContinue)) {
@@ -44,6 +48,8 @@ if (-not (Test-Path -LiteralPath (Join-Path $qtPackage "Qt${qtMajor}Config.cmake
 }
 
 if ($Setup -or $includeHostService) {
+    $localInno = Join-Path $localRoot 'toolchains/inno/ISCC.exe'
+    if (!$InnoSetupCompiler -and (Test-Path -LiteralPath $localInno)) { $InnoSetupCompiler = $localInno }
     if (-not $InnoSetupCompiler) {
         $compiler = Get-Command ISCC.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($compiler) { $InnoSetupCompiler = $compiler.Source }
@@ -66,7 +72,7 @@ $gamepadInstallerSha256 = '89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C
 if ($GamepadInstaller) {
     $GamepadInstaller = (Resolve-Path -LiteralPath $GamepadInstaller).Path
 } else {
-    $GamepadInstaller = Join-Path $desktop "obj/ViGEmBus/$gamepadInstallerName"
+    $GamepadInstaller = Join-Path $localRoot "deps/ViGEmBus/$gamepadInstallerName"
     if (-not (Test-Path -LiteralPath $GamepadInstaller -PathType Leaf)) {
         $null = New-Item -ItemType Directory -Path (Split-Path -Parent $GamepadInstaller) -Force
         $temporaryInstaller = $GamepadInstaller + '.' + [Guid]::NewGuid().ToString('N') + '.download'
@@ -94,7 +100,7 @@ if ($SkipVirtualDisplayDriver -and $VirtualDisplayDriverDirectory) {
 $virtualDisplay = $null
 if (-not $SkipVirtualDisplayDriver) {
     $virtualDisplay = & (Join-Path $PSScriptRoot 'Get-VirtualDisplayDriver.ps1') `
-        -CacheDirectory (Join-Path $desktop 'obj/MttVDD-26.12.3') `
+        -CacheDirectory (Join-Path $localRoot 'deps/MttVDD-26.12.3') `
         -VirtualDisplayDriverDirectory $VirtualDisplayDriverDirectory
 }
 
@@ -107,7 +113,7 @@ if ((Test-Path -LiteralPath $output) -or (Test-Path -LiteralPath ($output + '-se
 # Keep the build path short for MSVC's generated Qt object paths.
 $build = Join-Path $desktop ('obj/w-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 $buildVirtualDisplay = if ($virtualDisplay) { 'ON' } else { 'OFF' }
-& $cmake -S $desktop -B $build -G $generator '-DCMAKE_BUILD_TYPE=Release' `
+& $cmake -S $desktop -B $build -G $generator '-DCMAKE_BUILD_TYPE=Release' '-DCMAKE_EXE_LINKER_FLAGS=/Brepro' `
     "-DCMAKE_PREFIX_PATH=$qtPrefix" "-DQT_DIR=$qtPackage" "-DQt${qtMajor}_DIR=$qtPackage" `
     "-DAURORA_BUILD_VIRTUAL_DISPLAY_SETUP=$buildVirtualDisplay"
 if ($LASTEXITCODE -ne 0) { throw 'Configuring the native Aurora launcher failed.' }
@@ -230,19 +236,35 @@ try { $program = $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
 
 $checksums = Join-Path $PSScriptRoot 'Artifact-Checksums.ps1'
-& $checksums -Path $output | Out-Null
+if (!$Setup) { & $checksums -Path $output | Out-Null }
 if ($Setup) {
     $setupOutput = $output + '-setup'
     $overlaySource = Join-Path $desktop 'runtime/host/privacy-overlay'
     $overlayBuild = Join-Path $build 'privacy-overlay'
     $overlayBin = Join-Path $overlayBuild 'bin'
     & $cmake -S $overlaySource -B $overlayBuild -G $generator '-DCMAKE_BUILD_TYPE=Release' `
-        '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded' "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=$overlayBin"
+        '-DCMAKE_EXE_LINKER_FLAGS=/Brepro' '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded' "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=$overlayBin"
     if ($LASTEXITCODE -ne 0) { throw 'Configuring the native privacy overlay failed.' }
     & $cmake --build $overlayBuild --config Release --target AuroraPrivacyOverlay
     if ($LASTEXITCODE -ne 0) { throw 'Building the native privacy overlay failed.' }
     $overlay = Join-Path $overlayBin 'AuroraPrivacyOverlay.exe'
     $overlayHash = (Get-FileHash -LiteralPath $overlay -Algorithm SHA256).Hash
+
+    # Include non-staged system inputs. The service ZIP and portable Inno
+    # wrapper carry timestamps, so compare the actual staged service files.
+    $systemInputs = foreach ($path in @($overlay, "$PSScriptRoot/Install-PrivacyOverlay.ps1",
+        "$PSScriptRoot/Install-HostService.ps1", "$PSScriptRoot/PrivacyOverlaySetup.issinc",
+        "$PSScriptRoot/AuroraSetup.iss")) {
+        (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    }
+    # The standalone service executable was removed from the stage after embedding.
+    if ($includeHostService) {
+        $systemInputs += (Get-FileHash -LiteralPath $serviceBinary -Algorithm SHA256).Hash
+    }
+    $systemHash = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes(($systemInputs -join '')))
+    [ordered]@{ version = $auroraVersion; system = [Convert]::ToHexString($systemHash) } |
+        ConvertTo-Json -Compress | Set-Content -LiteralPath "$output/AuroraWindows.json" -Encoding utf8
+    & $checksums -Path $output | Out-Null
 
     # Both Setup and Uninstall carry the same code. No installed script is executed.
     $provisioning = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'Install-PrivacyOverlay.ps1'))
@@ -283,9 +305,20 @@ try { $program = $reader.ReadToEnd() } finally { $reader.Dispose() }
         if ($installer.Key -eq 'AuroraSetup') { $compilerArgs += $applicationSetupDefines + $hostSetupDefines }
         & $InnoSetupCompiler @compilerArgs $script | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "$($installer.Key) compilation failed ($LASTEXITCODE)." }
-        $setupPackage = Join-Path $setupOutput "$($installer.Key).exe"
+        $leaf = if ($installer.Key -eq 'AuroraSetup') { "Aurora-$auroraVersion-Setup.exe" } else { "$($installer.Key).exe" }
+        $setupPackage = Join-Path $setupOutput $leaf
         & $checksums -Path $setupPackage | Out-Null
         Get-Item -LiteralPath $setupPackage
+        if ($installer.Key -eq 'AuroraSetup' -and $PatchBaseDirectory) {
+            $from = & "$PSScriptRoot/New-WindowsPatch.ps1" -Base $PatchBaseDirectory -Target $output -Work $build
+            if ($from) {
+                & $InnoSetupCompiler @compilerArgs "/DAuroraPatchFrom=$from" "/DAuroraPatchDir=$build" $script | Out-Host
+                if ($LASTEXITCODE -ne 0) { throw "Patch compilation failed ($LASTEXITCODE)." }
+                $patch = Join-Path $setupOutput "Aurora-$from-to-$auroraVersion-Patch.exe"
+                & $checksums -Path $patch | Out-Null
+                Get-Item -LiteralPath $patch
+            }
+        }
     }
 }
 Get-Item -LiteralPath (Join-Path $output 'Aurora.exe')

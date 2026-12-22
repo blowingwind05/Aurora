@@ -34,6 +34,7 @@ inline std::string initialConfig()
 }
 
 inline constexpr char SettingsPath[] = "/api/config";
+inline constexpr char WallpaperPath[] = "/api/aurora/wallpaper";
 inline constexpr char PairingPath[] = "/api/pin";
 inline constexpr char GrantPath[] = "/api/aurora/client-grant";
 inline constexpr char ExpireGrantsPath[] = "/api/aurora/client-grant/expire";

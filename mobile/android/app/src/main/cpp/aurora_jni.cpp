@@ -450,6 +450,17 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeRequestIdr(
     aurora_ml_request_idr();
 }
 
+JNIEXPORT jboolean JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeTouchAvailable(
+    JNIEnv* env, jobject, jstring platform
+) {
+    const char* os = platform ? env->GetStringUTFChars(platform, nullptr) : nullptr;
+    if (!os) return JNI_FALSE;
+    const bool available = aurora_native_touch_available(os, aurora_ml_supports_native_touch());
+    env->ReleaseStringUTFChars(platform, os);
+    return available ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jint JNICALL
 Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeSendMouseMove(
     JNIEnv*, jobject, jint dx, jint dy
@@ -602,11 +613,18 @@ JNIEXPORT jintArray JNICALL
 Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeGetReceiveStats(
     JNIEnv* env, jobject
 ) {
-    int fpsHundredths = 0, receivedKbps = 0;
-    if (!aurora_ml_get_receive_stats(&fpsHundredths, &receivedKbps)) return nullptr;
-    const jint values[] = {fpsHundredths, receivedKbps};
-    jintArray out = env->NewIntArray(2);
-    if (out) env->SetIntArrayRegion(out, 0, 2, values);
+    aurora_network_sample_t sample{};
+    jint values[6 + AURORA_RTT_SAMPLES];
+    if (!aurora_ml_performance(&sample, values + 6)) return nullptr;
+    values[0] = sample.fpsHundredths;
+    values[1] = sample.receivedKbps;
+    values[2] = sample.rttMs;
+    values[3] = sample.lossHundredths;
+    values[4] = sample.decodeUs;
+    values[5] = sample.poor;
+    constexpr jsize count = sizeof(values) / sizeof(values[0]);
+    jintArray out = env->NewIntArray(count);
+    if (out) env->SetIntArrayRegion(out, 0, count, values);
     return out;
 }
 

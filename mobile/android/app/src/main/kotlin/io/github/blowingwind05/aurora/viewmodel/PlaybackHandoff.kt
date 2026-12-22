@@ -22,8 +22,8 @@ internal data class PlaybackEndpoint(
 }
 
 internal fun ActiveStreamSession.canHandoff() =
-    connectionError == null && !switchingDisplay && pendingResolution == null && pendingFps == null &&
-        pendingBitrateKbps == null && !privacyBusy && !privacyRestoring && !editingVkLayout &&
+    choices.empty && safety.desired.isEmpty() && connectionError == null && !switchingDisplay && pendingResolution == null && pendingFps == null &&
+        pendingBitrateKbps == null && !changingAdaptive && !privacyBusy && !privacyRestoring && !editingVkLayout &&
         safety.changing == null && !safety.changingGain
 
 // Keep the original relay until commit. A tentative relay stays private until its

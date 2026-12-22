@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"tailscale.com/envknob"
 	"tailscale.com/ipn"
@@ -84,9 +85,11 @@ type MobileTailnetManager struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 
+	events        *pathEvents
 	metadataDirty bool
 	index         accountStoreIndex
 	activeNode    *embeddedNode
+	discovery     *mobileDiscovery
 	releaseDir    func()
 	nodeStarter   func(ctx context.Context, dir string) *embeddedNode
 	forwards      map[string]*activePortForward
@@ -144,11 +147,19 @@ func NewMobileTailnetManager(rootDir, deviceModel string) (*MobileTailnetManager
 
 	sanitizeMobileEnv(cleanRoot)
 	ctx, cancel := context.WithCancel(context.Background())
+	var events *pathEvents
+	if runtime.GOOS == "android" {
+		events = &pathEvents{}
+	}
 	m := &MobileTailnetManager{
+		events:  events,
 		rootDir: cleanRoot,
 		ctx:     ctx,
 		cancel:  cancel,
 		nodeStarter: func(ctx context.Context, dir string) *embeddedNode {
+			if events != nil {
+				return startLoggedNode(ctx, dir, mobileHostname(deviceModel), events.logf)
+			}
 			return startNamedNode(ctx, dir, mobileHostname(deviceModel))
 		},
 	}
@@ -227,6 +238,7 @@ func (m *MobileTailnetManager) saveIndexLocked() error {
 }
 
 func (m *MobileTailnetManager) unmountActiveNodeLocked() {
+	m.resetDiscoveryLocked()
 	m.closeAllPortForwardsLocked()
 	if m.activeNode != nil {
 		m.activeNode.close()
@@ -324,8 +336,31 @@ func (m *MobileTailnetManager) syncAccountMetadataLocked(status *ipnstate.Status
 	}
 }
 
+// This is an in-process JNI diagnostic queue, never a remote RPC.
+var relayEvents = make(chan relayEvent, 256)
+
 func (m *MobileTailnetManager) handleRPC(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	switch method {
+	case "trace-relay":
+		if relayObserver.Load() == nil {
+			var sink relaySink = func(e relayEvent) {
+				select {
+				case relayEvents <- e:
+				default:
+				}
+			}
+			relayObserver.Store(&sink)
+		}
+		batch := []relayEvent{}
+		for len(batch) < cap(relayEvents) {
+			select {
+			case event := <-relayEvents:
+				batch = append(batch, event)
+			default:
+				return batch, nil
+			}
+		}
+		return batch, nil
 	case "profiles":
 		if err := decodeParams(params, &struct{}{}); err != nil {
 			return nil, err
@@ -351,14 +386,20 @@ func (m *MobileTailnetManager) handleRPC(ctx context.Context, method string, par
 		}
 		st := result.(*ipnstate.Status)
 		m.syncAccountMetadataLocked(st)
+		peers := mobilePeers(st)
+		m.observeDiscoveryLocked(st, peers)
 		if method == "status" {
 			return st, nil
 		}
-		return map[string]any{
+		status := map[string]any{
 			"backendState": st.BackendState, "authUrl": st.AuthURL,
 			"activeId": m.index.ActiveID, "profiles": slices.Clone(m.index.Profiles),
-			"peers": mobilePeers(st),
-		}, nil
+			"peers": peers,
+		}
+		if m.events != nil {
+			status["pathEvents"] = m.events.drain(st)
+		}
+		return status, nil
 
 	case "switch-profile":
 		var args struct {
@@ -489,22 +530,59 @@ func (m *MobileTailnetManager) handleRPC(ctx context.Context, method string, par
 		}
 		res, err := m.activeNode.handle(ctx, method, params)
 		if err == nil {
+			m.resetDiscoveryLocked()
 			m.closeAllPortForwardsLocked()
 		}
 		return res, err
 
+	case "presence", "presence-warm", "presence-prime":
+		// A slow UDP peer must not serialize account polling or opening a stream.
+		m.mu.RLock()
+		node := m.activeNode
+		discovery := m.discovery
+		m.mu.RUnlock()
+		if node == nil {
+			return nil, errors.New("mobile tailnet node is not initialized")
+		}
+		probeCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(node.ctx, cancel)
+		defer stop()
+		if discovery != nil && !discovery.wait(probeCtx, params) {
+			return nil, ctx.Err()
+		}
+		budget := 650 * time.Millisecond
+		if method != "presence" {
+			budget = 2100 * time.Millisecond
+		}
+		var prepare func(context.Context, netip.Addr)
+		var path string
+		var elapsed int64
+		if method == "presence-prime" {
+			prepare = func(ctx context.Context, ip netip.Addr) {
+				start := time.Now()
+				path = primePath(ctx, node.client, ip)
+				elapsed = time.Since(start).Milliseconds()
+			}
+		}
+		res, err := node.probePresence(probeCtx, params, budget, prepare)
+		m.mu.RLock()
+		current := m.activeNode == node && node.ctx.Err() == nil
+		m.mu.RUnlock()
+		if current && method == "presence-prime" && (err == nil || errors.Is(err, errNoPresenceReply)) {
+			return map[string]any{"packet": res, "path": path, "ms": elapsed}, nil
+		}
+		if !current || errors.Is(err, errNoPresenceReply) {
+			return nil, nil
+		}
+		return res, err
 	default:
 		m.mu.RLock()
 		defer m.mu.RUnlock()
 		if m.activeNode == nil {
 			return nil, errors.New("mobile tailnet node is not initialized")
 		}
-		res, err := m.activeNode.handle(ctx, method, params)
-		if method == "presence" && errors.Is(err, errNoPresenceReply) {
-			// An online Tailscale device may have no Aurora publisher.
-			return nil, nil
-		}
-		return res, err
+		return m.activeNode.handle(ctx, method, params)
 	}
 }
 

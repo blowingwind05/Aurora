@@ -47,6 +47,23 @@ final class AuroraStreamResizeTests: XCTestCase {
         barrier.displayed(6) { _, _ in XCTFail("Cancelled"); return true }
     }
 
+    @MainActor func testSameSizeChromaRollbackNeverConfirmsFromDimensions() async throws {
+        let video = AuroraStreamVideo()
+        video.begin()
+        defer { video.stop() }
+        video.setup(format: 1, fps: 60, width: 128, height: 96)
+        XCTAssertTrue(video.prepareResize(width: 128, height: 96, fps: 60, chroma: .c444))
+        XCTAssertTrue(video.armResize(generation: 3, firstFrame: 10, width: 128, height: 96, fps: 60))
+        XCTAssertFalse(video.confirmedChromaFrame)
+        XCTAssertTrue(video.finishResize(applied: false))
+        XCTAssertTrue(video.prepareResize(width: 128, height: 96, fps: 60, chroma: .c444))
+        XCTAssertFalse(video.confirmedChromaFrame)
+        var image: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, 128, 96, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                                           nil, &image), kCVReturnSuccess)
+        XCTAssertEqual(VideoChroma.output(try XCTUnwrap(image)), .c420)
+    }
+
     func testBothDecodedDimensionsMustMatch() throws {
         let format = AuroraResizeFormat(width: 128, height: 96, fps: 60)
         for (width, height) in [(128, 96), (128, 98), (130, 96)] {

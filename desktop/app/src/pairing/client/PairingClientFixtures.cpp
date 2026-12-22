@@ -332,6 +332,10 @@ void cachedClientGrant(const QString &, const QString &)
     const QDeadlineTimer deadline(5000);
     cache.remember(peer, hostPin, instance, clientPin, deadline);
     cache.noteSupport(peer, hostPin);
+    CHECK(cache.playbackDeadline(peer, hostPin, clientPin) == deadline);
+    CHECK(!cache.playbackDeadline(peer, hostPin, QByteArray(32, 'x')));
+    CHECK(!cache.playbackDeadline(peer, QByteArray(32, 'x'), clientPin));
+    CHECK(!cache.playbackDeadline("other", hostPin, clientPin));
     CHECK(cache.hasRecentGrant(peer) && cache.reuse(peer, hostPin, instance, clientPin) == deadline);
     CHECK(!cache.reuse(peer, hostPin, clientGrantInstance(QStringLiteral("host-restarted")), clientPin));
     CHECK(!cache.reuse(peer, hostPin, instance, {}));
@@ -339,8 +343,10 @@ void cachedClientGrant(const QString &, const QString &)
     CHECK(!cache.reuse(peer, QByteArray(32, 'j'), instance, clientPin));
 
     cache.forgetGrant(peer);
+    CHECK(!cache.playbackDeadline(peer, hostPin, clientPin));
     CHECK(cache.knowsPeer(peer) && !cache.hasRecentGrant(peer));
     cache.remember(peer, hostPin, instance, clientPin, QDeadlineTimer(0));
+    CHECK(!cache.playbackDeadline(peer, hostPin, clientPin));
     CHECK(!cache.hasRecentGrant(peer) && !cache.reuse(peer, hostPin, instance, clientPin));
     cache.clear();
     CHECK(!cache.knowsPeer(peer));
@@ -638,6 +644,17 @@ void startupGrant(const QString &runtime, const QString &certificate)
         TailnetExchange exchange(&helper);
         std::optional<Result> outcome;
         bool current = true;
+        int timingStarts = 0, timingEnds = 0;
+        bool validTiming = true;
+        QObject::connect(&exchange, &TailnetExchange::timing, &exchange,
+            [&](quint64, int attempt, int kind, bool embedded, int code, qint64 channel, qint64 offer,
+                qint64 reply, qint64 elapsed, qint64 total, int retry) {
+                const int index = code < 0 ? ++timingStarts : ++timingEnds;
+                validTiming &= attempt == index && embedded && kind == int(RequestKind::ClientGrant) &&
+                    total >= elapsed && (retry == 0 || retry == (attempt == 1 ? 500 : 2500));
+                if (code == int(Status::ClientGranted))
+                    validTiming &= channel >= 0 && offer >= 0 && reply >= 0;
+            });
         QObject::connect(&exchange, &TailnetExchange::finished, &exchange,
             [&outcome](quint64, const Result &result) { outcome = result; });
         fixture.request.kind = RequestKind::ClientGrant;
@@ -649,6 +666,7 @@ void startupGrant(const QString &runtime, const QString &certificate)
         }
         CHECK(waitFor([&] { return outcome.has_value(); }, 5500));
         CHECK(outcome->status == expected && dialTrace() == dialed);
+        CHECK(validTiming && timingStarts == dialed.size() && timingEnds == timingStarts);
         CHECK(fixture.trace() == QByteArray("proof\n").repeated(proofs));
         if (expected == Status::ClientGranted) {
             CHECK(outcome->pinnedSha256 == fixture.expectedPin);

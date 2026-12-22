@@ -11,8 +11,10 @@ The legacy path is `Aurora/Sunshine/Bundled/config/aurora-wallpaper.jpg`
 under the per-user data directory. `wallpaperPath()` exposes the full
 destination.
 
-Call `refreshIfAllowed(foreground && managedHostRunning)` from the desktop's
-foreground refresh. The caller owns those two conditions. A true return
+On macOS, call `refreshIfAllowed(true)` when the bundled host becomes
+ready and poll every 46 seconds while ready, including in the tray.
+Stop polling when the host leaves the ready state. Windows uses its
+service session publisher or the foreground gate for a local host. A true return
 schedules one `finished(HostWallpaperResult)` signal. The updater acquires
 the source path on the GUI thread, limits requests to one attempt every
 45 seconds, and runs conversion and atomic replacement on a private

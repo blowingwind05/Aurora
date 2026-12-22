@@ -45,7 +45,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 internal enum class StreamPage(val title: String) {
-    Home("远控菜单"), Video("画面"), Input("输入"), Audio("声音"), Privacy("隐私"), Safety("安全"),
+    Home("远控菜单"), Video("画面"), Input("输入"), Audio("声音"), Privacy("隐私"), Safety("安全"), Stats("性能统计"),
     Wallpaper("设置隐私屏保"), SendText("发送文字");
 
     val parent: StreamPage? get() = when (this) {
@@ -246,7 +246,9 @@ internal fun StreamDrawer(
                             },
                         )
                     }
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)),
+                    // Transient status bars overlay the video without pushing the menu down.
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.End))
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top)),
             ) {
                 if (current != StreamPage.Home) {
                     Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {

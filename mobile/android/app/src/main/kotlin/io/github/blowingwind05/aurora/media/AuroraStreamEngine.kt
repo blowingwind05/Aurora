@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.media
 
+import io.github.blowingwind05.aurora.diagnostics.TraceLog
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -10,6 +11,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
@@ -77,11 +79,19 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
     @Volatile private var audioTrack: AudioTrack? = null
     @Volatile private var watchOnlySession: Boolean = false
     @Volatile private var audioMuted: Boolean = false
-    @Volatile private var streamGain: Float = 0.8f
     @Volatile private var gyroManuallyEnabled: Boolean = false
 
     private val presentedFrames = AtomicLong(0L)
     private var launchGeneration = 0L
+    // Accessed under the engine monitor, reset once per transport start.
+    private var traceStart = 0L
+    private var tracedInput = false
+    private var tracedOutput = false
+    private var tracedPresentation = false
+    private var firstRendered: (() -> Unit)? = null
+    private var tracedDecodeFailure = false
+    private var tracedStarvation = false
+    private var statsLog: kotlinx.coroutines.Job? = null
     private var nativeStart: kotlinx.coroutines.Job? = null
     private var resize = ResizeBarrier()
     private var lastPtsUs = Long.MIN_VALUE
@@ -132,6 +142,13 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
     }
 
     companion object {
+        private fun profile444(mime: VideoCodecMime): Int? = when (mime) {
+            VideoCodecMime.AVC -> MediaCodecInfo.CodecProfileLevel.AVCProfileHigh444
+            VideoCodecMime.HEVC -> if (Build.VERSION.SDK_INT >= 37)
+                MediaCodecInfo.CodecProfileLevel.HEVCProfileMain444 else null
+            VideoCodecMime.AV1 -> null
+        }
+
         fun detectHardwareCodecs(): Pair<Boolean, Boolean> {
             val infos = runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos }.getOrNull().orEmpty()
             fun hasHw(mime: String): Boolean = infos.any { info ->
@@ -146,7 +163,10 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
 
     @Volatile private var launchCodec = VideoCodecMime.AVC
 
+    @Volatile private var launchHdr = false
+
     fun prepareVideo(plan: AuroraNative.VideoPlan) {
+        launchHdr = plan.hdr
         launchCodec = when (plan.codec) {
             3 -> VideoCodecMime.AV1
             2 -> VideoCodecMime.HEVC
@@ -183,6 +203,8 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         codecMime: VideoCodecMime,
     ): Boolean {
         releaseVideoDecoderOnly()
+        TraceLog.event("video", "configure", "codec" to codecMime.name,
+            "width" to width, "height" to height, "fps" to fps)
         var creating: MediaCodec? = null
         return runCatching {
             val format = MediaFormat.createVideoFormat(codecMime.mime, width, height).apply {
@@ -205,6 +227,13 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
             codec.setOnFrameRenderedListener({ source, ptsUs, _ ->
                 synchronized(this@AuroraStreamEngine) {
                     if (sessionRunning && source === videoCodec) {
+                        if (!tracedPresentation) {
+                            tracedPresentation = true
+                            val notify = firstRendered
+                            firstRendered = null
+                            notify?.invoke()
+                            TraceLog.event("video", "firstRendered", "ms" to (TraceLog.now() - traceStart))
+                        }
                         frameNumbers.remove(ptsUs)?.takeIf { it.releasedForRender }?.let { frame ->
                             val number = frame.number
                             val previous = lastPresentedNumber
@@ -218,6 +247,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
                 }
             }, Handler(Looper.getMainLooper()))
             codec.start()
+            TraceLog.event("video", "decoderStarted", "codec" to codecMime.name)
             videoCodec = codec
             _stats.value = _stats.value.copy(
                 codecName = codec.name,
@@ -226,6 +256,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
             )
             true
         }.getOrElse {
+            TraceLog.fault("video", "configure", it)
             videoCodec = null
             runCatching { creating?.release() }
             _stats.value = _stats.value.copy(active = false)
@@ -236,6 +267,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
     fun startRealMoonlightConnection(
         address: String,
         rtspUrl: String,
+        platform: String,
         appVersion: String = "7.1.431.-1",
         serverCodecSupport: Int = 0x30301,
         relayBasePort: Int = 0,
@@ -249,6 +281,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         riAesKey16: ByteArray,
         riAesIv16: ByteArray,
         remoteStream: Boolean = relayBasePort > 0,
+        onFirstRendered: (() -> Unit)? = null,
     ) {
         watchOnlySession = watchOnly
         val generation = synchronized(this) {
@@ -259,9 +292,20 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
             frameNumbers.clear()
             lastPresentedNumber = null
             pendingDisplay = null
+            traceStart = TraceLog.now()
+            tracedInput = false
+            tracedOutput = false
+            tracedPresentation = false
+            firstRendered = onFirstRendered
+            tracedDecodeFailure = false
+            tracedStarvation = false
+            pointer.reset()
             ++launchGeneration
         }
         nativeStart = scope.launch {
+            val started = TraceLog.now()
+            TraceLog.event("stream", "nativeStart", "peer" to TraceLog.peer(address),
+                "generation" to generation, "relayBridge" to (relayBasePort > 0), "remote" to remoteStream)
             val result = AuroraNative.startMoonlightSession(
                 address = address,
                 appVersion = appVersion,
@@ -281,9 +325,33 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
                 riAesIv16 = riAesIv16,
                 listener = this@AuroraStreamEngine,
             )
+            TraceLog.event("stream", "nativeResult", "generation" to generation,
+                "code" to result, "ms" to (TraceLog.now() - started))
             // A failed start need not issue onTerminated. Retire only its own pollers.
-            if (result != 0) synchronized(this@AuroraStreamEngine) {
-                if (generation == launchGeneration) sessionRunning = false
+            synchronized(this@AuroraStreamEngine) {
+                if (generation == launchGeneration && sessionRunning) {
+                    if (result == 0) {
+                        statsLog?.cancel()
+                        statsLog = scope.launch {
+                            var hadSample = false
+                            while (sessionRunning) {
+                                kotlinx.coroutines.delay(1000)
+                                val sample = AuroraNative.getReceiveStats()
+                                if (sample == null) {
+                                    if (hadSample) TraceLog.event("stream", "metrics", "error" to "stale")
+                                    hadSample = false
+                                    continue
+                                }
+                                hadSample = true
+                                TraceLog.event("stream", "metrics", "rttMs" to sample.rttMs,
+                                    "fps100" to sample.fpsHundredths, "kbps" to sample.receivedKbps,
+                                    "loss100" to sample.lossHundredths, "decodeUs" to sample.decodeUs, "poor" to sample.poor)
+                            }
+                        }
+                    }
+                    if (result != 0) sessionRunning = false
+                    else if (!watchOnlySession) pointer.confirm(AuroraNative.nativeTouchAvailable(platform))
+                }
             }
         }
     }
@@ -298,6 +366,8 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
             (videoFormat and 0x0F00) != 0 -> VideoCodecMime.HEVC
             else -> VideoCodecMime.AVC
         }
+        TraceLog.event("video", "negotiated", "codec" to mime.name, "surface" to (attachedSurface != null),
+            "width" to width, "height" to height, "fps" to fps)
         negotiatedCodec = mime
         negotiatedWidth = width
         negotiatedHeight = height
@@ -318,6 +388,11 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         hdrActive: Boolean,
     ): Int {
         if (!sessionRunning) return -1
+        if (!tracedInput) {
+            tracedInput = true
+            TraceLog.event("video", "firstInput", "ms" to (TraceLog.now() - traceStart),
+                "decoder" to (videoCodec != null), "surface" to (attachedSurface != null), "idr" to isIdr)
+        }
         if (attachedSurface == null && videoCodec == null) return -1
         when (resize.input(frameNumber, isIdr)) {
             ResizeBarrier.Input.DROP -> return 0
@@ -346,6 +421,9 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
                 val frame = QueuedFrame(frameNumber, System.nanoTime(), hostLatencyTenthMs / 10f, hdrActive)
                 codec.queueInputBuffer(inIdx, 0, annexBData.size, ptsUs, 0)
                 frameNumbers[ptsUs] = frame
+            } else if (!tracedStarvation) {
+                tracedStarvation = true
+                TraceLog.event("video", "inputUnavailable", "ms" to (TraceLog.now() - traceStart))
             }
 
             // Drain even on input starvation. An output may belong to an earlier input.
@@ -376,9 +454,18 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
                         )
                     }
                 }
+                if (render && !tracedOutput) {
+                    tracedOutput = true
+                    TraceLog.event("video", "firstOutput", "ms" to (TraceLog.now() - traceStart))
+                }
                 codec.releaseOutputBuffer(outIdx, render)
             }
             if (inIdx >= 0) 0 else -1
+        }.onFailure {
+            if (!tracedDecodeFailure) {
+                tracedDecodeFailure = true
+                TraceLog.fault("video", "decode", it)
+            }
         }.getOrDefault(-1)
         if (result != 0 && resize.switched) resize.decoderLost()
         return result
@@ -442,7 +529,9 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
                 configure(fmt, null, null, 0)
                 start()
             }
-        }
+        }.onSuccess {
+            TraceLog.event("audio", "ready", "rate" to sampleRate, "channels" to channels)
+        }.onFailure { TraceLog.fault("audio", "setup", it) }
     }
 
     override fun onAudioOpus(opusPacket: ByteArray) {
@@ -472,6 +561,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
     }
 
     override fun onStageEvent(stage: Int, stageName: String, errorCode: Int, completed: Boolean) {
+        TraceLog.event("stream", "stage", "stage" to stage, "code" to errorCode, "completed" to completed)
         _stats.value = _stats.value.copy(
             stageText = if (errorCode != 0) "$stageName 失败 ($errorCode)" else stageName
         )
@@ -481,13 +571,19 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         synchronized(this) {
             // Stop requests clear sessionRunning before entering native teardown.
             if (!sessionRunning) return
+            TraceLog.event("stream", "terminated", "code" to errorCode, "rendered" to tracedPresentation,
+                "ms" to (TraceLog.now() - traceStart))
             lostPlaybackTransport = hasRenderedFrame && RoutePolicy.transportLost(errorCode)
             sessionRunning = false
+            statsLog?.cancel()
+            pointer.reset()
+            gamepad.bind(null)
         }
         _stats.value = _stats.value.copy(active = false, stageText = "连接已断开 ($errorCode)")
     }
 
     override fun onConnectionStatus(status: Int) {
+        TraceLog.event("stream", "status", "code" to status)
         _stats.value = _stats.value.copy(poorConnection = status != 0)
     }
 
@@ -544,22 +640,35 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         updatePlaybackGain()
     }
 
-    fun setStreamVolume(percent: Int) {
-        streamGain = percent.coerceIn(0, 100) / 100f
-        updatePlaybackGain()
-    }
-
     private fun updatePlaybackGain() {
-        audioTrack?.setVolume(if (audioMuted) 0f else streamGain)
+        audioTrack?.setVolume(if (audioMuted) 0f else 1f)
     }
 
     fun setWatchOnly(watchOnly: Boolean) {
+        if (watchOnly) {
+            pointer.reset()
+            gamepad.bind(null)
+        }
         watchOnlySession = watchOnly
     }
 
     @Synchronized
     fun confirmCadence(fps: Int) {
         negotiatedFps = fps
+    }
+
+    @Synchronized
+    fun supports444(width: Int, height: Int, fps: Int): Boolean {
+        val mime = negotiatedCodec ?: return false
+        val codec = videoCodec ?: return false
+        if (launchHdr || !VideoSize(width, height, fps).valid()) return false
+        // Main10 does not imply RExt 10-bit, nor AV1 Main imply High.
+        val profile = profile444(mime) ?: return false
+        return runCatching {
+            val caps = codec.codecInfo.getCapabilitiesForType(mime.mime)
+            caps.profileLevels.any { it.profile == profile } &&
+                caps.videoCapabilities?.areSizeAndRateSupported(width, height, fps.toDouble()) == true
+        }.getOrDefault(false)
     }
 
     @Synchronized
@@ -594,11 +703,11 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
     private fun restoreVideo() = restartVideo(VideoSize(negotiatedWidth, negotiatedHeight, negotiatedFps))
 
     @Synchronized
-    fun finishResize(applied: Boolean) {
-        if (resize.target == null) return
+    fun finishResize(applied: Boolean): Boolean {
+        if (resize.target == null) return false
         val switched = resize.switched
         val confirmed = resize.finish(applied)
-        if (!sessionRunning) return
+        if (!sessionRunning) return false
         if (confirmed != null) {
             negotiatedWidth = confirmed.width
             negotiatedHeight = confirmed.height
@@ -607,6 +716,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
             if (switched || videoCodec == null) restoreVideo()
             AuroraNative.requestIdrFrame()
         }
+        return confirmed != null
     }
 
     fun armDisplaySwitchBarrier(generation: Int, firstFrame: Long) = synchronized(this) {
@@ -640,38 +750,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         AuroraNative.sendScrollHighRes(verticalUnits, horizontalUnits)
     }
 
-    fun sendNativeTouch(
-        eventType: Int,
-        pointerId: Int,
-        normX: Float,
-        normY: Float,
-        pressure: Float = 1f,
-        areaMajor: Float = 0.015f,
-    ) {
-        if (watchOnlySession) return
-        AuroraNative.sendTouch(eventType, pointerId, normX, normY, pressure, areaMajor, areaMajor)
-    }
-
-    fun sendStylusPen(
-        eventType: Int,
-        toolType: Int,
-        penButtons: Int,
-        normX: Float,
-        normY: Float,
-        pressure: Float,
-        tiltDeg: Int,
-    ) {
-        if (watchOnlySession) return
-        AuroraNative.sendPen(
-            eventType = eventType,
-            toolType = toolType,
-            penButtons = penButtons,
-            normX = normX,
-            normY = normY,
-            pressure = pressure,
-            tilt = tiltDeg.coerceIn(0, 90),
-        )
-    }
+    internal val pointer = StreamPointerInput()
 
     fun sendVirtualKey(vkCode: Int, pressed: Boolean, modifiers: Int = 0) {
         if (watchOnlySession) return
@@ -697,18 +776,12 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
     internal fun sendUtf8Text(bytes: ByteArray): Boolean =
         sessionRunning && !watchOnlySession && AuroraNative.sendUnlockUtf8(bytes) == 0
 
-    fun sendGamepadState(
-        buttonFlags: Int,
-        leftTrigger: Int,
-        rightTrigger: Int,
-        lx: Int,
-        ly: Int,
-        rx: Int,
-        ry: Int,
-    ) {
-        if (watchOnlySession) return
-        AuroraNative.sendGamepad(0, 1, buttonFlags, leftTrigger, rightTrigger, lx, ly, rx, ry)
-    }
+    internal val gamepad = StreamGamepadInput(
+        ready = { sessionRunning && hasRenderedFrame && !watchOnlySession },
+        send = { pad ->
+            AuroraNative.sendGamepad(0, 1, pad.flags, pad.lt, pad.rt, pad.lx, pad.ly, pad.rx, pad.ry)
+        },
+    )
 
     private fun releaseVideoDecoderOnly() {
         val old = videoCodec
@@ -759,9 +832,13 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
     }
 
     private fun stopTransport() {
+        gamepad.bind(null)
         synchronized(this) {
             lostPlaybackTransport = false
+            firstRendered = null
             sessionRunning = false
+            statsLog?.cancel()
+            pointer.reset()
             resize = ResizeBarrier()
             negotiatedCodec = null
             negotiatedWidth = 0

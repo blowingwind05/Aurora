@@ -218,7 +218,8 @@ static const char *const server_fields[] = {
     "uniqueid", "hostname", "PairStatus", "appversion", "GfeVersion", "mac",
     "AuroraEncoderStatus", "AuroraPower", "AuroraSessionPrivacy",
     "AuroraSessionPrivacyDisplayOff", "AuroraSessionDisplays", "AuroraDisplayWidth",
-    "AuroraDisplayHeight", "ServerCodecModeSupport", "state", "currentgame", "HttpsPort"
+    "AuroraDisplayHeight", "ServerCodecModeSupport", "state", "currentgame", "HttpsPort",
+    "AuroraDesktopAppId", "AuroraRtspBatch"
 };
 
 bool aurora_wallpaper_query(const char *revision, char *out, size_t capacity) {
@@ -463,6 +464,12 @@ bool aurora_serverinfo_normalize(char *const *values, size_t count, int32_t http
     info.hostname = server_trim(FIELD("hostname"), SIZE_MAX);
     if (!info.id || !info.hostname || !FIELD("PairStatus") || !FIELD("appversion")) return false;
     info.paired = server_is(FIELD("PairStatus"), "1");
+    if (info.paired) {
+        const char *app = FIELD("AuroraDesktopAppId");
+        if (app && app[0] >= '1' && app[0] <= '9')
+            info.desktop_app_id = server_number(FIELD("AuroraDesktopAppId"), INT32_MAX, 0);
+        info.rtsp_batch = server_is(FIELD("AuroraRtspBatch"), "1");
+    }
     info.probing = server_is(FIELD("AuroraEncoderStatus"), "probing");
     info.power = server_is(FIELD("AuroraPower"), "1");
     info.privacy = server_is(FIELD("AuroraSessionPrivacy"), "1");

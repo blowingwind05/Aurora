@@ -235,6 +235,7 @@ public:
         url_.setPort(port);
         switch (endpoint) {
         case Endpoint::Config: url_.setPath(QString::fromLatin1(SettingsPath)); break;
+        case Endpoint::Wallpaper: url_.setPath(QString::fromLatin1(WallpaperPath)); break;
         case Endpoint::PendingPairings:
         case Endpoint::PairApproval: url_.setPath(QString::fromLatin1(PairingPath)); break;
         case Endpoint::ClientGrant: url_.setPath(QString::fromLatin1(GrantPath)); break;
@@ -489,6 +490,29 @@ void HostAdminClient::finishOperation(Completion &completion, Result result)
 {
     busy_ = false;
     completion(std::move(result));
+}
+
+bool HostAdminClient::publishWallpaper(const QByteArray &jpeg, ApprovalStillCurrent stillCurrent)
+{
+    if (QThread::currentThread() != thread() || wallpaperBusy_ || jpeg.size() > 512 * 1024 ||
+        !stillCurrent || !stillCurrent())
+        return false;
+
+    const auto digest = QCryptographicHash::hash(jpeg, QCryptographicHash::Sha256);
+    if (digest == publishedDigest_)
+        return false;
+
+    wallpaperBusy_ = true;
+    // If the response is lost, the service may still have applied this write.
+    publishedDigest_.clear();
+    const QJsonObject payload{{QStringLiteral("jpeg"), QString::fromLatin1(jpeg.toBase64())}};
+    send(Endpoint::Wallpaper, QJsonDocument(payload).toJson(QJsonDocument::Compact),
+        [this, digest](Result result) {
+            wallpaperBusy_ = false;
+            if (result)
+                publishedDigest_ = digest;
+        }, std::move(stillCurrent));
+    return true;
 }
 
 bool HostAdminClient::readConfig(Completion completion)

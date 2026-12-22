@@ -363,6 +363,11 @@ FakePlaybackReply videoFormatReply(const QList<QByteArray> &args)
         if (args.mid(4) != QList<QByteArray>{"10", "1920", "1080", "120"}) return {25, {}};
         return reportState(R"("status":"ok","videoWidth":1920,"videoHeight":1080,"videoFps":120)");
     }
+    if (operation == "configure" && args.mid(4) == QList<QByteArray>{"10", "1920", "1080", "30", "444"}) {
+        if (!configured.open(QIODevice::WriteOnly | QIODevice::NewOnly) || configured.write("444") != 3)
+            return {25, {}};
+        return reportState(R"("status":"pending","pendingDisplayId":10,"switchGeneration":7,"firstFrame":49)");
+    }
     if (operation == "configure") {
         if (args.size() != 8 || args[4] != "10" || args[5] != "2560" || args[6] != "1440" || args[7] != "144" ||
             !configured.open(QIODevice::WriteOnly | QIODevice::NewOnly))
@@ -375,11 +380,13 @@ FakePlaybackReply videoFormatReply(const QList<QByteArray> &args)
     if (args.size() != 4 || operation != "list")
         return {24, {}};
     if (!configured.exists())
-        return reportState(R"("status":"ok","videoWidth":1920,"videoHeight":1080,"videoFps":30)");
+        return reportState(R"("status":"ok","videoWidth":1920,"videoHeight":1080,"videoFps":30,"videoChroma":420,"canConfigureChroma":true)");
     if (replyMode == "already-current")
         return reportState(current);
     if (!commit.isOpen() || !QFile::exists(gate + QStringLiteral(".presented")))
         return reportState(R"("status":"pending","pendingDisplayId":10,"switchGeneration":7,"firstFrame":49)");
+    if (configured.open(QIODevice::ReadOnly) && configured.readAll() == "444")
+        return reportState(R"("status":"ok","videoWidth":1920,"videoHeight":1080,"videoFps":30,"videoChroma":444,"canConfigureChroma":true)");
     return reportState(replyMode == "wrong-fps" ?
         QByteArray(R"("status":"ok","videoWidth":2560,"videoHeight":1440,"videoFps":120)") : current);
 }
@@ -570,6 +577,8 @@ int main(int argc, char **argv)
     if (!stage || GetParent(stage) != host)
         return 74;
     report("aurora-connection-stage/1,qt");
+    if (formatPlayback && usePairedPlaybackControl)
+        report(Aurora::StreamSession::VideoChromaAvailable);
     if (qEnvironmentVariableIsSet("AURORA_TEST_PINNED_CONTROL"))
         report(Aurora::StreamSession::PinnedControlAvailable);
     if (usePairedPlaybackControl)
@@ -712,7 +721,8 @@ int main(int argc, char **argv)
                 } else if (command == QByteArray(DisplayPause).trimmed()) {
                     recordVideo("pause", fps);
                     report(DisplayPaused);
-                } else if (command == QByteArray(VideoFormatPrepare) + "2560,1440,144") {
+                } else if (command == QByteArray(VideoFormatPrepare) + "2560,1440,144" ||
+                           command == QByteArray(VideoFormatPrepare) + "1920,1080,30,444") {
                     recordVideo("prepare", fps);
                     report(VideoFormatPrepared);
                 } else if (command == QByteArray(DisplayPresent) + "7,49") {

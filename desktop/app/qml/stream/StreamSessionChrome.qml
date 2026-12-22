@@ -50,6 +50,7 @@ Item {
     property var pendingPreferences: ({})
     property bool videoSettingsPending: false
     property bool bitratePending: false
+    property QtObject qualitySession: connected ? chrome : null
     property string videoSettingsErrorKey
     property string bitrateError
     property var preferences: ({})
@@ -98,6 +99,7 @@ Item {
     signal fullScreenRequested(bool enabled)
     signal resolutionRequested(string resolution)
     signal frameRateRequested(int fps)
+    signal chromaRequested(string value)
     signal bitrateRequested(int kbps)
     property bool adaptiveBitrateEnabled: true
     signal adaptiveBitrateEnabledRequested(bool enabled)

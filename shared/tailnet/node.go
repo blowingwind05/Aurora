@@ -85,12 +85,16 @@ func startNode(parent context.Context, dir string) *embeddedNode {
 }
 
 func startNamedNode(parent context.Context, dir, hostname string) *embeddedNode {
+	return startLoggedNode(parent, dir, hostname, logger.Discard)
+}
+
+func startLoggedNode(parent context.Context, dir, hostname string, logf logger.Logf) *embeddedNode {
 	ctx, cancel := context.WithCancel(parent)
 	n := &embeddedNode{
 		ctx: ctx, cancel: cancel, done: make(chan struct{}), ready: make(chan struct{}),
 		server: &tsnet.Server{
 			Dir: dir, Hostname: hostname, ControlURL: ipn.DefaultControlURL,
-			Logf: logger.Discard, UserLogf: logger.Discard,
+			Logf: logf, UserLogf: logger.Discard,
 		},
 		leases: make(map[string]nodeLease),
 		aux:    make(map[string]auxiliaryLease),

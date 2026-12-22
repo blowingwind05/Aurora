@@ -168,6 +168,7 @@ private slots:
     void displaySelectAndPresentation();
     void displaySwitchAcceptsAlreadyCommittedReply();
     void displayHotFormat();
+    void displayChroma();
     void displaySelectionSupersedesCadence();
     void displayCadence_data();
     void displayCadence();
@@ -190,6 +191,7 @@ private slots:
     void privacyModeFailureDoesNotDisableStatus();
     void virtualDisplayInventoryChangesUseHostCapabilities();
     void privacyEnableFeedback();
+    void latestControlWins();
     void idleServiceHonorsRefreshAndFeedbackDeadlines();
     void screensaverAllowsDisplayChanges();
     void screensaverRestoredAfterPlaybackReplacement();
@@ -916,6 +918,94 @@ void SessionControlTests::displayHotFormat()
     QCOMPARE(finished.last().at(1).toBool(), true);
 }
 
+void SessionControlTests::displayChroma()
+{
+    for (const int target : {420, 444}) {
+        const int original = target == 420 ? 444 : 420;
+        FakeTransport transport;
+        transport.releaseNeedsReply = true;
+        auto &display = transport.core.display();
+        QSignalSpy finished(&display, &DisplaySessionController::formatChangeFinished);
+        QSignalSpy stopped(&display, &DisplaySessionController::stopRequested);
+        const QVariantMap current{{"chroma", QString::number(original)}};
+        const QVariantMap requested{{"chroma", QString::number(target)}};
+        auto inventory = displaySnapshot();
+        inventory.insert("canSetFps", true);
+        prepareDisplay(transport, inventory);
+        QVERIFY(!display.planVideoFormat(current, requested, {}, "chroma"));
+        inventory.insert("canConfigureChroma", true);
+        inventory.insert("videoChroma", "444");
+        QVERIFY(display.requestDisplay("list"));
+        replyDisplay(transport, inventory);
+        QVERIFY(!display.state().contains("videoChroma"));
+        QVERIFY(!display.planVideoFormat(current, requested, {}, "chroma"));
+        inventory.insert("videoChroma", original);
+        QVERIFY(display.requestDisplay("list"));
+        replyDisplay(transport, inventory);
+        QVERIFY(!display.planVideoFormat(current, {{"chroma", "422"}}, {}, "chroma"));
+        const auto plan = display.planVideoFormat(current, requested, {}, "chroma");
+        QVERIFY(plan && !plan->alreadyCurrent);
+        QVERIFY(display.beginDisplaySwitch(plan->displayId, plan->format));
+        QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayPause));
+        display.beginPausedDisplaySwitch(true);
+        display.beginPreparedVideoFormat(false);
+        QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayRelease));
+        display.confirmDisplayRelease(true);
+        QCOMPARE(finished.size(), 1);
+        QVERIFY(!finished.first()[0].toBool() && !finished.first()[1].toBool());
+        finished.clear();
+
+        QVERIFY(display.beginDisplaySwitch(plan->displayId, plan->format));
+        display.beginPausedDisplaySwitch(true);
+        const auto present = [&](int chroma, int generation) {
+            QCOMPARE(transport.commands.last(), QByteArray(StreamSession::VideoFormatPrepare) +
+                     "1920,1080,60," + QByteArray::number(chroma) + '\n');
+            display.beginPreparedVideoFormat(true);
+            const auto configure = transport.request(Channel::Display).display;
+            QCOMPARE(configure.operation, QStringLiteral("configure"));
+            QCOMPARE(configure.chroma, chroma);
+            auto pending = inventory;
+            pending.insert("status", "pending");
+            pending.insert("pendingDisplayId", 1);
+            pending.insert("switchGeneration", generation);
+            pending.insert("firstFrame", 0);
+            if (generation == 13) {
+                auto stale = pending;
+                stale.insert("status", "busy");
+                stale.insert("switchGeneration", 12);
+                const auto commands = transport.commands.size();
+                replyDisplay(transport, stale);
+                QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+                QCOMPARE(transport.commands.size(), commands);
+                QCOMPARE(transport.request(Channel::Display).display.chroma, original);
+            }
+            replyDisplay(transport, pending);
+            QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayPresent) +
+                     QByteArray::number(generation) + ",0\n");
+            QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Display), 1000);
+        };
+        present(target, 12);
+        const bool success = target == 444;
+        inventory.insert("switchGeneration", 12);
+        if (success) inventory.insert("videoChroma", target);
+        replyDisplay(transport, inventory);
+        if (!success) {
+            present(original, 13);
+            inventory.insert("switchGeneration", 13);
+            replyDisplay(transport, inventory);
+        }
+        QCOMPARE(transport.commands.last(), QByteArray(StreamSession::DisplayRelease));
+        QVERIFY(finished.isEmpty());
+        display.confirmDisplayRelease(true);
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(finished.first()[0].toBool(), success);
+        QVERIFY(!finished.first()[1].toBool());
+        QCOMPARE(display.state().value("videoChroma").toInt(), success ? target : original);
+        QVERIFY(stopped.isEmpty());
+        QCOMPARE(transport.restoreAttempts, 0);
+    }
+}
+
 void SessionControlTests::resolutionPresetsFollowDisplayAspect()
 {
     using namespace AuroraDisplayControls;
@@ -1178,7 +1268,7 @@ void SessionControlTests::privacyProtectionModesSwitchDirectly()
     QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyOn);
     transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Unavailable});
     QCOMPARE(saved.size(), 0);
-    QVERIFY(privacy.message().contains(QStringLiteral("正在恢复显示器")));
+    QCOMPARE(privacy.state().toMap().value("requestedMode").toString(), QStringLiteral("screensaver"));
     QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Privacy), 1200);
     QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyStatus);
     transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Unavailable});
@@ -1292,6 +1382,47 @@ void SessionControlTests::privacyAppearanceAndCancellation()
     QVERIFY(!privacy.state().toMap().contains("mode"));
 }
 
+void SessionControlTests::latestControlWins()
+{
+    FakeTransport transport;
+    auto &privacy = transport.core.privacy();
+    privacy.setMode("screensaver");
+    privacy.setMode("display-off");
+    privacy.setMode("off");
+    QVERIFY(privacy.state().toMap().value("writable").toBool());
+    QCOMPARE(privacy.state().toMap().value("requestedMode").toString(), QStringLiteral("off"));
+    QCOMPARE(transport.sent(Channel::Privacy), 1);
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::On});
+    QCOMPARE(transport.request(Channel::Privacy).operation, Operation::PrivacyOff);
+    transport.reply(Channel::Privacy, {Status::PrivacyReported, PrivacyState::Off});
+    QCOMPARE(privacy.state().toMap().value("mode").toString(), QStringLiteral("off"));
+    QVERIFY(!privacy.state().toMap().contains("requestedMode"));
+    privacy.setMode("screensaver");
+    transport.reply(Channel::Privacy, {Status::TimedOut});
+    QCOMPARE(privacy.state().toMap().value("fallbackMode").toString(), QStringLiteral("off"));
+    QVERIFY(!privacy.state().toMap().contains("mode"));
+    privacy.revoke();
+    QVERIFY(!privacy.state().toMap().contains("fallbackMode"));
+
+    auto &safety = transport.core.safety();
+    safety.refresh();
+    Result state{Status::SafetyReported};
+    state.safety = SessionSafetyState{};
+    state.safety->muteAvailable = true;
+    transport.reply(Channel::Safety, state);
+    safety.requestSafety("mute", true);
+    safety.requestSafety("mute", false);
+    QCOMPARE(transport.request(Channel::Safety).safetyAction, Action::MuteOn);
+    state.safety->muted = true;
+    transport.reply(Channel::Safety, state);
+    QCOMPARE(safety.state().value("requested").toMap().value("muted").toBool(), false);
+    QTRY_VERIFY_WITH_TIMEOUT(transport.busy(Channel::Safety), 1100);
+    QCOMPARE(transport.request(Channel::Safety).safetyAction, Action::MuteOff);
+    state.safety->muted = false;
+    transport.reply(Channel::Safety, state);
+    QVERIFY(safety.state().value("requested").toMap().isEmpty());
+}
+
 void SessionControlTests::privacyEnableFeedback()
 {
     const auto check = [](Result result, const QString &message, bool confirmedOff) {
@@ -1305,7 +1436,7 @@ void SessionControlTests::privacyEnableFeedback()
         QCOMPARE(saved.size(), 0);
     };
     check({Status::PrivacyReported, PrivacyState::Off}, QStringLiteral("被控端当前无法开启隐私屏保，已保持关闭。"), true);
-    check({Status::TimedOut}, QStringLiteral("未收到被控端的隐私保护状态，状态暂未确认。"), false);
+    check({Status::TimedOut}, QStringLiteral("隐私模式切换失败，请重试。"), false);
     check({Status::PrivacyReported, PrivacyState::Unavailable}, QStringLiteral("被控端当前无法控制隐私保护。"), false);
     check({Status::CapabilityUnavailable}, QStringLiteral("被控端当前无法控制隐私保护。"), false);
 }
@@ -1316,7 +1447,7 @@ void SessionControlTests::privacyRetryAndUnsupported()
     auto &privacy = transport.core.privacy();
     privacy.refresh();
     transport.reply(Channel::Privacy, {Status::TimedOut});
-    QCOMPARE(privacy.message(), QStringLiteral("隐私保护状态暂未确认，正在重试。"));
+    QVERIFY(privacy.message().isEmpty());
     privacy.refresh();
     QCOMPARE(transport.sent(Channel::Privacy), 1);
     QTRY_COMPARE_WITH_TIMEOUT(transport.sent(Channel::Privacy), 2, 1100);
@@ -1593,14 +1724,15 @@ void SessionControlTests::audioGainCoalescesAndReadsBack()
     QVERIFY(safety.hasPendingAudioGainWrite());
     transport.reply(Channel::AudioGain, {Status::TimedOut});
     QCOMPARE(transport.request(Channel::AudioGain).safetyAction, Action::GainStatus);
+    QVERIFY(safety.audioGain().value("writable").toBool());
     safety.requestAudioGain(0);
     replyGain(transport, 30);
-    QCOMPARE(transport.request(Channel::AudioGain).audioGain.value(), 100);
-    replyGain(transport, 100);
-    QCOMPARE(safety.audioGain().value("value").toInt(), 100);
+    QCOMPARE(transport.request(Channel::AudioGain).audioGain.value(), 0);
+    replyGain(transport, 0);
+    QCOMPARE(safety.audioGain().value("value").toInt(), 0);
     QVERIFY(!safety.hasPendingAudioGainWrite());
     QCOMPARE(saved.size(), 1);
-    QCOMPARE(saved.first().last().toString(), QStringLiteral("100"));
+    QCOMPARE(saved.first().last().toString(), QStringLiteral("0"));
 }
 
 void SessionControlTests::audioGainCanReverseAnOutstandingWrite()

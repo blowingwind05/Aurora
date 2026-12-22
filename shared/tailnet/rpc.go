@@ -53,6 +53,15 @@ func makeRPCResponse(request rpcRequest, result any, err error) rpcResponse {
 	return response
 }
 
+type inquirySinkKey struct{}
+
+type peerInquiry struct {
+	Event   string `json:"event"`
+	Self    string `json:"self"`
+	Peer    string `json:"peerId"`
+	Address string `json:"address"`
+}
+
 func serveRPC(ctx context.Context, input io.Reader, output io.Writer,
 	handle func(context.Context, string, json.RawMessage) (any, error),
 ) error {
@@ -63,8 +72,7 @@ func serveRPC(ctx context.Context, input io.Reader, output io.Writer,
 	encoder := json.NewEncoder(output)
 	var writeMu sync.Mutex
 	var writeErr error
-	writeReply := func(request rpcRequest, result any, err error) {
-		response := makeRPCResponse(request, result, err)
+	writeFrame := func(response any) {
 		writeMu.Lock()
 		defer writeMu.Unlock()
 		if writeErr == nil {
@@ -78,7 +86,23 @@ func serveRPC(ctx context.Context, input io.Reader, output io.Writer,
 		}
 	}
 
+	writeReply := func(request rpcRequest, result any, err error) {
+		writeFrame(makeRPCResponse(request, result, err))
+	}
+
 	var workers sync.WaitGroup
+	inquiries := make(chan peerInquiry, 32)
+	ctx = context.WithValue(ctx, inquirySinkKey{}, inquiries)
+	workers.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case event := <-inquiries:
+				writeFrame(event)
+			}
+		}
+	})
 	slots := make(chan struct{}, maxPresenceRequests)
 	pathSlot := make(chan struct{}, 1)
 	for ctx.Err() == nil && scanner.Scan() {

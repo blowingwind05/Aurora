@@ -54,6 +54,11 @@ public:
         return admin_->saveConfig(std::move(prepare), std::move(verify), std::move(completion));
     }
 
+    bool publishWallpaper(const QByteArray &jpeg, HostAdminClient::ApprovalStillCurrent current) override
+    {
+        return admin_->publishWallpaper(jpeg, std::move(current));
+    }
+
     bool readPendingPairings(HostAdminClient::PendingCompletion completion) override
     {
         return admin_->readPendingPairings(std::move(completion));
@@ -276,6 +281,14 @@ private:
     }
 
 public:
+    void publishWallpaper(quint64 request, const QString &session, const QByteArray &jpeg)
+    {
+        if (admin_ && backend_ == Backend::WindowsService)
+            admin_->publishWallpaper(jpeg, [this, request, session] {
+                return backend_ == Backend::WindowsService && settingsCurrent(request, session);
+            });
+    }
+
     void readPendingPairings(quint64 request, quint64 operation, const QString &session)
     {
         if (!settingsCurrent(request, session)) {
@@ -357,7 +370,8 @@ private:
             const bool ready = phase == Phase::Ready && settings_ && admin_;
             const auto identity = ready ? admin_->identity() : AdminIdentity{};
             emit progressed({request_, phase, error, cleanupPending, ready ? settings_->id() : QString{}, identity,
-                             backend_, serviceActive_, serviceStatusKnown_, serviceInstalled_, serviceCompanion_, servicePayload_});
+                             backend_, serviceActive_, serviceStatusKnown_, serviceInstalled_, serviceCompanion_, servicePayload_,
+                             host_ ? host_->processId() : 0});
         }
     }
 
@@ -924,6 +938,18 @@ bool LifecycleController::saveSettings(SettingsEdit edit, SettingsSaveCompletion
     return true;
 }
 
+void LifecycleController::publishWallpaper(const QByteArray &jpeg)
+{
+    if (!acceptsRequests() || state_.backend != Backend::WindowsService ||
+        state_.phase != Phase::Ready || state_.settingsSession.isEmpty())
+        return;
+
+    auto *worker = worker_;
+    QMetaObject::invokeMethod(worker, [worker, request = state_.request, session = state_.settingsSession, jpeg] {
+        worker->publishWallpaper(request, session, jpeg);
+    }, Qt::QueuedConnection);
+}
+
 bool LifecycleController::readPendingPairings(const QString &session, HostAdminClient::PendingCompletion completion)
 {
     if (!acceptsRequests() || state_.phase != Phase::Ready || pendingAdmin_ || !completion)
@@ -993,7 +1019,8 @@ void LifecycleController::setState(State state)
         state_.adminIdentity.certificateSha256 == state.adminIdentity.certificateSha256 &&
         state_.backend == state.backend && state_.serviceActive == state.serviceActive &&
         state_.serviceStatusKnown == state.serviceStatusKnown && state_.serviceInstalled == state.serviceInstalled &&
-        state_.serviceCompanion == state.serviceCompanion && state_.servicePayload == state.servicePayload)
+        state_.serviceCompanion == state.serviceCompanion && state_.servicePayload == state.servicePayload &&
+        state_.portableProcessId == state.portableProcessId)
         return;
 
     if (pendingAdmin_ && state.settingsSession != state_.settingsSession) {

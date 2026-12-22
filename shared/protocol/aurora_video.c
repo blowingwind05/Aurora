@@ -39,11 +39,13 @@ static bool encrypted_endpoint(const char *url) {
     unsigned char address[16];
     if (inet_pton(v6 ? AF_INET6 : AF_INET, literal, address) != 1) return false;
     unsigned number = 0;
-    for (const char *p = port; *p; ++p) {
-        if (p - port >= 5 || *p < '0' || *p > '9') return false;
+    const char *p = port;
+    for (; *p >= '0' && *p <= '9'; ++p) {
+        if (p - port >= 5) return false;
         number = number * 10 + (*p - '0');
     }
-    return number > 0 && number <= 65535;
+    // Keep the negotiated marker intact for the RTSP core, including on relay routes.
+    return number > 0 && number <= 65535 && (!*p || !strcmp(p, "?auroraBatch=1"));
 }
 
 void aurora_launch_child(aurora_launch_reply_t *r, const char *name, const char *value) {

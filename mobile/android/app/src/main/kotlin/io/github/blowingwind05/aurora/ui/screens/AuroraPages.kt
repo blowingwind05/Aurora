@@ -20,7 +20,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import io.github.blowingwind05.aurora.media.AuroraStreamEngine
+import io.github.blowingwind05.aurora.model.VideoDefaults
+import io.github.blowingwind05.aurora.model.VideoCodecOption
+import io.github.blowingwind05.aurora.model.StreamPreferences
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,9 +44,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.blowingwind05.aurora.BuildConfig
 import io.github.blowingwind05.aurora.model.AccountProfile
+import io.github.blowingwind05.aurora.model.HomePhase
 import io.github.blowingwind05.aurora.model.AuroraDevice
 import io.github.blowingwind05.aurora.model.AuroraUiState
-import io.github.blowingwind05.aurora.model.HostResolutionMode
 import io.github.blowingwind05.aurora.model.MobileView
 import io.github.blowingwind05.aurora.model.TouchInputMode
 import io.github.blowingwind05.aurora.ui.components.*
@@ -82,12 +87,19 @@ private fun GroupHeading(text: String, first: Boolean = false) {
     )
 }
 
+private val HomePhase.message get() = when (this) {
+    HomePhase.Checking -> "正在读取账户…"
+    HomePhase.Reconnecting -> "正在重新连接 Tailscale…"
+    HomePhase.Approval -> "等待 Tailscale 管理员批准"
+    HomePhase.Discovering -> "正在查找设备…"
+    HomePhase.SignedOut, HomePhase.Ready -> ""
+}
+
 @Composable
 fun DevicesPage(
     state: AuroraUiState,
     onRefresh: () -> Unit,
     onConnectDevice: (AuroraDevice) -> Unit,
-    onOpenDeviceApps: (AuroraDevice) -> Unit,
     onDeviceTool: (AuroraDevice, String) -> Unit,
     onOpenDeviceMore: (AuroraDevice) -> Unit,
     onLoginTailscale: (() -> Unit)? = null,
@@ -98,19 +110,31 @@ fun DevicesPage(
             SpinningRefreshButton(state.devicesRefreshing, "刷新设备列表", onRefresh)
         }
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            state.devices.forEach { device ->
+            val startup = state.startup
+            val cards = startup.preview?.devices.orEmpty()
+            if (startup.pendingIdentity || (startup.phase == HomePhase.Discovering && cards.isNotEmpty())) {
+                cards.forEach { card ->
+                    AuroraDeviceCard(card.name, card.wallpaper, card.coverKey, null, null, {}, {}, {})
+                }
+            } else state.devices.forEach { device ->
                 key(device.id) {
                     AuroraDeviceCard(
+                        name = device.name,
+                        wallpaper = device.wallpaperId,
+                        coverKey = startup.coverKeys[device.id],
                         device = device,
                         cover = covers[device.id]?.takeIf { state.signedIn && it.matches(state.activeAccount, device) },
                         onConnect = { onConnectDevice(device) },
-                        onOpenApps = { onOpenDeviceApps(device) },
                         onToolClick = { onDeviceTool(device, it) },
                         onMoreClick = { onOpenDeviceMore(device) },
                     )
                 }
             }
-            if (!state.signedIn && onLoginTailscale != null) {
+            if (startup.pendingIdentity || startup.phase == HomePhase.Discovering) {
+                if (cards.isEmpty() && (startup.pendingIdentity || state.devices.isEmpty())) {
+                    Text(startup.phase.message, color = AuroraColors.Muted, fontSize = 13.sp)
+                }
+            } else if (!state.signedIn && onLoginTailscale != null) {
                 LoginCard(state, onLoginTailscale, fromDevices = true)
             } else if (state.devices.isEmpty()) {
                 AuroraEmptyStateCard(
@@ -126,10 +150,12 @@ fun DevicesPage(
 
 @Composable
 private fun AuroraDeviceCard(
-    device: AuroraDevice,
+    name: String,
+    wallpaper: String,
+    coverKey: String?,
+    device: AuroraDevice?,
     cover: DeviceCover?,
     onConnect: () -> Unit,
-    onOpenApps: () -> Unit,
     onToolClick: (String) -> Unit,
     onMoreClick: () -> Unit,
 ) {
@@ -137,8 +163,8 @@ private fun AuroraDeviceCard(
         Box(
             Modifier.fillMaxWidth().aspectRatio(1.85f)
                 .clickable(
-                    enabled = device.online && device.canStream,
-                    role = Role.Button, onClickLabel = "连接${device.name}", onClick = onConnect,
+                    enabled = device?.online == true && device.canStream,
+                    role = Role.Button, onClickLabel = "连接${name}", onClick = onConnect,
                 ),
         ) {
             if (cover != null) Image(
@@ -147,11 +173,12 @@ private fun AuroraDeviceCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             ) else AuroraWallpaperImage(
-                wallpaperIdOrAsset = device.wallpaperId,
+                wallpaperIdOrAsset = wallpaper,
+                desktopCoverKey = coverKey,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-            if (!device.online) Box(Modifier.fillMaxSize().background(AuroraColors.OfflineMist))
+            if (device?.online != true) Box(Modifier.fillMaxSize().background(AuroraColors.OfflineMist))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                 0.34f to AuroraColors.WallpaperGradientStart, 1f to AuroraColors.WallpaperGradientBottom,
             )))
@@ -162,48 +189,31 @@ private fun AuroraDeviceCard(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                StatusDot(device.online)
+                StatusDot(device?.online == true)
                 Text(
                     when {
-                        !device.online -> "离线"
+                        device?.online != true -> "离线"
                         !device.canStream -> "串流不可用"
                         else -> "在线"
                     },
-                    color = if (device.online) AuroraColors.StatusOnline else AuroraColors.Muted,
+                    color = if (device?.online == true) AuroraColors.StatusOnline else AuroraColors.Muted,
                     fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold,
                 )
             }
-            if (device.online && device.canStream && device.apps.size > 1) {
-                Box(
-                    Modifier.align(Alignment.TopEnd).padding(end = 4.dp)
-                        .heightIn(min = 44.dp).clickable(role = Role.Button, onClick = onOpenApps),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 6.dp).background(AuroraColors.WallpaperAppBadge, RoundedCornerShape(7.dp))
-                            .padding(horizontal = 9.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AuroraIcon(AuroraIconKind.AppsDiamond, AuroraColors.WallpaperTitle, size = 14.dp)
-                        Text("应用", color = AuroraColors.WallpaperTitle, fontSize = 12.sp, lineHeight = 16.sp)
-                    }
-                }
-            }
             Text(
-                device.name, Modifier.align(Alignment.BottomStart).padding(horizontal = 13.dp, vertical = 10.dp),
+                name, Modifier.align(Alignment.BottomStart).padding(horizontal = 13.dp, vertical = 10.dp),
                 color = AuroraColors.WallpaperTitle, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
         Row(Modifier.fillMaxWidth().padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            DeviceBarAction("文件传输", AuroraIconKind.FolderSync, device,
-                enabled = MobileView.FileHub.enabled && device.online && device.supportsFiles) { onToolClick("文件传输") }
-            DeviceBarAction("终端", AuroraIconKind.SquareTerminal, device,
-                enabled = MobileView.Terminal.enabled && device.online && device.supportsTerminal) { onToolClick("终端") }
-            DeviceBarAction("端口映射", AuroraIconKind.PanelsTopLeft, device,
-                enabled = MobileView.PortForward.enabled && device.online) { onToolClick("端口映射") }
-            DeviceBarAction("更多工具", AuroraIconKind.AppsDiamond, device, enabled = true, onClick = onMoreClick)
+            DeviceBarAction("文件传输", AuroraIconKind.FolderSync, name,
+                enabled = MobileView.FileHub.enabled && device?.online == true && device.supportsFiles) { onToolClick("文件传输") }
+            DeviceBarAction("终端", AuroraIconKind.SquareTerminal, name,
+                enabled = MobileView.Terminal.enabled && device?.online == true && device.supportsTerminal) { onToolClick("终端") }
+            DeviceBarAction("端口映射", AuroraIconKind.PanelsTopLeft, name,
+                enabled = MobileView.PortForward.enabled && device?.online == true) { onToolClick("端口映射") }
+            DeviceBarAction("更多工具", AuroraIconKind.AppsDiamond, name, enabled = device != null, onClick = onMoreClick)
         }
     }
 }
@@ -212,14 +222,14 @@ private fun AuroraDeviceCard(
 private fun RowScope.DeviceBarAction(
     label: String,
     icon: AuroraIconKind,
-    device: AuroraDevice,
-    enabled: Boolean = device.online,
+    name: String,
+    enabled: Boolean,
     onClick: () -> Unit,
 ) {
     val tint = if (enabled) AuroraColors.Ink else AuroraColors.DisabledText
     Column(
         Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(7.dp))
-            .semantics { contentDescription = "${device.name} $label" }
+            .semantics { contentDescription = "${name} $label" }
             .clickable(enabled = enabled, role = Role.Button) { if (enabled) onClick() },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
@@ -316,6 +326,24 @@ fun TailscaleAccountPage(
             SpinningRefreshButton(state.accountRefreshing, "刷新 Tailscale 状态", onRefresh)
         }
         val account = state.activeAccount
+        if (state.startup.pendingIdentity) {
+            AuroraCard(contentPadding = PaddingValues(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val preview = state.startup.preview
+                    if (preview != null) {
+                        AuroraAvatar(preview.name.take(1), 60.dp, 22.sp, cachedKey = preview.avatarKey)
+                    }
+                    Column {
+                        if (preview != null) {
+                            Text(preview.name, color = AuroraColors.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text(preview.login, color = AuroraColors.Muted, fontSize = 12.sp)
+                        }
+                        Text(state.startup.phase.message, color = AuroraColors.Muted, fontSize = 13.sp)
+                    }
+                }
+            }
+            return@Column
+        }
         if (!state.signedIn || account == null) {
             LoginCard(state, onLoginTailscale)
             if (state.accounts.isNotEmpty()) {
@@ -455,6 +483,7 @@ fun MorePage(
     onOpenFeedback: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
+        val (exporting, exportLogs) = io.github.blowingwind05.aurora.ui.rememberLogExporter()
         PageHeader("更多")
         AuroraCard(contentPadding = PaddingValues(6.dp)) {
             AuroraSettingRow("设置", leadingIcon = AuroraIconKind.Gear, showChevron = true, minHeight = 51.dp) {
@@ -464,6 +493,8 @@ fun MorePage(
                 if (state.checkingUpdate) "正在检查…" else "检查更新", leadingIcon = AuroraIconKind.Refresh,
                 enabled = !state.checkingUpdate, loading = state.checkingUpdate, minHeight = 51.dp, onClick = onCheckUpdate,
             )
+            AuroraSettingRow("导出日志", leadingIcon = AuroraIconKind.FileDown, enabled = !exporting,
+                loading = exporting, minHeight = 51.dp, onClick = exportLogs)
             AuroraSettingRow("开源地址", leadingIcon = AuroraIconKind.GitHub, minHeight = 51.dp) { onOpenUrl(projectUrl) }
             AuroraSettingRow("帮助", leadingIcon = AuroraIconKind.QuestionCircle, minHeight = 51.dp) {
                 onOpenUrl("$projectUrl#从极光窗口开始")
@@ -485,59 +516,52 @@ fun MorePage(
 }
 
 private enum class Preference(val title: String) {
-    Resolution("默认分辨率"), Input("默认输入方式")
+    Input("默认输入方式"), Codec("编码格式")
 }
-
-private val HostResolutionMode.shortName: String
-    get() = when (this) {
-        HostResolutionMode.FollowHost -> "跟随主机"
-        HostResolutionMode.FitScreen -> "铺满手机全屏"
-        HostResolutionMode.P720 -> "720p"
-        HostResolutionMode.P1080 -> "1080p"
-        HostResolutionMode.P1440 -> "2K"
-        HostResolutionMode.P2160 -> "4K"
-    }
 
 @Composable
 fun SettingsPage(
     state: AuroraUiState,
     onBack: () -> Unit,
-    onResolution: (HostResolutionMode) -> Unit,
+    onVideo: (VideoDefaults) -> Unit,
     onInput: (TouchInputMode) -> Unit,
     onToggleHwLowLatency: (Boolean) -> Unit,
-    onToggleStats: (Boolean) -> Unit,
 ) {
     var preference by rememberSaveable { mutableStateOf<Preference?>(null) }
+    val video = state.defaultVideo
+    fun choose(next: VideoDefaults) {
+        onVideo(next)
+        preference = null
+    }
     Column(Modifier.fillMaxWidth()) {
         PageHeader("设置", onBack)
         GroupHeading("串流", first = true)
         AuroraCard {
-            AuroraSettingRow(Preference.Resolution.title, valueText = state.defaultResolution.shortName, showChevron = true) {
-                preference = Preference.Resolution
-            }
             AuroraSettingRow(Preference.Input.title, valueText = state.defaultInputMode.label, showChevron = true) {
                 preference = Preference.Input
             }
-            PreferenceSwitch("显示性能统计", state.defaultShowStats, onToggleStats)
+        }
+        GroupHeading("默认画面")
+        AuroraCard {
+            AuroraSettingRow(Preference.Codec.title, valueText = video.codec.badge, showChevron = true) {
+                preference = Preference.Codec
+            }
+            PreferenceSwitch("HDR 10-bit", video.hdr) { choose(video.copy(hdr = it)) }
         }
         GroupHeading("高级设置")
         AuroraCard {
             PreferenceSwitch("硬件解码低延迟优先", state.lowLatencyHwDecode, onToggleHwLowLatency)
         }
-        Text(
-            "新设备使用以上串流默认值。已单独设置的电脑保留自己的配置。",
-            Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
-            color = AuroraColors.Muted, fontSize = 12.sp, lineHeight = 18.sp,
-        )
     }
     preference?.let { page ->
         AuroraModalSheet(page.title, onDismiss = { preference = null }) {
             Column(Modifier.selectableGroup()) {
                 when (page) {
-                    Preference.Resolution -> HostResolutionMode.entries.forEach { mode ->
-                        AuroraChoiceRow(mode.shortName, state.defaultResolution == mode) {
-                            onResolution(mode)
-                            preference = null
+                    Preference.Codec -> {
+                        val (av1, hevc) = remember { AuroraStreamEngine.detectHardwareCodecs() }
+                        StreamPreferences.codecs.forEach { codec ->
+                            if ((codec != VideoCodecOption.AV1 || av1) && (codec != VideoCodecOption.HEVC || hevc))
+                                AuroraChoiceRow(codec.label, video.codec == codec) { choose(video.copy(codec = codec)) }
                         }
                     }
                     Preference.Input -> TouchInputMode.entries.forEach { mode ->

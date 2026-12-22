@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "aurora_session.h"
+#include "aurora_preferences.h"
 #include "aurora_identity.h"
 #include "aurora_video.h"
 #include "aurora_presence.h"
@@ -113,6 +114,34 @@ static void test_bitrate_v2_protocol(void) {
     assert(!aurora_bitrate_reconcile(status, strlen(status), 30000, wrong_session, strlen(wrong_session), 1));
     assert(!aurora_bitrate_reconcile(status, strlen(status), 30000, superseded, strlen(superseded), 1));
     assert(!aurora_bitrate_reconcile(status, strlen(status), 30000, "rejected", 8, 0));
+}
+
+static void test_launch_capabilities(void) {
+    char *fields[64] = {0};
+    char id[] = "host", name[] = "test", paired[] = "1", version[] = "1.0";
+    char app[] = "881448767", batch[] = "1", invalid[] = "2147483648";
+    const size_t count = aurora_serverinfo_count();
+    assert(count <= 64);
+    size_t app_index = count;
+    for (size_t i = 0; i < count; ++i) {
+        const char *field = aurora_serverinfo_name(i);
+        if (!strcmp(field, "uniqueid")) fields[i] = id;
+        if (!strcmp(field, "hostname")) fields[i] = name;
+        if (!strcmp(field, "PairStatus")) fields[i] = paired;
+        if (!strcmp(field, "appversion")) fields[i] = version;
+        if (!strcmp(field, "AuroraDesktopAppId")) { fields[i] = app; app_index = i; }
+        if (!strcmp(field, "AuroraRtspBatch")) fields[i] = batch;
+    }
+    aurora_serverinfo result = {0};
+    assert(aurora_serverinfo_normalize(fields, count, 48989, 0, &result));
+    assert(result.desktop_app_id == 881448767 && result.rtsp_batch);
+    paired[0] = '0';
+    assert(aurora_serverinfo_normalize(fields, count, 48989, 0, &result));
+    assert(!result.desktop_app_id && !result.rtsp_batch);
+    paired[0] = '1';
+    fields[app_index] = invalid;
+    assert(aurora_serverinfo_normalize(fields, count, 48989, 0, &result));
+    assert(!result.desktop_app_id);
 }
 
 static void test_presence_roundtrip_and_dotnet_guid(void) {
@@ -831,7 +860,29 @@ static void test_launch_reply(void) {
     aurora_launch_child(&v6, "resume", "1");
     assert(aurora_launch_url(&v6, "200", true));
     assert(!aurora_launch_url(&v6, "200", false));
+    const char *batch[] = {
+        "rtspenc://192.168.1.2:48010?auroraBatch=1",
+        "rtspenc://127.0.0.1:49010?auroraBatch=1",
+        "rtspenc://[2001:db8::1]:65535?auroraBatch=1",
+        "rtspenc://[fe80::1%12]:1?auroraBatch=1"
+    };
+    for (size_t i = 0; i < sizeof(batch) / sizeof(*batch); ++i) {
+        for (int resume = 0; resume <= 1; ++resume) {
+            aurora_launch_reply_t reply = {0};
+            aurora_launch_child(&reply, resume ? "resume" : "gamesession", "1");
+            aurora_launch_child(&reply, "sessionUrl0", batch[i]);
+            const char *actual = aurora_launch_url(&reply, "200", resume);
+            assert(actual && !strcmp(actual, batch[i]));
+        }
+    }
     const char *bad[] = {"", "rtsp://127.0.0.1:48010", "rtspenc://", "rtspenc://1.2.3.4",
+        "rtsp://1.2.3.4:1?auroraBatch=1", "rtspenc://1.2.3.4:?auroraBatch=1",
+        "rtspenc://1.2.3.4:0?auroraBatch=1", "rtspenc://[::1]:65536?auroraBatch=1",
+        "rtspenc://1.2.3.4:1/?auroraBatch=1", "rtspenc://1.2.3.4:1?",
+        "rtspenc://1.2.3.4:1?auroraBatch=0", "rtspenc://1.2.3.4:1?auroraBatch=10",
+        "rtspenc://1.2.3.4:1?AuroraBatch=1", "rtspenc://1.2.3.4:1?auroraBatch=%31",
+        "rtspenc://1.2.3.4:1?auroraBatch=1&auroraBatch=1", "rtspenc://1.2.3.4:1?x=1&auroraBatch=1",
+        "rtspenc://[::1]:1?auroraBatch=1#x", "rtspenc://1.2.3.4:1?auroraBatch=1\n",
         "rtspenc://[:::]:1", "rtspenc://::1:1", "rtspenc://1.2.3.4:0", "rtspenc://[::1]:65536",
         "rtspenc://user@1.2.3.4:1", "rtspenc://1.2.3.4:1/path", "rtspenc://1.2.3.4:1\n"};
     for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
@@ -861,6 +912,12 @@ static void test_update_release(void) {
 }
 
 int main(void) {
+    assert(aurora_native_touch_available("windows", true));
+    assert(aurora_native_touch_available("Windows", true));
+    assert(!aurora_native_touch_available("windows", false));
+    assert(!aurora_native_touch_available("macOS", true));
+    assert(!aurora_native_touch_available("darwin", true));
+    assert(!aurora_native_touch_available(NULL, true));
     test_update_release();
     test_launch_reply();
     test_network_classification();
@@ -871,6 +928,7 @@ int main(void) {
     test_wallpaper();
     test_pairing_and_grant_wire();
     test_bitrate_v2_protocol();
+    test_launch_capabilities();
     test_presence_roundtrip_and_dotnet_guid();
     test_session_wire();
     test_topology();

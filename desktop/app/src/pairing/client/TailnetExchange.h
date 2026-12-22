@@ -33,6 +33,9 @@ public:
     void cancel(quint64 exchange);
 
 signals:
+    // No request data crosses this diagnostic boundary.
+    void timing(quint64 exchange, int attempt, int kind, bool embedded, int status,
+                qint64 channelMs, qint64 offerMs, qint64 replyMs, qint64 elapsedMs, qint64 totalMs, int retryMs);
     void finished(quint64 exchange, const Aurora::Pairing::Client::Result &result);
 
 private:

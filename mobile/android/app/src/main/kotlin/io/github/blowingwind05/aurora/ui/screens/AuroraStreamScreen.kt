@@ -2,6 +2,14 @@
 package io.github.blowingwind05.aurora.ui.screens
 
 import android.app.Activity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.runtime.key
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.blowingwind05.aurora.media.PadState
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.view.MotionEvent
@@ -55,7 +63,10 @@ import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -71,7 +82,6 @@ import io.github.blowingwind05.aurora.model.PowerActionKind
 import io.github.blowingwind05.aurora.model.PrivacyProtectionMode
 import io.github.blowingwind05.aurora.model.RemoteDisplay
 import io.github.blowingwind05.aurora.model.TouchInputMode
-import io.github.blowingwind05.aurora.model.VideoCodecOption
 import io.github.blowingwind05.aurora.model.VkPlanPreset
 import io.github.blowingwind05.aurora.model.WallpaperChoice
 import io.github.blowingwind05.aurora.protocol.SafetyOption
@@ -94,13 +104,12 @@ fun AuroraStreamScreen(
     onSelectDisplay: (RemoteDisplay) -> Unit,
     onAddDisplay: () -> Unit,
     onRemoveDisplay: (RemoteDisplay) -> Unit,
-    onUpdateHostVideo: (HostResolutionMode?, Int?, VideoCodecOption?, Boolean?, Boolean?, Boolean?) -> Unit,
+    onUpdateHostVideo: (HostResolutionMode?, Int?, Int?) -> Unit,
     onUpdateHostBitrate: (kbps: Int) -> Unit,
-    onUpdateHostVolume: (Int) -> Unit,
+    onAdaptiveBitrate: (Boolean) -> Unit,
     onSessionSafety: (SafetyOption, Int) -> Unit,
     onUpdateHostInputMode: (TouchInputMode) -> Unit,
     onUpdateHostPhoneAudio: (Boolean) -> Unit,
-    onUpdateHostCornerStats: (Boolean) -> Unit,
     onClipboardFocus: (Long, Boolean) -> Unit,
     onClipboardSync: (Boolean) -> Unit,
     onSelectVkPreset: (VkPlanPreset) -> Unit,
@@ -128,20 +137,11 @@ fun AuroraStreamScreen(
     onUnlockPassword: () -> Unit,
     onManualUnlock: () -> Unit,
 ) {
-    val context = LocalContext.current
-    DisposableEffect(Unit) {
-        val activity = context as? Activity
-        val prevOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        onDispose {
-            activity?.requestedOrientation = prevOrientation
-        }
-    }
-
     val decoderStats by streamEngine.stats.collectAsState()
     val view = androidx.compose.ui.platform.LocalView.current
     val clipboardReady = decoderStats.active && decoderStats.decodedFrames > 0 &&
-        session.clipboardPaired && session.device.supportsClipboard && !session.watchOnly
+        session.clipboardPaired && session.device.supportsClipboard && !session.watchOnly &&
+        !session.remoteLocked && !session.unlockBusy
     DisposableEffect(view, session.streamEpoch, clipboardReady) {
         val observer = view.viewTreeObserver
         val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { focused ->
@@ -157,7 +157,11 @@ fun AuroraStreamScreen(
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
     val density = LocalDensity.current
     val hostProfile = session.hostProfile
-    val inputMode = hostProfile.inputMode
+    val pointer = streamEngine.pointer
+    val pointerReady by pointer.ready.collectAsState()
+    val currentPointer = pointerReady?.takeIf { it.epoch == session.streamEpoch && !session.watchOnly }
+    val nativeAvailable = currentPointer?.nativeAvailable == true
+    val inputMode = hostProfile.inputMode.effective(nativeAvailable)
 
     val host = session.device.id
     var page by rememberSaveable(host) { mutableStateOf<StreamPage?>(null) }
@@ -170,6 +174,29 @@ fun AuroraStreamScreen(
     val gaming = !session.watchOnly && !keyboard &&
         (inputMode == TouchInputMode.GamingVkPlan || inputMode == TouchInputMode.VirtualGamepad)
     val editing = gaming && inputMode == TouchInputMode.GamingVkPlan && session.editingVkLayout
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    // Watch-only streams also stay awake without touch or controller events.
+    val keepAwake = decoderStats.active && session.connectionError == null &&
+        lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    DisposableEffect(view, keepAwake) {
+        val previous = view.keepScreenOn
+        if (keepAwake) view.keepScreenOn = true
+        onDispose { if (keepAwake) view.keepScreenOn = previous }
+    }
+    val padEnabled = lifecycleState == Lifecycle.State.RESUMED && LocalWindowInfo.current.isWindowFocused &&
+        !session.watchOnly && session.connectionError == null && session.pendingResolution == null &&
+        state.activeSheet == null && page == null && !editing
+    val pad = streamEngine.gamepad
+    val epoch = session.streamEpoch
+    val pointerEnabled = padEnabled && currentPointer != null
+    DisposableEffect(pointer, epoch, pointerEnabled, inputMode, keyboard) {
+        onDispose { pointer.cancel() }
+    }
+    DisposableEffect(pad, epoch, padEnabled) {
+        if (padEnabled) pad.show(epoch)
+        onDispose { if (padEnabled) pad.show(null) }
+    }
+
     fun toggleKeyboard() {
         if (session.watchOnly) return
         if (editing) onToggleVkEditMode()
@@ -233,7 +260,8 @@ fun AuroraStreamScreen(
                 }
             }
 
-            inputMode == TouchInputMode.DirectTouch -> {
+            inputMode == TouchInputMode.DirectTouch || inputMode == TouchInputMode.NativeTouch -> {
+                if (!pointerEnabled) Modifier else
                 Modifier.pointerInteropFilter { ev ->
                     if (viewport.width <= 0f || viewport.height <= 0f) return@pointerInteropFilter false
                     val actionMasked = ev.actionMasked
@@ -243,7 +271,13 @@ fun AuroraStreamScreen(
                         val x = ev.getX(idx)
                         val y = ev.getY(idx)
                         val (normX, normY) = AuroraNative.mapPointer(viewport, x, y)
-                        val pressure = ev.getPressure(idx).coerceIn(0.05f, 1f)
+                        val id = ev.getPointerId(idx)
+                        if (inputMode == TouchInputMode.DirectTouch) {
+                            if (touchType != AuroraNative.TOUCH_EVENT_DOWN || actionMasked == MotionEvent.ACTION_DOWN)
+                                pointer.direct(epoch, touchType, id, normX, normY)
+                            return
+                        }
+                        val pressure = ev.getPressure(idx).coerceIn(0f, 1f)
                         val tool = ev.getToolType(idx)
 
                         if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
@@ -255,15 +289,9 @@ fun AuroraStreamScreen(
                                 AuroraNative.PEN_TOOL_PEN
                             }
                             val buttons = if ((ev.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0) 1 else 0
-                            streamEngine.sendStylusPen(touchType, penTool, buttons, normX, normY, pressure, tiltDeg)
+                            pointer.nativeContact(epoch, touchType, id, normX, normY, pressure, penTool, buttons, tiltDeg)
                         } else {
-                            streamEngine.sendNativeTouch(
-                                eventType = touchType,
-                                pointerId = ev.getPointerId(idx),
-                                normX = normX,
-                                normY = normY,
-                                pressure = pressure,
-                            )
+                            pointer.nativeContact(epoch, touchType, id, normX, normY, pressure)
                         }
                     }
 
@@ -280,7 +308,7 @@ fun AuroraStreamScreen(
                         MotionEvent.ACTION_HOVER_EXIT ->
                             dispatchPointer(actionIdx, AuroraNative.TOUCH_EVENT_HOVER_LEAVE)
                         MotionEvent.ACTION_CANCEL ->
-                            streamEngine.sendNativeTouch(AuroraNative.TOUCH_EVENT_CANCEL_ALL, 0, 0f, 0f)
+                            pointer.cancel()
                     }
                     true
                 }
@@ -403,85 +431,13 @@ fun AuroraStreamScreen(
                 }
             }
 
-            // Honest, restrained connection progress overlay until the first real video frame arrives
-            if (decoderStats.decodedFrames == 0L) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(24.dp),
-                ) {
-                    if (session.connectionError == null) {
-                        CircularProgressIndicator(
-                            color = AuroraColors.ConnectionSpinner,
-                            strokeWidth = 2.2.dp,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
-                    Text(
-                        text = session.connectionError ?: "正在连接「${session.device.name}」",
-                        color = AuroraColors.ConnectionTitle,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    if (session.connectionError == null) {
-                        Text(
-                            text = decoderStats.stageText,
-                            color = AuroraColors.ConnectionDetail,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(AuroraColors.ConnectionCancelFill)
-                            .clickable(role = Role.Button, onClick = onDisconnect)
-                            .padding(horizontal = 16.dp, vertical = 7.dp),
-                    ) {
-                        Text(text = "取消连接", color = AuroraColors.ConnectionCancelText, fontSize = 12.sp)
-                    }
-                }
+            // Decoders can restart during a display switch or transport recovery.
+            // Only an explicit connection owns a startup stage.
+            val pending = state.connectingDesktop
+            if (pending != null || session.connectionError != null) {
+                ConnectionStatus(pending?.name ?: session.device.name, pending?.stage.orEmpty(),
+                    session.connectionError, onDisconnect)
             }
-        }
-
-        if (hostProfile.showCornerStats && decoderStats.decodedFrames > 0L) {
-            val active = decoderStats.active && streamEngine.sessionRunning
-            var path by remember(streamEngine, session.streamEpoch, active) {
-                mutableStateOf(streamPathBadge(session.metrics.routeKind, session.controlHost))
-            }
-            var reading by remember(streamEngine, session.streamEpoch, active) {
-                mutableStateOf("${receiveReading(null)} · —ms")
-            }
-            // Keep polling during frame stalls so expired samples disappear.
-            LaunchedEffect(streamEngine, session.streamEpoch, active) {
-                while (active && streamEngine.sessionRunning) {
-                    reading = withContext(Dispatchers.Default) {
-                        val rates = receiveReading(AuroraNative.getReceiveStats())
-                        val rtt = AuroraNative.getRttInfo()?.first
-                        "$rates · ${rtt ?: "—"}ms"
-                    }
-                    path = streamPathBadge(session.metrics.routeKind, session.controlHost) {
-                        AuroraNative.pathLabel(null, 0, android.os.SystemClock.elapsedRealtime())
-                    }
-                    delay(500)
-                }
-            }
-            Text(
-                text = "${session.metrics.height}p · $reading · ${decoderStats.codecFamily} · 解码 ${"%.1f".format(decoderStats.lastDecodeMs)}ms · $path",
-                color = AuroraColors.StreamStatsText, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
-                modifier = Modifier.align(if (gaming) Alignment.TopCenter else Alignment.TopEnd)
-                    .padding(safePadding)
-                    .padding(end = if (gaming) 0.dp else 66.dp,
-                        top = if (gaming && session.privacyConfirmed && session.privacyMode != PrivacyProtectionMode.Off) 30.dp else 8.dp)
-                    .background(AuroraColors.StreamHudBg, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 7.dp, vertical = 3.dp),
-            )
-        }
-        if (session.privacyConfirmed && session.privacyMode != PrivacyProtectionMode.Off) {
-            StreamPrivacyBadge(
-                session.privacyMode,
-                Modifier.align(Alignment.TopStart).padding(safePadding).padding(start = 10.dp, top = 8.dp),
-            )
         }
 
         Box(Modifier.fillMaxSize().padding(safePadding)) {
@@ -499,7 +455,14 @@ fun AuroraStreamScreen(
                         onScroll = { streamEngine.sendHighResScroll(it) },
                     )
                 } else {
-                    StreamGamepad(dualStick, streamEngine::sendGamepadState)
+                    key(epoch, padEnabled, dualStick) {
+                        DisposableEffect(pad) {
+                            onDispose { pad.touch(epoch, PadState()) }
+                        }
+                        StreamGamepad(dualStick) { flags, lt, rt, lx, ly, rx, ry ->
+                            if (padEnabled) pad.touch(epoch, PadState(flags, lt, rt, lx, ly, rx, ry))
+                        }
+                    }
                 }
             }
             if (keyboard && page == null) {
@@ -541,14 +504,34 @@ fun AuroraStreamScreen(
             }
         }
 
+        val sampling = (page == StreamPage.Home || page == StreamPage.Stats) &&
+            decoderStats.active && streamEngine.sessionRunning
+        var sample by remember(session.streamEpoch, sampling) { mutableStateOf<AuroraNative.ReceiveStats?>(null) }
+        val latency = sample?.rttMs?.let { "$it ms" } ?: "—"
+        var path by remember(session.streamEpoch, sampling, session.metrics.routeKind, session.controlHost) {
+            mutableStateOf(streamPathBadge(session.metrics.routeKind, session.controlHost))
+        }
+        LaunchedEffect(session.streamEpoch, sampling, session.metrics.routeKind, session.controlHost) {
+            while (sampling && streamEngine.sessionRunning) {
+                sample = withContext(Dispatchers.Default) { AuroraNative.getReceiveStats() }
+                path = streamPathBadge(session.metrics.routeKind, session.controlHost) {
+                    AuroraNative.pathLabel(null, 0, android.os.SystemClock.elapsedRealtime())
+                }
+                delay(1000)
+            }
+        }
         StreamDrawer(page, onBack = ::back, onClose = { page = null }) { current ->
             when (current) {
-                StreamPage.Home -> StreamMenu(session, { page = it }, ::toggleKeyboard, onDisconnect)
+                StreamPage.Home -> StreamMenu(session, latency, { page = it }, ::toggleKeyboard, onDisconnect)
+                StreamPage.Stats -> PerformanceDetails(
+                    path, session, sample,
+                    if (decoderStats.decodedFrames > 0L) decoderStats.codecFamily else "—",
+                )
                 StreamPage.Video -> VideoSettings(
-                    session, onSelectDisplay, onAddDisplay, onRemoveDisplay, onUpdateHostVideo, onUpdateHostBitrate,
+                    session, onSelectDisplay, onAddDisplay, onRemoveDisplay, onUpdateHostVideo, onUpdateHostBitrate, onAdaptiveBitrate,
                 )
                 StreamPage.Input -> InputSettings(
-                    session, state.vkPresets, usePlan, dualStick,
+                    session, state.vkPresets, usePlan, dualStick, nativeAvailable = nativeAvailable,
                     onMode = { mode ->
                         if (editing) onToggleVkEditMode()
                         if (mode == TouchInputMode.GamingVkPlan || mode == TouchInputMode.VirtualGamepad) {
@@ -569,13 +552,12 @@ fun AuroraStreamScreen(
                     },
                     onDualStick = { dualStick = it },
                     onKeyboard = ::toggleKeyboard,
-                    onStats = onUpdateHostCornerStats,
                     clipboardReady = clipboardReady, onClipboardSync = onClipboardSync,
                     onOpenText = { page = StreamPage.SendText },
                 )
                 StreamPage.Audio -> AudioSettings(
                     session, onSessionSafety,
-                    onUpdateHostPhoneAudio, onUpdateHostVolume,
+                    onUpdateHostPhoneAudio,
                 )
                 StreamPage.Privacy -> PrivacySettings(session, state, onSetPrivacyMode) {
                     page = StreamPage.Wallpaper
@@ -599,6 +581,69 @@ fun AuroraStreamScreen(
                     page = null
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+internal fun LandscapeStreamOrientation() {
+    val context = LocalContext.current
+    val activity = context as? Activity ?: return
+    DisposableEffect(activity) {
+        val prevOrientation = activity.requestedOrientation
+        val window = activity.window
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        val previousBehavior = bars.systemBarsBehavior
+        val types = WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars()
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.hide(types)
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose {
+            bars.systemBarsBehavior = previousBehavior
+            bars.show(types)
+            activity.requestedOrientation = prevOrientation
+        }
+    }
+}
+
+@Composable
+internal fun ConnectionStatus(name: String, stage: String, error: String?, onDisconnect: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.padding(24.dp),
+    ) {
+        if (error == null) {
+            CircularProgressIndicator(
+                color = AuroraColors.ConnectionSpinner,
+                strokeWidth = 2.2.dp,
+                modifier = Modifier.size(28.dp),
+            )
+        }
+        Text(
+            text = error ?: "正在连接「${name}」",
+            color = AuroraColors.ConnectionTitle,
+            fontSize = 14.sp,
+            fontWeight = if (error == null) FontWeight.SemiBold else FontWeight.Medium,
+        )
+        if (error == null) {
+            Text(
+                text = stage,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = AuroraColors.ConnectionDetail,
+                fontSize = 12.sp,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .padding(top = 4.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(AuroraColors.ConnectionCancelFill)
+                .clickable(role = Role.Button, onClick = onDisconnect)
+                .padding(horizontal = 16.dp, vertical = 7.dp),
+        ) {
+            Text(text = "取消连接", color = AuroraColors.ConnectionCancelText, fontSize = 12.sp)
         }
     }
 }

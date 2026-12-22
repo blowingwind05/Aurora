@@ -4,6 +4,13 @@ import AuroraCoreC
 @testable import AuroraMobileKit
 
 final class StreamPreferenceTests: XCTestCase {
+    func testLaunchReservesOneControllerForHotPlug() throws {
+        let fields = try XCTUnwrap(AuroraProtocolService.launchFields(
+            width: 1920, height: 1080, fps: 60, hdrEnabled: false,
+            yuv444Enabled: false, muteHostSpeakers: true, surround51: false))
+        XCTAssertTrue(fields.contains("&remoteControllersBitmap=1&gcmap=1&gcpersist=0"))
+    }
+
     func testReceiveStatsAreIndependentOfQualitySettings() {
         var session = ActiveStreamSession(device: AuroraDevice(id: "pc", name: "PC", online: true),
                                           fps: 120, bitrateKbps: 30000)
@@ -24,6 +31,14 @@ final class StreamPreferenceTests: XCTestCase {
         XCTAssertEqual(session.receiveMbpsLabel, "—")
         XCTAssertEqual(session.fps, 120)
         XCTAssertEqual(session.bitrateKbps, 30000)
+    }
+
+    func testPowerUsesCurrentStreamFirst() {
+        let lan = "192.168.1.7", mesh = "100.64.0.9", v6 = "2001:db8::7"
+        XCTAssertEqual(MobileMediaRoute.powerRoutes(active: mesh, lan: lan, tailnet: mesh), [mesh, lan])
+        XCTAssertEqual(MobileMediaRoute.powerRoutes(active: v6, lan: lan, tailnet: mesh), [v6, lan, mesh])
+        XCTAssertEqual(MobileMediaRoute.powerRoutes(active: nil, lan: lan, tailnet: mesh), [lan, mesh])
+        XCTAssertEqual(MobileMediaRoute.powerRoutes(active: nil, lan: nil, tailnet: nil), [])
     }
 
     func testInitialRouteOrder() {
@@ -58,6 +73,115 @@ final class StreamPreferenceTests: XCTestCase {
            "width":3440,"height":1440,"refreshRate":165}]}
         """
         return try XCTUnwrap(DisplayInventory.parse(Data(wire.utf8)))
+    }
+
+    func testLatestQualityChoicesWaitForFreshInventory() throws {
+        var session = ActiveStreamSession(device: AuroraDevice(id: "pc", name: "PC", online: true))
+        session.displayEpoch = UUID()
+        session.playbackActive = true
+        session.updateDisplays(try inventory(42), flow: .init(.list), busy: false)
+        session.pendingResolution = .p720
+        session.switchingDisplay = true
+        XCTAssertFalse(session.canEditDisplays)
+        XCTAssertTrue(session.offersFps(120))
+        session.choices.fps = 120
+        XCTAssertTrue(session.offersFps(60))
+        session.choices.fps = 60
+        session.choices.resolution = .p1440
+        session.choices.bitrate = 15000
+        session.choices.bitrate = 20000
+        session.choices.adaptive = false
+        XCTAssertEqual(session.choices.takeNext(settled: false), .bitrate(20000))
+        XCTAssertEqual(session.choices.takeNext(settled: false), .adaptive(false))
+        XCTAssertNil(session.choices.takeNext(settled: false))
+        XCTAssertEqual(session.choices.takeNext(settled: true), .resolution(.p1440))
+        XCTAssertEqual(session.choices.takeNext(settled: true), .fps(60))
+        XCTAssertNil(session.choices.takeNext(settled: true))
+        session.watchOnly = true
+        XCTAssertFalse(session.offersFps(120))
+        XCTAssertFalse(session.qualityPreview.canAdjustBitrate)
+    }
+
+    func testChromaReversalAndPrivacyRollbackAreSessionScoped() throws {
+        var session = ActiveStreamSession(device: AuroraDevice(id: "pc", name: "PC", online: true))
+        session.displayEpoch = UUID()
+        session.playbackActive = true
+        let inventory = try wideDisplay(extra: #""videoChroma":420,"canConfigureChroma":true,"#)
+        session.updateDisplays(inventory, flow: .init(.list), busy: false)
+        session.pendingResolution = .followHost
+        session.pendingChroma = .c444
+        session.switchingDisplay = true
+        XCTAssertTrue(session.offersChroma(.c420, mode: .followHost))
+        session.choices.chroma = .c420
+        XCTAssertEqual(session.selectedChroma, .c420)
+        session.device.supportsPrivacy = true
+        session.desiredPrivacy = .off
+        let on = PrivacyProtectionMode.screensaver.protocolMode
+        XCTAssertEqual(session.settlePrivacy(action: on, confirmed: .screensaver), .off)
+        XCTAssertEqual(session.selectedPrivacy, .off)
+        XCTAssertNil(session.settlePrivacy(action: PrivacyProtectionMode.off.protocolMode, confirmed: nil))
+        XCTAssertEqual(session.selectedPrivacy, .screensaver)
+        XCTAssertFalse(session.privacyConfirmed)
+        session.desiredPrivacy = .off
+        session.clearSettingChoices()
+        XCTAssertEqual(session.choices, .init())
+        XCTAssertNil(session.selectedPrivacy)
+    }
+
+    func testChromaRequiresKnownModeAndBothCapabilities() throws {
+        let current = try wideDisplay(width: 1920, height: 1080, extra: #""videoChroma":420,"canConfigureChroma":true,"#)
+        XCTAssertNil(current.chromaChange(.c420, mode: .followHost, supports444: true))
+        XCTAssertNil(current.chromaChange(.c444, mode: .followHost, supports444: false))
+        for extra in ["", #""videoChroma":420,"#, #""videoChroma":"420","canConfigureChroma":true,"#,
+                      #""videoChroma":422,"canConfigureChroma":true,"#, #""videoChroma":420,"canConfigureChroma":false,"#] {
+            let display = try wideDisplay(extra: extra)
+            XCTAssertNil(display.chromaChange(.c444, mode: .followHost, supports444: true))
+            XCTAssertNotNil(display.resize(.p720))
+        }
+        let plan = try XCTUnwrap(current.chromaChange(.c444, mode: .followHost, supports444: true))
+        let fields = try XCTUnwrap(DisplayInventory.Command.configure(plan).requestFields())
+        XCTAssertEqual(fields.query, "operation=configure&id=42&width=1920&height=1080&fps=90&chroma=444")
+        XCTAssertTrue(fields.legacy.isEmpty)
+        let support = ChromaSupport(h264: false, hevc: true)
+        XCTAssertFalse(support.available(.h264, hdr: false))
+        XCTAssertFalse(support.available(.hevc, hdr: true))
+        XCTAssertTrue(support.available(.hevc, hdr: false))
+    }
+
+    func testChromaUnsupportedDoesNotFallbackOrReconnect() async throws {
+        let current = try wideDisplay(extra: #""videoChroma":420,"canConfigureChroma":true,"#)
+        let plan = try XCTUnwrap(current.chromaChange(.c444, mode: .followHost, supports444: true))
+        var count = 0
+        let reply = await AuroraProtocolService.displayExchange(.configure(plan)) { _, query in
+            count += 1
+            XCTAssertTrue(query.hasSuffix("&chroma=444"))
+            return (404, Data(#"{"status":"unsupported","canCreate":false,"displays":[]}"#.utf8))
+        }
+        XCTAssertEqual(count, 1)
+        var flow = DisplayInventory.Flow(.configure(plan))
+        XCTAssertTrue(flow.advance(reply).0.failed)
+        XCTAssertNil(flow.resize)
+    }
+
+    func testChromaNeedsMatchingSettledInventoryAndLocalPresentation() throws {
+        let old = try wideDisplay(extra: #""videoChroma":420,"canConfigureChroma":true,"#)
+        let plan = try XCTUnwrap(old.chromaChange(.c444, mode: .p720, supports444: true))
+        let pending = try wideDisplay(extra: #""pendingDisplayId":42,"switchGeneration":8,"firstFrame":0,"videoChroma":420,"#)
+        let applied = try wideDisplay(extra: #""switchGeneration":8,"videoChroma":444,"canConfigureChroma":true,"#)
+        let missing = try wideDisplay(extra: #""switchGeneration":8,"#)
+        for (reply, presented, success) in [(old, true, false), (missing, true, false),
+                                            (applied, false, false), (applied, true, true)] {
+            var flow = DisplayInventory.Flow(.configure(plan))
+            XCTAssertTrue(flow.advance(nil).0.busy)
+            XCTAssertTrue(flow.advance(pending).0.present)
+            XCTAssertFalse(flow.advance(pending).0.present)
+            let (step, next) = flow.advance(reply, chromaPresented: presented)
+            XCTAssertFalse(step.busy)
+            XCTAssertEqual(step.failed, !success)
+            XCTAssertEqual(next, .list)
+        }
+        let restore = try XCTUnwrap(applied.chromaChange(.c420, mode: .p720, supports444: false))
+        XCTAssertTrue(try XCTUnwrap(DisplayInventory.Command.configure(restore).requestFields()).query.hasSuffix("&chroma=420"))
     }
 
     func testResizeUsesActiveAspectAndEncoderRateWithoutChangingCadence() throws {
@@ -312,6 +436,7 @@ final class StreamPreferenceTests: XCTestCase {
         XCTAssertEqual(StreamPreferences.bitrateRange, 500...150_000)
         let old = Data(#"{"hostKey":"pc","fps":90,"bitrateKbps":17321,"bitrateMbps":20}"#.utf8)
         var profile = try JSONDecoder().decode(HostStreamProfile.self, from: old)
+        XCTAssertTrue(profile.adaptiveBitrate)
         XCTAssertEqual(profile.fps, StreamPreferences.defaultFPS)
         XCTAssertEqual(profile.bitrateKbps, 17_321)
         profile.fps = 30
@@ -406,6 +531,48 @@ final class StreamPreferenceTests: XCTestCase {
         XCTAssertEqual(topology.pollMilliseconds, 4000)
     }
 
+    func testFirstConnectionAndPerDeviceVideoSettings() throws {
+        let suite = "Aurora.StreamPreferenceTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func load(_ key: String, cached: HostStreamProfile? = nil) -> HostStreamProfile {
+            HostStreamProfile.load(key: key, cached: cached, input: .nativeTouch, defaults: defaults)
+        }
+
+        var first = load("pc")
+        XCTAssertEqual(first.resolutionMode, .followHost)
+        XCTAssertEqual(first.fps, 60)
+        XCTAssertEqual(first.bitrateKbps, 10_000)
+        XCTAssertFalse(first.yuv444Enabled)
+        XCTAssertTrue(first.adaptiveBitrate)
+        XCTAssertEqual(first.inputMode, .nativeTouch)
+        XCTAssertNil(defaults.data(forKey: "aurora.hp.pc"))
+
+        first.resolutionMode = .p1440
+        first.fps = 120
+        first.bitrateKbps = 42_000
+        first.yuv444Enabled = true
+        first.adaptiveBitrate = false
+        first.save(to: defaults)
+        XCTAssertEqual(load("pc"), first)
+        var other = load("laptop", cached: first)
+        XCTAssertEqual(other.resolutionMode, .followHost)
+        XCTAssertEqual(other.fps, 60)
+        XCTAssertEqual(other.bitrateKbps, 10_000)
+        XCTAssertFalse(other.yuv444Enabled)
+        XCTAssertTrue(other.adaptiveBitrate)
+        other.resolutionMode = .p720
+        other.fps = 30
+        other.save(to: defaults)
+        XCTAssertEqual(load("laptop"), other)
+        XCTAssertEqual(load("pc"), first)
+        first.yuv444Enabled = false
+        first.adaptiveBitrate = true
+        first.save(to: defaults)
+        XCTAssertFalse(load("pc").yuv444Enabled)
+        XCTAssertTrue(load("pc").adaptiveBitrate)
+    }
+
     func testDefaultBitrateFollowsProfileUntilOverridden() throws {
         var profile = HostStreamProfile(hostKey: "pc")
         XCTAssertEqual(profile.bitrateKbps, 10_000)
@@ -420,16 +587,15 @@ final class StreamPreferenceTests: XCTestCase {
     }
 
     func testIgnoresObsoleteMbpsAndKeepsCurrentPreferences() throws {
-        let old = Data(#"{"hostKey":"desktop","bitrateMbps":17,"playAudioOnPhone":false,"muteHostSpeakers":true,"fps":120}"#.utf8)
+        let old = Data(#"{"hostKey":"desktop","bitrateMbps":17,"streamVolumePercent":0,"playAudioOnPhone":false,"muteHostSpeakers":true,"fps":120}"#.utf8)
         var profile = try JSONDecoder().decode(HostStreamProfile.self, from: old)
         XCTAssertEqual(profile.bitrateKbps, StreamPreferences.defaultBitrate(.followHost, fps: 120))
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(profile), as: UTF8.self).contains("bitrateMbps"))
         XCTAssertEqual(profile.fps, 120)
-        XCTAssertEqual(profile.streamVolumePercent, 80)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(profile), as: UTF8.self).contains("streamVolumePercent"))
         XCTAssertFalse(profile.playAudioOnPhone)
         XCTAssertTrue(profile.muteHostSpeakers)
         profile.bitrateKbps = 500
-        profile.streamVolumePercent = 37
         let copy = try JSONDecoder().decode(HostStreamProfile.self, from: JSONEncoder().encode(profile))
         XCTAssertEqual(copy, profile)
     }

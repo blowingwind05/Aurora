@@ -25,6 +25,7 @@ public:
     virtual AdminIdentity identity() const { return {}; }
     // Completions belong to the worker thread. Destruction cancels pending work.
     virtual bool readConfig(HostAdminClient::Completion completion) = 0;
+    virtual bool publishWallpaper(const QByteArray &, HostAdminClient::ApprovalStillCurrent) { return false; }
     virtual bool saveConfig(HostAdminClient::PreparePayload, HostAdminClient::VerifyReadback, HostAdminClient::Completion)
     {
         return false;
@@ -73,6 +74,7 @@ public:
         bool serviceInstalled = false;
         InstalledHostService::Companion serviceCompanion = InstalledHostService::Companion::Unknown;
         InstalledHostService::Payload servicePayload = InstalledHostService::Payload::Unknown;
+        qint64 portableProcessId = 0;
         bool serviceUpgradeNeeded() const
         {
             return serviceCompanion == InstalledHostService::Companion::Missing ||
@@ -92,6 +94,7 @@ public:
     bool stop();
     bool shutdown();
     bool refreshService();
+    void publishWallpaper(const QByteArray &jpeg);
 
     // Accepts one settings operation at a time while Ready. An accepted operation
     // completes asynchronously on this thread while the controller lives.

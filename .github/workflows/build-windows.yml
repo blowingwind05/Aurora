@@ -2,8 +2,14 @@ name: Build Aurora for Windows
 
 on:
   workflow_dispatch:
+    inputs:
+      base_run_id:
+        description: 'Windows workflow run that produced the installed release (blank for full only)'
+        required: false
+        type: string
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -22,6 +28,37 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      - name: Test Windows delta generation and Inno packaging
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          if (!(Test-Path -LiteralPath $iscc)) { $iscc = (Get-Command ISCC.exe).Source }
+          pwsh -NoProfile -File desktop/packaging/Test-WindowsPatch.ps1 -Compiler $iscc
+          if ($LASTEXITCODE) { throw 'Windows patch tests failed.' }
+
+      - name: Restore exact previous Windows stage
+        if: inputs.base_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: Aurora-Windows-x64-integrated
+          run-id: ${{ inputs.base_run_id }}
+          github-token: ${{ github.token }}
+          path: desktop/obj/windows-base-artifact
+
+      - name: Verify previous Windows stage
+        if: inputs.base_run_id != ''
+        shell: pwsh
+        run: |
+          $archive = 'desktop/obj/windows-base-artifact/Aurora-Windows-x64-portable.zip'
+          ./desktop/packaging/Artifact-Checksums.ps1 -Path $archive -Verify
+          $base = Join-Path $env:GITHUB_WORKSPACE 'desktop/obj/windows-base'
+          [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path $archive).Path, $base)
+          if (Test-Path -LiteralPath "$base/AuroraWindows.json" -PathType Leaf) {
+            "AURORA_PATCH_BASE=$base" >> $env:GITHUB_ENV
+          } else {
+            Write-Warning 'The previous release predates Windows patch metadata. Building full Setup only.'
+          }
 
       - name: Identify Windows runtime cache inputs
         id: runtime-keys
@@ -214,14 +251,18 @@ jobs:
           }
 
           $tailnet = if ($env:AURORA_TAILNET_REBUILT) { $env:AURORA_TAILNET_REBUILT } else { Join-Path $cache 'Tailscale' }
-          ./desktop/packaging/Build-Windows.ps1 -StreamerDirectory $streamer -SunshineDirectory $hostRuntime -TailscaleDirectory $tailnet -Qmake $qmake -Setup
+          ./desktop/packaging/Build-Windows.ps1 -StreamerDirectory $streamer -SunshineDirectory $hostRuntime -TailscaleDirectory $tailnet -Qmake $qmake -Setup -PatchBaseDirectory $env:AURORA_PATCH_BASE
 
       - name: Create and verify Windows downloads
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $portable = Get-Item -LiteralPath 'dist/Aurora-0.8-source-integrated'
-          $setup = 'dist/Aurora-0.8-source-integrated-setup/AuroraSetup.exe'
+          $version = (Get-Content -Raw "$($portable.FullName)/AuroraWindows.json" | ConvertFrom-Json).version
+          $setup = "dist/Aurora-0.8-source-integrated-setup/Aurora-$version-Setup.exe"
+          foreach ($patch in Get-ChildItem 'dist/Aurora-0.8-source-integrated-setup/*-Patch.exe') {
+            ./desktop/packaging/Artifact-Checksums.ps1 -Path $patch.FullName -Verify
+          }
           $privacySetup = 'dist/Aurora-0.8-source-integrated-setup/AuroraPrivacySetup.exe'
           $entry = Join-Path $portable.FullName 'ui/desktop/app/qml/Main.qml'
           if (!(Test-Path -LiteralPath $entry -PathType Leaf)) { throw 'The packaged Aurora QML entry point is missing.' }
@@ -289,8 +330,8 @@ jobs:
           path: |
             dist/Aurora-Windows-x64-portable.zip
             dist/Aurora-Windows-x64-portable.zip.sha256
-            dist/Aurora-0.8-source-integrated-setup/AuroraSetup.exe
-            dist/Aurora-0.8-source-integrated-setup/AuroraSetup.exe.sha256
+            dist/Aurora-0.8-source-integrated-setup/Aurora-*-Setup.exe*
+            dist/Aurora-0.8-source-integrated-setup/Aurora-*-Patch.exe*
             dist/Aurora-0.8-source-integrated-setup/AuroraPrivacySetup.exe
             dist/Aurora-0.8-source-integrated-setup/AuroraPrivacySetup.exe.sha256
           if-no-files-found: error
@@ -317,5 +358,5 @@ jobs:
         with:
           subject-path: |
             artifacts/Aurora-Windows-x64-portable.zip
-            artifacts/Aurora-0.8-source-integrated-setup/AuroraSetup.exe
+            artifacts/Aurora-0.8-source-integrated-setup/Aurora-*.exe
             artifacts/Aurora-0.8-source-integrated-setup/AuroraPrivacySetup.exe

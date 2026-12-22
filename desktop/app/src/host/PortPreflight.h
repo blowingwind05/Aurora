@@ -26,6 +26,8 @@ struct PortCheck
 };
 
 PortFamily bundledPorts();
+// Passive check. Zero PID includes protected service workers on Windows.
+PortCheck inspectStreamSockets(qint64 portablePid, const QList<quint16> &ports);
 PortCheck checkPorts(HostPlatform platform, const PortFamily &ports);
 
 } // namespace Aurora::Host

@@ -71,7 +71,7 @@ final class SessionSafetyTests: XCTestCase {
         saved.switches = ["mute": true, "restore": false, "lock": true]
         saved.gain = 57
         let client = test.start(saved)
-        await test.wait { client.state.canChangeGain }
+        await test.wait { client.state.gainPhase == .ready }
         XCTAssertEqual(test.sent, [.status, .status, .status, .set(.lock, true), .set(.mute, true), .status,
                                    .set(.restore, false), .gainStatus, .gain(57)])
         XCTAssertEqual(client.state.snapshot?.lockOnEnd, true)
@@ -87,7 +87,7 @@ final class SessionSafetyTests: XCTestCase {
                                  "failed", "ok 1 1 0 1 1 1", "ok 1 1 0 1 1 1",
                                  "rejected", "gain 100", "gain 23"])
         let client = test.start()
-        await test.wait { client.state.canChangeGain }
+        await test.wait { client.state.gainPhase == .ready }
         client.set(.mute, enabled: true)
         client.set(.mute, enabled: true)
         XCTAssertEqual(client.state.snapshot?.muted, false)
@@ -100,12 +100,12 @@ final class SessionSafetyTests: XCTestCase {
         await test.wait { client.state.phase == .ready }
         XCTAssertEqual(client.state.snapshot?.lockOnEnd, false)
         client.setGain(13)
-        await test.wait { client.state.canChangeGain }
+        await test.wait { client.state.gainPhase == .ready }
         XCTAssertEqual(client.state.gain, 100)
         XCTAssertEqual(test.persisted.count, 1)
         XCTAssertEqual(test.errors.count, 3)
         client.setGain(23)
-        await test.wait { client.state.canChangeGain }
+        await test.wait { client.state.gainPhase == .ready }
         XCTAssertEqual(test.persisted.last?.gain, 23)
         XCTAssertEqual(test.sent.filter { $0 == .set(.mute, true) }.count, 1)
     }
@@ -114,9 +114,9 @@ final class SessionSafetyTests: XCTestCase {
     func testMatchingReadAfterExplicitFailureOnlyUpdatesDisplayedGain() async {
         let test = SafetyScript(["ok 0 1 0 1 1 1", "gain 80", "failed", "gain 0"])
         let client = test.start()
-        await test.wait { client.state.canChangeGain }
+        await test.wait { client.state.gainPhase == .ready }
         client.setGain(0)
-        await test.wait { client.state.canChangeGain }
+        await test.wait { client.state.gainPhase == .ready }
         XCTAssertEqual(client.state.gain, 0)
         XCTAssertEqual(test.sent, [.status, .gainStatus, .gain(0), .gainStatus])
         XCTAssertTrue(test.persisted.isEmpty)
@@ -127,7 +127,7 @@ final class SessionSafetyTests: XCTestCase {
     func testMissingCapabilitiesCannotMutateButGainIsIndependent() async {
         let test = SafetyScript(["ok 0 1 0 0 0 0", "gain 100", "gain 0"])
         let client = test.start()
-        await test.wait { client.state.canChangeGain }
+        await test.wait { client.state.gainPhase == .ready }
         for setting in SessionSafetySetting.allCases {
             XCTAssertFalse(client.state.canChange(setting))
             client.set(setting, enabled: true)
@@ -143,11 +143,11 @@ final class SessionSafetyTests: XCTestCase {
         let test = SafetyScript(["ok 0 1 0 1 1 1", "gain 100", "no response", "ok 0 1 1 1 1 1",
                                  "no response", "gain 100"])
         let client = test.start()
-        await test.wait { client.state.canChangeGain }
+        await test.wait { client.state.gainPhase == .ready }
         client.set(.lock, enabled: true)
         await test.wait { client.state.phase == .ready }
         client.setGain(42)
-        await test.wait { client.state.canChangeGain }
+        await test.wait { client.state.gainPhase == .ready }
         XCTAssertEqual(test.sent, [.status, .gainStatus, .set(.lock, true), .status, .gain(42), .gainStatus])
         XCTAssertEqual(test.persisted.count, 1)
         XCTAssertEqual(test.persisted.last?.switches, ["lock": true])
@@ -175,6 +175,69 @@ final class SessionSafetyTests: XCTestCase {
     }
 
     @MainActor
+    func testLatestSwitchPerKeySurvivesOlderSnapshot() async {
+        let test = SafetyScript(["ok 0 1 0 1 1 1", "gain 100", "ok 1 1 0 1 1 1",
+                                 "ok 1 1 1 1 1 1", "ok 0 1 1 1 1 1"])
+        let client = test.start()
+        await test.wait { client.state.canChangeGain }
+        test.beforeReply = {
+            client.set(.mute, enabled: false)
+            client.set(.lock, enabled: true)
+            client.set(.restore, enabled: false)
+            client.set(.restore, enabled: true)
+            XCTAssertFalse(client.state.selection(.mute))
+            XCTAssertTrue(client.state.selection(.lock))
+        }
+        client.set(.mute, enabled: true)
+        XCTAssertTrue(client.state.selection(.mute))
+        XCTAssertTrue(client.state.canChange(.mute))
+        await test.wait { client.state.phase == .ready }
+        XCTAssertEqual(test.sent.count, 5)
+        XCTAssertTrue(test.sent.contains(.set(.lock, true)))
+        XCTAssertTrue(test.sent.contains(.set(.mute, false)))
+        XCTAssertFalse(client.state.selection(.mute))
+        XCTAssertTrue(client.state.selection(.lock))
+        XCTAssertTrue(client.state.desired.isEmpty)
+    }
+
+    @MainActor
+    func testUserCanOverrideAutomaticGainRestore() async {
+        let test = SafetyScript(["ok 0 1 0 1 1 1", "gain 100", "gain 40", "gain 65"])
+        var saved = SessionSafetyPreferences()
+        saved.gain = 40
+        let client = test.start(saved)
+        test.onAction = { action in
+            if action == .gain(40) {
+                client.setGain(65)
+                XCTAssertEqual(client.state.desiredGain, 65)
+            }
+        }
+        await test.wait { client.state.gainPhase == .ready }
+        test.onAction = nil
+        XCTAssertEqual(test.sent, [.status, .gainStatus, .gain(40), .gain(65)])
+        XCTAssertEqual(test.persisted.map { $0.gain }, [65])
+    }
+
+    @MainActor
+    func testGainCoalescesAndFallsBackToLastConfirmation() async {
+        let test = SafetyScript(["ok 0 1 0 1 1 1", "gain 100", "gain 20", "failed", "gain 20"])
+        let client = test.start()
+        await test.wait { client.state.canChangeGain }
+        test.beforeReply = {
+            XCTAssertTrue(client.state.canChangeGain)
+            client.setGain(40)
+            client.setGain(80)
+            XCTAssertEqual(client.state.desiredGain, 80)
+        }
+        client.setGain(20)
+        await test.wait { client.state.gainPhase == .ready }
+        XCTAssertEqual(test.sent, [.status, .gainStatus, .gain(20), .gain(80), .gainStatus])
+        XCTAssertNil(client.state.desiredGain)
+        XCTAssertEqual(client.state.gain, 20)
+        XCTAssertEqual(test.persisted.last?.gain, 20)
+    }
+
+    @MainActor
     func testOldHostTransportFailureAndRevocation() async {
         let legacy = SafetyScript(["unsupported", "unsupported"])
         let old = legacy.start()
@@ -187,8 +250,12 @@ final class SessionSafetyTests: XCTestCase {
         XCTAssertNil(unavailable.state.snapshot)
         let test = SafetyScript(["ok 0 1 0 1 1 1", "gain 100", "ok 0 1 1 1 1 1"])
         let client = test.start()
-        await test.wait { client.state.canChangeGain }
-        test.beforeReply = { client.revoke() }
+        await test.wait { client.state.gainPhase == .ready }
+        test.beforeReply = {
+            client.set(.mute, enabled: true)
+            client.revoke()
+            XCTAssertTrue(client.state.desired.isEmpty)
+        }
         client.set(.lock, enabled: true)
         await test.wait { test.sent.count == 3 }
         XCTAssertTrue(test.persisted.isEmpty)
@@ -207,6 +274,7 @@ private final class SafetyScript {
     var persisted: [SessionSafetyPreferences] = []
     var errors: [String] = []
     var delays: [UInt64] = []
+    var onAction: ((SessionSafetyAction) -> Void)?
     var beforeReply: (() -> Void)?
 
     init(_ replies: [String]) { self.replies = replies }
@@ -219,6 +287,7 @@ private final class SafetyScript {
             persist: { self.persisted.append($0) }, report: { self.errors.append($0) },
             send: { action in
                 self.sent.append(action)
+                self.onAction?(action)
                 guard !self.replies.isEmpty else {
                     XCTFail("unexpected request: \(action)")
                     return .invalid

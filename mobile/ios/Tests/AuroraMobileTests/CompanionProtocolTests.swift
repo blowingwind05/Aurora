@@ -62,6 +62,10 @@ final class CompanionProtocolTests: XCTestCase {
         let reopened = DeviceCoverCache(directory: directory)
         let old = await reopened.cached(saved)
         XCTAssertEqual(old?.image.width, 8)
+        let startup = await reopened.cached(key: saved.key)
+        XCTAssertEqual(startup?.revision, revision)
+        let invalidKey = await reopened.cached(key: "../" + saved.key)
+        XCTAssertNil(invalidKey)
         let unchanged = await reopened.refresh(target, revision: old?.revision ?? "") { host, _, query in
             XCTAssertEqual(host, "192.168.1.20")
             XCTAssertEqual(query, "revision=" + revision)
@@ -85,6 +89,69 @@ final class CompanionProtocolTests: XCTestCase {
         let staleFile = await cache.cached(isolated)
         XCTAssertNil(stale)
         XCTAssertNil(staleFile)
+        let afterCancel = await cache.refresh(isolated, revision: "") { _, _, _ in (200, jpeg) }
+        XCTAssertEqual(afterCancel?.revision, revision)
+
+        XCTAssertEqual(DeviceCoverCache.retryInterval, .seconds(5))
+        let retry = DeviceCoverCache(directory: directory)
+        _ = await retry.refresh(target, revision: revision, renew: {
+            XCTFail("Invalid image data must not trigger authorization")
+            return nil
+        }) { _, _, _ in (200, Data()) }
+        let stillCached = await retry.cached(saved)
+        XCTAssertEqual(stillCached?.revision, revision)
+
+        actor Attempts {
+            var hosts: [String] = []
+            func record(_ host: String) -> Int {
+                hosts.append(host)
+                return hosts.count
+            }
+        }
+        let failed = Attempts()
+        _ = await retry.refresh(target, revision: revision, renew: {
+            _ = await failed.record("renew")
+            return nil
+        }) { host, _, _ in
+            _ = await failed.record(host)
+            return nil
+        }
+        let failures = await failed.hosts
+        XCTAssertEqual(failures, ["192.168.1.20", "100.64.0.2", "renew"])
+        let attempts = Attempts()
+        _ = await retry.refresh(target, revision: revision, renew: {
+            _ = await attempts.record("renew")
+            return "100.64.0.2"
+        }) { host, identity, query in
+            XCTAssertTrue(binding.matches(identity))
+            XCTAssertEqual(query, "revision=" + revision)
+            let step = await attempts.record(host)
+            return (step == 4 ? 204 : 403, Data())
+        }
+        let sequence = await attempts.hosts
+        XCTAssertEqual(sequence, ["192.168.1.20", "100.64.0.2", "renew", "100.64.0.2"])
+        _ = await retry.refresh(target, revision: revision) { _, _, _ in
+            XCTFail("Confirmed unchanged cover should enter cooldown")
+            return nil
+        }
+    }
+
+    func testStockDesktopUsesVerifiedHostState() throws {
+        let desktop = try XCTUnwrap(AuroraDevice.defaultApps.first)
+        XCTAssertTrue(desktop.isDesktop)
+        XCTAssertEqual(desktop.id, 881448767)
+        typealias Action = AuroraProtocolService.StreamAction
+        for (game, expected) in [(0, Action.launch), (desktop.id, .resume), (77, .busy)] {
+            let state = game == 0 ? "SUNSHINE_SERVER_FREE" : "SUNSHINE_SERVER_BUSY"
+            let xml = """
+            <root status_code="200"><uniqueid>\(hostID)</uniqueid><PairStatus>1</PairStatus>
+            <hostname>PC</hostname><appversion>7</appversion><state>\(state)</state>
+            <currentgame>\(game)</currentgame></root>
+            """
+            let info = try XCTUnwrap(AuroraProtocolService.parsePairedServerInfo(
+                Data(xml.utf8), host: "100.64.0.2", expectedUUID: hostID, rtt: 1))
+            XCTAssertEqual(Action.resolve(currentGame: info.currentGame, appID: desktop.id), expected)
+        }
     }
 
     func testStrictLeafDigestAndLiteralEndpoint() throws {
@@ -127,8 +194,7 @@ final class CompanionProtocolTests: XCTestCase {
 
     func testRPCFrameAndClipboardBounds() throws {
         let data = try AuroraAgentClient.frame(id: 9, method: "clipboard.set", params: ["text": "one\ntwo"])
-        XCTAssertEqual(data.last, 10)
-        XCTAssertEqual(data.filter { $0 == 10 }.count, 1)
+        XCTAssertFalse(data.contains(10))
         let frame = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(Set(frame.keys), ["jsonrpc", "id", "method", "params"])
         XCTAssertEqual(frame["jsonrpc"] as? String, "2.0")
@@ -217,7 +283,11 @@ final class CompanionProtocolTests: XCTestCase {
         var host = CompanionDiscovery.offline(binding, address: "100.64.0.9")
         XCTAssertFalse(host.device.supportsFiles)
         host.apply(try JSONDecoder().decode(AuroraAgentCapabilities.self, from: Data(json.utf8)))
-        XCTAssertTrue(host.device.supportsPower && host.device.supportsClipboard && host.device.supportsFiles)
+        XCTAssertTrue(host.device.supportsPower && host.device.supportsFiles)
+        XCTAssertFalse(host.device.supportsClipboard)
+        let upgraded = json.replacingOccurrences(of: #""clipboard""#, with: #""clipboard","clipboardV3""#)
+        host.apply(try JSONDecoder().decode(AuroraAgentCapabilities.self, from: Data(upgraded.utf8)))
+        XCTAssertTrue(host.device.supportsClipboard)
         XCTAssertFalse(host.device.supportsTerminal)
         let wrong = json.replacingOccurrences(of: "AGENT/1", with: "AGENT/2")
         host.apply(try JSONDecoder().decode(AuroraAgentCapabilities.self, from: Data(wrong.utf8)))

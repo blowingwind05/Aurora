@@ -11,7 +11,7 @@ Rectangle {
     property bool failed: false
     property bool offerQuit: false
     property bool reduceMotion: false
-    property string heading: qsTr("正在连接…")
+    property string heading: qsTr("正在连接")
     property string detail: ""
     readonly property int uiEmphasisWeight: Qt.platform.os === "windows" ? Font.Bold : Font.DemiBold
     readonly property string uiFont: Qt.platform.os === "windows" ? "Microsoft YaHei UI"
@@ -73,11 +73,6 @@ Rectangle {
             font.pixelSize: 18
             font.weight: stage.uiEmphasisWeight
             Accessible.description: stage.connecting ? stage.detail : ""
-            ToolTip.text: stage.detail
-            ToolTip.visible: hover.hovered && stage.connecting && stage.detail.length > 0
-            ToolTip.delay: 600
-
-            HoverHandler { id: hover }
         }
 
         ScrollView {

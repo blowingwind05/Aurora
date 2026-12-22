@@ -24,20 +24,23 @@ struct VideoFormat {
     int width = 0;
     int height = 0;
     int fps = 0;
+    int chroma = 0;
 
     bool valid() const
     {
-        return aurora_video_format_valid(width, height, fps);
+        return (!chroma || chroma == 420 || chroma == 444) && aurora_video_format_valid(width, height, fps);
     }
 
     bool operator==(const VideoFormat& other) const
     {
-        return width == other.width && height == other.height && fps == other.fps;
+        return width == other.width && height == other.height && fps == other.fps && chroma == other.chroma;
     }
 
     QStringList arguments() const
     {
-        return {QString::number(width), QString::number(height), QString::number(fps)};
+        QStringList args{QString::number(width), QString::number(height), QString::number(fps)};
+        if (chroma) args.append(QString::number(chroma));
+        return args;
     }
 };
 
@@ -173,6 +176,10 @@ inline QVariantMap snapshot(const QByteArray& response)
                        {QStringLiteral("canCreate"), object.value(QStringLiteral("canCreate")).toBool()},
                        {QStringLiteral("canSetFps"), caps.can_set_fps},
                        {QStringLiteral("canConfigure"), caps.can_configure}};
+    const int chroma = object.value(QStringLiteral("videoChroma")).toInt();
+    if (chroma == 420 || chroma == 444)
+        result.insert(QStringLiteral("videoChroma"), chroma);
+    result.insert(QStringLiteral("canConfigureChroma"), object.value(QStringLiteral("canConfigureChroma")).toBool());
     const QStringList formatKeys{QStringLiteral("videoWidth"), QStringLiteral("videoHeight"), QStringLiteral("videoFps")};
     if (object.contains(formatKeys[0]) || object.contains(formatKeys[1]) || object.contains(formatKeys[2])) {
         QVariantMap format;
@@ -267,6 +274,7 @@ public:
     VideoFormat format() const { return format_; }
     quint32 generation() const { return flow_.generation; }
     quint32 firstFrame() const { return firstFrame_; }
+    bool presentationPending() const { return flow_.armed; }
     void presentationRequested() { flow_.armed = true; }
 
     SwitchProgress observe(const QVariantMap& state, bool configureReply = false)
@@ -287,7 +295,10 @@ public:
         case AURORA_DISPLAY_PRESENT:
             firstFrame_ = state.value("firstFrame").toUInt();
             return SwitchProgress::Present;
-        case AURORA_DISPLAY_APPLIED: return SwitchProgress::Applied;
+        case AURORA_DISPLAY_APPLIED:
+            if (format_.chroma && state.value("videoChroma").toInt() != format_.chroma)
+                return SwitchProgress::Rejected;
+            return SwitchProgress::Applied;
         case AURORA_DISPLAY_CONFLICT: return SwitchProgress::Uncertain;
         case AURORA_DISPLAY_UNSUPPORTED: return SwitchProgress::Unsupported;
         case AURORA_DISPLAY_REJECTED: return SwitchProgress::Rejected;

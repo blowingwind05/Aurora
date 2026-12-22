@@ -1,0 +1,78 @@
+{ Inno only calls GetCustomSetupExitCode after successful completion.
+  On mismatch allow an empty run, with files and uninstall logging disabled. }
+var
+  VerifiedBase: Boolean;
+
+function PatchAccepted: Boolean;
+begin
+  Result := VerifiedBase;
+end;
+
+function PatchAttributes(Path: String): Cardinal;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+
+function PlainPath(Path: String): Boolean;
+var
+  Attributes: Cardinal;
+  Parent: String;
+begin
+  Result := False;
+  repeat
+    Attributes := PatchAttributes(Path);
+    if Attributes = $FFFFFFFF then
+    begin
+      if (DLLGetLastError <> 2) and (DLLGetLastError <> 3) then Exit;
+    end
+    else if (Attributes and $400) <> 0 then Exit;
+    Parent := ExtractFileDir(Path);
+    if Parent = Path then Break;
+    Path := Parent;
+  until Length(Path) <= 3;
+  Result := True;
+end;
+
+function VerifyBase: Boolean;
+var
+  Root, Uninstaller, Version, Location, Path, Hash: String;
+  Rows: TArrayOfString;
+  I: Integer;
+begin
+  Result := False;
+  Root := AddBackslash(WizardDirValue);
+  Log('Checking base in ' + Root);
+  Uninstaller := Root + 'Installer\unins000.exe';
+  if not RegQueryStringValue(HKLM64, AuroraUninstallKey, 'DisplayVersion', Version) or
+     (Version <> '{#AuroraPatchFrom}') or
+     not RegQueryStringValue(HKLM64, AuroraUninstallKey, 'InstallLocation', Location) or
+     (CompareText(AddBackslash(Location), Root) <> 0) or
+     (CompareText(RegisteredUninstaller, Uninstaller) <> 0) or
+     not PlainPath(Uninstaller) or not FileExists(Uninstaller) or
+     not FileExists(ChangeFileExt(Uninstaller, '.dat')) or
+     (PatchAttributes(Root + 'Components\Host\portable-host-setup') <> $FFFFFFFF) then Exit;
+
+  ExtractTemporaryFile('AuroraBase.txt');
+  if not LoadStringsFromFile(ExpandConstant('{tmp}\AuroraBase.txt'), Rows) or
+     (GetArrayLength(Rows) = 0) then Exit;
+  for I := 0 to GetArrayLength(Rows) - 1 do
+  begin
+    Path := Root + Copy(Rows[I], 66, MaxInt);
+    Hash := Copy(Rows[I], 1, 64);
+    if not PlainPath(Path) then begin Log('Unsafe path ' + Path); Exit; end;
+    if Hash[1] = '-' then
+    begin
+      if PatchAttributes(Path) <> $FFFFFFFF then Exit;
+    end
+    else if not FileExists(Path) or (CompareText(GetSHA256OfFile(Path), Hash) <> 0) then begin Log('Changed file ' + Path); Exit; end;
+  end;
+  RememberUninstaller;
+  Result := RunPrivacyProvisioning('Prepare', '');
+end;
+
+procedure RemoveObsolete(Name, Hash: String);
+var
+  Path: String;
+begin
+  Path := ExpandConstant('{app}\') + Name;
+  if not PlainPath(Path) or (CompareText(GetSHA256OfFile(Path), Hash) <> 0) or
+     not DeleteFile(Path) then RaiseException('Could not retire ' + Name);
+end;

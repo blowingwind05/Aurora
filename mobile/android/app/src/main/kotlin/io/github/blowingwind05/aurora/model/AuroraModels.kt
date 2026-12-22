@@ -43,7 +43,6 @@ enum class SheetKind(val defaultTitle: String) {
     Feedback("问题反馈"),
     DeviceMore(""),
     UnlockPassword("设置解锁密码"),
-    DeviceApps("选择启动项"),
     DevicePower(""),
     Screensaver("隐私屏保壁纸"),
     Disconnect("退出远控"),
@@ -91,11 +90,17 @@ enum class VideoCodecOption(val label: String, val coreCode: Int, val badge: Str
 
 enum class TouchInputMode(val label: String, val shortLabel: String, val subtitle: String) {
     Touchpad("触控板", "指针", "单指移动点击 · 双指轻点右键 · 双指滑动滚轮"),
-    DirectTouch("直接触控", "触屏", "点哪指哪 · 支持多点触控与压感手写笔"),
+    DirectTouch("直接触控", "触屏", "单指点击或拖动鼠标"),
+    NativeTouch("原生触控", "原生", "多点触控与压感手写笔"),
     GamingVkPlan("游戏键位", "游戏", "WASD 轮盘与自定义游戏按键"),
     VirtualGamepad("虚拟手柄", "手柄", "标准双摇杆手柄布局");
 
+    fun effective(nativeAvailable: Boolean) =
+        if (this == NativeTouch && !nativeAvailable) DirectTouch else this
+
     companion object {
+        fun sessionModes(nativeAvailable: Boolean) = entries.filter { it != NativeTouch || nativeAvailable }
+
         fun fromLabel(label: String?): TouchInputMode =
             if (label == "触屏直连") DirectTouch else entries.firstOrNull { it.label == label || it.shortLabel == label } ?: Touchpad
     }
@@ -114,12 +119,11 @@ data class HostStreamProfile(
     val codec: VideoCodecOption = StreamPreferences.defaultCodec,
     val hdrEnabled: Boolean = StreamPreferences.defaultHdr,
     val yuv444Enabled: Boolean = false,
+    val adaptiveBitrate: Boolean = true,
     val playAudioOnPhone: Boolean = true,
-    val streamVolumePercent: Int = 80,
     val muteHostSpeakers: Boolean = false,
     val inputMode: TouchInputMode = TouchInputMode.Touchpad,
     val activeVkPresetId: String = "fps-pro",
-    val showCornerStats: Boolean = false,
     val autoUnlockEnabled: Boolean = false,
     val hasSavedPassword: Boolean = false,
 ) {
@@ -140,8 +144,7 @@ enum class PrivacyProtectionMode(val label: String, val protocolMode: Int) {
 }
 
 enum class PowerActionKind(val label: String, val wireAction: String) {
-    Lock("锁定屏幕", "lock"),
-    Sleep("睡眠", "sleep"),
+    Lock("锁屏", "lock"),
     Restart("重启", "restart"),
     Shutdown("关机", "shutdown");
 }
@@ -181,6 +184,10 @@ data class SunshineAppEntry(
     val hdrSupported: Boolean = false,
 )
 
+// Bundled Sunshine computes abs(signed CRC32("Desktop" + lowercase SHA256(desktop.png))).
+// Both official desktop hosts ship the same image. Keep the asset contract covered in tests.
+val AuroraDesktop = SunshineAppEntry(881448767, "桌面", "完整桌面远控", isDesktop = true)
+
 data class AuroraDevice(
     val id: String,
     val name: String,
@@ -212,7 +219,6 @@ data class AuroraDevice(
     val displays: List<RemoteDisplay> = listOf(
         RemoteDisplay(id = "primary", name = "主显示器", width = 1920, height = 1080),
     ),
-    val apps: List<SunshineAppEntry> = DefaultSunshineApps,
 ) {
     private val features get() = AuroraNative.videoFeatures(serverCodecModeSupport)
     val hostSupportsHevc get() = features and 1 != 0
@@ -220,11 +226,7 @@ data class AuroraDevice(
     val hostSupportsHdr10 get() = features and 4 != 0
     val hostSupportsYuv444 get() = features and 8 != 0
 
-    companion object {
-        val DefaultSunshineApps = listOf(
-            SunshineAppEntry(0, "桌面", "完整桌面远控", isDesktop = true),
-        )
-    }
+
 }
 
 data class WallpaperChoice(
@@ -309,12 +311,25 @@ data class TransferQueueItem(
     val sha256Short: String? = null,
 )
 
+// Keep the last unsent value per setting separate from the actual in-flight request.
+data class QualityChoices(
+    val resolution: HostResolutionMode? = null,
+    val screenWidth: Int = 0,
+    val screenHeight: Int = 0,
+    val fps: Int? = null,
+    val chroma: Int? = null,
+    val bitrate: Int? = null,
+    val adaptive: Boolean? = null,
+) {
+    val empty get() = resolution == null && fps == null && chroma == null && bitrate == null && adaptive == null
+}
+
 data class ActiveStreamSession(
     val device: AuroraDevice,
     val hostProfile: HostStreamProfile,
     val controlHost: String,
     val controlPort: Int,
-    val activeApp: SunshineAppEntry = device.apps.first(),
+    val activeApp: SunshineAppEntry = AuroraDesktop,
     val watchOnly: Boolean = false,
     val activeDisplay: RemoteDisplay = device.displays.first(),
     // Retain the last geometry while the host has no confirmed capture output.
@@ -330,12 +345,18 @@ data class ActiveStreamSession(
     val unlockBusy: Boolean = false,
     val unlockRetryNeeded: Boolean = false,
     val unlockNotice: String? = null,
+    val choices: QualityChoices = QualityChoices(),
     val switchingDisplay: Boolean = false,
     val pendingBitrateKbps: Int? = null,
+    val changingAdaptive: Boolean = false,
+    val videoChroma: Int? = null,
+    val pendingChroma: Int? = null,
+    val canConfigureChroma: Boolean = false,
     val canResize: Boolean = false,
     val pendingResolution: HostResolutionMode? = null,
     val pendingFps: Int? = null,
     val privacyMode: PrivacyProtectionMode = PrivacyProtectionMode.Off,
+    val desiredPrivacy: PrivacyProtectionMode? = null,
     val privacyBusy: Boolean = false,
     val privacyConfirmed: Boolean = false,
     val privacyUnsupported: Boolean = false,
@@ -356,9 +377,52 @@ data class ActiveStreamSession(
     val safetySessionId: String? = null,
     val safety: io.github.blowingwind05.aurora.protocol.SessionSafetyState =
         io.github.blowingwind05.aurora.protocol.SessionSafetyState(),
-)
+) {
+    // A → B → A while A is still in flight must not retry A on rejection.
+    internal fun coalesce(requested: QualityChoices) = requested.copy(
+        resolution = requested.resolution?.takeUnless { it == pendingResolution },
+        fps = requested.fps?.takeUnless { it == pendingFps },
+        chroma = requested.chroma?.takeUnless { it == pendingChroma },
+        bitrate = requested.bitrate?.takeUnless { it == pendingBitrateKbps },
+        adaptive = requested.adaptive?.takeUnless { changingAdaptive && it != hostProfile.adaptiveBitrate },
+    )
+
+    val selectedResolution get() = choices.resolution ?: pendingResolution ?: hostProfile.resolutionMode
+    val selectedFps get() = choices.fps ?: pendingFps ?: hostProfile.fps
+    val selectedChroma get() = choices.chroma ?: pendingChroma ?: videoChroma
+    val selectedAdaptive get() = choices.adaptive ?: (hostProfile.adaptiveBitrate != changingAdaptive)
+    val selectedBitrate get() = choices.bitrate ?: pendingBitrateKbps ?: metrics.bitrateKbps
+    val selectedPrivacy get() = desiredPrivacy ?: privacyMode.takeIf { privacyConfirmed }
+
+    internal fun afterPrivacyReply(
+        sent: PrivacyProtectionMode?, confirmed: PrivacyProtectionMode?, unsupported: Boolean, restoring: Boolean,
+    ): ActiveStreamSession = copy(
+        privacyBusy = false, privacyMode = confirmed ?: privacyMode,
+        privacyConfirmed = !unsupported && (confirmed != null || privacyConfirmed),
+        privacyUnsupported = unsupported, privacyRestoring = restoring,
+        desiredPrivacy = desiredPrivacy?.takeUnless { unsupported || it == confirmed || (it == sent && !restoring) },
+    )
+}
+
+enum class ConnectionPhase(val label: String) {
+    Route("正在选择线路…"),
+    Verify("正在验证设备…"),
+    Launch("正在启动远程桌面…"),
+    Receive("正在接收画面…"),
+}
+
+data class ConnectingDesktop(val name: String, val phase: ConnectionPhase = ConnectionPhase.Route) {
+    val stage get() = phase.label
+
+    // Only a successful launch can outlive its preparation job. Once dismissed,
+    // decoder resets and route handoffs cannot create another startup screen.
+    fun afterPreparation(hasSession: Boolean): ConnectingDesktop? =
+        takeIf { hasSession && phase == ConnectionPhase.Receive }
+}
 
 data class AuroraUiState(
+    val startup: StartupDisplay = StartupDisplay(),
+    val connectingDesktop: ConnectingDesktop? = null,
     val currentView: MobileView = MobileView.Devices,
     val signedIn: Boolean = false,
     val signingInTailscale: Boolean = false,
@@ -376,8 +440,7 @@ data class AuroraUiState(
 
     // Minimal sensible global defaults for newly discovered hosts
     val defaultInputMode: TouchInputMode = TouchInputMode.Touchpad,
-    val defaultResolution: HostResolutionMode = StreamPreferences.defaultResolution,
-    val defaultShowStats: Boolean = false,
+    val defaultVideo: VideoDefaults = VideoDefaults(),
     val lowLatencyHwDecode: Boolean = true,
 
     // Virtual Keymaps (`vkplan`) & Extended Keyboards
@@ -410,8 +473,7 @@ data class AuroraUiState(
         val profile = hostProfiles[key] ?: HostStreamProfile(
             hostKey = key,
             inputMode = defaultInputMode,
-            resolutionMode = defaultResolution,
-            showCornerStats = defaultShowStats,
+            codec = defaultVideo.codec, hdrEnabled = defaultVideo.hdr,
         )
         val unlock = deviceUnlockPreferences[device.id] ?: return profile
         return profile.copy(hasSavedPassword = unlock.hasSavedPassword, autoUnlockEnabled = unlock.autoUnlockEnabled)

@@ -1,24 +1,20 @@
 # 会话安全与隐私保护控制
 
-[协议总览](README.md) · [连接与会话授权](connection.md) · [内置运行时与进程模型](runtime.md) · [协议验收](verification.md)
+[协议总览](README.md) · [连接与会话授权](connection.md) · [内置运行时与进程模型](runtime.md) · [协议一致性](verification.md)
 
-远程控制过程中，「声音不外放、离开自动锁屏、物理屏不泄密」属于强状态敏感操作，不能靠客户端本地猜测，必须以被控端确认后的真实状态为准。
-
-Windows 与 macOS 现已共享同一套跨平台会话控制核心 `SessionControlCore`（[SessionControlCore.h](../../desktop/runtime/stream/session-control/SessionControlCore.h)），统一管理**会话安全（静音 / 结束后恢复声音 / 自动锁屏 / 采集音量）**、**隐私保护（屏保遮罩 / 关闭显示器）**、**显示器切换与热画质**以及**即时码率**四大状态机，彻底消除双端行为漂移。
-
----
+主控以宿主确认值为准。Windows 和 macOS 共用 [SessionControlCore](../../desktop/runtime/stream/session-control/SessionControlCore.h) 管理状态查询、写入和偏好恢复。
 
 ## 一、逻辑会话标识与跨端同步模型
 
 ### 1. 跨越传输重建的逻辑会话（`auroraSafetySession`）
 
 - Aurora 为每一次远控生成一个 **32 位小写十六进制**随机标识，通过已配对 HTTPS 的 `/launch` 或 `/resume` 参数 `auroraSafetySession` 交给被控端。
-- **跨传输复用**：同一远控内切换物理显示器、增删虚拟显示器、热调画质、自动换路或断链恢复时，均沿用同一个 `auroraSafetySession`；被控端同时校验客户端 mTLS 证书与逻辑会话 ID，并强制限制为单一活动主控。Linux 宿主或不带该标识的旧客户端走原有兼容路径。
+- **跨传输复用**：同一远控内切换物理显示器、增删虚拟显示器、热调画质、自动换路或断链恢复时，均沿用同一个 `auroraSafetySession`；被控端同时校验客户端 mTLS 证书与逻辑会话 ID，并强制限制为单一活动主控。未携带标识的传输不参与逻辑会话续接。
 
 ### 2. 统一的状态拉取与偏好持久化（`SessionControlCore`）
 
 - **后台退避补读**：串流建立后，主控在后台自动拉取安全、隐私、采集音量和显示器状态。状态暂未确认（例如宿主仍在初始化音频线程或短暂 `unavailable`）时按指数退避持续补读；用户提前打开控制中心仍可直接操作，较早返回的旧查询结果不会覆盖后续已确认的新状态。
-- **按确认值回写偏好**：画质、全屏、音频布局和输入偏好在建连时按「当前账号 + 被控设备」读取；安全开关、采集音量和隐私模式只按**被控端确认后的状态**持久化，并在下次连接且宿主具备对应能力时自动恢复（先确认宿主就绪，再下发恢复，避免状态错乱）。
+- **按确认值回写偏好**：画质、全屏和输入偏好在建连时按「当前账号 + 被控设备」读取；安全开关、采集音量和隐私模式只按**被控端确认后的状态**持久化，并在下次连接且宿主具备对应能力时自动恢复（先确认宿主就绪，再下发恢复，避免状态错乱）。
 - **关屏/复屏自动同步显示器清单**：开启或关闭「关闭显示器」模式后，`PrivacySessionController` 联动 `DisplaySessionController` 轮询重读显示器清单，用被控端确认的当前采集输出刷新顶栏标签。
 
 ---
@@ -50,7 +46,7 @@ POST /aurora-session-safety?session=<32位小写hex>&action=<action>
 | `starting <b1> <b2> <b3> <b4> <b5> <b6>` | 媒体流或音频线程尚在初始化，返回当前快照；主控将其视为「能力未就绪」，继续后台退避轮询，不提前触发设备偏好恢复。 |
 | `gain <0..100>` | `gain-status` 或 `gain-<n>` 确认后的当前采集增益百分比。 |
 | `pending` | 静音请求已写入共享状态，正等待音频线程实际生效；主控后续重查确认。 |
-| `unavailable` / `rejected` / `failed` / `unsupported` | 会话不匹配/未就绪、已进入 `finish` 拒绝变更、驱动执行失败或能力不支持；旧版无此端点的宿主统一按 `unsupported` 处理。 |
+| `unavailable` / `rejected` / `failed` / `unsupported` | 会话不匹配/未就绪、已进入 `finish` 拒绝变更、驱动执行失败或能力不支持；经固定证书验证的端点缺失按 `unsupported` 处理。 |
 
 ### 3. 明确结束与 45 秒断线宽限期
 
@@ -59,20 +55,30 @@ POST /aurora-session-safety?session=<32位小写hex>&action=<action>
 
 实现与单测：[aurora_session_safety.h](../../desktop/upstream/sunshine-aurora/src/aurora_session_safety.h) · [被控端平台动作](../../desktop/upstream/sunshine-aurora/src/platform/aurora_session_safety.h) · [nvhttp.cpp](../../desktop/upstream/moonlight-aurora/app/backend/nvhttp.cpp) · [test_aurora_session_safety.cpp](../../desktop/upstream/sunshine-aurora/tests/unit/test_aurora_session_safety.cpp)
 
----
+## 三、隐私模式与屏保素材
 
-## 三、隐私遮罩与 UIAccess 宽限恢复机制
+主控通过已配对的 HTTPS 通道发送空体 `POST /aurora-session-privacy?action=<action>`。操作为 `status`、`on`、`off` 或 `display-off`。响应 `on` 对应界面模式 `screensaver`，`off` 表示关闭保护，`display-off` 表示关闭显示器。`unavailable` 表示暂不可用。经固定证书验证的查询返回 404 时，主控将该能力标为 `unsupported`。
 
-隐私保护分为「隐私屏保遮罩（`screensaver`）」与 Windows 独有的「关闭显示器（`display-off`）」两种模式。Windows 宿主提供**标准遮罩**（内建 WGC + `WDA_EXCLUDEFROMCAPTURE`）和**高级 UIAccess 遮罩**（独立进程 `AuroraPrivacyOverlay.exe`，要求 `TokenUIAccess=1` 且 `TokenElevation=0`、位于受信任目录并通过签名验证），详见 [PrivacyScreensaver.md](../../desktop/runtime/host/PrivacyScreensaver.md)。
+| 屏保素材请求 | 正文与确认 |
+| --- | --- |
+| `GET /aurora-privacy-appearance` | HTTP 200 返回 `image/png`。204 空响应表示默认样式。 |
+| `POST /aurora-privacy-appearance?action=save` | 正文为非空 PNG，最多 8 MiB。 |
+| `POST /aurora-privacy-appearance?action=reset` | 空正文，恢复默认样式。 |
+
+写入成功返回 HTTP 204，`X-Aurora-Privacy-Apply` 为 `live-update` 或 `next-activation`，分别表示已实时更新或下次启用时生效。保存素材不切换隐私模式。预览只修改本地草稿，结果未确认时重新读取宿主状态。
 
 隐私屏保尽力维护本机遮罩。开启屏保时可以增删和切换虚拟屏，也可以换路或重连应用画质。重连后按会话偏好恢复屏保，中间可能短暂看到本机桌面。「关闭显示器」模式独占显示器拓扑，保持与增删和切屏互斥。
 
-| 场景 | 处置机制 | 设计依据 |
-| --- | --- | --- |
-| **1. UIAccess 覆盖短暂异常（普通桌面）** | `AuroraPrivacyOverlay.exe` 持续以 **400 ms** 周期巡检覆盖状态（显示/DPI 变更事件 **150 ms** 防抖）。发现拓扑变化、几何错位、重绘缺失、层级丢失或短暂脱离输入桌面时，启动 **2.8 秒（`2800 ms`）覆盖宽限窗口**（`CoverageGrace`）并自动调用 `repairCovers` 补建/修复遮罩。 | 避免切换分辨率、热插拔副屏或系统短暂抢焦点时立刻破坏隐私状态，实现无感自愈。 |
-| **2. 宽限期耗尽仍未修复（普通桌面）** | 超过 2.8 秒仍无法恢复全屏覆盖，overlay 清理窗口并上报 `.lost` 退出；普通桌面模式下隐私状态安全**回退为关闭（`off`）**并同步给主控端。 | 绝不让用户误以为「遮罩还开着」；状态诚实回落，普通桌面串流不受无谓中断。 |
-| **3. 丢失 `WDA_EXCLUDEFROMCAPTURE`（零宽限）** | 任何可见遮罩窗口只要检测不到 `WDA_EXCLUDEFROMCAPTURE` 属性（且单次立即重设失败），**无视 2.8 秒宽限窗口，立即拆毁窗口并退出**（返回 `coverAffinityFailed`）。 | 失去捕获排除属性会导致远程画面直接录进黑屏/屏保或产生严重显示异常，必须零容忍立刻止损。 |
-| **4. Windows 受保护服务模式（`AuroraHostService`）** | 标准遮罩开启时确认本机覆盖和 WGC 采集。显示器交接期间保留遮罩，遮罩或捕获排除持续失效时解除遮罩并恢复普通采集。 | 保持串流连续，并按被控端实际状态显示隐私模式。 |
+## 四、Windows 遮罩约束
+
+Windows 宿主提供**标准遮罩**（内建 WGC + `WDA_EXCLUDEFROMCAPTURE`）和**高级 UIAccess 遮罩**（独立进程 `AuroraPrivacyOverlay.exe`，要求 `TokenUIAccess=1` 且 `TokenElevation=0`、位于受信任目录并通过签名验证），详见 [PrivacyScreensaver.md](../../desktop/runtime/host/PrivacyScreensaver.md)。
+
+| 场景 | 处理 |
+| --- | --- |
+| **1. UIAccess 覆盖短暂异常（普通桌面）** | `AuroraPrivacyOverlay.exe` 持续以 **400 ms** 周期巡检覆盖状态（显示/DPI 变更事件 **150 ms** 防抖）。发现拓扑变化、几何错位、重绘缺失、层级丢失或短暂脱离输入桌面时，启动 **2.8 秒（`2800 ms`）覆盖宽限窗口**（`CoverageGrace`）并自动调用 `repairCovers` 补建/修复遮罩。 |
+| **2. 宽限期耗尽仍未修复（普通桌面）** | 超过 2.8 秒仍无法恢复全屏覆盖，overlay 清理窗口并上报 `.lost` 退出；普通桌面模式下隐私状态安全**回退为关闭（`off`）**并同步给主控端。 |
+| **3. 丢失 `WDA_EXCLUDEFROMCAPTURE`（零宽限）** | 任何可见遮罩窗口只要检测不到 `WDA_EXCLUDEFROMCAPTURE` 属性（且单次立即重设失败），**无视 2.8 秒宽限窗口，立即拆毁窗口并退出**（返回 `coverAffinityFailed`）。 |
+| **4. Windows 受保护服务模式（`AuroraHostService`）** | 标准遮罩开启时确认本机覆盖和 WGC 采集。显示器交接期间保留遮罩，遮罩或捕获排除持续失效时解除遮罩并恢复普通采集。 |
 
 UIAccess 遮罩依次尝试注册 **`Ctrl+Alt+Shift+F11`** 和 **`Ctrl+Alt+Shift+F10`**，并在遮罩上显示实际可用的组合键。两个组合键均不可用时，宿主记录警告，遮罩继续启动。退出仍受宿主会话生命周期管理。
 

@@ -53,6 +53,7 @@ fun AuroraModalSheet(
     onBack: (() -> Unit)? = null,
     message: String? = null,
     secureContent: Boolean = false,
+    passwordLayout: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // A separate dialog window isolates accessibility and keyboard focus from the page.
@@ -128,7 +129,7 @@ fun AuroraModalSheet(
                     }
                     Surface(
                         Modifier.widthIn(max = 360.dp).fillMaxWidth()
-                            .heightIn(max = minOf(645.dp, maxHeight * 0.8f))
+                            .heightIn(max = if (passwordLayout) maxHeight else minOf(645.dp, maxHeight * 0.8f))
                             .offset { IntOffset(0, offset.roundToInt()) }
                             .semantics { paneTitle = title },
                         shape = RoundedCornerShape(13.dp),
@@ -136,7 +137,28 @@ fun AuroraModalSheet(
                         border = BorderStroke(1.dp, AuroraColors.Line),
                         shadowElevation = 14.dp,
                     ) {
-                        Column {
+                        if (passwordLayout) {
+                            // Scroll the header too when the IME leaves very little height.
+                            Column(Modifier.fillMaxWidth().verticalScroll(scroll)) {
+                                Row(
+                                    Modifier.fillMaxWidth().then(if (scroll.value == 0) drag else Modifier)
+                                        .padding(start = 20.dp, end = 3.25.dp, top = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        title, Modifier.weight(1f).semantics { heading() },
+                                        color = AuroraColors.Ink, fontSize = 18.sp, lineHeight = 24.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    // 44dp target, 18dp icon. Visible inset = 3.25 + 22 - 18 * 7/24.
+                                    AuroraIconButton(AuroraIconKind.Close, "关闭菜单", onDismiss)
+                                }
+                                Column(
+                                    Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 18.dp),
+                                    content = content,
+                                )
+                            }
+                        } else Column {
                             Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).then(drag)) {
                                 Box(
                                     Modifier.align(Alignment.TopCenter).padding(top = 5.dp).size(29.dp, 3.dp)

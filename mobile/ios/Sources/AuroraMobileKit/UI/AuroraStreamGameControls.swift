@@ -7,6 +7,7 @@ struct StreamGameControls: View {
     let profile: HostStreamProfile
     let size: CGSize
     let usePreset: Bool
+    let epoch: UUID
     @State private var pad = PadState()
 
     private var gamepad: Bool { profile.inputMode == .virtualGamepad }
@@ -28,7 +29,7 @@ struct StreamGameControls: View {
         .onDisappear {
             if gamepad {
                 pad = PadState()
-                pad.send(to: store.streamEngine)
+                pad.send(to: store.streamEngine, epoch: epoch)
             } else {
                 store.onVkWheelVector(dx: 0, dy: 0)
             }
@@ -39,7 +40,7 @@ struct StreamGameControls: View {
         StreamStick(wasd: !gamepad) { vector in
             if gamepad {
                 pad.vector = vector
-                pad.send(to: store.streamEngine)
+                pad.send(to: store.streamEngine, epoch: epoch)
             } else {
                 store.onVkWheelVector(dx: Float(vector.width), dy: Float(vector.height))
             }
@@ -71,7 +72,7 @@ struct StreamGameControls: View {
     private func padButton(_ key: PadButton) -> some View {
         StreamHoldKey(label: key.rawValue, diameter: 44, shoulder: key.shoulder, primary: key == .a) { down in
             if down { pad.buttons.insert(key) } else { pad.buttons.remove(key) }
-            pad.send(to: store.streamEngine)
+            pad.send(to: store.streamEngine, epoch: epoch)
         }
     }
 
@@ -145,12 +146,12 @@ private struct PadState {
     var vector: CGSize = .zero
     var buttons: Set<PadButton> = []
 
-    func send(to engine: AuroraAppleStreamEngine) {
+    @MainActor func send(to engine: AuroraAppleStreamEngine, epoch: UUID) {
         engine.sendGamepadState(
             buttonFlags: buttons.reduce(Int32(0)) { $0 | $1.mask },
             leftTrigger: buttons.contains(.l2) ? 255 : 0,
             rightTrigger: buttons.contains(.r2) ? 255 : 0,
-            lx: Int16(vector.width * 32767), ly: Int16(-vector.height * 32767), rx: 0, ry: 0
+            lx: Int16(vector.width * 32767), ly: Int16(-vector.height * 32767), rx: 0, ry: 0, epoch: epoch
         )
     }
 }

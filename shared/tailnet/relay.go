@@ -350,14 +350,25 @@ func forwardGameStreamTCP(parent context.Context, listener net.Listener, target 
 				defer func() { <-slots }()
 				defer client.Close()
 				dialContext, cancel := context.WithTimeout(ctx, gameStreamDialTimeout)
+				trace := relayTrace(listener)
+				if trace != nil {
+					trace("accept", 0)
+				}
 				server, err := dial(dialContext, "tcp4", target)
+				if trace != nil {
+					if err != nil {
+						trace("dial_failed", 0)
+					} else {
+						trace("connected", 0)
+					}
+				}
 				cancel()
 				if err == nil {
 					// Publish the source port before copying any request bytes to Sunshine.
 					if pairSources != nil {
 						server = pairSources.track(server, peer, peerID)
 					}
-					spliceGameStreamTCP(ctx, client, server)
+					spliceGameStreamTCPObserved(ctx, client, server, trace)
 				}
 			})
 		default:
@@ -367,6 +378,10 @@ func forwardGameStreamTCP(parent context.Context, listener net.Listener, target 
 }
 
 func spliceGameStreamTCP(ctx context.Context, client, server net.Conn) {
+	spliceGameStreamTCPObserved(ctx, client, server, nil)
+}
+
+func spliceGameStreamTCPObserved(ctx context.Context, client, server net.Conn, trace func(string, int)) {
 	closeBoth := func() {
 		client.Close()
 		server.Close()
@@ -375,8 +390,20 @@ func spliceGameStreamTCP(ctx context.Context, client, server net.Conn) {
 	stop := context.AfterFunc(ctx, closeBoth)
 	defer stop()
 
-	copyStream := func(destination, source net.Conn) {
-		if _, err := io.Copy(destination, source); err == nil {
+	copyStream := func(destination, source net.Conn, direction string) {
+		var writer io.Writer = destination
+		if trace != nil {
+			writer = &observedWriter{Writer: destination, label: direction, trace: trace}
+		}
+		_, err := io.Copy(writer, source)
+		if trace != nil {
+			if err != nil {
+				trace(direction+"_closed_error", 0)
+			} else {
+				trace(direction+"_eof", 0)
+			}
+		}
+		if err == nil {
 			if writer, ok := destination.(interface{ CloseWrite() error }); ok && writer.CloseWrite() == nil {
 				return
 			}
@@ -384,8 +411,8 @@ func spliceGameStreamTCP(ctx context.Context, client, server net.Conn) {
 		closeBoth()
 	}
 	var directions sync.WaitGroup
-	directions.Go(func() { copyStream(server, client) })
-	copyStream(client, server)
+	directions.Go(func() { copyStream(server, client, "up") })
+	copyStream(client, server, "down")
 	directions.Wait()
 }
 

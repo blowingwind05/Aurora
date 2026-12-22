@@ -27,7 +27,7 @@ public:
                              std::function<bool()> restoreVideoFormat);
     QVariantMap state() const;
     std::optional<VideoFormatChange> planVideoFormat(QVariantMap current, QVariantMap requested,
-                                                   const QSize &reportedVideoSize) const;
+                                                   const QSize &reportedVideoSize, const QString &option = {}) const;
     bool switchActive() const { return displaySwitch_.active(); }
     bool busy() const { return !displayRequest_.isNull() || switchActive(); }
     bool needsService() const;
@@ -55,6 +55,7 @@ private:
     bool startDisplayOperation(const QString &operation, const QString &id = {}, bool silentList = false);
     void finishDisplaySwitch(const QString &message, bool uncertain = false, bool applied = false, bool fallback = false);
     void settleDisplaySwitch(const QString &message, bool uncertain, bool applied, bool fallback);
+    void armSwitchTimeout();
     void refreshPrivacyDisplay();
     void setDisplayMessage(const QString &message, bool inProgress = false);
 
@@ -67,6 +68,8 @@ private:
     int fpsAfterSelection_ = 0;
     QString queuedSelection_;
     bool waitingForInventory_ = false;
+    int previousChroma_ = 0;
+    quint32 supersededChromaGeneration_ = 0;
     bool formatPreparationPending_ = false;
     struct ReleaseOutcome
     {

@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import io.github.blowingwind05.aurora.model.AuroraDesktop
 import org.junit.Test
 
 class SessionSafetyTransportTest {
@@ -56,9 +57,11 @@ class SessionSafetyTransportTest {
                             val body = if (i < 0) {
                                 val path = if (i == -2) "launch" else "resume"
                                 val field = if (i == -2) "gamesession" else "resume"
-                                assertTrue(line.startsWith("GET /$path?"))
+                                assertEquals(1, line.split('&').count { it == "auroraBatch=1" })
+                                val marker = if (i == -2) "" else "?auroraBatch=1"
+                                assertTrue(line.startsWith("GET /$path?appid=${AuroraDesktop.id}&"))
                                 assertEquals(1, line.split('&').count { it == "auroraSafetySession=$id" })
-                                "<root status_code=\"200\"><$field>1</$field><sessionUrl0>rtspenc://127.0.0.1:49010</sessionUrl0></root>"
+                                "<root status_code=\"200\"><$field>1</$field><sessionUrl0>rtspenc://127.0.0.1:49010$marker</sessionUrl0></root>"
                             } else {
                                 assertEquals("POST /aurora-session-safety?session=$id&action=${actions[i]} HTTP/1.1", line)
                                 assertTrue(headers.any { it.equals("Content-Length: 0", ignoreCase = true) })
@@ -76,8 +79,9 @@ class SessionSafetyTransportTest {
                 }
                 val api = AuroraProtocolClient(clients)
                 for (resume in listOf(false, true)) {
-                    val result = api.launchOrResumeApp(address, port, pin, 1, 1280, 720, 60,
-                        resume = resume, safetySessionId = id)
+                    val result = api.launchOrResumeApp(address, port, pin, AuroraDesktop.id, 1280, 720, 60,
+                        resume = resume, safetySessionId = id, rtspBatchAdvertised = !resume)
+                    assertEquals("rtspenc://127.0.0.1:49010" + if (resume) "?auroraBatch=1" else "", result?.sessionUrl0)
                     assertEquals(id, result?.safetySessionId)
                 }
                 val route = SessionSafetyTransport(client, address, port, pin)

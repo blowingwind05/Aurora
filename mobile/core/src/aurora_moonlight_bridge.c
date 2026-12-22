@@ -31,6 +31,8 @@ static struct {
     uint32_t previous_frame, decoded;
     uint64_t missing, decode_us;
     bool poor;
+    struct { uint64_t time_ms; int32_t rtt; } history[AURORA_RTT_SAMPLES];
+    size_t next_point;
     aurora_network_sample_t sample;
     uint64_t observed_ms, next_query_ms, resume_ms;
     int expected_kbps;
@@ -115,6 +117,32 @@ int aurora_ml_adaptive_target(const char *status, size_t size, int ceiling_kbps)
     int target = adaptive_target(status, size, ceiling_kbps, LiGetMillis());
     unlock_stats();
     return target;
+}
+
+bool aurora_ml_performance(aurora_network_sample_t *out, int32_t *history) {
+    if (!out) return false;
+    lock_stats();
+    const uint64_t now = LiGetMillis();
+    aurora_receive_rates_t rates;
+    const bool valid = collecting && aurora_receive_read(&receive_window, now, &rates);
+    if (valid) {
+        *out = network.sample;
+        out->poor = network.poor;
+        if (!have_rtt) out->rttMs = -1;
+    }
+    if (history) {
+        for (int i = 0; i < AURORA_RTT_SAMPLES; ++i) history[i] = -1;
+        // Samples are at least one second apart. Time buckets preserve gaps
+        // across a stalled stream instead of stretching old data to the right.
+        for (int i = 0; i < AURORA_RTT_SAMPLES; ++i) {
+            const uint64_t at = network.history[i].time_ms;
+            const uint64_t age = (now - at) / 1000;
+            if (at && age < AURORA_RTT_SAMPLES)
+                history[AURORA_RTT_SAMPLES - 1 - age] = network.history[i].rtt;
+        }
+    }
+    unlock_stats();
+    return valid;
 }
 
 bool aurora_ml_get_receive_stats(int *fps_hundredths, int *received_kbps) {
@@ -231,6 +259,9 @@ static int cb_video_submit(PDECODE_UNIT du) {
             latest_rtt = rtt;
             latest_variance = variance;
             network.sample.rttMs = (int)rtt;
+            network.history[network.next_point].time_ms = now;
+            network.history[network.next_point].rtt = (int32_t)rtt;
+            network.next_point = (network.next_point + 1) % AURORA_RTT_SAMPLES;
         }
         unlock_stats();
     }
@@ -486,20 +517,9 @@ int aurora_ml_send_touch(
     uint16_t rotation) {
     float cx = norm_x < 0.0f ? 0.0f : (norm_x > 1.0f ? 1.0f : norm_x);
     float cy = norm_y < 0.0f ? 0.0f : (norm_y > 1.0f ? 1.0f : norm_y);
-    int rc = LiSendTouchEvent(event_type, pointer_id, cx, cy, pressure, area_major, area_minor, rotation);
-    if (rc == LI_ERR_UNSUPPORTED && pointer_id == 0) {
-        /* Graceful fallback for legacy hosts without LI_FF_PEN_TOUCH_EVENTS */
-        int16_t px = (int16_t)(cx * 10000.0f);
-        int16_t py = (int16_t)(cy * 10000.0f);
-        LiSendMousePositionEvent(px, py, 10000, 10000);
-        if (event_type == AURORA_TOUCH_DOWN) {
-            return LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
-        } else if (event_type == AURORA_TOUCH_UP || event_type == AURORA_TOUCH_CANCEL) {
-            return LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
-        }
-        return 0;
-    }
-    return rc;
+    // Direct mouse input is a separate mode. Never silently inject a click
+    // when a stale native contact arrives while switching connections.
+    return LiSendTouchEvent(event_type, pointer_id, cx, cy, pressure, area_major, area_minor, rotation);
 }
 
 int aurora_ml_send_pen(
@@ -580,6 +600,10 @@ bool aurora_ml_get_rtt_info(uint32_t* out_rtt_ms, uint32_t* out_variance_ms) {
     }
     unlock_stats();
     return valid;
+}
+
+bool aurora_ml_supports_native_touch(void) {
+    return (LiGetHostFeatureFlags() & LI_FF_PEN_TOUCH_EVENTS) != 0;
 }
 
 uint32_t aurora_ml_get_host_features(void) {

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-only
+if(NOT TARGET aurora_clipboard_endpoint)
+    find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Gui)
+    add_library(aurora_clipboard_endpoint STATIC
+        "${CMAKE_CURRENT_LIST_DIR}/ClipboardEndpoint.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/ClipboardFileStore.cpp")
+    target_compile_features(aurora_clipboard_endpoint PUBLIC cxx_std_17)
+    target_include_directories(aurora_clipboard_endpoint PUBLIC "${CMAKE_CURRENT_LIST_DIR}")
+    target_link_libraries(aurora_clipboard_endpoint PUBLIC Qt${QT_VERSION_MAJOR}::Gui Aurora::Shared)
+    if(WIN32)
+        target_sources(aurora_clipboard_endpoint PRIVATE "${CMAKE_CURRENT_LIST_DIR}/ClipboardFilesWin.cpp")
+        target_link_libraries(aurora_clipboard_endpoint PRIVATE ole32 oleaut32 shell32 user32 uuid shlwapi)
+    elseif(APPLE)
+        enable_language(OBJCXX)
+        set_target_properties(aurora_clipboard_endpoint PROPERTIES OBJCXX_STANDARD 17)
+        set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/ClipboardEndpoint.cpp" PROPERTIES COMPILE_FLAGS "-x objective-c++")
+        target_sources(aurora_clipboard_endpoint PRIVATE "${CMAKE_CURRENT_LIST_DIR}/ClipboardFilesMac.mm")
+        target_link_libraries(aurora_clipboard_endpoint PRIVATE "-framework AppKit")
+    endif()
+    if(MSVC)
+        target_compile_options(aurora_clipboard_endpoint PRIVATE /utf-8)
+    endif()
+endif()

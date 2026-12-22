@@ -42,7 +42,6 @@ public enum BottomTab: String, CaseIterable, Sendable {
 public enum SheetKind: String, Identifiable, Sendable {
     case feedback
     case deviceMore
-    case deviceApps
     case devicePower
     case unlockPassword
     case screensaver
@@ -57,7 +56,6 @@ public enum SheetKind: String, Identifiable, Sendable {
         case .feedback: return "问题反馈"
         case .deviceMore, .devicePower: return ""
         case .unlockPassword: return "设置解锁密码"
-        case .deviceApps: return "选择启动项"
         case .screensaver: return "隐私屏保壁纸"
         case .disconnect: return "退出远控"
         case .addAccount: return "添加组网账户"
@@ -96,6 +94,11 @@ public enum HostResolutionMode: String, CaseIterable, Codable, Sendable {
     }
 }
 
+enum VideoChroma: UInt32, CaseIterable, Sendable {
+    case c420 = 420, c444 = 444
+    var title: String { self == .c444 ? "4:4:4" : "4:2:0" }
+}
+
 enum StreamPreferences {
     static let frameRates: [Int] = {
         let spec = aurora_preference_find("fps")!.pointee
@@ -118,6 +121,7 @@ public struct HostStreamProfile: Equatable, Codable, Sendable {
     public var fps = StreamPreferences.defaultFPS {
         didSet { if !StreamPreferences.frameRates.contains(fps) { fps = StreamPreferences.defaultFPS } }
     }
+    public var adaptiveBitrate = true
     private var bitrateOverrideKbps: Int?
     public var bitrateKbps: Int {
         get { bitrateOverrideKbps ?? StreamPreferences.defaultBitrate(resolutionMode, fps: fps) }
@@ -130,11 +134,26 @@ public struct HostStreamProfile: Equatable, Codable, Sendable {
     public var hdrEnabled: Bool = false
     public var yuv444Enabled: Bool = false
     public var playAudioOnPhone: Bool = true
-    public var streamVolumePercent: Int = 80
     public var muteHostSpeakers: Bool = false
     public var inputMode: TouchInputMode = .touchpad
     public var activeVkPresetId: String = "fps-pro"
-    public var showCornerStats: Bool = false
+
+    static func load(key: String, cached: Self? = nil, input: TouchInputMode,
+                     defaults: UserDefaults) -> Self {
+        if let cached, cached.hostKey == key { return cached }
+        if let data = defaults.data(forKey: "aurora.hp.\(key)"),
+           let saved = try? JSONDecoder().decode(Self.self, from: data), saved.hostKey == key {
+            return saved
+        }
+        let fresh = Self(hostKey: key, inputMode: input)
+        return fresh
+    }
+
+    func save(to defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(self) {
+            defaults.set(data, forKey: "aurora.hp.\(hostKey)")
+        }
+    }
 
     public init(hostKey: String, inputMode: TouchInputMode = .touchpad) {
         self.hostKey = hostKey
@@ -143,8 +162,9 @@ public struct HostStreamProfile: Equatable, Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case hostKey, resolutionMode, fps, codec, hdrEnabled, yuv444Enabled
+        case adaptiveBitrate
         case bitrateOverrideKbps = "bitrateKbps"
-        case playAudioOnPhone, streamVolumePercent, muteHostSpeakers, inputMode, activeVkPresetId, showCornerStats
+        case playAudioOnPhone, muteHostSpeakers, inputMode, activeVkPresetId
     }
 
     public init(from decoder: Decoder) throws {
@@ -154,6 +174,7 @@ public struct HostStreamProfile: Equatable, Codable, Sendable {
         if let rate = try c.decodeIfPresent(Int.self, forKey: .fps), StreamPreferences.frameRates.contains(rate) {
             fps = rate
         }
+        adaptiveBitrate = try c.decodeIfPresent(Bool.self, forKey: .adaptiveBitrate) ?? true
         if let kbps = try c.decodeIfPresent(Int.self, forKey: .bitrateOverrideKbps) {
             bitrateKbps = kbps
         }
@@ -161,11 +182,9 @@ public struct HostStreamProfile: Equatable, Codable, Sendable {
         hdrEnabled = try c.decodeIfPresent(Bool.self, forKey: .hdrEnabled) ?? hdrEnabled
         yuv444Enabled = try c.decodeIfPresent(Bool.self, forKey: .yuv444Enabled) ?? yuv444Enabled
         playAudioOnPhone = try c.decodeIfPresent(Bool.self, forKey: .playAudioOnPhone) ?? playAudioOnPhone
-        streamVolumePercent = min(100, max(0, try c.decodeIfPresent(Int.self, forKey: .streamVolumePercent) ?? 80))
         muteHostSpeakers = try c.decodeIfPresent(Bool.self, forKey: .muteHostSpeakers) ?? muteHostSpeakers
         inputMode = try c.decodeIfPresent(TouchInputMode.self, forKey: .inputMode) ?? inputMode
         activeVkPresetId = try c.decodeIfPresent(String.self, forKey: .activeVkPresetId) ?? activeVkPresetId
-        showCornerStats = try c.decodeIfPresent(Bool.self, forKey: .showCornerStats) ?? showCornerStats
     }
 }
 
@@ -187,14 +206,17 @@ public enum VideoCodecOption: String, CaseIterable, Codable, Sendable {
 
 public enum TouchInputMode: String, CaseIterable, Codable, Sendable {
     case touchpad = "触控板"
+    // Keep the persisted direct-touch key used by older profiles and UserDefaults.
     case directTouch = "多点直触 / Apple Pencil"
+    case nativeTouch = "原生触控"
     case gamingVkPlan = "游戏键鼠轮盘"
     case virtualGamepad = "虚拟手柄"
 
     public var shortLabel: String {
         switch self {
         case .touchpad: return "触控板"
-        case .directTouch: return "直触/笔"
+        case .directTouch: return "直接触控"
+        case .nativeTouch: return "原生触控"
         case .gamingVkPlan: return "键鼠轮盘"
         case .virtualGamepad: return "虚拟手柄"
         }
@@ -203,7 +225,8 @@ public enum TouchInputMode: String, CaseIterable, Codable, Sendable {
     public var subtitle: String {
         switch self {
         case .touchpad: return "非线性加速指针 + 双指滚轮 + 底部修饰键栏"
-        case .directTouch: return "原生 10 点触控 + Apple Pencil 压感与倾斜角映射"
+        case .directTouch: return "单指点击或拖动，鼠标定位到触摸位置"
+        case .nativeTouch: return "原生 10 点触控 + Apple Pencil 压感与倾斜角映射"
         case .gamingVkPlan: return "WASD 疾跑摇杆 + JSON 技能键位 (支持画布拖拽编辑)"
         case .virtualGamepad: return "DualSense / Xbox 双摇杆 + 线性扳机 + 陀螺仪体感"
         }
@@ -227,15 +250,13 @@ public enum PrivacyProtectionMode: String, CaseIterable, Sendable {
 }
 
 public enum PowerActionKind: String, CaseIterable, Sendable {
-    case lock = "锁定屏幕"
-    case sleep = "睡眠待机"
+    case lock = "锁屏"
     case restart = "重启电脑"
     case shutdown = "关闭电脑"
 
     public var wireAction: String {
         switch self {
         case .lock: return "lock"
-        case .sleep: return "sleep"
         case .restart: return "restart"
         case .shutdown: return "shutdown"
         }
@@ -557,8 +578,10 @@ public struct AuroraDevice: Identifiable, Equatable, Sendable {
     public var displays: [RemoteDisplay]
     public var apps: [SunshineAppEntry]
 
+    // Stock Aurora Desktop ID derived from the app name and packaged desktop.png.
+    static let desktopAppID = 881448767
     public static let defaultApps: [SunshineAppEntry] = [
-        SunshineAppEntry(id: 0, title: "桌面", subtitle: "完整桌面远控", isDesktop: true),
+        SunshineAppEntry(id: desktopAppID, title: "桌面", subtitle: "完整桌面远控", isDesktop: true),
     ]
 
     public var serverCodecModeSupport: Int32
@@ -571,7 +594,7 @@ public struct AuroraDevice: Identifiable, Equatable, Sendable {
     public init(
         id: String,
         name: String,
-        platform: String = "windows",
+        platform: String = "unknown",
         online: Bool,
         canStream: Bool = true,
         lanAddress: String? = nil,
@@ -674,23 +697,65 @@ struct StreamReceiveStats: Equatable, Sendable {
     let receivedKbps: Int
     var rttMs: Int? = nil
 
+    var lossHundredths: Int? = nil
+    var decodeUs: Int? = nil
+    var poor = false
+    var history: [Int32] = []
+
     static func current() -> Self? {
-        var fps: Int32 = 0
-        var kbps: Int32 = 0
-        guard aurora_ml_get_receive_stats(&fps, &kbps) else { return nil }
-        var rtt: UInt32 = 0
-        let measured = aurora_ml_get_rtt_info(&rtt, nil)
-        return Self(fpsHundredths: Int(fps), receivedKbps: Int(kbps), rttMs: measured ? Int(rtt) : nil)
+        var sample = aurora_network_sample_t()
+        var history = [Int32](repeating: -1, count: Int(AURORA_RTT_SAMPLES))
+        guard aurora_ml_performance(&sample, &history) else { return nil }
+        return Self(fpsHundredths: Int(sample.fpsHundredths), receivedKbps: Int(sample.receivedKbps),
+                    rttMs: sample.rttMs < 0 ? nil : Int(sample.rttMs),
+                    lossHundredths: sample.lossHundredths < 0 ? nil : Int(sample.lossHundredths),
+                    decodeUs: sample.decodeUs < 0 ? nil : Int(sample.decodeUs),
+                    poor: sample.poor, history: history)
     }
 }
 
+enum StreamConnectionPhase: String, Sendable, CaseIterable {
+    case route = "正在选择线路…"
+    case verify = "正在验证设备…"
+    case launch = "正在启动远程桌面…"
+    case receive = "正在接收画面…"
+}
+
 public struct ActiveStreamSession: Equatable, Sendable {
+    // Only a fresh user connection arms this overlay. Nil stays nil during
+    // display changes, settings restarts and transport recovery.
+    var connectionPhase: StreamConnectionPhase?
+
+    mutating func advanceConnection(to next: StreamConnectionPhase?) {
+        switch (connectionPhase, next) {
+        case (.route, .verify), (.verify, .launch), (.launch, .receive), (.receive, nil):
+            connectionPhase = next
+        default: break
+        }
+    }
+
+    var playbackActive = false
+    var nativeTouchNegotiated = false
+
+    var nativeTouchAvailable: Bool {
+        playbackActive && displayEpoch != nil && !watchOnly &&
+            aurora_native_touch_available(device.platform, nativeTouchNegotiated)
+    }
+
+    func effectiveInputMode(_ preference: TouchInputMode) -> TouchInputMode {
+        preference == .nativeTouch && !nativeTouchAvailable ? .directTouch : preference
+    }
+
+    var inputModeRows: [[TouchInputMode]] {
+        let modes = TouchInputMode.allCases.filter { $0 != .nativeTouch || nativeTouchAvailable }
+        return stride(from: 0, to: modes.count, by: 2).map { Array(modes.dropFirst($0).prefix(2)) }
+    }
     // Control requests always use this playback's pinned endpoint. Keep LAN
     // and tailnet discovery addresses intact for subsequent path comparisons.
     var controlHost: String?
     var allowsRouteSwitch: Bool {
         !watchOnly && !switchingDisplay && pendingFps == nil && pendingResolution == nil &&
-        pendingBitrateKbps == nil && !privacyBusy && !privacyRestoring &&
+        pendingBitrateKbps == nil && !restoringBitrate && !privacyBusy && !privacyRestoring &&
         safety.phase != .changing && safety.gainPhase != .changing
     }
     var controlDevice: AuroraDevice {
@@ -711,8 +776,102 @@ public struct ActiveStreamSession: Equatable, Sendable {
     }
     var receiveMbpsLabel: String { receiveStats.map { streamMbps($0.receivedKbps) } ?? "—" }
 
+    // Only repeatable settings belong here. Keep transport state and confirmed values separate.
+    struct Choices: Equatable, Sendable {
+        var resolution: HostResolutionMode?
+        var fps: Int?
+        var chroma: VideoChroma?
+        var bitrate: Int?
+        var adaptive: Bool?
+
+        enum Change: Equatable {
+            case bitrate(Int), adaptive(Bool), resolution(HostResolutionMode), fps(Int), chroma(VideoChroma)
+        }
+
+        mutating func takeNext(settled: Bool) -> Change? {
+            if let bitrate { self.bitrate = nil; return .bitrate(bitrate) }
+            if let adaptive { self.adaptive = nil; return .adaptive(adaptive) }
+            guard settled else { return nil }
+            if let resolution { self.resolution = nil; return .resolution(resolution) }
+            if let fps { self.fps = nil; return .fps(fps) }
+            if let chroma { self.chroma = nil; return .chroma(chroma) }
+            return nil
+        }
+    }
+    var choices = Choices()
+    var lastPrivacy: PrivacyProtectionMode?
+    var desiredPrivacy: PrivacyProtectionMode?
+    var selectedPrivacy: PrivacyProtectionMode? {
+        desiredPrivacy ?? (privacyConfirmed ? privacyMode : lastPrivacy)
+    }
+
+    mutating func settlePrivacy(action: Int32, confirmed: PrivacyProtectionMode?) -> PrivacyProtectionMode? {
+        privacyBusy = false
+        privacyConfirmed = confirmed != nil
+        if let confirmed {
+            privacyMode = confirmed
+            lastPrivacy = confirmed
+        }
+        if let target = desiredPrivacy, target.protocolMode != action, target != confirmed,
+           device.supportsPrivacy, !watchOnly, target != .displayOff || privacyDisplayOff {
+            return target
+        }
+        desiredPrivacy = nil
+        return nil
+    }
+
+    mutating func clearSettingChoices() {
+        choices = .init()
+        desiredPrivacy = nil
+        lastPrivacy = nil
+        confirmedChroma = nil
+        safety = .init()
+    }
+
+    var confirmedChroma: VideoChroma?
+    var selectedChroma: VideoChroma? {
+        choices.chroma ?? pendingChroma ?? displayInventory?.videoChroma ?? confirmedChroma
+    }
+
+    // Preview against the current capabilities without the in-flight quality gates.
+    // Actual dispatch always rebuilds the plan against a settled inventory.
+    var qualityPreview: Self {
+        var copy = self
+        if pendingResolution != nil { copy.switchingDisplay = false }
+        copy.pendingResolution = nil
+        copy.pendingChroma = nil
+        copy.pendingFps = nil
+        copy.pendingBitrateKbps = nil
+        copy.restoringBitrate = false
+        return copy
+    }
+
+    func offersFps(_ value: Int) -> Bool {
+        let preview = qualityPreview
+        return preview.cadenceCommand(value) != nil ||
+            ((pendingFps != nil || choices.fps != nil) && preview.canEditDisplays &&
+             displayInventory?.canSetFps == true && displayInventory?.videoFps == Int32(exactly: value))
+    }
+
+    func offersChroma(_ value: VideoChroma, mode: HostResolutionMode) -> Bool {
+        let preview = qualityPreview
+        return preview.chromaPlan(value, mode: mode) != nil ||
+            ((pendingChroma != nil || choices.chroma != nil) && preview.canRunAdaptiveBitrate &&
+             preview.canEditDisplays && displayInventory?.canConfigureChroma == true &&
+             displayInventory?.videoChroma == value && (value == .c420 || supports444))
+    }
+
+    var restoringBitrate = false
+    var canAdjustBitrate: Bool {
+        playbackActive && displayEpoch != nil && !watchOnly && !switchingDisplay && !restoringBitrate &&
+            pendingChroma == nil && pendingResolution == nil && pendingFps == nil
+    }
+    var canRunAdaptiveBitrate: Bool { canAdjustBitrate && pendingBitrateKbps == nil }
+
     public var pendingBitrateKbps: Int? = nil
     public var pendingFps: Int? = nil
+    var pendingChroma: VideoChroma?
+    var supports444 = false
     var pendingResolution: HostResolutionMode?
     var frameWidth: Int
     var frameHeight: Int
@@ -725,7 +884,7 @@ public struct ActiveStreamSession: Equatable, Sendable {
 
     var canSwitchDisplay: Bool {
         displayEpoch != nil && displayInventory?.active != nil &&
-            displayInventory?.settled == true && !watchOnly && !switchingDisplay && pendingResolution == nil
+            displayInventory?.settled == true && !watchOnly && !switchingDisplay && !restoringBitrate && pendingResolution == nil
     }
 
     var canEditDisplays: Bool { canSwitchDisplay && pendingFps == nil }
@@ -734,6 +893,12 @@ public struct ActiveStreamSession: Equatable, Sendable {
         guard canEditDisplays, let inventory = displayInventory,
               inventory.active?.id == UInt32(activeDisplay.id) else { return nil }
         return inventory.resize(mode)
+    }
+
+    func chromaPlan(_ target: VideoChroma, mode: HostResolutionMode) -> DisplayInventory.Resize? {
+        guard canRunAdaptiveBitrate, canEditDisplays, let inventory = displayInventory,
+              inventory.active?.id == UInt32(activeDisplay.id) else { return nil }
+        return inventory.chromaChange(target, mode: mode, supports444: supports444)
     }
 
     func cadenceCommand(_ fps: Int) -> DisplayInventory.Command? {
@@ -748,17 +913,20 @@ public struct ActiveStreamSession: Equatable, Sendable {
     }
 
     mutating func updateDisplays(_ result: DisplayInventory?, flow: DisplayInventory.Flow, busy: Bool) {
+        pendingChroma = flow.resize?.chroma
         pendingResolution = flow.resize?.mode
         pendingFps = flow.pendingFps.map { Int($0) }
         switchingDisplay = busy && !flow.waitingForCadence
         // A pending cadence list can have status "ok" but no selectable rows.
         // Keep the last actionable inventory until a settled reply replaces it.
         if flow.resize != nil || (flow.waitingForCadence && result?.settled != true) { return }
+        if result?.settled == true { confirmedChroma = result?.videoChroma }
         displayInventory = result
         guard let result else { return }
         sessionDisplays = result.displays.map { $0.display(canSelect: result.canSelect) }
         canCreateDisplay = result.canCreate && result.settled
         if let active = result.active, result.settled {
+            if let chroma = result.videoChroma { chromaLabel = chroma.title }
             activeDisplay = active.display(canSelect: result.canSelect)
             if let w = result.videoWidth, let h = result.videoHeight, let rate = result.videoFps,
                aurora_video_format_valid(w, h, rate) {

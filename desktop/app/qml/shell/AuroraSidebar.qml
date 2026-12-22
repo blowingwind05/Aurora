@@ -222,6 +222,15 @@ Item {
                     }
                 }
                 CompactMenuItem {
+                    objectName: "exportLogs"
+                    text: qsTr("导出日志")
+                    icon.source: AuroraTheme.icon("file-down")
+                    onTriggered: {
+                        moreMenu.close()
+                        sidebar.moreRequested("exportLogs")
+                    }
+                }
+                CompactMenuItem {
                     objectName: "moreSourceMenu"
                     text: qsTr("开源地址")
                     icon.source: AuroraTheme.github

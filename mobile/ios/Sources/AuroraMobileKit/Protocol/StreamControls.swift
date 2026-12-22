@@ -19,6 +19,14 @@ extension AuroraProtocolService {
         }
     }
 
+    // Even an already matching status must be fenced by a confirmed write:
+    // an earlier adaptive request may still be in flight at the host.
+    static func restoreCeiling(_ ceiling: Int, request: (String) async -> Data?) async -> Bool {
+        guard !Task.isCancelled, let status = await request("action=status"), !Task.isCancelled else { return false }
+        let confirmed = await writeBitrate(status: status, target: ceiling, exact: true, request: request)
+        return !Task.isCancelled && confirmed == ceiling
+    }
+
     static func adaptiveTarget(status: Data?, ceiling: Int) -> Int32 {
         let limit = Int32(clamping: ceiling)
         guard let status else { return aurora_ml_adaptive_target(nil, 0, limit) }
@@ -39,7 +47,7 @@ extension AuroraProtocolService {
         return nil
     }
 
-    private static func writeBitrate(status: Data, target: Int, request: (String) async -> Data?) async -> Int? {
+    private static func writeBitrate(status: Data, target: Int, exact: Bool = false, request: (String) async -> Data?) async -> Int? {
         guard !Task.isCancelled else { return nil }
         var query = [CChar](repeating: 0, count: Int(AURORA_BITRATE_QUERY_BYTES))
         let capacity = query.count
@@ -47,7 +55,7 @@ extension AuroraProtocolService {
         let planned = status.withUnsafeBytes { (before: UnsafeRawBufferPointer) in
             aurora_bitrate_plan(before.bindMemory(to: CChar.self).baseAddress, before.count, rate, &query, capacity)
         }
-        guard planned > 0 else { return nil }
+        guard planned > 0, !exact || Int(planned) == target else { return nil }
         var attempt: Int32 = 0
         while !Task.isCancelled {
             let reply = await request(attempt == 0 ? String(cString: query) : "action=status")

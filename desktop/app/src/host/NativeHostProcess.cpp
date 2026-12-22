@@ -143,6 +143,8 @@ public:
 #endif
     }
 
+    qint64 processId() const override { return process_.processId(); }
+
     bool running() override
     {
         if (process_.state() == QProcess::Running)

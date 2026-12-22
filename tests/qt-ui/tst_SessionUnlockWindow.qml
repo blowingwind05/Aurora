@@ -44,6 +44,21 @@ Item {
             controls.companionState = ({autoUnlockEnabled: true, hasUnlockPassword: true})
         }
 
+        function test_lookupErrorExpires() {
+            controls.companionState = ({autoUnlockEnabled: true, hasUnlockPassword: true,
+                                        unlockPasswordError: "读取失败"})
+            editor.openEditor()
+            const dialog = findChild(editor.contentItem, "autoUnlockDialog")
+            tryCompare(dialog, "opened", true)
+            const error = findChild(dialog.contentItem, "unlockError")
+            tryCompare(error, "visible", true)
+            compare(error.text, "读取失败")
+            tryCompare(error, "visible", false, 6000)
+            mouseClick(findChild(dialog.contentItem, "cancelAutoUnlock"))
+            tryCompare(editor, "visible", false)
+            controls.companionState = ({autoUnlockEnabled: true, hasUnlockPassword: true})
+        }
+
         function test_sessionEditor() {
             editor.openEditor()
             const dialog = findChild(editor.contentItem, "autoUnlockDialog")
@@ -52,6 +67,10 @@ Item {
             compare(dialog.hasSavedPassword, true)
             compare(dialog.autoUnlockEnabled, true)
             const field = findChild(dialog.contentItem, "unlockPasswordInput")
+            compare(findChild(dialog.contentItem, "unlockHeading").text, "更新解锁密码")
+            compare(findChild(dialog.contentItem, "deviceAutoUnlockToggle").visible, false)
+            compare(field.placeholderText, "")
+            compare(field.background.radius, 8)
             compare(field.text, "")
             const eye = findChild(dialog.contentItem, "toggleUnlockPasswordVisibility")
             compare(field.echoMode, TextInput.Password)

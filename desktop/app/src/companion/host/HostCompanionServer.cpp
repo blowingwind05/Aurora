@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "HostCompanionServer.h"
+#include "AuroraHostWebSocket_p.h"
+#include "../ClipboardEndpoint.h"
+#include <QCoreApplication>
+#include <atomic>
 #include "aurora_session.h"
 #include "CompanionRpc.h"
 #include <QCryptographicHash>
@@ -18,7 +22,13 @@
 
 namespace Aurora::Host {
 namespace {
-constexpr int lineLimit = 4 * 1024 * 1024;
+constexpr int messageLimit = 4 * 1024 * 1024;
+
+bool clipboardUnlocked(const CompanionPlatform &platform)
+{
+    bool locked = true, supported = false;
+    return platform.lockState && platform.lockState(locked, supported).isEmpty() && supported && !locked;
+}
 
 QByteArray readBounded(const QString &path, int limit)
 {
@@ -94,6 +104,48 @@ bool flag(const QJsonValue &value, bool expected)
 }
 }
 
+struct ClipboardSession::State {
+    std::atomic<bool> active{true};
+    std::shared_ptr<ClipboardEndpoint> endpoint;
+
+    void cancel()
+    {
+        auto old = std::move(endpoint);
+        if (old) old->cancel();
+    }
+};
+
+ClipboardSession::ClipboardSession() : state_(std::make_shared<State>()) {}
+
+ClipboardSession::~ClipboardSession()
+{
+    state_->active = false;
+    if (auto *app = QCoreApplication::instance())
+        QMetaObject::invokeMethod(app, [state = state_] { state->cancel(); }, Qt::AutoConnection);
+}
+
+bool ClipboardSession::submit(const CompanionPlatform &platform, QJsonObject params,
+                              std::function<void(QJsonObject)> complete, std::shared_ptr<QByteArray> body)
+{
+    auto *app = QCoreApplication::instance();
+    return app && QMetaObject::invokeMethod(app, [state = state_, platform, params, complete, body] {
+        const QJsonObject failed{{"ok", false}};
+        const bool unlocked = state->active && clipboardUnlocked(platform);
+        if (!unlocked || !state->active) {
+            state->cancel();
+            complete(failed);
+            return;
+        }
+        if (!state->endpoint) state->endpoint = platform.clipboardEndpoint
+            ? platform.clipboardEndpoint() : std::make_shared<ClipboardEndpoint>();
+        // Delayed file rendering can pump events, including cancellation and another RPC.
+        const auto endpoint = state->endpoint;
+        const auto result = endpoint->exchange(params, body.get());
+        if (!state->active || !clipboardUnlocked(platform)) state->cancel();
+        complete(state->active && state->endpoint == endpoint ? result : failed);
+    }, Qt::QueuedConnection);
+}
+
 HostCompanionServer::HostCompanionServer(HostLayout layout, QString shareRoot, CompanionPlatform platform,
                                          CompanionTimeouts timeouts)
     : certificateFile_(layout.certificateFile()), privateKeyFile_(layout.privateKeyFile()), stateFile_(layout.stateFile()),
@@ -111,6 +163,7 @@ HostCompanionServer::HostCompanionServer(const QDir &serviceProfile)
 HostCompanionServer::~HostCompanionServer()
 {
     close();
+    for (auto *subscription : subscriptions_.values()) subscription->stop();
     for (auto *socket : sockets_.keys()) {
         socket->disconnect(this);
         socket->abort();
@@ -155,6 +208,7 @@ bool HostCompanionServer::start(QString &error, const QHostAddress &address, qui
 void HostCompanionServer::clearGrants()
 {
     grants_.clear();
+    for (auto *subscription : subscriptions_.values()) subscription->stop();
     // abort() can synchronously remove the socket from sockets_.
     const auto sockets = sockets_.keys();
     for (auto *socket : sockets)
@@ -209,9 +263,10 @@ void HostCompanionServer::incomingConnection(qintptr descriptor)
         return;
     }
     sockets_.insert(socket, {});
-    socket->setReadBufferSize(lineLimit + 1);
+    socket->setReadBufferSize(messageLimit + 14);
     socket->setSslConfiguration(identity_);
     connect(socket, &QSslSocket::disconnected, this, [this, socket] {
+        if (auto *sub = subscriptions_.take(socket)) sub->stop();
         sockets_.remove(socket);
         socket->deleteLater();
     });
@@ -244,6 +299,7 @@ void HostCompanionServer::incomingConnection(qintptr descriptor)
             socket->abort();
             return;
         }
+        socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);
         sockets_[socket] = scope;
         deadline->stop();
         idle->start();
@@ -252,8 +308,11 @@ void HostCompanionServer::incomingConnection(qintptr descriptor)
     // event-loop turn even when a peer pipelines a full read buffer.
     auto *drain = new QTimer(socket);
     drain->setSingleShot(true);
-    connect(socket, &QSslSocket::readyRead, this, [drain] { drain->start(0); });
-    connect(drain, &QTimer::timeout, this, [this, socket, idle, deadline, drain] {
+    connect(socket, &QSslSocket::readyRead, this, [drain] {
+        if (!drain->signalsBlocked()) drain->start(0);
+    });
+    auto wire = std::make_shared<CompanionWire>();
+    connect(drain, &QTimer::timeout, this, [this, socket, idle, deadline, drain, wire] {
         if (!socket->isEncrypted() || socket->state() != QAbstractSocket::ConnectedState)
             return;
         idle->start();
@@ -264,27 +323,95 @@ void HostCompanionServer::incomingConnection(qintptr descriptor)
             QJsonValue id(QJsonValue::Null);
             bool fatal = true;
             auto scope = sockets_.value(socket);
-            if (!socket->canReadLine()) {
-                if (socket->bytesAvailable() <= lineLimit)
+            if (!wire->upgraded) {
+                const auto bytes = socket->peek(16384);
+                if (!bytes.startsWith('G') && !bytes.startsWith('P')) {
+                    socket->abort();
                     return;
-                response = rpcError(-32600, "request too large");
-            } else if (!paired(socket->peerCertificate(), false, &scope)) {
+                }
+                ws::Http header;
+                size_t used = 0;
+                const auto status = ws::parseHttp(viewBytes(bytes), header, used);
+                if (status == ws::Status::More && bytes.size() < 16384) return;
+                if (status != ws::Status::Ready || header.status != 0 ||
+                    !paired(socket->peerCertificate(), false, &scope)) {
+                    socket->abort();
+                    return;
+                }
+                socket->read(qint64(used));
+                if (header.method == "GET" && header.path == "/rpc" && !header.key.empty()) {
+                    if (!writeWire(socket, ws::upgradeResponse(header.key))) return;
+                    wire->upgraded = true;
+                    deadline->stop();
+                    continue;
+                }
+                drain->blockSignals(true);
+                for (auto *sub : subscriptions_.values()) {
+                    if (sub->attach(socket, header, idle, deadline)) return;
+                }
+                writeWire(socket, ws::response(403, 0));
+                socket->disconnectFromHost();
+                return;
+            }
+            const auto bytes = socket->peek(messageLimit + 14);
+            size_t used = 0;
+            int opcode = 0;
+            std::string payload;
+            const auto status = wire->reader.next(viewBytes(bytes), used, opcode, payload);
+            if (status == ws::Status::More && bytes.size() < messageLimit + 14) return;
+            if (status != ws::Status::Ready || !used || payload.size() > messageLimit) {
+                writeWire(socket, ws::frame(8, "\x03\xea"));
+                socket->disconnectFromHost();
+                return;
+            }
+            socket->read(qint64(used));
+            if (opcode == 0) {
+                wire->fragmented = true;
+                continue;
+            }
+            if (opcode == 8 || opcode == 9 || opcode == 10) {
+                if (opcode != 10 && !writeWire(socket, ws::frame(opcode == 8 ? 8 : 10, payload))) return;
+                if (opcode == 8) {
+                    socket->disconnectFromHost();
+                    return;
+                }
+                if (!wire->fragmented) deadline->stop();
+                continue;
+            }
+            if (opcode != 1) {
+                socket->abort();
+                return;
+            }
+            wire->fragmented = false;
+            if (!paired(socket->peerCertificate(), false, &scope)) {
                 response = rpcError(-32001, "unauthorized");
             } else {
-                const auto line = socket->readLine(lineLimit + 2);
+                const auto message = QByteArray::fromStdString(payload);
                 QJsonParseError error;
-                const auto doc = QJsonDocument::fromJson(line, &error);
+                const auto doc = QJsonDocument::fromJson(message, &error);
                 const auto request = doc.object();
                 const auto method = request["method"].toString();
+                const bool sync = method == "clipboard.sync";
                 const auto rid = request.value("id");
                 const auto params = request.value("params");
-                if (line.size() > lineLimit + 1 || !line.endsWith('\n') || !strictTokens(line) ||
-                    QString::fromUtf8(line.constData(), line.size()).toUtf8() != line || error.error != QJsonParseError::NoError) {
+                if (message.contains('\n') || message.contains('\r') || !strictTokens(message) ||
+                    QString::fromUtf8(message.constData(), message.size()).toUtf8() != message || error.error != QJsonParseError::NoError) {
                     response = rpcError(-32700, "parse error");
                 } else if (!doc.isObject() || request["jsonrpc"] != QStringLiteral(AURORA_AGENT_JSONRPC) || method.isEmpty() ||
                            !(rid.isUndefined() || rid.isString() || rid.isDouble() || rid.isNull()) ||
                            !(params.isUndefined() || params.isObject() || params.isArray())) {
                     response = rpcError(-32600, "invalid request");
+                } else if (sync && message.size() > ClipboardFrameLimit) {
+                    response = rpcError(-32600, "clipboard frame too large");
+                } else if ((sync || method == "clipboard.subscribe") && !params.isArray() &&
+                           platform_.readClipboard && platform_.writeClipboard && platform_.lockState) {
+                    auto *sub = subscriptions_.value(socket);
+                    if (!sub) {
+                        sub = new Subscription(this, socket, drain, deadline);
+                        subscriptions_.insert(socket, sub);
+                    }
+                    sub->request(!sync, rid, params);
+                    return;
                 } else {
                     fatal = false;
                     id = rid;
@@ -295,11 +422,8 @@ void HostCompanionServer::incomingConnection(qintptr descriptor)
             if (!id.isUndefined() || fatal) {
                 response.insert("id", id);
                 response.insert("jsonrpc", AURORA_AGENT_JSONRPC);
-                if (socket->bytesToWrite() + socket->encryptedBytesToWrite() > lineLimit ||
-                    socket->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n') < 0) {
-                    socket->abort();
-                    return;
-                }
+                const auto json = QJsonDocument(response).toJson(QJsonDocument::Compact);
+                if (!writeWire(socket, ws::frame(1, viewBytes(json)))) return;
             }
             if (fatal) {
                 socket->disconnectFromHost();
@@ -323,6 +447,7 @@ QJsonObject HostCompanionServer::dispatch(const QString &method, const QJsonObje
         features.append(AURORA_AGENT_FILES);
         if (platform_.power) features.append(AURORA_AGENT_POWER);
         if (platform_.lockState) features.append(AURORA_AGENT_LOCK_STATE);
+        if (platform_.readClipboard && platform_.writeClipboard && platform_.lockState) features.append("clipboardV3");
         auto os = QSysInfo::kernelType();
         if (os == "winnt") os = "windows";
         auto arch = QSysInfo::currentCpuArchitecture();

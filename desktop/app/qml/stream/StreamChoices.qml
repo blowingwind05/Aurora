@@ -37,7 +37,7 @@ Column {
             width: Math.min(132, parent.width * 0.61)
             model: group.options.map(option => option.label)
             selectedIndex: group.options.findIndex(option => option.value === group.setting.value)
-            enabled: !!group.setting && group.setting.writable === true && !group.busy
+            enabled: !!group.setting && group.setting.writable === true
             Accessible.name: group.label
             Accessible.description: group.busy ? qsTr("等待确认") : ""
             onSelectionRequested: function(index) {
@@ -73,7 +73,7 @@ Column {
                 Accessible.selected: selected
                 selected: !!group.setting && group.setting.value === modelData.value
                 Accessible.description: group.busy ? qsTr("等待确认") : ""
-                enabled: !group.busy && !!group.setting && group.setting.writable === true && modelData.enabled !== false
+                enabled: !!group.setting && group.setting.writable === true && modelData.enabled !== false
                 idleFill: Aurora.AuroraTheme.workspace
 
                 TextMetrics {

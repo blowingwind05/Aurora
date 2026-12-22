@@ -33,44 +33,12 @@ Column {
     ].concat(hasControls ? [
         {id: "controls", label: qsTr("控件"), icon: Aurora.AuroraTheme.icon("sliders-vertical")}
     ] : [])
-    readonly property bool adjustmentPending: !!session && (session.videoSettingsPending === true
-        || session.bitratePending === true || Object.keys(session.pendingPreferences || {}).length > 0)
-    property var submitted: null
-    property string lastSetting: ""
-    onSessionChanged: { submitted = null; lastSetting = "" }
-    onAdjustmentPendingChanged: if (!adjustmentPending && submitted) settle(submitted)
-
-    // A legacy publisher may signal busy without publishing the submitted value.
-    // Hold the local choice until all bindings for its terminal snapshot have run.
-    function settle(request) {
-        Qt.callLater(function() {
-            if (submitted === request && !adjustmentPending) submitted = null
-        })
-    }
-
-    function submit(key, value, send) {
-        if (adjustmentPending || submitted) return
-        const request = {key: key, value: value}
-        lastSetting = key
-        submitted = request
-        send(value)
-        if (!adjustmentPending) settle(request)
-    }
-
-    function setting(key, base) {
-        if (!base) return null
-        const pending = session.pendingPreferences || {}
-        let value = pending[key]
-        if (value === undefined && submitted && submitted.key === key) value = submitted.value
-        if (value === undefined) value = base.value
-        if (key === "fps" || key === "bitrate") value = Number(value)
-        return Object.assign({}, base, {value: value})
-    }
+    property StreamQuality quality
 
     function errorFor(key) {
-        if (adjustmentPending) return ""
+        if (quality.busy || quality.current) return ""
         if (key === "bitrate" && session.bitrateError) return notices.bitrate.text
-        const owner = session.videoSettingsErrorKey || lastSetting || "resolution"
+        const owner = session.videoSettingsErrorKey || quality.lastSetting || "resolution"
         return owner === key ? notices.video.text : ""
     }
 
@@ -80,9 +48,8 @@ Column {
     }
 
     function summaryFor(category) {
-        const prefs = session.preferences
         if (category === "quality")
-            return [labelFor(setting("resolution", prefs.resolution)), labelFor(setting("fps", prefs.frameRate))]
+            return [labelFor(quality.setting("resolution")), labelFor(quality.setting("fps"))]
                 .filter(Boolean).join(" · ")
         if (category === "audio")
             return session.audioGain && session.audioGain.available === true && typeof session.audioGain.value === "number"
@@ -312,36 +279,46 @@ Column {
             StreamChoices {
                 width: parent.width
                 objectName: "resolution"
-                busy: center.adjustmentPending
+                busy: center.quality.busy
                 dropdown: true
                 label: qsTr("分辨率")
-                setting: center.setting("resolution", center.session.preferences.resolution)
-                onRequested: value => center.submit("resolution", value, v => center.session.resolutionRequested(v))
+                setting: center.quality.setting("resolution")
+                onRequested: value => center.quality.submit("resolution", value)
             }
             SettingError { key: "resolution" }
             StreamChoices {
                 width: parent.width
                 objectName: "frameRate"
-                busy: center.adjustmentPending
+                busy: center.quality.busy
                 label: qsTr("帧率")
-                setting: center.setting("fps", center.session.preferences.frameRate)
-                onRequested: value => center.submit("fps", value, v => center.session.frameRateRequested(v))
+                setting: center.quality.setting("fps")
+                onRequested: value => center.quality.submit("fps", value)
             }
             SettingError { key: "fps" }
+            StreamChoices {
+                width: parent.width
+                objectName: "chroma"
+                busy: center.quality.busy
+                label: qsTr("色度采样")
+                visible: !!setting
+                setting: center.quality.setting("chroma")
+                onRequested: value => center.quality.submit("chroma", value)
+            }
+            SettingError { key: "chroma" }
             StreamBitrate {
                 width: parent.width
-                setting: center.setting("bitrate", center.session.preferences.bitrate)
-                busy: center.adjustmentPending
+                setting: center.quality.setting("bitrate")
+                busy: center.quality.busy
                 error: center.errorFor("bitrate")
                 liveLimit: center.session.liveVideoBitrateLimit
-                onRequested: kbps => center.submit("bitrate", kbps, v => center.session.bitrateRequested(v))
+                onRequested: kbps => center.quality.submit("bitrate", kbps)
             }
             StreamToggle {
                 width: parent.width
                 objectName: "adaptiveBitrate"
                 text: qsTr("自适应码率")
-                setting: ({value: center.session.adaptiveBitrateEnabled !== false, writable: true})
-                onChangeRequested: checked => center.session.adaptiveBitrateEnabledRequested(checked)
+                setting: center.quality.setting("adaptive")
+                onChangeRequested: checked => center.quality.submit("adaptive", checked)
             }
         }
     }
@@ -477,7 +454,7 @@ Column {
                 const value = snapshot ? snapshot[valueKey] : undefined
                 return {
                     value: typeof pending === "boolean" ? pending : typeof value === "boolean" ? value : defaultValue,
-                    writable: typeof pending !== "boolean" && center.safetyCapabilitiesKnown
+                    writable: center.safetyCapabilitiesKnown && snapshot.commandAvailable !== false
                         && snapshot[capabilityKey] === true
                 }
             }
@@ -539,7 +516,7 @@ Column {
                 objectName: "sessionSafetyStatus"
                 reminder: center.safetyCapabilitiesKnown ? ""
                     : safety.snapshot && safety.snapshot.unsupported === true ? qsTr("当前会话不支持即时安全设置。")
-                    : qsTr("安全设置状态暂未确认。")
+                    : ""
             }
             Item { width: 1; height: 7 }
             StreamChoices {
@@ -556,7 +533,7 @@ Column {
                 objectName: "privacyScreen"
                 label: qsTr("隐私保护")
                 setting: ({
-                    value: privacy ? privacy.mode : undefined,
+                    value: privacy ? (privacy.requestedMode || privacy.mode || privacy.fallbackMode) : undefined,
                     writable: privacy ? privacy.writable : false,
                     options: modeOptions
                 })

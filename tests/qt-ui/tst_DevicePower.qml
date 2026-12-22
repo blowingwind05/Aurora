@@ -46,6 +46,20 @@ Item {
             return menu
         }
 
+        function test_previewCardsCannotBeUsedBeforeDiscovery() {
+            devices.setSource(Qt.resolvedUrl("../../desktop/app/qml/pages/devices/DevicesPage.qml"), {
+                deviceModel: catalog, accessState: "preview", deviceEpoch: 3
+            })
+            tryCompare(devices, "status", Loader.Ready)
+            const card = findChild(devices.item, "device-test-device")
+            verify(card.visible && !card.enabled)
+            verify(!findChild(card, "tools-test-device").enabled)
+            compare(card.deviceEpoch, -1)
+            devices.item.accessState = "ready"
+            tryVerify(function() { return findChild(devices.item, "device-test-device").enabled })
+            devices.source = ""
+        }
+
         function test_catalogUpdatesAndReasons() {
             devices.setSource(Qt.resolvedUrl("../../desktop/app/qml/pages/devices/DevicesPage.qml"), {
                 deviceModel: catalog, accessState: "ready", deviceEpoch: 3
@@ -54,6 +68,7 @@ Item {
             const page = devices.item
             const card = findChild(page, "device-test-device")
             const menu = openMenu(card)
+            const lock = findChild(menu, "lock-test-device")
             const restart = findChild(menu, "restart-test-device")
             const shutdown = findChild(menu, "shutdown-test-device")
             const reason = findChild(menu, "powerUnavailable-test-device")
@@ -61,6 +76,7 @@ Item {
             // Make the platform's window text resemble the disabled color.
             menu.palette.windowText = Aurora.AuroraTheme.disabled
 
+            compare(lock.enabled, false)
             compare(restart.enabled, false)
             compare(shutdown.enabled, false)
             compare(restart.contentItem.children[1].color, Aurora.AuroraTheme.disabled)
@@ -91,16 +107,23 @@ Item {
             mouseClick(shutdown)
             tryCompare(confirmation, "count", 1)
             compare(confirmation.signalArguments[0][0], card)
-            compare(confirmation.signalArguments[0][1], false)
+            compare(confirmation.signalArguments[0][1], "shutdown")
             compare(confirmation.signalArguments[0][2], 3)
 
             openMenu(card)
             mouseClick(restart, restart.leftPadding + restart.icon.width / 2, restart.height / 2)
             tryCompare(confirmation, "count", 2)
-            compare(confirmation.signalArguments[1][1], true)
+            compare(confirmation.signalArguments[1][1], "restart")
+            openMenu(card)
+            compare(lock.text, "锁屏")
+            verify(lock.icon.source.toString().endsWith("/lock.svg"))
+            mouseClick(lock)
+            tryCompare(confirmation, "count", 3)
+            compare(confirmation.signalArguments[2][1], "lock")
 
             page.deviceEpoch = -1
             openMenu(card)
+            compare(lock.enabled, false)
             compare(restart.enabled, false)
             compare(shutdown.enabled, false)
             compare(reason.text, "设备列表状态已失效，请刷新。")

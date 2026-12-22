@@ -33,6 +33,15 @@ struct FetchRequest
 
 enum class FetchResult { Updated, Unchanged, Cancelled, TimedOut, Unavailable, InvalidResponse, CacheWriteFailed };
 
+// Only a completed version check earns the full refresh interval.
+constexpr int refreshDelayMs(FetchResult result)
+{
+    if (result == FetchResult::Cancelled)
+        return 0;
+    return result == FetchResult::Updated || result == FetchResult::Unchanged
+        ? int(AURORA_WALLPAPER_REFRESH_MS) : 15000;
+}
+
 // Own and call this object on the coordinator's Qt event-loop thread.
 class PreviewClient final : public QObject
 {

@@ -67,6 +67,9 @@ public struct AuroraMobileRootView: View {
                 openURL(url)
             }
         }
+        .task(id: scenePhase == .active ? store.home.phase : nil) {
+            if scenePhase == .active { await store.retryHomeStatus() }
+        }
         .task(id: scenePhase == .active && store.currentView == .devices) {
             if scenePhase == .active && store.currentView == .devices {
                 await store.refreshVisibleRoutes()

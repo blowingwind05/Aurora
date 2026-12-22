@@ -7,6 +7,7 @@ target_sources(Aurora PRIVATE
     src/ui/aurora-brand.qrc
     src/ui/DesktopBridge.cpp src/ui/DesktopBridge.h
     src/ui/StreamSessionWindow.cpp src/ui/StreamSessionWindow.h
+    src/desktop/DesktopLog.cpp src/desktop/DesktopLog.h
     src/desktop/HostNetworkInfo.cpp src/desktop/HostNetworkInfo.h
     src/desktop/NativeDesktop.cpp src/desktop/NativeDesktop.h
     src/desktop/NativeDesktopCompanion.cpp src/desktop/NativeDesktopSessions.cpp src/desktop/NativeDesktopPath.cpp src/desktop/NativeDesktopRouteQuality.cpp src/desktop/NativeDesktopPairing.cpp src/desktop/NativeDesktopPairingHost.cpp
@@ -26,6 +27,15 @@ if(WIN32)
         message(FATAL_ERROR "Use the MSVC toolchain for Aurora on Windows.")
     endif()
     enable_language(RC)
+    # Embed the unprivileged restart stub so setup can replace every installed binary.
+    add_executable(AuroraUpdateRunner WIN32 src/platform/WindowsUpdateRunner.cpp)
+    set_target_properties(AuroraUpdateRunner PROPERTIES CXX_STANDARD 17
+        MSVC_RUNTIME_LIBRARY MultiThreaded RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}/handoff>")
+    target_link_libraries(AuroraUpdateRunner PRIVATE bcrypt shell32)
+    add_dependencies(Aurora AuroraUpdateRunner)
+    target_sources(Aurora PRIVATE src/platform/WindowsUpdates.cpp)
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/aurora-icon.rc" PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/handoff/AuroraUpdateRunner.exe")
     configure_file(src/ui/aurora-icon.rc.in aurora-icon.rc @ONLY)
     target_sources(Aurora PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/aurora-icon.rc")
     target_sources(Aurora PRIVATE src/platform/WindowsWindowFrame.cpp src/platform/WindowsWindowFrame.h

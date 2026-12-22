@@ -20,7 +20,7 @@ int main(void)
     CHECK(!aurora_reconfigure_write(line, sizeof(line), "display-mode", "fullscreen"));
     CHECK(!aurora_reconfigure_write(line, 5, "fps", "60"));
     static const struct { const char *key, *expected; } defaults[] = {
-        {"resolution", "host"}, {"fps", "60"}, {"bitrate", NULL},
+        {"resolution", "host"}, {"fps", "60"}, {"chroma", "420"}, {"bitrate", NULL},
         {"display-mode", "windowed"}, {"vsync", "on"}, {"frame-pacing", "off"},
         {"audio-config", "stereo"}, {"audio-on-host", "off"}, {"mute-on-focus-loss", "off"},
         {"keep-awake", "on"}, {"absolute-mouse", "on"}, {"clipboard-sync", "on"},
@@ -53,6 +53,8 @@ int main(void)
     CHECK(!aurora_preference_valid("unknown", "off"));
     CHECK(!aurora_preference_valid("fps", "060"));
     CHECK(!aurora_preference_valid("absolute-mouse", "off"));
+    CHECK(!aurora_preference_valid("mute-on-focus-loss", "on"));
+    CHECK(aurora_preference_valid("mute-on-focus-loss", "off"));
     CHECK(!aurora_preference_valid("video-codec", "hevc"));
     CHECK(aurora_preference_valid("video-codec", "H.264"));
     CHECK(aurora_preference_valid("privacy-mode", "screensaver"));

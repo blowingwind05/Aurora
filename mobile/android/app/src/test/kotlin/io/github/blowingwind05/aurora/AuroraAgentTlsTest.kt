@@ -25,6 +25,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.IOException
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.UUID
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
@@ -80,6 +87,74 @@ class AuroraAgentTlsTest {
         }
     }
 
+    // Inspect actual bytes on the authenticated loopback peer, including client masking.
+    private class Peer(socket: SSLSocket) {
+        val input = DataInputStream(socket.inputStream)
+        val output = DataOutputStream(socket.outputStream)
+
+        @Suppress("DEPRECATION")
+        fun headers(expected: String): Map<String, String> {
+            assertEquals(expected, input.readLine())
+            return generateSequence { input.readLine() }.takeWhile { it.isNotEmpty() }
+                .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
+        }
+
+        fun upgrade(): Peer {
+            val headers = headers("GET /rpc HTTP/1.1")
+            assertEquals("websocket", headers["upgrade"]?.lowercase())
+            assertEquals("upgrade", headers["connection"]?.lowercase())
+            assertEquals("13", headers["sec-websocket-version"])
+            assertNull(headers["sec-websocket-protocol"])
+            assertNull(headers["sec-websocket-extensions"])
+            val key = headers.getValue("sec-websocket-key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+            val accept = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1").digest(key.encodeToByteArray()))
+            output.writeBytes("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
+                "Connection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n")
+            return this
+        }
+
+        fun read(method: String): JsonObject {
+            assertEquals(0x81, input.readUnsignedByte())
+            val flags = input.readUnsignedByte()
+            assertTrue(flags >= 128)
+            val length = when (val n = flags and 127) {
+                126 -> input.readUnsignedShort()
+                127 -> Math.toIntExact(input.readLong())
+                else -> n
+            }
+            val mask = ByteArray(4).also { input.readFully(it) }
+            val data = ByteArray(length).also { input.readFully(it) }
+            for (i in data.indices) data[i] = (data[i].toInt() xor mask[i % 4].toInt()).toByte()
+            val message = data.decodeToString(throwOnInvalidSequence = true)
+            assertFalse('\n' in message)
+            val frame = Json.parseToJsonElement(message).jsonObject
+            assertEquals("2.0", frame.getValue("jsonrpc").jsonPrimitive.content)
+            assertEquals(method, frame.getValue("method").jsonPrimitive.content)
+            return frame
+        }
+
+        fun send(message: String) {
+            val bytes = message.encodeToByteArray()
+            output.writeByte(0x81)
+            when {
+                bytes.size < 126 -> output.writeByte(bytes.size)
+                bytes.size <= 65535 -> { output.writeByte(126); output.writeShort(bytes.size) }
+                else -> { output.writeByte(127); output.writeLong(bytes.size.toLong()) }
+            }
+            output.write(bytes)
+        }
+
+        fun reply(frame: JsonObject, result: String) =
+            send("""{"jsonrpc":"2.0","id":${frame["id"]},"result":$result}""")
+
+        fun negotiate(session: String) {
+            reply(read("system.capabilities"), """{"protocol":"AURORA/AGENT/1","hostname":"pc","os":"windows","arch":"amd64","agentVersion":"1","features":["clipboard","clipboardV3"]}""")
+            val subscribe = read("clipboard.subscribe")
+            assertTrue(subscribe.getValue("params").jsonObject.isEmpty())
+            reply(subscribe, """{"ok":true,"session":"$session"}""")
+        }
+    }
+
     private fun exchange(
         method: String,
         result: String,
@@ -93,14 +168,103 @@ class AuroraAgentTlsTest {
                 socket.startHandshake()
                 assertEquals(store.loadOrCreate().certificate, socket.session.peerCertificates.first())
                 assertTrue(socket.session.protocol in setOf("TLSv1.2", "TLSv1.3"))
-                val frame = Json.parseToJsonElement(socket.inputStream.bufferedReader().readLine()).jsonObject
+                val peer = Peer(socket).upgrade()
+                val frame = peer.read(method)
                 assertEquals(setOf("jsonrpc", "method", "id", "params"), frame.keys)
                 assertEquals(method, frame.getValue("method").jsonPrimitive.content)
                 check(frame.getValue("params").jsonObject)
-                val response = """{"jsonrpc":"2.0","id":${frame["id"]},"result":$result}""" + "\n"
-                socket.outputStream.write(response.encodeToByteArray())
+                peer.reply(frame, result)
             }
             reply.await()
+        }
+    }
+
+    @Test
+    fun clipboardSubscriptionPushAndSeparateAuthenticatedBodies() = runBlocking {
+        val session = UUID.randomUUID().toString()
+        val id = UUID.randomUUID().toString()
+        val bytes = ByteArray(70000) { it.toByte() }
+        listener().use { server ->
+            val worker = async(Dispatchers.IO) {
+                client.clipboardSession(Endpoint("127.0.0.1", pin, server.localPort)) { link ->
+                    assertEquals("true", link.incoming.receive()["cancel"].toString())
+                    assertArrayEquals(bytes, link.download(id, bytes.size))
+                    link.send(buildJsonObject { put("applied", id) })
+                    link.upload(id, bytes)
+                    link.ping()
+                }
+            }
+            (server.accept() as SSLSocket).use { socket ->
+                socket.soTimeout = 5000
+                val peer = Peer(socket).upgrade()
+                peer.negotiate(session)
+                peer.send("""{"jsonrpc":"2.0","method":"clipboard.changed","params":{"ok":true,"cancel":true}}""")
+                fun body(method: String, mime: String, response: ByteArray) {
+                    (server.accept() as SSLSocket).use { data ->
+                        data.soTimeout = 5000
+                        val http = Peer(data)
+                        val headers = http.headers("$method /clipboard/$id HTTP/1.1")
+                        assertEquals(store.loadOrCreate().certificate, data.session.peerCertificates.first())
+                        assertEquals(session, headers["x-aurora-session"])
+                        assertEquals("close", headers["connection"]?.lowercase())
+                        if (method == "PUT") {
+                            assertEquals("application/octet-stream", headers["content-type"])
+                            assertEquals(bytes.size.toString(), headers["content-length"])
+                            assertArrayEquals(bytes, ByteArray(bytes.size).also { http.input.readFully(it) })
+                        }
+                        http.output.writeBytes("HTTP/1.1 200 OK\r\nContent-Type: $mime\r\n" +
+                            "Connection: close\r\nContent-Length: ${response.size}\r\n\r\n")
+                        http.output.write(response)
+                    }
+                }
+                body("GET", "application/octet-stream", bytes)
+                val applied = peer.read("clipboard.sync")
+                assertEquals(id, applied.getValue("params").jsonObject.getValue("applied").jsonPrimitive.content)
+                peer.reply(applied, """{"ok":true}""")
+                body("PUT", "application/json", """{"ok":true,"applied":"$id"}""".encodeToByteArray())
+                peer.reply(peer.read("ping"), "{}")
+                worker.await()
+            }
+        }
+    }
+
+    @Test
+    fun missingSubscriptionCapabilityClosesWithoutFallback() = runBlocking {
+        listener().use { server ->
+            val worker = async(Dispatchers.IO) {
+                runCatching {
+                    client.clipboardSession(Endpoint("127.0.0.1", pin, server.localPort)) {
+                        fail("Unexpected clipboard subscription")
+                    }
+                }.exceptionOrNull()
+            }
+            (server.accept() as SSLSocket).use { socket ->
+                socket.soTimeout = 5000
+                val peer = Peer(socket).upgrade()
+                peer.reply(peer.read("system.capabilities"),
+                    """{"protocol":"AURORA/AGENT/1","hostname":"pc","os":"windows","arch":"amd64","agentVersion":"1","features":["clipboard"]}""")
+                assertTrue(worker.await() is IllegalArgumentException)
+                assertEquals(-1, peer.input.read())
+            }
+        }
+    }
+
+    @Test
+    fun foregroundCancellationClosesPendingClipboardRead() = runBlocking {
+        listener().use { server ->
+            val worker = async(Dispatchers.IO) {
+                client.clipboardSession(Endpoint("127.0.0.1", pin, server.localPort)) { link ->
+                    link.incoming.receive()
+                }
+            }
+            (server.accept() as SSLSocket).use { socket ->
+                socket.soTimeout = 5000
+                val peer = Peer(socket).upgrade()
+                peer.negotiate(UUID.randomUUID().toString())
+                withTimeout(2000) { worker.cancelAndJoin() }
+                assertTrue(worker.isCancelled)
+                assertEquals(-1, peer.input.read())
+            }
         }
     }
 
@@ -230,11 +394,11 @@ class AuroraAgentTlsTest {
                         }
                         (server.accept() as SSLSocket).use { socket ->
                             socket.soTimeout = 5000
-                            val input = socket.inputStream.bufferedReader()
+                            val peer = Peer(socket).upgrade()
                             val collected = java.io.ByteArrayOutputStream()
                             var frames = 0
                             while (collected.size() < bytes.size) {
-                                val frame = Json.parseToJsonElement(input.readLine()).jsonObject
+                                val frame = peer.read("fs.upload")
                                 assertFalse("auth" in frame)
                                 assertEquals("fs.upload", frame.getValue("method").jsonPrimitive.content)
                                 val params = frame.getValue("params").jsonObject
@@ -243,8 +407,7 @@ class AuroraAgentTlsTest {
                                 val block = java.util.Base64.getDecoder().decode(params.getValue("dataBase64").jsonPrimitive.content)
                                 collected.write(block)
                                 val result = """{"written":${block.size},"totalSize":${collected.size()}}"""
-                                val reply = """{"jsonrpc":"2.0","id":${frame["id"]},"result":$result}""" + "\n"
-                                socket.outputStream.write(reply.encodeToByteArray())
+                                peer.reply(frame, result)
                             }
                             assertTrue(frames > 1)
                             assertArrayEquals(bytes, collected.toByteArray())
@@ -306,10 +469,10 @@ class AuroraAgentTlsTest {
         val jpeg = jpeg(16)
         val hash = java.security.MessageDigest.getInstance("SHA-256").digest(jpeg)
             .joinToString("") { "%02X".format(it) }
-        suspend fun request(expected: String, paired: Int, revision: String, code: Int, size: Int? = null): ByteArray? {
+        suspend fun request(expected: String, paired: Int, revision: String, code: Int, size: Int? = null, renew: (suspend () -> Boolean)? = null): ByteArray? {
             listener().use { server ->
                 val response = async(Dispatchers.IO) {
-                    protocol.fetchAuroraWallpaper("127.0.0.1", server.localPort, pin, expected, revision)
+                    protocol.fetchAuroraWallpaper("127.0.0.1", server.localPort, pin, expected, revision, renew)
                 }
                 fun serve(path: String, status: Int, bytes: ByteArray, size: Int = bytes.size) {
                     (server.accept() as SSLSocket).use { socket ->
@@ -334,7 +497,9 @@ class AuroraAgentTlsTest {
         }
         assertArrayEquals(jpeg, request("PC", 1, "", 200))
         assertArrayEquals(byteArrayOf(), request("pc", 1, hash, 204))
-        assertNull(request("other", 1, "", 0))
+        assertNull(request("other", 1, "", 0) { error("wrong UUID must not renew") })
+        assertArrayEquals(jpeg, request("pc", 0, "", 200) { true })
+        assertNull(request("pc", 0, "", 0) { false })
         assertNull(request("pc", 0, "", 0))
         assertNull(request("pc", 1, "", 404))
         assertNull(request("pc", 1, "", 200, size = 524289))
@@ -378,7 +543,9 @@ class AuroraAgentTlsTest {
         val hash = java.security.MessageDigest.getInstance("SHA-256").digest(first)
             .joinToString("") { "%02X".format(it) }
         assertNull(c.refresh(listOf({ assertEquals(hash, it); byteArrayOf() }, { error("204 retried") })))
+        assertTrue(c.confirmed)
         assertNull(c.refresh(listOf({ byteArrayOf(1) }, { jpeg(961) })))
+        assertFalse(c.confirmed)
         assertEquals(24, cache().read())
         val stale = async { c.refresh(listOf({ coroutineContext[kotlinx.coroutines.Job]!!.cancel(); jpeg(32) })) }
         stale.join()

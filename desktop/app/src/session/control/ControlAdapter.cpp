@@ -3,6 +3,7 @@
 #include "aurora_session.h"
 
 #include "../../../../runtime/stream/session-control/SessionControlCodec.h"
+#include "../../../../runtime/stream/session-control/SessionControlTransport.h"
 
 #include "EmbeddedStatusClient.h"
 #include "StreamProcess.h"
@@ -369,8 +370,9 @@ void Adapter::begin()
     const auto &selected = grant.selected;
     const auto &check = grant.revalidated;
     const bool power = isPower(grant.operation);
-    const bool pinnedPlayback = !check && selected.publicIpv6 && !selected.viaEmbeddedTailnet &&
-        selected.endpoint.address.protocol() == QAbstractSocket::IPv6Protocol &&
+    const bool pinnedPublic = selected.publicIpv6 && !selected.viaEmbeddedTailnet &&
+        selected.endpoint.address.protocol() == QAbstractSocket::IPv6Protocol;
+    const bool pinnedPlayback = !check && (pinnedPublic || grant.pinnedPlayback) &&
         grant.certificateSha256.size() == 32 && !power;
     if (check && check->status == Discovery::ServerInfo::Status::PowerUnavailable && power) {
         finish({Status::CapabilityUnavailable});
@@ -558,13 +560,40 @@ void Adapter::stop(Status status)
         finish({*stopped_});
 }
 
+std::optional<Diagnostic> Adapter::playbackDiagnostic(const QByteArray &line)
+{
+    // macOS handles these commands inside the playback worker. Only accept
+    // canonical enum pairs. Never forward any part of a worker line as text.
+    using SessionControl::Channel;
+    if (!line.startsWith(StreamSession::ControlSummary) || line.size() > 48) return {};
+    const auto fields = line.mid(sizeof(StreamSession::ControlSummary) - 1).split('\t');
+    if (fields.size() != 2) return {};
+    const int channel = fields[0].toInt();
+    const int status = fields[1].toInt();
+    if (channel < 0 || channel >= int(Channel::Count) || status < 0 || status > int(Status::SafetyPending) ||
+        fields[0] != QByteArray::number(channel) || fields[1] != QByteArray::number(status)) return {};
+    const char *operation = nullptr;
+    switch (Channel(channel)) {
+    case Channel::Privacy: operation = "Privacy"; break;
+    case Channel::Display: operation = "Display"; break;
+    case Channel::Safety: operation = "Safety"; break;
+    case Channel::AudioGain: operation = "AudioGain"; break;
+    case Channel::Bitrate: operation = "Bitrate"; break;
+    case Channel::Count: return {};
+    }
+    return Diagnostic{operation, statusName(Status(status)), nullptr, {}, true};
+}
+
 void Adapter::finish(Result result, int exitCode, const QByteArray &reply)
 {
     watchdog_.stop();
-    qCInfo(controlDiagnostics) << "control" << operationName(authorization_->operation)
-        << "viaPlayback=" << waitingForPlayback_ << "status=" << statusName(result.status)
+    const Diagnostic summary{operationName(authorization_->operation), statusName(result.status),
+                             replyDetail(result, exitCode, reply), exitCode == -1 ? std::nullopt : std::optional<int>(exitCode),
+                             waitingForPlayback_};
+    qCInfo(controlDiagnostics) << "control" << summary.operation
+        << "viaPlayback=" << waitingForPlayback_ << "status=" << summary.status
         << "exitCode=" << exitCode << "replyBytes=" << reply.size()
-        << "detail=" << replyDetail(result, exitCode, reply);
+        << "detail=" << summary.detail;
     if (warrantsDiagnostics(result)) {
         if (worker_)
             worker_->logDiagnosticTail("stream control failed");
@@ -583,6 +612,7 @@ void Adapter::finish(Result result, int exitCode, const QByteArray &reply)
     output_.clear();
     probing_ = false;
     waitingForPlayback_ = false;
+    emit controlResult(summary);
     emit finished(token, result);
 }
 

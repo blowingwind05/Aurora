@@ -20,6 +20,7 @@ void SessionSupervisor::initializeControlTransport()
     connect(&privacy, &SessionControl::PrivacySessionController::appearanceChanged, this, &SessionSupervisor::privacyAppearanceChanged);
     connect(&privacy, &SessionControl::PrivacySessionController::preferenceChangeRequested,
             this, &SessionSupervisor::preferenceChangeRequested);
+    connect(&display, &SessionControl::DisplaySessionController::changed, this, &SessionSupervisor::updateVideoChroma);
     connect(&display, &SessionControl::DisplaySessionController::changed, this, &SessionSupervisor::displaysChanged);
     connect(&display, &SessionControl::DisplaySessionController::formatChangeFinished, this, &SessionSupervisor::finishVideoFormatChange);
     connect(&display, &SessionControl::DisplaySessionController::stopRequested, this, &SessionSupervisor::requestStop);
@@ -44,6 +45,7 @@ void SessionSupervisor::initializeControlTransport()
         const auto channel = static_cast<Channel>(index);
         auto &adapter = controlAdapters_[index];
         adapter = std::make_unique<Control::Adapter>();
+        connect(adapter.get(), &Control::Adapter::controlResult, this, &SessionSupervisor::controlResult);
         connect(adapter.get(), &Control::Adapter::finished, this,
                 [this, channel](const QUuid &token, const Control::Result &result) {
             const bool finishing = pendingFinish_.has_value();
@@ -115,7 +117,8 @@ bool SessionSupervisor::startRequest(Channel channel, const SessionControl::Requ
     };
     Control::Authorization grant{request.token, request.operation, executable_, route.selected, route.revalidated,
         route.checkedRelay, lease_, std::move(stillCurrent), request.bitrate, resolved_.certificateSha256,
-        request.appearanceFile, request.display, safetySessionId_, request.safetyAction, request.audioGain};
+        request.appearanceFile, request.display, safetySessionId_, request.safetyAction, request.audioGain,
+        route.pinnedPlayback && pinnedControlAvailable_};
     return adapter->start(std::move(grant));
 }
 

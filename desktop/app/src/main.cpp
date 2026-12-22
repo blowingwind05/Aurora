@@ -19,6 +19,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QIcon>
 #include <QKeyEvent>
@@ -29,6 +30,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QWindow>
 
@@ -36,6 +38,10 @@
 
 #ifdef Q_OS_MACOS
 bool installMacTitleBar(QWindow &window);
+#endif
+
+#ifdef Q_OS_WIN
+void startWindowsUpdates(AuroraMore &, NativeDesktop &);
 #endif
 
 namespace {
@@ -190,13 +196,15 @@ int main(int argc, char *argv[])
     const auto sessionSource = QUrl::fromLocalFile(QFileInfo(entry).dir().absoluteFilePath(
         QStringLiteral("stream/NativeSessionWindow.qml")));
     QNetworkAccessManager network;
+    DesktopLog log;
     AuroraMore more(network, &QDesktopServices::openUrl);
     ToolTipEnvironment toolTipEnvironment;
     app.installEventFilter(&toolTipEnvironment);
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("auroraToolTipEnvironment", &toolTipEnvironment);
     StreamSessionWindow sessionWindow(engine, sessionSource);
-    NativeDesktop desktop(QStringLiteral(AURORA_DESKTOP_VERSION), directory, sessionWindow);
+    const auto version = QStringLiteral(AURORA_DESKTOP_VERSION);
+    NativeDesktop desktop(version, directory, sessionWindow, log);
     std::unique_ptr<NativeInstance> instance;
     if (!checkNative) {
         instance = std::make_unique<NativeInstance>(directory);
@@ -208,6 +216,16 @@ int main(int argc, char *argv[])
             return 1;
         }
         QObject::connect(instance.get(), &NativeInstance::activationRequested, &desktop, [&desktop] { desktop.activate(); });
+        log.start(directory, version);
+        more.setLogExport(log, [](const QString &name) {
+            QFileDialog dialog(nullptr, QStringLiteral("导出日志"),
+                               QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+                               QStringLiteral("文本文档 (*.txt)"));
+            dialog.setAcceptMode(QFileDialog::AcceptSave);
+            dialog.setDefaultSuffix(QStringLiteral("txt"));
+            dialog.selectFile(name);
+            return dialog.exec() == QDialog::Accepted ? dialog.selectedFiles().value(0) : QString{};
+        });
     }
 
     DesktopBridge bridge(desktop);
@@ -253,10 +271,17 @@ int main(int argc, char *argv[])
         app.setQuitOnLastWindowClosed(false);
         bridge.installApplicationMenu();
         desktop.start(QFileInfo(packagedEntry).isFile());
+        more.watchSessions([&desktop] { return desktop.updateBusy(); });
+#ifdef Q_OS_WIN
+        startWindowsUpdates(more, desktop);
+#endif
 #ifdef Q_OS_MACOS
         if (QGuiApplication::platformName() == QLatin1String("cocoa")) {
-            startMacUpdater();
-            more.setNativeUpdateCheck(&checkMacUpdates);
+            if (startMacUpdater([&desktop] { return desktop.updateBusy(); },
+                                [&more] { more.nativeUpdateAvailable(); }))
+                more.setNativeUpdateCheck(&checkMacUpdates);
+            else
+                more.startChecks();
         }
 #endif
     }

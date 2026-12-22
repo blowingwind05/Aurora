@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.protocol
 
+import io.github.blowingwind05.aurora.diagnostics.TraceLog
 import io.github.blowingwind05.aurora.core.AuroraNative
+import io.github.blowingwind05.aurora.model.AuroraDesktop
+import io.github.blowingwind05.aurora.model.SunshineAppEntry
 import io.github.blowingwind05.aurora.model.PowerActionKind
 import io.github.blowingwind05.aurora.core.PrivacySession
 import android.os.Build
@@ -56,7 +59,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
 
-private fun InputStream.readCoverBounded(limit: Int): ByteArray? {
+internal fun InputStream.readCoverBounded(limit: Int): ByteArray? {
     val out = ByteArrayOutputStream()
     val buffer = ByteArray(8192)
     while (true) {
@@ -67,6 +70,13 @@ private fun InputStream.readCoverBounded(limit: Int): ByteArray? {
     }
     return out.toByteArray().takeIf { it.isNotEmpty() }
 }
+
+internal fun readCoverBytes(file: File): ByteArray? = runCatching {
+    val limit = AuroraNative.wallpaperLimits[0]
+    if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) || file.length() !in 1L..limit.toLong())
+        return null
+    file.inputStream().use { it.readCoverBounded(limit) }
+}.getOrNull()
 
 /** Private, original JPEG bytes. Neither the route nor the privacy screensaver identifies a cover. */
 internal class DesktopCoverCache<T : Any>(
@@ -83,15 +93,16 @@ internal class DesktopCoverCache<T : Any>(
         private set
 
     fun read(): T? = runCatching {
-        val limit = AuroraNative.wallpaperLimits[0]
-        if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) || file.length() !in 1L..limit.toLong())
-            return null
-        val bytes = file.inputStream().use { it.readCoverBounded(limit) } ?: return null
+        val bytes = readCoverBytes(file) ?: return null
         decode(bytes)?.also { revision = digest(bytes) }
     }.getOrNull()
 
+    var confirmed = false
+        private set
+
     // null = unavailable (try next route), empty = HTTP 204 (stop).
     suspend fun refresh(routes: List<suspend (String) -> ByteArray?>): T? {
+        confirmed = false
         for (fetch in routes) {
             currentCoroutineContext().ensureActive()
             val bytes = try {
@@ -102,10 +113,17 @@ internal class DesktopCoverCache<T : Any>(
                 null
             } ?: continue
             currentCoroutineContext().ensureActive()
-            if (bytes.isEmpty()) return null
+            if (bytes.isEmpty()) {
+                confirmed = revision.isNotEmpty()
+                if (confirmed) return null
+                continue
+            }
             if (bytes.size > AuroraNative.wallpaperLimits[0]) continue
             val nextRevision = digest(bytes)
-            if (nextRevision == revision) return null
+            if (nextRevision == revision) {
+                confirmed = true
+                return null
+            }
             val image = decode(bytes) ?: continue
             val parent = file.parentFile ?: return null
             parent.mkdirs()
@@ -115,6 +133,7 @@ internal class DesktopCoverCache<T : Any>(
                 currentCoroutineContext().ensureActive()
                 Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
                 revision = nextRevision
+                confirmed = true
                 return image
             } finally {
                 temp.delete()
@@ -332,9 +351,14 @@ class AuroraProtocolClient(
         val serverCodecModeSupport: Int = 0x0001,
         val currentGame: Int = 0,
         val macAddress: String? = null,
-    )
+        val desktopAppId: Int = 0,
+        val rtspBatch: Boolean = false,
+    ) {
+        // Explicit selections include the app already bound to a resuming session.
+        internal fun launchApp(requested: SunshineAppEntry?): SunshineAppEntry =
+            requested ?: if (paired && desktopAppId > 0) AuroraDesktop.copy(id = desktopAppId) else AuroraDesktop
+    }
 
-    data class RemoteSunshineApp(val id: Int, val title: String, val isHdrSupported: Boolean, val isDesktop: Boolean)
 
     data class StreamLaunchResult(
         val sessionUrl0: String, val riKey16: ByteArray, val riKeyId: Int, val riIv16: ByteArray,
@@ -349,12 +373,12 @@ class AuroraProtocolClient(
         val terminal: Boolean = false,
     )
 
-    suspend fun scanLanPresence(timeoutMs: Int = 900): List<LanPresenceHit> = withContext(Dispatchers.IO) {
+    suspend fun scanLanPresence(timeoutMs: Int = 900, onHit: suspend (LanPresenceHit) -> Unit = {}): List<LanPresenceHit> = withContext(Dispatchers.IO) {
         val identity = identityStore.loadOrCreate()
         val nonce = ByteArray(16).also { random.nextBytes(it) }
         val requestPkt = AuroraNative.encodePresenceRequest(nonce)
 
-        scanLanReplies(requestPkt, timeoutMs) { source, packet ->
+        scanLanReplies(requestPkt, timeoutMs, onHit) { source, packet ->
             val decoded = AuroraNative.decodePresenceReply(
                 replyPacket = packet,
                 requestPacket = requestPkt,
@@ -393,6 +417,8 @@ class AuroraProtocolClient(
         timeoutMs: Int = 2500,
         boundIdentity: AuroraIdentityStore.ClientIdentity? = null,
         onPinMismatch: (() -> Unit)? = null,
+        launchTls: LaunchTls? = null,
+        onUnauthorized: (() -> Unit)? = null,
     ): ServerInfoSnapshot? = withContext(Dispatchers.IO) {
         val identity = boundIdentity ?: identityStore.loadOrCreate()
         val startNs = System.nanoTime()
@@ -407,10 +433,13 @@ class AuroraProtocolClient(
             boundIdentity = identity,
             uniqueId = clientUniqueIdHex(identity),
             responseLimit = AuroraNative.serverInfoLimit(),
-            onPinMismatch = onPinMismatch,
+            onPinMismatch = onPinMismatch, launchTls = launchTls, onUnauthorized = onUnauthorized,
         ) ?: return@withContext null
         val rttMs = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
-        parseServerInfoXml(raw, httpPortFallback, httpsPort, rttMs)
+        parseServerInfoXml(raw, httpPortFallback, httpsPort, rttMs, onUnauthorized).also {
+            TraceLog.event("https", "parsed", "peer" to TraceLog.peer(host), "ok" to (it != null),
+                "paired" to (it?.paired == true), "ms" to rttMs)
+        }
     }
 
     private fun probeSinglePort(
@@ -428,7 +457,11 @@ class AuroraProtocolClient(
             setRequestProperty("Accept-Encoding", "identity")
             setRequestProperty("Connection", "close")
         }
+        val peer = TraceLog.peer(host)
+        TraceLog.event("http", "probe", "peer" to peer, "timeoutMs" to timeoutMs)
         val status = conn.responseCode
+        TraceLog.event("http", "response", "peer" to peer, "status" to status,
+            "ms" to (System.nanoTime() - startNs) / 1_000_000L)
         if (status != 200) return@runCatching null
         val raw = conn.inputStream.use { input ->
             val bytes = ByteArray(AuroraNative.serverInfoLimit() + 1)
@@ -441,8 +474,10 @@ class AuroraProtocolClient(
             bytes.copyOf(size)
         }
         val rttMs = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
-        parseServerInfoXml(raw, httpPort, 0, rttMs)
-    }.getOrNull()
+        parseServerInfoXml(raw, httpPort, 0, rttMs).also {
+            TraceLog.event("http", "parsed", "peer" to peer, "ok" to (it != null), "ms" to rttMs)
+        }
+    }.onFailure { TraceLog.fault("http", "probe", it) }.getOrNull()
 
     /**
      * Executes `AURORA/AUTH/1` ClientGrant over local loopback bridge opened via `AuroraTailnet` `pair-open`.
@@ -523,21 +558,33 @@ class AuroraProtocolClient(
         expectedCertSha256Hex: String,
         serverUuid: String,
         cachedRevisionSha256: String = "",
+        renew: (suspend () -> Boolean)? = null,
     ): ByteArray? = withContext(Dispatchers.IO) {
         if (serverUuid.isBlank() || !isCertificatePin(expectedCertSha256Hex)) return@withContext null
         val identity = runCatching { identityStore.loadExisting() }.getOrNull() ?: return@withContext null
         val query = AuroraNative.wallpaperQuery(cachedRevisionSha256) ?: return@withContext null
         val limits = AuroraNative.wallpaperLimits
-        fun get(path: String, args: String, limit: Int) = httpsPinnedRequest(
+        suspend fun get(path: String, args: String, limit: Int) = httpsPinnedRequest(
             host, httpsPort, expectedCertSha256Hex, "GET", path, args,
             timeoutMs = limits[3], boundIdentity = identity, responseLimit = limit,
             uniqueId = identity.certificateSha256.take(8).joinToString("") { "%02X".format(it) },
         )
         val raw = get("serverinfo", "", AuroraNative.serverInfoLimit()) ?: return@withContext null
         val info = parseServerInfoXml(raw, AuroraNative.GAMESTREAM_HTTP_PORT, httpsPort, 0)
-        if (info?.paired != true || !info.uniqueId.equals(serverUuid, true)) return@withContext null
+        if (info != null && !info.uniqueId.equals(serverUuid, true)) {
+            TraceLog.event("cover", "host_mismatch")
+            return@withContext null
+        }
+        if (info?.paired != true) {
+            ensureActive()
+            val authorized = renew?.invoke() == true
+            TraceLog.event("cover", "renew", "ok" to authorized)
+            if (!authorized) return@withContext null
+        }
         ensureActive()
-        get("aurora-wallpaper", query, limits[0])
+        get("aurora-wallpaper", query, limits[0]).also {
+            TraceLog.event("cover", "download", "bytes" to it?.size)
+        }
     }
 
     suspend fun sendAuroraPower(
@@ -622,28 +669,11 @@ class AuroraProtocolClient(
         )
     }
 
-    suspend fun queryAppList(
-        host: String,
-        httpsPort: Int = AuroraNative.GAMESTREAM_HTTPS_PORT,
-        expectedCertSha256Hex: String,
-    ): List<RemoteSunshineApp>? = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = sunshineRequest(host, httpsPort, expectedCertSha256Hex, "applist") ?: return@runCatching null
-            val apps = root.getElementsByTagName("App")
-            (0 until apps.length).map { index ->
-                val app = apps.item(index) as Element
-                val id = requireNotNull(app.tagText("ID")?.toIntOrNull())
-                val title = requireNotNull(app.tagText("AppTitle"))
-                RemoteSunshineApp(id, title, app.tagText("IsHdrSupported") in listOf("1", "true"), title.equals("Desktop", ignoreCase = true))
-            }
-        }.getOrNull()
-    }
-
     suspend fun launchOrResumeApp(
         host: String,
         httpsPort: Int = AuroraNative.GAMESTREAM_HTTPS_PORT,
         expectedCertSha256Hex: String,
-        appId: Int = 0,
+        appId: Int,
         width: Int,
         height: Int,
         fps: Int,
@@ -653,31 +683,27 @@ class AuroraProtocolClient(
         muteHostSpeakers: Boolean = true,
         resume: Boolean = false,
         safetySessionId: String? = null,
+        launchTls: LaunchTls? = null,
+        rtspBatchAdvertised: Boolean = false,
     ): StreamLaunchResult? = withContext(Dispatchers.IO) {
         runCatching {
-            require(width > 0 && height > 0 && fps > 0)
-            var resolvedAppId = appId
-            if (resolvedAppId <= 0) {
-                val remoteApps = queryAppList(host, httpsPort, expectedCertSha256Hex).orEmpty()
-                resolvedAppId = (remoteApps.firstOrNull { it.isDesktop } ?: remoteApps.firstOrNull())?.id ?: 1
-            }
-
+            require(appId > 0 && width > 0 && height > 0 && fps > 0)
             val riKey16 = ByteArray(16).also { random.nextBytes(it) }
             val riKeyId = random.nextInt()
             val riIv16 = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN).putInt(riKeyId).array()
             val fields = requireNotNull(AuroraNative.launchFields(width, height, fps, hdrEnabled, yuv444Enabled,
                 muteHostSpeakers, surround51))
-            val query = "appid=$resolvedAppId$fields" +
+            val query = "appid=$appId$fields" +
                 "&rikey=${riKey16.toHexLower()}&rikeyid=$riKeyId" +
                 safetySessionId?.let(SafetyWire::launchField).orEmpty() +
-                AuroraNative.getLaunchQueryParams()
+                launchExtensions(AuroraNative.getLaunchQueryParams(), rtspBatchAdvertised)
             val root = sunshineRequest(
                 host = host,
                 port = httpsPort,
                 pin = expectedCertSha256Hex,
                 path = if (resume) "resume" else "launch",
                 query = query,
-                timeoutMs = 30_000,
+                timeoutMs = 30_000, launchTls = launchTls,
             ) ?: return@runCatching null
             if (root.tagName != "root" || root.getAttribute("xmlns").isNotEmpty()) return@runCatching null
             val children = ArrayList<String>()
@@ -692,7 +718,10 @@ class AuroraProtocolClient(
             val sessionUrl = AuroraNative.launchUrl(root.getAttribute("status_code"), resume, children.toTypedArray())
                 ?: return@runCatching null
             StreamLaunchResult(sessionUrl, riKey16, riKeyId, riIv16, safetySessionId)
-        }.getOrNull()
+        }.onFailure { TraceLog.fault("stream", "launchResult", it) }.getOrNull().also {
+            TraceLog.event("stream", "launchResult", "peer" to TraceLog.peer(host),
+                "resume" to resume, "ok" to (it != null))
+        }
     }
 
     suspend fun quitRemoteApp(
@@ -703,21 +732,26 @@ class AuroraProtocolClient(
         runCatching { sunshineRequest(host, httpsPort, expectedCertSha256Hex, "cancel")?.tagText("cancel") == "1" }.getOrDefault(false)
     }
 
-    private fun sunshineRequest(
+    private suspend fun sunshineRequest(
         host: String,
         port: Int,
         pin: String,
         path: String,
         query: String = "",
         timeoutMs: Int = 6000,
+        launchTls: LaunchTls? = null,
     ): Element? {
-        val bytes = httpsPinnedRequest(host, port, pin, "GET", path, query, timeoutMs = timeoutMs) ?: return null
+        val bytes = httpsPinnedRequest(host, port, pin, "GET", path, query, timeoutMs = timeoutMs, launchTls = launchTls) ?: return null
         val xml = bytes.toString(Charsets.UTF_8)
         if (xml.contains("<!DOCTYPE")) return null
         val builder = DocumentBuilderFactory.newInstance().newDocumentBuilder()
         builder.setEntityResolver { _, _ -> InputSource(StringReader("")) }
         val root = builder.parse(InputSource(StringReader(xml))).documentElement
         val status = root.getAttribute("status_code")
+        connectionOperation(path)?.let {
+            TraceLog.event("stream", "protocolStatus", "op" to it, "peer" to TraceLog.peer(host),
+                "status" to (status.toIntOrNull() ?: -1))
+        }
         return root.takeIf { status.isEmpty() || status == "200" }
     }
 
@@ -761,7 +795,7 @@ class AuroraProtocolClient(
     private fun clientUniqueIdHex(identity: AuroraIdentityStore.ClientIdentity = identityStore.loadOrCreate()): String =
         identity.certificateSha256.take(8).joinToString("") { "%02X".format(it) }
 
-    private fun httpsPinnedRequest(
+    private suspend fun httpsPinnedRequest(
         host: String,
         httpsPort: Int,
         expectedCertSha256Hex: String,
@@ -777,9 +811,14 @@ class AuroraProtocolClient(
         boundIdentity: AuroraIdentityStore.ClientIdentity? = null,
         responseLimit: Int? = null,
         onPinMismatch: (() -> Unit)? = null,
+        launchTls: LaunchTls? = null,
+        onUnauthorized: (() -> Unit)? = null,
     ): ByteArray? = runCatching {
         val identity = boundIdentity ?: identityStore.loadOrCreate()
-        val sslContext = createPinnedMutualTlsContext(identity, expectedCertSha256Hex, onPinMismatch)
+        val operation = connectionOperation(path)
+        val started = TraceLog.now()
+        if (operation != null) TraceLog.event("https", "request", "op" to operation,
+            "peer" to TraceLog.peer(host), "port" to httpsPort, "timeoutMs" to timeoutMs)
         val formattedHost = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
         val fullQuery = when {
             !includeUniqueId -> query
@@ -791,12 +830,22 @@ class AuroraProtocolClient(
         } else {
             URL("https://$formattedHost:$httpsPort/$path?$fullQuery")
         }
-        val conn = (url.openConnection() as HttpsURLConnection).apply {
+        if (launchTls != null) {
+            require(method == "GET" && path in setOf("serverinfo", "launch", "resume"))
+            return launchTls.get(identity, expectedCertSha256Hex, url, timeoutMs,
+                responseLimit ?: 1024 * 1024, onUnauthorized)
+        }
+        val sslContext = createPinnedMutualTlsContext(identity, expectedCertSha256Hex, onPinMismatch) {
+            if (operation != null) TraceLog.event("https", "server_verified", "op" to operation,
+                "port" to httpsPort, "ms" to (TraceLog.now() - started))
+        }
+        val conn = (url.openConnection(java.net.Proxy.NO_PROXY) as HttpsURLConnection).apply {
+            setRequestProperty("Connection", "close")
             sslSocketFactory = sslContext.socketFactory
-            if (privacyResponse != null || responseLimit != null) instanceFollowRedirects = false
-            if (responseLimit != null) useCaches = false
+            instanceFollowRedirects = false
+            useCaches = false
             setHostnameVerifier { _, _ -> true } // Verified strictly via SHA-256 leaf cert pinning in TrustManager
-            connectTimeout = timeoutMs
+            connectTimeout = minOf(timeoutMs, 5000)
             readTimeout = timeoutMs
             requestMethod = method
             if (contentType != null) {
@@ -810,7 +859,14 @@ class AuroraProtocolClient(
             }
         }
         try {
+            if (operation != null && method == "GET") {
+                TraceLog.event("https", "connect_begin", "op" to operation, "port" to httpsPort)
+                conn.connect()
+                TraceLog.event("https", "connected", "port" to httpsPort, "op" to operation, "ms" to (TraceLog.now() - started))
+            }
             val code = conn.responseCode
+            if (operation != null) TraceLog.event("https", "response", "op" to operation,
+                "peer" to TraceLog.peer(host), "status" to code, "ms" to (TraceLog.now() - started))
             if (responseLimit != null) {
                 if (code == 204 && path == "aurora-wallpaper") return ByteArray(0)
                 if (code != 200 || conn.contentLength > responseLimit) return null
@@ -841,10 +897,36 @@ class AuroraProtocolClient(
         } finally {
             conn.disconnect()
         }
+    }.onFailure { error ->
+        if (error is kotlinx.coroutines.CancellationException) throw error
+        connectionOperation(path)?.let {
+            TraceLog.event("https", "failed", "op" to it, "port" to httpsPort,
+                "timeout" to (error is java.net.SocketTimeoutException))
+            TraceLog.fault("https", it, error)
+        }
     }.getOrNull()
 
+    private fun connectionOperation(path: String): String? = when (path) {
+        "serverinfo" -> "probe"
+        "aurora-wallpaper" -> "cover"
+        "launch" -> "start"
+        "resume" -> "rejoin"
+        "aurora-session-privacy" -> "privacy"
+        "aurora-privacy-appearance" -> "appearance"
+        "aurora-video-bitrate-v2" -> "bitrate"
+        "aurora-power" -> "power"
+        else -> null
+    }
+
     companion object {
-        internal fun parseServerInfoXml(raw: ByteArray, http: Int, https: Int, rtt: Int): ServerInfoSnapshot? {
+        // Keep the core's existing offer for legacy hosts. Add it only when an
+        // advertising host is paired with a core that omitted the query field.
+        internal fun launchExtensions(core: String, advertised: Boolean): String =
+            if (advertised && core.split('&').none { it.substringBefore('=') == "auroraBatch" })
+                "$core&auroraBatch=1" else core
+
+        internal fun parseServerInfoXml(raw: ByteArray, http: Int, https: Int, rtt: Int,
+                                        onUnauthorized: (() -> Unit)? = null): ServerInfoSnapshot? {
             if (raw.size > AuroraNative.serverInfoLimit()) return null
             val names = AuroraNative.serverInfoFields()
             val fields = arrayOfNulls<String>(names.size)
@@ -855,8 +937,12 @@ class AuroraProtocolClient(
                     .newDocumentBuilder()
                 builder.setEntityResolver { _, _ -> InputSource(StringReader("")) }
                 val root = builder.parse(InputSource(StringReader(xml.removePrefix("\uFEFF")))).documentElement
-                if (root.nodeName != "root" || !root.namespaceURI.isNullOrEmpty() ||
-                    root.getAttribute("status_code") != "200") return null
+                if (root.nodeName != "root" || !root.namespaceURI.isNullOrEmpty()) return null
+                when (root.getAttribute("status_code")) {
+                    "401" -> { onUnauthorized?.invoke(); return null }
+                    "200" -> Unit
+                    else -> return null
+                }
                 val children = root.childNodes
                 for (i in 0 until children.length) {
                     val node = children.item(i)
@@ -869,7 +955,8 @@ class AuroraProtocolClient(
             } catch (_: Exception) {
                 return null
             }
-            val n = IntArray(12)
+            if (onUnauthorized != null && fields[names.indexOf("PairStatus")] !in listOf("0", "1")) return null
+            val n = IntArray(14)
             val text = AuroraNative.normalizeServerInfo(fields, http, https, n) ?: return null
             return ServerInfoSnapshot(
                 uniqueId = text[0]!!, hostname = text[1]!!, appVersion = text[2]!!,
@@ -878,6 +965,10 @@ class AuroraProtocolClient(
                 supportsSessionDisplays = n[5] != 0, displayWidth = n[6], displayHeight = n[7],
                 rttMs = rtt, httpPort = n[8], httpsPort = n[9], gfeVersion = text[3]!!,
                 serverCodecModeSupport = n[10], currentGame = n[11], macAddress = text[4],
+                // An HTTP discovery reply can claim PairStatus=1. Only the pinned
+                // caller supplies a nonzero HTTPS port before normalization.
+                desktopAppId = if (https > 0 && n[0] == 1) n[12] else 0,
+                rtspBatch = https > 0 && n[0] == 1 && n[13] == 1,
             )
         }
 
@@ -888,15 +979,26 @@ class AuroraProtocolClient(
             identity: AuroraIdentityStore.ClientIdentity,
             expectedServerSha256Hex: String,
             onPinMismatch: (() -> Unit)? = null,
+            onServerVerified: (() -> Unit)? = null,
         ): SSLContext = createPinnedMutualTlsContext(identity, requireNotNull(AuroraNative.certificatePin(expectedServerSha256Hex)) {
             "Invalid host certificate pin"
-        }, onPinMismatch)
+        }, onPinMismatch, onServerVerified)
 
         internal fun createPinnedMutualTlsContext(
             identity: AuroraIdentityStore.ClientIdentity,
             digest: ByteArray,
             onPinMismatch: (() -> Unit)? = null,
-        ): SSLContext {
+            onServerVerified: (() -> Unit)? = null,
+        ): SSLContext = pinnedTls(identity, digest, onPinMismatch, onServerVerified).context
+
+        internal data class PinnedTls(val context: SSLContext, val trust: X509TrustManager)
+
+        internal fun pinnedTls(
+            identity: AuroraIdentityStore.ClientIdentity,
+            digest: ByteArray,
+            onPinMismatch: (() -> Unit)? = null,
+            onServerVerified: (() -> Unit)? = null,
+        ): PinnedTls {
             require(digest.size == 32)
             val expectedBytes = digest.copyOf()
             identity.certificate.checkValidity()
@@ -913,18 +1015,19 @@ class AuroraProtocolClient(
                 }
                 override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
                     if (chain.isNullOrEmpty()) throw CertificateException("Missing server certificate")
-                    chain[0].checkValidity()
                     val actual = MessageDigest.getInstance("SHA-256").digest(chain[0].encoded)
                     if (!MessageDigest.isEqual(actual, expectedBytes)) {
                         onPinMismatch?.invoke()
                         throw CertificateException("Host TLS certificate does not match pinned Tailscale digest")
                     }
+                    chain[0].checkValidity()
+                    onServerVerified?.invoke()
                 }
                 override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
             }
-            return SSLContext.getInstance("TLS").apply {
+            return PinnedTls(SSLContext.getInstance("TLS").apply {
                 init(kmf.keyManagers, arrayOf<TrustManager>(pinTm), null)
-            }
+            }, pinTm)
         }
 
         fun extractXmlTag(xml: String, tag: String): String? {

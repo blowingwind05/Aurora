@@ -2,6 +2,7 @@
 #ifdef _WIN32
 #include "AuroraHostCompanionRpc.h"
 #include <ws2tcpip.h>
+#include "aurora_ws.h"
 #include <powrprof.h>
 #include <openssl/err.h>
 #include <openssl/pem.h>
@@ -21,27 +22,39 @@ using Context = std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;
 constexpr auto RequestTimeout = 15s;
 constexpr auto IdleTimeout = 60s;
 
-bool waitSocket(SOCKET socket, bool writing, Clock::time_point deadline)
+bool waitSocket(SOCKET socket, bool writing, Clock::time_point deadline,
+                const std::atomic<bool>* revoked = nullptr,
+                const std::atomic<bool>* cancelled = nullptr, const std::atomic<bool>* stopped = nullptr)
 {
-    const auto left = std::chrono::duration_cast<std::chrono::microseconds>(deadline - Clock::now()).count();
-    if (left <= 0) return false;
-    fd_set set;
-    FD_ZERO(&set);
-    FD_SET(socket, &set);
-    timeval timeout{static_cast<long>(left / 1000000), static_cast<long>(left % 1000000)};
-    return select(0, writing ? nullptr : &set, writing ? &set : nullptr, nullptr, &timeout) == 1;
+    // On Windows shutdown(SD_BOTH) need not wake an idle select. Bound the
+    // time a revoked session can retain a live clipboard offer.
+    do {
+        auto left = std::chrono::duration_cast<std::chrono::microseconds>(deadline - Clock::now()).count();
+        if (left <= 0) return false;
+        if (revoked && left > 100000) left = 100000;
+        fd_set set;
+        FD_ZERO(&set);
+        FD_SET(socket, &set);
+        timeval timeout{static_cast<long>(left / 1000000), static_cast<long>(left % 1000000)};
+        const int ready = select(0, writing ? nullptr : &set, writing ? &set : nullptr, nullptr, &timeout);
+        if (ready != 0) return ready == 1;
+    } while (revoked && !*revoked && (!cancelled || !*cancelled) && (!stopped || !*stopped));
+    return false;
 }
 
 template<class Operation>
-int tlsIo(SSL* ssl, SOCKET socket, Clock::time_point deadline, Operation operation)
+int tlsIo(SSL* ssl, SOCKET socket, Clock::time_point deadline, Operation operation,
+          const std::atomic<bool>* revoked = nullptr,
+          const std::atomic<bool>* cancelled = nullptr, const std::atomic<bool>* stopped = nullptr)
 {
-    while (Clock::now() < deadline) {
+    while ((!revoked || !*revoked) && (!cancelled || !*cancelled) && (!stopped || !*stopped) &&
+           Clock::now() < deadline) {
         ERR_clear_error();
         const int result = operation();
         if (result > 0) return result;
         const auto error = SSL_get_error(ssl, result);
         if ((error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) ||
-            !waitSocket(socket, error == SSL_ERROR_WANT_WRITE, deadline)) break;
+            !waitSocket(socket, error == SSL_ERROR_WANT_WRITE, deadline, revoked, cancelled, stopped)) break;
     }
     return 0;
 }
@@ -162,9 +175,10 @@ struct Server::State {
         SOCKET socket = INVALID_SOCKET;
         std::atomic<bool> revoked{false};
         std::thread worker;
+        std::shared_ptr<ClipboardSubscription> subscription;
     };
     std::array<Slot, 32> slots;
-    std::mutex connections;
+    std::mutex connections, subscriptions;
 
     // Only record fixed labels, a host-generated sequence and numeric RPC status.
     // Polling and file chunks must not push useful events out of the history.
@@ -209,8 +223,10 @@ struct Server::State {
     void expire()
     {
         std::lock_guard lock(connections);
+        std::lock_guard registry(subscriptions);
         for (auto& slot : slots) {
             slot.revoked = true;
+            if (slot.subscription) slot.subscription->stopped = true;
             if (slot.socket != INVALID_SOCKET) shutdown(slot.socket, SD_BOTH);
         }
     }
@@ -226,7 +242,7 @@ struct Server::State {
         if (winsock) WSACleanup();
     }
 
-    Json dispatch(const std::string& method, const Json& params)
+    Json dispatch(ClipboardBridge::Session& session, const std::string& method, const Json& params)
     {
         constexpr auto protocol = "AURORA/AGENT/1";
         if (method == "ping") return {{"protocol", protocol}};
@@ -237,7 +253,7 @@ struct Server::State {
             const auto utf8 = std::filesystem::path(name).u8string();
             return {{"protocol", protocol}, {"hostname", std::string(utf8.begin(), utf8.end())},
                 {"os", "windows"}, {"arch", "amd64"}, {"agentVersion", "0.8.0"}, {"displays", Json::array()},
-                {"features", {"clipboard", "files", "lockState", "power"}}};
+                {"features", {"clipboard", "files", "lockState", "power", "clipboardV3"}}};
         }
         if (method == "system.lockState") {
             const auto snapshot = options.consoleSnapshot();
@@ -267,14 +283,16 @@ struct Server::State {
                 throw RpcError{-32000, "power action unavailable"};
             return {{"accepted", true}, {"action", action}};
         }
-        if (method == "clipboard.get" || method == "clipboard.set") return clipboard.request(method, params);
+        if (method == "clipboard.get" || method == "clipboard.set")
+            return clipboard.request(session, method, params);
         if (method == "fs.list" || method == "fs.download" || method == "fs.upload") return files(options, method, params);
         if (method.compare(0, 9, "terminal.") == 0) throw RpcError{-32601, "terminal feature disabled"};
         throw RpcError{-32601, "method not found"};
     }
 
     // A missing id denotes a notification. Envelope/parse errors always terminate the stream.
-    Json process(Slot& slot, SSL* ssl, const std::string& pem, std::string_view line, bool& fatal,
+    Json process(Slot& slot, ClipboardBridge::Session& session, SSL* ssl, const std::string& pem,
+                 std::string_view line, bool& fatal, size_t& replyLimit,
                  unsigned long& serial)
     {
         Json reply{{"jsonrpc", "2.0"}, {"id", nullptr}};
@@ -292,8 +310,12 @@ struct Server::State {
                 throw RpcError{-32600, "invalid request"};
             if (!currentLeaf(SSL_get0_peer_certificate(ssl)) || !options.clients.stillPaired(pem) || slot.revoked)
                 throw RpcError{-32001, "unauthorized"};
-            fatal = false;
             const auto& method = request["method"].get_ref<const std::string&>();
+            if (method == "clipboard.sync") {
+                replyLimit = ClipboardFrameLimit;
+                if (line.size() >= ClipboardFrameLimit) throw RpcError{-32600, "clipboard frame too large"};
+            }
+            fatal = false;
             for (const char* label : {"system.capabilities", "system.lockState", "system.power"}) {
                 if (method == label) {
                     serial = ++sequence;
@@ -305,7 +327,9 @@ struct Server::State {
             else reply.erase("id");
             const auto params = request.value("params", Json::object());
             if (!params.is_object()) throw RpcError{-32602, "params must be an object"};
-            reply["result"] = dispatch(method, params);
+            if (method == "clipboard.subscribe" || method == "clipboard.sync")
+                reply["result"] = clipboardRpc(slot, pem, method, params);
+            else reply["result"] = dispatch(session, method, params);
             if (method == "system.lockState") {
                 // Summarize the actual reply without another desktop query or logging its payload.
                 const auto& result = reply.at("result");
@@ -331,64 +355,254 @@ struct Server::State {
         return reply;
     }
 
+
+    using Subscription = std::shared_ptr<ClipboardSubscription>;
+
+    Subscription owned(const std::string& token, const std::string& pem)
+    {
+        std::lock_guard lock(subscriptions);
+        for (auto& slot : slots) {
+            const auto& sub = slot.subscription;
+            if (sub && !sub->stopped && sub->token == token && sub->peer == pem) return sub;
+        }
+        return {};
+    }
+
+    void unsubscribe(Slot& slot)
+    {
+        Subscription old;
+        {
+            std::lock_guard lock(subscriptions);
+            old = std::move(slot.subscription);
+            if (old) old->stopped = true;
+        }
+        // Closing the pipe scope may block. Release the registry first.
+    }
+
+    Json clipboardRpc(Slot& slot, const std::string& pem, const std::string& method, const Json& params)
+    {
+        if (method == "clipboard.subscribe") {
+            if (!params.empty()) throw RpcError{-32602, "invalid subscribe parameters"};
+            unsubscribe(slot);
+            auto sub = std::make_shared<ClipboardSubscription>(clipboard, pem);
+            std::lock_guard lock(subscriptions);
+            slot.subscription = sub;
+            return {{"ok",true},{"session",sub->token}};
+        }
+        if (params.value("stop",false)) {
+            if (params.size() != 1) throw RpcError{-32602, "invalid stop parameters"};
+            unsubscribe(slot);
+            return {{"ok",true}};
+        }
+        if (!slot.subscription || slot.subscription->stopped)
+            throw RpcError{-32000, "clipboard subscription required"};
+        return slot.subscription->sync(params);
+    }
+
+    struct Channel {
+        Slot& slot;
+        SSL* ssl;
+        Clock::time_point deadline;
+        std::string input;
+        const std::atomic<bool>* cancelled = nullptr;
+        const std::atomic<bool>* stopped = nullptr;
+
+        bool read(size_t limit = 16384)
+        {
+            std::array<char,16384> buf;
+            int n = tlsIo(ssl, slot.socket, deadline, [&] {
+                return SSL_read(ssl, buf.data(), int(std::min(limit,buf.size())));
+            }, &slot.revoked, cancelled, stopped);
+            if (n) input.append(buf.data(), n);
+            return n > 0;
+        }
+
+        bool write(std::string_view data)
+        {
+            while (!data.empty()) {
+                int n = tlsIo(ssl, slot.socket, deadline, [&] {
+                    return SSL_write(ssl, data.data(), int(std::min<size_t>(16384,data.size())));
+                }, &slot.revoked, cancelled, stopped);
+                if (!n) return false;
+                data.remove_prefix(n);
+            }
+            return true;
+        }
+    };
+
+    bool authorized(Channel& c, const std::string& pem)
+    {
+        return !c.slot.revoked && currentLeaf(SSL_get0_peer_certificate(c.ssl)) &&
+            options.clients.stillPaired(pem);
+    }
+
+    void content(Channel& c, const std::string& pem, const aurora::ws::Http& http)
+    {
+        using aurora::ws::response;
+        const bool put = http.method == "PUT";
+        const auto id = http.path.substr(11);
+        auto sub = owned(http.session,pem);
+        auto allowed = [&] {
+            return sub && !sub->stopped && authorized(c,pem) &&
+                options.serviceSession == WTSGetActiveConsoleSessionId() &&
+                options.consoleSnapshot().ordinaryUnlocked();
+        };
+        auto ticket = allowed() && c.input.size() <= http.length ?
+            sub->claim(id,put,http.length) : nullptr;
+        if (!ticket) {
+            c.write(response(403,0));
+            return;
+        }
+        c.cancelled = &ticket->cancelled;
+        c.stopped = &sub->stopped;
+        bool sent = false;
+        if (ticket->png) c.deadline = Clock::now() + 60s;
+        try {
+            uint64_t offset = 0;
+            do {
+                if (!allowed()) throw RpcError{-32001,"unauthorized"};
+                if (put) {
+                    const auto count = ticket->png ? size_t(ticket->size) :
+                        size_t(std::min<uint64_t>(ticket->size-offset, ClipboardFileBlock));
+                    c.input.reserve(count);
+                    while (c.input.size() < count)
+                        if (!c.read(count-c.input.size())) throw RpcError{-32000,"short upload"};
+                    if (!allowed() || !sub->upload(ticket,offset,c.input)) break;
+                    offset += c.input.size();
+                    c.input.clear();
+                } else {
+                    auto bytes = ticket->size ? sub->download(ticket,offset) : std::string{};
+                    if (!allowed()) break;
+                    if (!sent) {
+                        sent = true;
+                        if (!c.write(response(200,ticket->size))) break;
+                    }
+                    if (!c.write(bytes)) break;
+                    offset += bytes.size();
+                }
+                if (offset == ticket->size) {
+                    if (put && allowed()) {
+                        auto body = Json{{"ok",true},{"applied",id}}.dump();
+                        sent = true;
+                        c.write(response(200,body.size(),true) + body);
+                    }
+                    return;
+                }
+                c.deadline = Clock::now() + RequestTimeout;
+            } while (true);
+        } catch (...) {
+            // Never append an error document to a partially sent binary body.
+        }
+        c.cancelled = nullptr;
+        c.stopped = nullptr;
+        sub->abort(ticket);
+        if (!sent && allowed()) {
+            const std::string body = R"({"ok":false})";
+            c.write(put ? response(200,body.size(),true) + body : response(409,0));
+        }
+    }
+
+    void websocket(Channel& c, const std::string& pem, ClipboardBridge::Session& session)
+    {
+        namespace ws = aurora::ws;
+        ws::Reader reader(true);
+        auto& slot = c.slot;
+        auto nextPoll = Clock::now() + 150ms;
+        bool fragmented = false;
+        bool partial = !c.input.empty();
+        if (!partial) c.deadline = Clock::now() + IdleTimeout;
+        while (!slot.revoked && Clock::now() < c.deadline) {
+            if (slot.subscription && Clock::now() >= nextPoll) {
+                if (!authorized(c,pem)) return;
+                Json event;
+                try {
+                    if (slot.subscription->stopped || !options.consoleSnapshot().ordinaryUnlocked() ||
+                        options.serviceSession != WTSGetActiveConsoleSessionId()) throw RpcError{-32000,"subscription ended"};
+                    event = slot.subscription->poll();
+                } catch (...) {
+                    unsubscribe(slot);
+                    event = {{"ok",false},{"cancel",true}};
+                }
+                nextPoll = Clock::now() + 150ms;
+                if (!event.is_null()) {
+                    Json message{{"jsonrpc","2.0"},{"method","clipboard.changed"},{"params",event}};
+                    const auto saved = c.deadline;
+                    c.deadline = std::min(saved,Clock::now()+RequestTimeout);
+                    if (!authorized(c,pem) || !c.write(ws::frame(1,message.dump()))) return;
+                    c.deadline = saved;
+                }
+            }
+            size_t used = 0;
+            int opcode = 0;
+            std::string payload;
+            auto status = reader.next(c.input,used,opcode,payload);
+            if (status == ws::Status::Error) return;
+            if (status == ws::Status::More) {
+                if (c.input.size() > LineLimit + 14) return;
+                auto wake = slot.subscription ? std::min(nextPoll,c.deadline) : c.deadline;
+                if (!SSL_pending(c.ssl) && !waitSocket(slot.socket,false,wake,&slot.revoked)) continue;
+                if (!partial) {
+                    partial = true;
+                    c.deadline = Clock::now() + RequestTimeout;
+                }
+                if (!c.read()) return;
+                continue;
+            }
+            c.input.erase(0,used);
+            if (opcode == 0) { fragmented = true; continue; }
+            if (opcode == 8) { c.write(ws::frame(8,payload)); return; }
+            if (opcode == 9) {
+                if (!c.write(ws::frame(10,payload))) return;
+            } else if (opcode == 1) {
+                fragmented = false;
+                bool fatal;
+                unsigned long serial = 0;
+                size_t limit = LineLimit;
+                auto reply = process(slot,session,c.ssl,pem,payload,fatal,limit,serial);
+                if (reply.contains("id")) {
+                    auto wire = reply.dump();
+                    if (wire.size() > limit || !c.write(ws::frame(1,wire))) {
+                        if (serial) record(serial,"reply.write_failed");
+                        return;
+                    }
+                    if (serial) record(serial,"reply.written");
+                } else if (serial) record(serial,"notification.no_reply");
+                if (fatal) return;
+            } else if (opcode != 10) return;
+            if (fragmented) continue;
+            partial = !c.input.empty();
+            c.deadline = Clock::now() + (partial ? RequestTimeout : IdleTimeout);
+        }
+    }
+
     void serve(Slot& slot)
     {
         const SOCKET socket = slot.socket;
         Ssl ssl(SSL_new(ctx.get()), SSL_free);
         if (!ssl || !SSL_set_fd(ssl.get(), static_cast<int>(socket)) ||
-            !tlsIo(ssl.get(), socket, Clock::now() + RequestTimeout, [&] { return SSL_accept(ssl.get()); })) return;
+            !tlsIo(ssl.get(), socket, Clock::now() + RequestTimeout, [&] { return SSL_accept(ssl.get()); },
+                   &slot.revoked)) return;
         const auto pem = peerPem(ssl.get());
         if (pem.empty() || !options.clients.authorizeNewConnection(pem) || !options.clients.stillPaired(pem)) return;
         record(++sequence, "paired");
-        std::string input;
-        size_t scan = 0;
-        auto deadline = Clock::now() + IdleTimeout;
-        std::array<char, 16384> buf;
-        while (!slot.revoked) {
-            const auto end = input.find('\n', scan);
-            if (end == input.npos && input.size() <= LineLimit) {
-                if (input.empty()) {
-                    if (!SSL_has_pending(ssl.get()) && !waitSocket(socket, false, deadline)) return;
-                    deadline = Clock::now() + RequestTimeout;
-                }
-                const int n = tlsIo(ssl.get(), socket, deadline, [&] {
-                    return SSL_read(ssl.get(), buf.data(), static_cast<int>(buf.size()));
-                });
-                if (!n) return;
-                scan = input.size();
-                input.append(buf.data(), n);
-                continue;
-            }
-            if (Clock::now() >= deadline) return;
-            bool fatal;
-            unsigned long serial = 0;
-            auto reply = process(slot, ssl.get(), pem, std::string_view(input).substr(0, end), fatal, serial);
-            if (reply.contains("id")) {
-                auto wire = reply.dump() + '\n';
-                if (wire.size() > LineLimit + 1 || slot.revoked) {
-                    if (serial) record(serial, "reply.skipped");
-                    return;
-                }
-                for (size_t at = 0; at < wire.size();) {
-                    const auto n = tlsIo(ssl.get(), socket, deadline, [&] {
-                        return SSL_write(ssl.get(), wire.data() + at, static_cast<int>(wire.size() - at));
-                    });
-                    if (!n) {
-                        if (serial) record(serial, "reply.write_failed");
-                        return;
-                    }
-                    at += n;
-                }
-                // This is a local TLS write, never an acknowledgement by the caller.
-                if (serial) record(serial, "reply.written");
-            } else if (serial) {
-                record(serial, "notification.no_reply");
-            }
-            if (fatal) { SSL_shutdown(ssl.get()); return; }
-            input.erase(0, end + 1);
-            scan = 0;
-            deadline = Clock::now() + (input.empty() ? IdleTimeout : RequestTimeout);
+        ClipboardBridge::Session session{clipboard, slot.revoked};
+        namespace ws = aurora::ws;
+        Channel c{slot, ssl.get(), Clock::now() + RequestTimeout, {}};
+        ws::Http http;
+        size_t used = 0;
+        ws::Status status;
+        do {
+            if (!c.read()) return;
+            status = ws::parseHttp(c.input, http, used);
+        } while (status == ws::Status::More);
+        if (status != ws::Status::Ready || http.status || !authorized(c,pem)) return;
+        c.input.erase(0,used);
+        if (http.method == "GET" && http.path == "/rpc") {
+            if (c.write(ws::upgradeResponse(http.key))) websocket(c,pem,session);
+        } else if ((http.method == "GET" || http.method == "PUT") && http.path.size() == 47) {
+            content(c,pem,http);
         }
+        SSL_shutdown(ssl.get());
     }
 
     void acceptLoop()
@@ -416,6 +630,7 @@ struct Server::State {
             try {
                 slot->worker = std::thread([this, slot] {
                     try { serve(*slot); } catch (...) { /* A failed request closes this connection. */ }
+                    unsubscribe(*slot);
                     std::lock_guard done(connections);
                     closesocket(slot->socket);
                     slot->socket = INVALID_SOCKET;

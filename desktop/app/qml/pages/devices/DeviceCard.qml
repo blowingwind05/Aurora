@@ -27,7 +27,7 @@ FocusScope {
     signal toolRequested(string deviceId, string action)
     signal copyRequested(string address)
     signal autoUnlockRequested(string deviceId, string displayName, bool autoUnlockEnabled, bool hasSavedPassword)
-    signal powerConfirmationRequested(bool restart, int epoch, Item source)
+    signal powerConfirmationRequested(string action, int epoch, Item source)
 
     onDeviceEpochChanged: if (toolsMenu.visible) toolsMenu.close()
 
@@ -419,7 +419,7 @@ FocusScope {
                     function activeRows() {
                         const list = copySubmenuOpen
                             ? [copyBack, copyLan, copyTailnet, copyIpv6]
-                            : [copyAddresses, autoUnlockItem, restartItem, shutdownItem]
+                            : [copyAddresses, autoUnlockItem, lockItem, restartItem, shutdownItem]
                         return list.filter(function(item) { return item && item.visible && item.enabled })
                     }
 
@@ -476,7 +476,7 @@ FocusScope {
                         if (choice.action === "autoUnlock")
                             card.autoUnlockRequested(card.deviceId, card.displayName, card.autoUnlockEnabled, card.hasSavedPassword)
                         else if (card.powerAvailable)
-                            card.powerConfirmationRequested(choice.action === "restart", choice.epoch, more)
+                            card.powerConfirmationRequested(choice.action, choice.epoch, more)
                     }
 
                     contentItem: FocusScope {
@@ -539,6 +539,15 @@ FocusScope {
                                 icon.source: AuroraTheme.icon("key-round")
                                 enabled: card.deviceId !== ""
                                 onClicked: toolsMenu.choose("autoUnlock")
+                            }
+                            DeviceToolRow {
+                                id: lockItem
+                                objectName: "lock-" + card.deviceId
+                                enabled: card.powerAvailable
+                                text: qsTr("锁屏")
+                                icon.source: AuroraTheme.icon("lock")
+                                Accessible.description: enabled ? "" : toolsMenu.powerUnavailable
+                                onClicked: toolsMenu.choose("lock")
                             }
                             DeviceToolRow {
                                 id: restartItem

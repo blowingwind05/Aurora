@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora
 
+import io.github.blowingwind05.aurora.model.AuroraDesktop
 import io.github.blowingwind05.aurora.protocol.AuroraProtocolClient
 import org.junit.Assert.*
 import org.junit.Test
@@ -12,6 +13,26 @@ class ServerInfoTest {
     private fun parse(body: String, https: Int = 0, http: Int = 48989) =
         AuroraProtocolClient.parseServerInfoXml(
             "<root status_code='200'>$body</root>".encodeToByteArray(), http, https, 42)
+
+    @Test fun startupHintsRequirePairedHttpsAndPreserveExplicitApp() {
+        val hints = "<AuroraDesktopAppId>42</AuroraDesktopAppId><AuroraRtspBatch>1</AuroraRtspBatch>"
+        val info = requireNotNull(parse(fields + hints, https = 48984))
+        assertEquals(42, info.desktopAppId)
+        assertTrue(info.rtspBatch)
+        assertEquals(42, info.launchApp(null).id)
+        val continuing = AuroraDesktop.copy(id = 73)
+        assertSame(continuing, info.launchApp(continuing))
+        assertSame(continuing, info.copy(currentGame = continuing.id).launchApp(continuing))
+        assertNull(parse(fields + hints + hints, https = 48984))
+        for (fallback in listOf(parse(fields + hints), parse(fields, https = 48984),
+                parse(fields.replace(">1<", ">0<") + hints, https = 48984),
+                parse(fields + hints.replace("42", "2147483648").replace(">1<", ">0<"), https = 48984))) {
+            val old = requireNotNull(fallback)
+            assertEquals(0, old.desktopAppId)
+            assertFalse(old.rtspBatch)
+            assertEquals(AuroraDesktop, old.launchApp(null))
+        }
+    }
 
     @Test fun sharedSnapshot() {
         val body = fields + "<HttpsPort>50000</HttpsPort><AuroraEncoderStatus>probing</AuroraEncoderStatus>" +
@@ -48,6 +69,15 @@ class ServerInfoTest {
         val id = "😀".repeat(64)
         assertEquals(id, parse(fields.replace(" host ", id))?.uniqueId)
         assertNull(parse(fields.replace(" host ", id + "a")))
+    }
+
+    @Test fun batchOfferIsNeverDuplicatedOrAssumedConfirmed() {
+        val legacy = "&corever=1"
+        val offer = "$legacy&auroraBatch=1"
+        assertEquals(legacy, AuroraProtocolClient.launchExtensions(legacy, false))
+        assertEquals(offer, AuroraProtocolClient.launchExtensions(legacy, true))
+        for (advertised in listOf(false, true))
+            assertEquals(offer, AuroraProtocolClient.launchExtensions(offer, advertised))
     }
 
     @Test fun rejectAmbiguousIdentity() {

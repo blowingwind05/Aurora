@@ -84,6 +84,42 @@
   }
 
   let openDeviceMenu = null;
+  // In-memory design preview. Only simulated on/off and saved flags survive closing.
+  const editor = find('.device-password');
+  const field = editor.querySelector('input[type=password]');
+  const auto = editor.querySelector('.switch');
+  const reveal = editor.querySelector('[data-password-eye]');
+  const erase = editor.querySelector('[data-password-clear]');
+  const save = editor.querySelector('[data-password-save]');
+  const demos = new WeakMap();
+  let editingCard;
+  function openDevicePassword(button) {
+    editingCard = button.closest('.device-card');
+    const flags = demos.get(editingCard) || { saved: editingCard === find('.device-card'), enabled: false };
+    closeDeviceMenu();
+    field.placeholder = flags.saved ? '留空保留原密码' : '输入锁屏密码或 PIN';
+    auto.checked = flags.enabled;
+    erase.hidden = !flags.saved;
+    save.disabled = !flags.saved;
+    editor.showModal();
+    field.focus();
+  }
+  field.oninput = () => { save.disabled = erase.hidden && !field.value; };
+  reveal.onclick = () => {
+    const show = field.type === 'password';
+    field.type = show ? 'text' : 'password';
+    reveal.querySelector('img').src = 'assets/icons/lucide/' + (show ? 'eye-off' : 'eye') + '.svg';
+    reveal.setAttribute('aria-label',show ? '隐藏密码' : '显示密码');
+  };
+  editor.querySelector('[data-password-close]').onclick = () => editor.close();
+  editor.onclose = () => {
+    field.value = '';
+    if (field.type === 'text') reveal.click();
+    editingCard = null;
+  };
+  save.onclick = () => { demos.set(editingCard, {saved:true, enabled:auto.checked}); editor.close(); };
+  erase.onclick = () => { demos.set(editingCard, {saved:false, enabled:false}); editor.close(); };
+
   const devicePowerDialog = find("[data-device-power-confirm]");
   const cancelDevicePower = find("[data-device-power-cancel]");
   const applyDevicePower = find("[data-device-power-apply]");
@@ -94,14 +130,17 @@
     const {button: opener} = openDeviceMenu;
     const device = opener.closest(".device-card").dataset.deviceName;
     const shutdown = command.dataset.devicePower === "shutdown";
-    const action = shutdown ? "关机" : "重启";
+    const lock = command.dataset.devicePower === "lock";
+    const action = lock ? "锁屏" : shutdown ? "关机" : "重启";
     pendingDevicePower = {device, action, opener};
     closeDeviceMenu();
-    find("[data-device-power-title]").textContent = shutdown ? "要将「" + device + "」关机吗？" : "要重启「" + device + "」吗？";
-    find("[data-device-power-description]").textContent = shutdown
+    find("[data-device-power-title]").textContent = shutdown ? "要将「" + device + "」关机吗？" : "要" + action + "「" + device + "」吗？";
+    find("[data-device-power-description]").textContent = lock
+      ? "远端设备将进入锁屏状态。"
+      : shutdown
       ? "关机将断开远程连接。请先保存这台设备上的工作，重新开机后才能连接。"
       : "重启将断开远程连接。请先保存这台设备上的工作。";
-    applyDevicePower.textContent = shutdown ? "确认关机" : "确认重启";
+    applyDevicePower.textContent = "确认" + action;
     devicePowerDialog.hidden = false;
     accountConfirmBackground.forEach((part) => { part.inert = true; });
     cancelDevicePower.focus({preventScroll:true});
@@ -782,6 +821,10 @@
   root.ownerDocument.addEventListener("keydown", (event) => {
     if (!morePanel.hidden && event.key === "Escape") showProjectMore(false, true);
   });
+document.querySelector('[data-export-logs]').addEventListener('click', () => {
+  showProjectMore(false, true);
+  openExportPreview();
+});
   const updateButton = find("[data-project-updates]");
   const updateNotice = find("[data-update-notice]");
   let updateNoticeTimer;
@@ -791,20 +834,92 @@
     updateNotice.setAttribute("data-visible", "");
     updateNoticeTimer = setTimeout(() => updateNotice.removeAttribute("data-visible"), 3000);
   }
+  // Local preview only. Both entry points share one simulated update.
+  const release = find("[data-release]");
+  const details = find(".release-dialog");
+  const ring = release.querySelector(".release-progress");
+  const updateLabel = find("[data-update-label]");
+  let phase = scenario.get("update") === "current" ? "current" : "available";
+  release.hidden = phase === "current" || scenario.get("update") === "manual";
+  function setReleaseLabel(label) {
+    release.dataset.tooltip = label;
+    release.setAttribute("aria-label", label);
+  }
+  function centerDetails() {
+    if (!details.open) return;
+    const bounds = projectWindow.getBoundingClientRect();
+    const y = bounds.top + (bounds.height - details.offsetHeight) / 2;
+    details.style.top = Math.max(12, Math.min(y, innerHeight - details.offsetHeight - 12)) + "px";
+  }
+  window.addEventListener("resize", centerDetails);
+  function installWhenIdle() {
+    if (!session.hidden) {
+      phase = "waiting";
+      setReleaseLabel("远控结束后自动更新");
+      return;
+    }
+    phase = "installing";
+    setReleaseLabel("正在安装并重启…");
+    showCenteredNotice("正在安装并重启…");
+    setTimeout(() => {
+      phase = "current";
+      release.hidden = true;
+      release.removeAttribute("aria-busy");
+      release.removeAttribute("aria-disabled");
+      find(".about-version").textContent = "版本 0.9.0";
+      showCenteredNotice("已更新至 0.9.0");
+    }, 1400);
+  }
+  new MutationObserver(() => {
+    if (phase === "waiting" && session.hidden) installWhenIdle();
+  }).observe(session, { attributes:true, attributeFilter:["hidden"] });
+  function startUpdate() {
+    if (phase !== "available") return;
+    if (details.open) details.close();
+    phase = "downloading";
+    release.hidden = false;
+    release.setAttribute("aria-busy", "true");
+    release.setAttribute("aria-disabled", "true");
+    let progress = 0;
+    setReleaseLabel("正在下载 0.9.0");
+    const timer = setInterval(() => {
+      progress += 1;
+      ring.style.strokeDasharray = progress + " 100";
+      release.setAttribute("aria-label", "正在下载 " + progress + "%");
+      if (progress === 100) {
+        clearInterval(timer);
+        installWhenIdle();
+      }
+    }, 45);
+  }
+  function showReleaseDetails() {
+    if (phase !== "available" || details.open) return;
+    release.hidden = false;
+    find("[data-release-now]").textContent = session.hidden
+      ? "更新并重启" : "远控结束后更新并重启";
+    details.showModal();
+    centerDetails();
+  }
+  release.addEventListener("click", showReleaseDetails);
+  find("[data-release-later]").addEventListener("click", () => details.close());
+  find("[data-release-now]").addEventListener("click", startUpdate);
   updateButton.addEventListener("click", () => {
     if (updateButton.hasAttribute("aria-busy")) return;
-    const message = updateButton.querySelector("[data-update-label]");
     clearTimeout(updateNoticeTimer);
     updateNotice.removeAttribute("data-visible");
     updateButton.setAttribute("aria-busy", "true");
     updateButton.setAttribute("aria-disabled", "true");
-    message.textContent = "正在检查…";
+    updateLabel.textContent = "正在检查…";
     setTimeout(() => {
-      message.textContent = "检查更新";
+      updateLabel.textContent = "检查更新";
       updateButton.removeAttribute("aria-busy");
       updateButton.removeAttribute("aria-disabled");
       showProjectMore(false, morePanel.contains(root.ownerDocument.activeElement));
-      showCenteredNotice("当前已是最新版本");
+      if (phase === "available") {
+        showReleaseDetails();
+      } else {
+        showCenteredNotice(phase === "current" ? "当前已是最新版本" : release.dataset.tooltip);
+      }
     }, 550);
   });
 
@@ -1022,6 +1137,7 @@
         menu.querySelector("button").focus({preventScroll:true});
       }
     }
+    if (button.hasAttribute("data-device-unlock")) { openDevicePassword(button); return; }
     if (button.dataset.devicePower) {
       openDevicePowerConfirm(button);
       return;

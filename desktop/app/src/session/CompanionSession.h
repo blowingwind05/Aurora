@@ -4,6 +4,7 @@
 #include "AutoUnlockController.h"
 #include "ClipboardSyncEngine.h"
 #include "CompanionClient.h"
+#include "ClipboardEndpoint.h"
 #include <QSet>
 #include <QTimer>
 
@@ -31,6 +32,22 @@ signals:
 
 private:
     void applyPreferences();
+    void enableRichClipboard(bool enabled);
+    void receiveClipboard(QJsonObject incoming);
+    void pumpClipboard(const QJsonObject &incoming = {}, QByteArray body = {});
+    void sendClipboard(QJsonObject message);
+    void clipboardFailure();
+    void resetItem();
+    std::shared_ptr<ClipboardEndpoint> endpoint_;
+    QTimer pump_{this};
+    QTimer retry_{this};
+    QString session_, outgoing_, incoming_;
+    qint64 itemSize_ = 0;
+    bool png_ = false;
+    QByteArray downloadPng_, uploadBlock_;
+    qint64 uploadOffset_ = 0;
+    quint64 clipboardGeneration_ = 0;
+    std::function<std::shared_ptr<ClipboardEndpoint>()> makeEndpoint_;
     void reportConnectionFailure(const QString &message);
     CompanionClient client_;
     ClipboardSyncEngine clipboard_;

@@ -6,7 +6,7 @@ target_link_libraries(WallpaperFakeMoonlight PRIVATE Qt${QT_VERSION_MAJOR}::Core
 
 add_executable(AuroraWallpaperClientFixtures WallpaperClientFixtures.cpp)
 target_link_libraries(AuroraWallpaperClientFixtures PRIVATE aurora_native_wallpaper_client Qt${QT_VERSION_MAJOR}::Gui)
-foreach(fixture cache protocol storage authorization timeout)
+foreach(fixture cache protocol storage authorization timeout refresh)
     add_test(NAME wallpaper-client-${fixture} COMMAND AuroraWallpaperClientFixtures
         ${fixture} $<TARGET_FILE:WallpaperFakeMoonlight>)
     set_tests_properties(wallpaper-client-${fixture} PROPERTIES TIMEOUT 20 SKIP_RETURN_CODE 77)

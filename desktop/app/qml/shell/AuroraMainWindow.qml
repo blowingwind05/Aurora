@@ -42,6 +42,16 @@ Window {
     property string moreVersion: ""
     property string moreFeedbackAddress: ""
     property bool checkingUpdates: false
+    property alias updateAvailable: updateButton.available
+    property alias updateVersion: updateButton.version
+    property alias updateNotes: updateButton.notes
+    property alias updateProgress: updateButton.progress
+    property alias updateBusy: updateButton.busy
+    property alias canInstallUpdate: updateButton.canInstall
+    signal openUpdateRequested()
+    signal installUpdateRequested()
+
+    function showUpdateDetails() { updateButton.showDetails() }
     property string moreNoticeText: ""
     readonly property bool showingMorePage: currentPage === "about" || currentPage === "feedback"
 
@@ -74,7 +84,7 @@ Window {
     signal deviceToolRequested(string deviceId, string action)
     signal saveAutoUnlockRequested(string deviceId, bool enabled, string password)
     signal clearUnlockPasswordRequested(string deviceId)
-    signal devicePowerRequested(string deviceId, bool restart, int epoch)
+    signal devicePowerRequested(string deviceId, string action, int epoch)
 
     property int nextPowerConfirmationId: 0
     property var pendingDevicePower: null
@@ -103,7 +113,8 @@ Window {
             clearDevicePower()
     }
 
-    function confirmDevicePower(device, restart, epoch, source) {
+    function confirmDevicePower(device, action, epoch, source) {
+        if (["lock", "restart", "shutdown"].indexOf(action) < 0) return
         if (pendingDevicePower || !devicePowerContext || epoch !== deviceEpoch || !device.powerAvailable)
             return
         powerDevice = device
@@ -114,12 +125,14 @@ Window {
             deviceId: device.deviceId,
             displayName: name,
             epoch: epoch,
-            restart: restart,
-            title: restart ? qsTr("要重启「%1」吗？").arg(name) : qsTr("要将「%1」关机吗？").arg(name),
-            body: restart ? qsTr("重启将断开远程连接。请先保存这台设备上的工作。")
+            action: action,
+            title: action === "lock" ? qsTr("要锁定「%1」的屏幕吗？").arg(name)
+                  : action === "restart" ? qsTr("要重启「%1」吗？").arg(name) : qsTr("要将「%1」关机吗？").arg(name),
+            body: action === "lock" ? qsTr("解锁后可继续使用这台电脑。")
+                 : action === "restart" ? qsTr("重启将断开远程连接。请先保存这台设备上的工作。")
                           : qsTr("关机将断开远程连接。请先保存这台设备上的工作，重新开机后才能连接。"),
-            label: restart ? qsTr("确认重启") : qsTr("确认关机"),
-            destructive: true
+            label: action === "lock" ? qsTr("确认锁屏") : action === "restart" ? qsTr("确认重启") : qsTr("确认关机"),
+            destructive: action !== "lock"
         }
     }
 
@@ -140,7 +153,7 @@ Window {
             const send = approved && window.devicePowerCurrent(request)
             window.clearDevicePower()
             if (send)
-                window.devicePowerRequested(request.deviceId, request.restart, request.epoch)
+                window.devicePowerRequested(request.deviceId, request.action, request.epoch)
         }
     }
 
@@ -202,6 +215,7 @@ Window {
         }
 
         Row {
+            id: brand
             anchors.left: AuroraTheme.mac ? undefined : parent.left
             anchors.right: AuroraTheme.mac ? parent.right : undefined
             anchors.leftMargin: 12
@@ -250,7 +264,19 @@ Window {
             }
         }
 
+        AuroraUpdateButton {
+            id: updateButton
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.right: AuroraTheme.mac ? brand.left : captions.visible ? captions.left : parent.right
+            anchors.rightMargin: 9
+            currentVersion: window.moreVersion.replace(/^版本\s+/, "")
+            reduceMotion: window.reduceMotion
+            onOpenRequested: window.openUpdateRequested()
+            onInstallRequested: window.installUpdateRequested()
+        }
+
         Row {
+            id: captions
             visible: window.customWindowChrome && window.visibility !== Window.FullScreen
             anchors.right: parent.right
             anchors.rightMargin: 5
@@ -362,8 +388,8 @@ Window {
             onClearUnlockPasswordRequested: function(deviceId) { window.clearUnlockPasswordRequested(deviceId) }
             onConnectRequested: function(deviceId) { window.connectRequested(deviceId) }
             onToolRequested: function(deviceId, action) { window.deviceToolRequested(deviceId, action) }
-            onPowerConfirmationRequested: function(device, restart, epoch, source) {
-                window.confirmDevicePower(device, restart, epoch, source)
+            onPowerConfirmationRequested: function(device, action, epoch, source) {
+                window.confirmDevicePower(device, action, epoch, source)
             }
             onAccountRequested: window.navigationRequested("account")
         }

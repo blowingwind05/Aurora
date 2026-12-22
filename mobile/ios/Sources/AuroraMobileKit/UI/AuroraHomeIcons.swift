@@ -4,8 +4,8 @@ import SwiftUI
 // Native paths from docs/visual-design/source/aurora-mobile.css.
 // Coordinates use the original SVG view boxes. Curves replace elliptical arcs.
 enum HomeIcon {
-    case monitor, refresh, menu, folderSync, terminal, panels, apps, copy, key, restart, power
-    case gear, github, help, feedback, info, mail, logout, next, close, check, external, plus
+    case monitor, refresh, menu, folderSync, terminal, panels, apps, copy, key, lock, restart, power
+    case gear, fileDown, github, help, feedback, info, mail, logout, next, close, check, external, plus
 
     func image(_ size: CGFloat = 18) -> some View {
         let filled = self == .apps || self == .github || self == .check
@@ -179,6 +179,12 @@ enum HomeIcon {
             p.addLine(to: .init(x: 2.586, y: 17.414))
             p.closeSubpath()
             p.addEllipse(in: CGRect(x: 16, y: 7, width: 1, height: 1))
+        case .lock:
+            p.addRoundedRect(in: CGRect(x: 3, y: 10, width: 18, height: 12), cornerSize: CGSize(width: 2, height: 2))
+            p.move(to: .init(x: 7, y: 10))
+            p.addLine(to: .init(x: 7, y: 7))
+            p.addArc(center: .init(x: 12, y: 7), radius: 5, startAngle: .degrees(180), endAngle: .degrees(360), clockwise: false)
+            p.addLine(to: .init(x: 17, y: 10))
         case .restart:
             p.move(to: .init(x: 3, y: 12))
             p.addCurve(to: .init(x: 12, y: 21), control1: .init(x: 3, y: 16.97056), control2: .init(x: 7.02944, y: 21))
@@ -223,6 +229,28 @@ enum HomeIcon {
             p.addCurve(to: .init(x: 8.50754, y: 5.95668), control1: .init(x: 7.04155, y: 6.37315), control2: .init(x: 7.84673, y: 6.33795))
             p.addCurve(to: .init(x: 9.669, y: 4.136), control1: .init(x: 9.16834, y: 5.57541), control2: .init(x: 9.60179, y: 4.89594))
             p.addEllipse(in: CGRect(x: 9, y: 9, width: 6, height: 6))
+        case .fileDown:
+            // docs/visual-design/assets/icons/lucide/file-down.svg (24 × 24).
+            p.move(to: .init(x: 6, y: 22))
+            p.addCurve(to: .init(x: 4, y: 20), control1: .init(x: 4.89543, y: 22), control2: .init(x: 4, y: 21.10457))
+            p.addLine(to: .init(x: 4, y: 4))
+            p.addCurve(to: .init(x: 6, y: 2), control1: .init(x: 4, y: 2.89543), control2: .init(x: 4.89543, y: 2))
+            p.addLine(to: .init(x: 14, y: 2))
+            p.addCurve(to: .init(x: 15.704, y: 2.706), control1: .init(x: 14.63937, y: 1.99896), control2: .init(x: 15.25272, y: 2.25309))
+            p.addLine(to: .init(x: 19.292, y: 6.294))
+            p.addCurve(to: .init(x: 20, y: 8), control1: .init(x: 19.74614, y: 6.74544), control2: .init(x: 20.00104, y: 7.35965))
+            p.addLine(to: .init(x: 20, y: 20))
+            p.addCurve(to: .init(x: 18, y: 22), control1: .init(x: 20, y: 21.10457), control2: .init(x: 19.10457, y: 22))
+            p.closeSubpath()
+            p.move(to: .init(x: 14, y: 2))
+            p.addLine(to: .init(x: 14, y: 7))
+            p.addCurve(to: .init(x: 15, y: 8), control1: .init(x: 14, y: 7.55228), control2: .init(x: 14.44772, y: 8))
+            p.addLine(to: .init(x: 20, y: 8))
+            p.move(to: .init(x: 12, y: 18))
+            p.addLine(to: .init(x: 12, y: 12))
+            p.move(to: .init(x: 9, y: 15))
+            p.addLine(to: .init(x: 12, y: 18))
+            p.addLine(to: .init(x: 15, y: 15))
         case .github:
             p.move(to: .init(x: 6.766, y: 11.328))
             p.addCurve(to: .init(x: 3.25, y: 7.672), control1: .init(x: 4.703, y: 11.078), control2: .init(x: 3.25, y: 9.594))

@@ -73,6 +73,7 @@ class SessionSafetyTest {
             when (it) {
                 "gain-status" -> "gain 80"
                 "mute-on" -> "pending"
+                "lock-on" -> "ok 1 1 1 1 1 1"
                 "status" -> when (++reads) {
                     1 -> "starting 1 1 1 1 1 1"
                     2 -> "unavailable"
@@ -91,12 +92,53 @@ class SessionSafetyTest {
         c.change(SafetyOption.Mute, 1)
         runCurrent()
         assertEquals(false, state.snapshot?.muted)
+        assertEquals(1, state.selected(SafetyOption.Mute))
         assertTrue(writes.isEmpty())
         c.change(SafetyOption.Lock, 1)
         advanceUntilIdle()
         assertEquals(true, state.snapshot?.muted)
-        assertEquals(mapOf(SafetyOption.Mute to 1), writes)
+        assertEquals(mapOf(SafetyOption.Mute to 1, SafetyOption.Lock to 1), writes)
+        assertTrue(state.desired.isEmpty())
         assertEquals(1, sent.count { it == "mute-on" })
+    }
+
+    @Test fun reversalsCoalesceAndFailureRevealsLastConfirmedGain() = runTest {
+        val mute = CompletableDeferred<String>()
+        val gain = CompletableDeferred<String>()
+        val last = CompletableDeferred<String>()
+        val c = controller(this) {
+            when (it) {
+                "status", "mute-off" -> ok
+                "gain-status" -> if (gain.isCompleted) "gain 30" else "gain 80"
+                "mute-on" -> mute.await()
+                "gain-30" -> gain.await()
+                "gain-60" -> last.await()
+                else -> error(it)
+            }
+        }
+        c.start()
+        advanceUntilIdle()
+        c.change(SafetyOption.Mute, 1)
+        c.change(SafetyOption.Gain, 30)
+        runCurrent()
+        for (value in listOf(0, 1, 0)) c.change(SafetyOption.Mute, value)
+        for (value in listOf(40, 50, 60)) c.change(SafetyOption.Gain, value)
+        assertEquals(0, state.selected(SafetyOption.Mute))
+        assertEquals(60, state.selected(SafetyOption.Gain))
+        assertEquals(80, state.gain)
+        mute.complete("ok 1 1 0 1 1 1")
+        gain.complete("gain 30")
+        runCurrent()
+        assertEquals(30, state.gain)
+        assertEquals(60, state.selected(SafetyOption.Gain))
+        last.complete("failed")
+        advanceUntilIdle()
+        assertEquals(30, state.selected(SafetyOption.Gain))
+        assertEquals(30, writes[SafetyOption.Gain])
+        assertEquals(0, writes[SafetyOption.Mute])
+        assertEquals(listOf("mute-on", "mute-off"), sent.filter { it.startsWith("mute-") })
+        assertEquals(listOf("gain-30", "gain-60"), sent.filter { it.matches(Regex("gain-[0-9]+")) })
+        assertTrue(state.desired.isEmpty())
     }
 
     @Test fun restoreWaitsForCapabilityAndNeverPersistsAutomaticChanges() = runTest {
@@ -159,11 +201,13 @@ class SessionSafetyTest {
         runCurrent()
         c.change(SafetyOption.Lock, 1)
         runCurrent()
+        c.change(SafetyOption.Mute, 1)
         c.retire()
         gate.complete("ok 0 1 1 1 1 1")
         advanceUntilIdle()
         assertTrue(writes.isEmpty())
         assertFalse(sent.contains("finish"))
+        assertFalse(sent.contains("mute-on"))
         assertTrue(c.finish())
         assertFalse(c.finish())
         assertEquals(1, sent.count { it == "finish" })

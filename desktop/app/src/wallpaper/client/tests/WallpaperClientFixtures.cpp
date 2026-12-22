@@ -377,6 +377,30 @@ bool timeout(const QString &program)
     return true;
 }
 
+bool refresh(const QString &program)
+{
+    CHECK(refreshDelayMs(FetchResult::Updated) == 120000);
+    CHECK(refreshDelayMs(FetchResult::Unchanged) == 120000);
+    CHECK(refreshDelayMs(FetchResult::Cancelled) == 0);
+    for (auto result : {FetchResult::TimedOut, FetchResult::Unavailable,
+                        FetchResult::InvalidResponse, FetchResult::CacheWriteFailed})
+        CHECK(refreshDelayMs(result) == 15000);
+
+    Fixture test(program);
+    CHECK(test.reply(image("JPEG").toBase64(), "-"));
+    const auto first = test.client.start(test.device, nullptr, test.request);
+    CHECK(first);
+    CHECK(!test.client.start(test.device, nullptr, test.request));
+    CHECK(!test.client.setContext(8, false));
+    CHECK(test.received(first, FetchResult::Cancelled));
+    test.request.authorization = test.client.setContext(8, true);
+    const auto retry = test.client.start(test.device, nullptr, test.request);
+    CHECK(retry && retry != first);
+    test.client.cancel(first);
+    CHECK(test.received(retry, FetchResult::Updated));
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -400,5 +424,7 @@ int main(int argc, char **argv)
         return authorization(program) ? 0 : 1;
     if (name == "timeout")
         return timeout(program) ? 0 : 1;
+    if (name == "refresh")
+        return refresh(program) ? 0 : 1;
     return 2;
 }

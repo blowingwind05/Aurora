@@ -48,20 +48,20 @@ struct HomeSheet: View {
 
     var body: some View {
         CenteredDialog(title: title, back: backAction,
-                       allowContentDrag: !unlockOpen && kind != .unlockPassword,
+                       passwordLayout: unlockOpen || kind == .unlockPassword,
                        dismiss: store.closeSheet) {
             sheetContent
         }
     }
 
     private var backAction: (() -> Void)? {
-        if addressesOpen || unlockOpen { return returnToTools }
+        if addressesOpen { return returnToTools }
         return nil
     }
 
     @ViewBuilder private var sheetContent: some View {
         switch kind {
-        case .deviceMore, .deviceApps, .devicePower:
+        case .deviceMore, .devicePower:
             if let device {
                 deviceContent(device)
             } else {
@@ -70,7 +70,7 @@ struct HomeSheet: View {
         case .unlockPassword:
             if let device, let key = store.unlockSecretKey(for: device) {
                 UnlockPasswordEditor(store: store, device: device, key: key,
-                                     enableOnSave: store.unlockEnableOnSave, done: store.closeSheet)
+                                     inStream: true, enableOnSave: store.unlockEnableOnSave, done: store.closeSheet)
                     .id(key)
             } else {
                 note("无法确认当前设备身份。")
@@ -107,21 +107,11 @@ struct HomeSheet: View {
         }
     }
 
-    private func canRequest(_ action: PowerActionKind, for target: AuroraDevice) -> Bool {
-        guard target.online else { return false }
-        if let session = store.activeSession {
-            guard session.device.id == target.id, !session.watchOnly else { return false }
-            // The active session also supports lock via its existing input channel.
-            if action == .lock { return true }
-        }
-        return target.supportsPower
-    }
-
     @ViewBuilder private func deviceContent(_ target: AuroraDevice) -> some View {
         if kind == .devicePower {
-            if let action = store.pendingPowerAction, canRequest(action, for: target) {
+            if let action = store.pendingPowerAction, store.canRequestPower(target) {
                 if action == .lock {
-                    note("锁定后，需在电脑上解锁才能继续操作。")
+                    note("远端设备将进入锁屏状态。")
                 } else {
                     note(action == .shutdown
                         ? "关机将断开当前连接。重新开机后才能再次连接，请先保存远端工作。"
@@ -129,20 +119,13 @@ struct HomeSheet: View {
                 }
                 actions {
                     DangerModalButton(title: "确认\(action.label)") {
-                        guard let device, device.id == target.id, canRequest(action, for: device),
+                        guard let device, device.id == target.id, store.canRequestPower(device),
                               store.pendingPowerAction == action else { return }
                         store.confirmPower()
                     }
                 }
             } else {
                 note("设备离线或不支持此电源操作。")
-            }
-        } else if kind == .deviceApps {
-            ForEach(target.apps) { app in
-                ChoiceModalRow(title: app.title, selected: false) {
-                    store.enterStream(device: target, watchOnly: false, app: app)
-                }
-                .disabled(!target.online || !target.canStream)
             }
         } else if unlockOpen {
             if let key = store.unlockSecretKey(for: target) {
@@ -192,7 +175,8 @@ struct HomeSheet: View {
             HomeRow(title: "自动解锁", icon: .key,
                     value: saved ? (store.autoUnlockEnabled(for: target) ? "已开启" : "已保存") : "未设置",
                     next: true, enabled: store.unlockSecretKey(for: target) != nil) { unlockOpen = true }
-            let power = target.online && target.supportsPower
+            let power = store.canRequestPower(target)
+            HomeRow(title: "锁屏", icon: .lock, enabled: power) { store.requestPower(.lock) }
             HomeRow(title: "重启", icon: .restart, enabled: power) { store.requestPower(.restart) }
             HomeRow(title: "关机", icon: .power, enabled: power) { store.requestPower(.shutdown) }
             if target.online && !target.supportsPower {
@@ -229,34 +213,44 @@ private struct UnlockPasswordEditor: View {
     @ObservedObject var store: AuroraMobileStore
     let device: AuroraDevice
     let key: AuroraUnlockSecretKey
+    let inStream: Bool
     let done: () -> Void
     @State private var enabled: Bool
     @State private var password = ""
+    @FocusState private var fieldFocused: Bool
     @State private var revealed = false
     @State private var error: String?
 
     init(store: AuroraMobileStore, device: AuroraDevice, key: AuroraUnlockSecretKey,
-         enableOnSave: Bool = false, done: @escaping () -> Void) {
+         inStream: Bool = false, enableOnSave: Bool = false, done: @escaping () -> Void) {
         self.store = store
         self.device = device
         self.key = key
+        self.inStream = inStream
         self.done = done
         _enabled = State(initialValue: enableOnSave || store.autoUnlockEnabled(for: device))
     }
 
     var body: some View {
         let saved = store.hasUnlockPassword(for: device)
-        VStack(alignment: .leading, spacing: 12) {
-            Toggle("连接时自动解锁", isOn: $enabled)
-                .tint(AuroraPalette.blue)
-            HStack {
+        let placeholder = saved ? (inStream ? "输入新密码" : "留空保留原密码") : "输入锁屏密码或 PIN"
+        let shape = RoundedRectangle(cornerRadius: 10)
+        VStack(alignment: .leading, spacing: 8) {
+            if !inStream {
+                Toggle("锁屏时自动解锁", isOn: $enabled)
+                    .tint(AuroraPalette.blue)
+                    .frame(minHeight: 44)
+            }
+            HStack(spacing: 0) {
                 Group {
                     if revealed {
-                        TextField(saved ? "输入新密码" : "远端桌面密码", text: $password)
+                        TextField(placeholder, text: $password)
                     } else {
-                        SecureField(saved ? "输入新密码" : "远端桌面密码", text: $password)
+                        SecureField(placeholder, text: $password)
                     }
                 }
+                .textFieldStyle(.plain)
+                .focused($fieldFocused)
                 .autocorrectionDisabled()
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
@@ -269,12 +263,10 @@ private struct UnlockPasswordEditor: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(revealed ? "隐藏密码" : "显示密码")
             }
-            .padding(.leading, 10)
-            .background(AuroraPalette.frame, in: RoundedRectangle(cornerRadius: 8))
-            if saved {
-                Text("已保存密码。留空可仅修改自动解锁设置。")
-                    .font(.system(size: 12)).foregroundStyle(AuroraPalette.muted)
-            }
+            .padding(.leading, 12)
+            .frame(minHeight: 46)
+            .background(fieldFocused ? AuroraPalette.white : AuroraPalette.paper, in: shape)
+            .overlay(shape.strokeBorder(fieldFocused ? AuroraPalette.blue : AuroraPalette.line))
             if !password.isEmpty && !validUnlockPassword(password) {
                 Text("密码须为 1–512 字节的可打印文字")
                     .font(.system(size: 12)).foregroundStyle(AuroraPalette.dangerText)
@@ -284,14 +276,21 @@ private struct UnlockPasswordEditor: View {
             }
             HStack {
                 if saved {
-                    DangerModalButton(title: "清除已保存密码") {
+                    Button {
                         do {
                             try store.clearUnlockPassword(for: device, expectedKey: key)
                             password = ""
                             enabled = false
                             error = nil
                         } catch { self.error = error.localizedDescription }
+                    } label: {
+                        Text("清除密码")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(AuroraPalette.dangerText)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
                 Spacer(minLength: 0)
                 PrimaryModalButton(title: "保存",
@@ -307,9 +306,10 @@ private struct UnlockPasswordEditor: View {
                     } catch { self.error = error.localizedDescription }
                 }
             }
+            .padding(.top, 10)
         }
-        .font(.system(size: 14))
-        .padding(8)
+        .font(.system(size: 15))
+        .padding(.top, inStream ? 10 : 0)
         .onDisappear { password = "" }
     }
 }

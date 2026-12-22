@@ -11,6 +11,24 @@ struct AuroraStreamView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
+    #if os(iOS)
+    // UIKit's idle timer belongs to the whole app, including other iPad windows.
+    private var shouldKeepAwake: Bool { phase == .active && session.playbackActive }
+    @State private var screenOwner = UUID()
+    private static var activeStreams = Set<UUID>()
+    private static var previousIdleSetting = false
+
+    private func keepScreenAwake(_ active: Bool) {
+        if active {
+            guard Self.activeStreams.insert(screenOwner).inserted,
+                  Self.activeStreams.count == 1 else { return }
+            Self.previousIdleSetting = UIApplication.shared.isIdleTimerDisabled
+            UIApplication.shared.isIdleTimerDisabled = true
+        } else if Self.activeStreams.remove(screenOwner) != nil && Self.activeStreams.isEmpty {
+            UIApplication.shared.isIdleTimerDisabled = Self.previousIdleSetting
+        }
+    }
+    #endif
     @State private var drawerOpen = false
     @State private var composing = false
     @State private var usePreset = false
@@ -27,12 +45,27 @@ struct AuroraStreamView: View {
             stage(size: size, profile: store.profile(for: session.device))
                 .frame(width: size.width, height: size.height)
                 .coordinateSpace(name: "streamStage")
+                .allowsHitTesting(session.connectionPhase == nil)
+                .accessibilityHidden(session.connectionPhase != nil)
+                .overlay {
+                    if let step = session.connectionPhase {
+                        StreamConnectionStatus(name: session.device.name, step: step, cancel: store.cancelStreamStartup)
+                    }
+                }
                 .rotationEffect(.degrees(portrait ? 90 : 0))
                 .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
         }
-        .background(AuroraPalette.streamStageBg.ignoresSafeArea())
+        .background((session.connectionPhase == nil ? AuroraPalette.streamStageBg : AuroraPalette.connectionBackground)
+            .ignoresSafeArea())
         #if os(iOS)
-        .background(StreamClipboardFocus(store: store, active: phase == .active && !composing))
+        .onAppear { keepScreenAwake(shouldKeepAwake) }
+        .onChange(of: shouldKeepAwake) { keepScreenAwake($0) }
+        .onDisappear { keepScreenAwake(false) }
+        .background(StreamClipboardFocus(store: store, active: phase == .active && !composing,
+                                         clipboardEpoch: session.playbackActive && !session.watchOnly &&
+                                            !session.editingVkLayout && session.pendingResolution == nil
+                                            ? session.displayEpoch : nil,
+                                         gamepadEpoch: controllable ? session.displayEpoch : nil))
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
             store.clipboardChanged()
         }
@@ -59,38 +92,27 @@ struct AuroraStreamView: View {
         #endif
     }
 
+    private var controllable: Bool {
+        interactive && !session.editingVkLayout && session.pendingResolution == nil
+    }
+
+    private var interactive: Bool {
+        session.connectionPhase == nil && store.activeSheet == nil && !drawerOpen && !composing && phase == .active &&
+            !session.watchOnly && !store.unlockBusy
+    }
+
     private func stage(size: CGSize, profile: HostStreamProfile) -> some View {
-        let mode = profile.inputMode
+        let mode = session.effectiveInputMode(profile.inputMode)
         let playing = !session.watchOnly && (mode == .gamingVkPlan || mode == .virtualGamepad)
-        let interactive = !drawerOpen && !composing && phase == .active && !session.watchOnly && !store.unlockBusy
         let animation: Animation? = reduceMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: 0.22)
         return ZStack(alignment: .trailing) {
             ZStack {
                 StreamVideoSurface(store: store, session: session, mode: mode,
-                                   enabled: interactive && !session.editingVkLayout && session.pendingResolution == nil,
+                                   enabled: controllable && session.playbackActive && session.displayEpoch != nil,
                                    size: size)
-                if playing && !keyboardVisible && interactive {
-                    StreamGameControls(store: store, profile: profile, size: size, usePreset: usePreset)
-                }
-                if session.privacyConfirmed && session.privacyMode != .off {
-                    HStack(spacing: 5) {
-                        StreamIcon(.privacy, size: 14)
-                        Text(session.privacyMode.rawValue).font(.system(size: 12, weight: .semibold))
-                    }
-                    .foregroundColor(AuroraPalette.white).padding(7)
-                    .background(AuroraPalette.streamHudBg, in: RoundedRectangle(cornerRadius: 7))
-                    .padding(.top, profile.showCornerStats ? 42 : 10)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .allowsHitTesting(false)
-                }
-                if profile.showCornerStats {
-                    let latency = "\(session.latencyLabel) ms"
-                    Text("\(latency) · \(session.resolutionLabel) · \(session.receiveFPSLabel) FPS · \(session.codecLabel) · \(session.receiveMbpsLabel) Mbps\(session.mediaPathSuffix)")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundColor(AuroraPalette.white)
-                        .padding(6).background(AuroraPalette.streamHudBg, in: RoundedRectangle(cornerRadius: 5))
-                        .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .allowsHitTesting(false)
+                if playing && !keyboardVisible && controllable, let epoch = session.displayEpoch {
+                    StreamGameControls(store: store, profile: profile, size: size, usePreset: usePreset, epoch: epoch)
+                        .id(epoch.uuidString + mode.rawValue)
                 }
                 if keyboardVisible {
                     StreamKeyboard(store: store, session: session, maxHeight: size.height - 72,
@@ -170,6 +192,48 @@ struct AuroraStreamView: View {
         if keyboardVisible { releaseModifiers() }
         store.toggleExtendedKeyboard()
         if drawerOpen { dismissDrawer() }
+    }
+}
+
+private struct StreamConnectionStatus: View {
+    let name: String
+    let step: StreamConnectionPhase
+    let cancel: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spinning = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Circle().trim(from: 0, to: 0.72)
+                .stroke(AuroraPalette.connectionSpinner, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                .frame(width: 28, height: 28)
+                .rotationEffect(.degrees(spinning && !reduceMotion ? 360 : 0))
+                .animation(reduceMotion ? nil : .linear(duration: 0.85).repeatForever(autoreverses: false),
+                           value: spinning)
+                .onAppear { spinning = true }
+                .accessibilityHidden(true)
+            Text("正在连接「\(name)」")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(AuroraPalette.connectionTitle)
+                .lineLimit(1).truncationMode(.middle)
+            Text(step.rawValue)
+                .font(.system(size: 12))
+                .foregroundStyle(AuroraPalette.connectionDetail)
+                .accessibilityIdentifier("stream.connection.phase")
+            Button(action: cancel) {
+                Text("取消连接").font(.system(size: 12))
+                    .foregroundStyle(AuroraPalette.connectionCancelText)
+                    .padding(.horizontal, 16).padding(.vertical, 7)
+                    .background(AuroraPalette.connectionCancelFill, in: RoundedRectangle(cornerRadius: 8))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("stream.connection.cancel")
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AuroraPalette.connectionBackground)
     }
 }
 

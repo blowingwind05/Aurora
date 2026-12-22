@@ -75,6 +75,7 @@ public:
     virtual void closeInput() = 0;
     virtual bool signalStopEvent() = 0;
     virtual bool running() = 0;
+    virtual qint64 processId() const { return 0; }
     virtual void waitForExit(int timeoutMs) = 0;
     virtual void forceStop() = 0;
     virtual std::optional<int> exitCode() const = 0;
@@ -94,6 +95,7 @@ public:
     bool start(QString &error);
     bool stop(QString &error);
     bool running();
+    qint64 processId() const { return process_ ? process_->processId() : 0; }
     std::optional<int> exitCode();
     QByteArray launchPassword();
 

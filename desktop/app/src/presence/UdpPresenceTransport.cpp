@@ -4,6 +4,7 @@
 #include "../../../../shared/protocol/aurora_presence.h"
 
 #include <QNetworkDatagram>
+#include <QCryptographicHash>
 #include <QNetworkProxy>
 #include <QSet>
 #include <QTimer>
@@ -69,6 +70,7 @@ struct UdpPresenceTransport::Plan
     QHostAddress source;
     QList<QHostAddress> destinations;
     std::optional<LanSubnet> subnet;
+    bool retry = false;
 };
 
 struct UdpPresenceTransport::ProbeSocket : QObject
@@ -99,6 +101,7 @@ struct UdpPresenceTransport::Scan : QObject
     QTimer deadline;
     QList<ProbeSocket *> groups;
     bool socketError = false;
+    bool announced = false;
 };
 
 UdpPresenceTransport::UdpPresenceTransport(const Announcement &local, const UdpBindings &bindings, QObject *parent)
@@ -196,15 +199,25 @@ bool UdpPresenceTransport::allows(const QHostAddress &source) const
 
 void UdpPresenceTransport::drainRequests(QUdpSocket *socket)
 {
-    const SourceAllowed allowed = [this](const QHostAddress &source) { return allows(source); };
     for (int i = 0; i < ReceiveBatchSize && socket->hasPendingDatagrams(); ++i) {
         const auto datagram = socket->receiveDatagram(PacketSize + 1);
         if (!datagram.isValid() || datagram.senderPort() <= 0)
             continue;
 
-        const auto reply = answerDatagram(datagram.data(), local_, datagram.senderAddress(), allowed);
-        if (!reply.isEmpty())
-            socket->writeDatagram(reply, datagram.senderAddress(), static_cast<quint16>(datagram.senderPort()));
+        const auto packet = datagram.data();
+        if (!aurora_presence_matches(reinterpret_cast<const uint8_t *>(packet.constData()), packet.size(), 1))
+            continue;
+        bool allowed = false;
+        const auto reply = answerDatagram(packet, local_, datagram.senderAddress(),
+            [this, &allowed](const QHostAddress &source) { return allowed = allows(source); });
+        const bool sent = !reply.isEmpty() &&
+            socket->writeDatagram(reply, datagram.senderAddress(), static_cast<quint16>(datagram.senderPort())) == reply.size();
+        const auto peer = tailnetPeers_.value(normalizeMappedAddress(datagram.senderAddress()).toString());
+        if (!reply.isEmpty() && !peer.isEmpty())
+            emit peerInquiry(peer);
+        const auto trace = QCryptographicHash::hash(packet, QCryptographicHash::Sha256).left(6).toHex();
+        emit probeHandled(trace, allowed, !reply.isEmpty(), sent,
+                          !reply.isEmpty() && !sent ? int(socket->error()) : 0, local_.hosting);
     }
 
     if (socket->hasPendingDatagrams())
@@ -223,17 +236,18 @@ quint64 UdpPresenceTransport::probeLan()
     return queueScan(std::move(plans));
 }
 
-quint64 UdpPresenceTransport::probePeers(const QList<QHostAddress> &targets)
+quint64 UdpPresenceTransport::probePeers(const QList<QHostAddress> &targets, bool retry)
 {
-    Plan ipv4{bindings_.ipv4, {}, std::nullopt};
-    Plan ipv6{bindings_.ipv6, {}, std::nullopt};
+    Plan ipv4{bindings_.ipv4, {}, std::nullopt, retry};
+    Plan ipv6{bindings_.ipv6, {}, std::nullopt, retry};
     QSet<QString> seen;
     for (const auto &target : targets) {
         const auto address = normalizeMappedAddress(target);
         const auto key = address.toString();
         if (!isEndpointAddress(address) || !allows(address) || seen.contains(key))
             continue;
-        auto &plan = address.protocol() == QAbstractSocket::IPv4Protocol ? ipv4 : ipv6;
+        const bool v4 = address.protocol() == QAbstractSocket::IPv4Protocol;
+        auto &plan = v4 ? ipv4 : ipv6;
         if (!canBind(plan.source, address.protocol()))
             continue;
         seen.insert(key);
@@ -290,8 +304,9 @@ void UdpPresenceTransport::beginScan(Scan *scan, const QList<Plan> &plans)
         scan->groups.append(group);
         connect(&group->socket, &QUdpSocket::readyRead, scan,
                 [this, scan, group] { drainReplies(scan, group); });
+        const auto &targets = plan.destinations;
         bool sent = false;
-        for (const auto &destination : plan.destinations) {
+        for (const auto &destination : targets) {
             if (!group->probe.remainingMilliseconds())
                 break;
             const auto bytes = group->socket.writeDatagram(group->probe.request(), destination, Port);
@@ -299,6 +314,22 @@ void UdpPresenceTransport::beginScan(Scan *scan, const QList<Plan> &plans)
                 sent = true;
             else
                 scan->socketError = true;
+        }
+        // A cold tailnet path may miss the first UDP datagram. Never repeat
+        // broadcasts or extend the scan deadline, and skip peers already seen.
+        if (sent && plan.retry) {
+            QTimer::singleShot(240, scan, [this, scan, group, targets] {
+                if (scan->revision != revision_ || !scans_.contains(scan->id) || group->done)
+                    return;
+                QSet<QString> replied;
+                for (const auto &reply : group->probe.replies())
+                    replied.insert(reply.address.toString());
+                for (const auto &target : targets) {
+                    if (!group->probe.remainingMilliseconds()) break;
+                    if (!replied.contains(target.toString()))
+                        group->socket.writeDatagram(group->probe.request(), target, Port);
+                }
+            });
         }
         if (!sent) {
             group->done = true;
@@ -317,8 +348,15 @@ void UdpPresenceTransport::drainReplies(Scan *scan, ProbeSocket *group)
     auto &probe = group->probe;
     for (int i = 0; i < ReceiveBatchSize && probe.remainingMilliseconds() && socket.hasPendingDatagrams(); ++i) {
         const auto datagram = socket.receiveDatagram(PacketSize + 1);
-        if (datagram.isValid() && datagram.senderPort() > 0)
-            probe.addReply(datagram.data(), datagram.senderAddress(), static_cast<quint16>(datagram.senderPort()));
+        if (datagram.isValid() && datagram.senderPort() > 0 &&
+            probe.addReply(datagram.data(), datagram.senderAddress(), static_cast<quint16>(datagram.senderPort())) &&
+            !scan->announced) {
+            scan->announced = true;
+            QTimer::singleShot(0, scan, [this, scan, first = probe.replies().first()] {
+                if (scan->revision == revision_ && scans_.contains(scan->id))
+                    emit firstReply(scan->id, first);
+            });
+        }
     }
     if (!probe.remainingMilliseconds()) {
         group->done = true;

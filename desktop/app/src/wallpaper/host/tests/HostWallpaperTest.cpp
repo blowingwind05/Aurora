@@ -216,6 +216,19 @@ void HostWallpaperTest::updaterChecksGateAndRunsSingleFlight()
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
     QCOMPARE(finished.first().first().value<HostWallpaperResult>(), HostWallpaperResult::Updated);
     QCOMPARE(QImage(updater.wallpaperPath()).size(), QSize(500, 180));
+#ifdef Q_OS_WIN
+    QVERIFY(updater.preview().has_value());
+    QCOMPARE(*updater.preview(), readFile(updater.wallpaperPath()));
+    HostWallpaperUpdater cached(profile(temp), [] { return QString{}; });
+    QVERIFY(!cached.preview());
+    QVERIFY(cached.refreshIfAllowed(true));
+    QTRY_VERIFY_WITH_TIMEOUT(cached.preview().has_value(), 3000);
+    QCOMPARE(*cached.preview(), *updater.preview());
+    HostWallpaperUpdater other(temp.filePath("other"), [] { return QString{}; });
+    QVERIFY(other.refreshIfAllowed(true));
+    QTRY_VERIFY_WITH_TIMEOUT(other.preview().has_value(), 3000);
+    QVERIFY(other.preview()->isEmpty());
+#endif
     QVERIFY(!updater.refreshIfAllowed(true));
     QCOMPARE(lookups, 1);
 }

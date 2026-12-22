@@ -58,34 +58,30 @@ final class AuroraStreamAudioTests: XCTestCase {
         XCTAssertTrue((0..<Int(pcm.frameLength)).contains { abs(samples[0][$0]) > 0.01 })
     }
 
-    func testGainAndMuteRestoreWithoutAnotherSetup() {
+    func testMuteRestoresUnityGainWithoutAnotherSetup() {
         let sink = Sink()
         let audio = AuroraStreamAudio(output: sink)
         audio.beginSession(watchOnly: false)
         configure(audio)
         audio.submit(tenMS)
-        audio.setVolume(150)
         audio.submit(tenMS)
-        audio.setVolume(37)
         audio.setMuted(true)
         audio.submit(tenMS)
         audio.setMuted(false)
         audio.submit(tenMS)
         audio.stop()
-        XCTAssertEqual(sink.gains, [0.8, 1, 0.37])
+        XCTAssertEqual(sink.gains, [1, 1, 1])
         XCTAssertFalse(sink.isRunning)
 
         audio.beginSession(watchOnly: false)
         audio.setMuted(true)
         configure(audio)
-        audio.setVolume(61)
         audio.submit(tenMS)
         audio.setMuted(false)
         audio.submit(tenMS)
-        audio.setVolume(-1)
         audio.submit(tenMS)
         audio.stop()
-        XCTAssertEqual(sink.gains, [0.8, 1, 0.37, 0.61])
+        XCTAssertEqual(sink.gains, [1, 1, 1, 1, 1])
     }
 
     func testBoundedBuffersAndLateCompletionFromPreviousSession() throws {

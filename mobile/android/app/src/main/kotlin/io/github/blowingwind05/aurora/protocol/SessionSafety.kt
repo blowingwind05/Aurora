@@ -37,6 +37,7 @@ data class SessionSafetyState(
     val changingGain: Boolean = false,
     val message: String? = null,
     val gainMessage: String? = null,
+    val desired: Map<SafetyOption, Int> = emptyMap(),
 ) {
     private fun plan(option: SafetyOption?, target: Int, values: IntArray): String? {
         val flags = snapshot?.run {
@@ -52,6 +53,7 @@ data class SessionSafetyState(
     private val projection by lazy { IntArray(8).also { plan(null, -1, it) } }
     fun available(option: SafetyOption) = projection[4 + option.ordinal] != 0
     internal fun value(option: SafetyOption) = projection[option.ordinal].takeIf { it >= 0 }
+    internal fun selected(option: SafetyOption) = desired[option] ?: value(option)
     internal fun action(option: SafetyOption, target: Int) = plan(option, target, IntArray(8))
 }
 
@@ -152,6 +154,7 @@ internal class SessionSafetyController(
     private suspend fun request(action: String, option: SafetyOption? = null,
                                 target: Int? = null, attempt: Int = 0): SafetyWire.Decision {
         currentCoroutineContext().ensureActive()
+        val started = System.nanoTime()
         val result = try {
             post(SafetyWire.query(session.id, action))
         } catch (cancel: CancellationException) {
@@ -160,7 +163,13 @@ internal class SessionSafetyController(
             null
         }
         currentCoroutineContext().ensureActive()
-        return SafetyWire.response(option, target, attempt, result?.first ?: 0, result?.second)
+        val decision = SafetyWire.response(option, target, attempt, result?.first ?: 0, result?.second)
+        val outcome = decision.reply as? SafetyReply.Result
+        io.github.blowingwind05.aurora.diagnostics.TraceLog.event("safety", "poll", "op" to action,
+            "status" to result?.first, "received" to (result != null), "result" to (outcome?.name ?: "confirmed"),
+            "ok" to (outcome == null || outcome == SafetyReply.Result.Pending || outcome == SafetyReply.Result.Starting),
+            "attempt" to attempt, "ms" to (System.nanoTime() - started) / 1_000_000)
+        return decision
     }
 
     fun start() {
@@ -173,27 +182,42 @@ internal class SessionSafetyController(
             gainJob = scope.launch {
                 readUntilReady(true)
                 restore(SafetyOption.Gain)
+                drain(gain = true)
             }
             for (option in SafetyOption.entries) if (option != SafetyOption.Gain) restore(option)
+            drain(gain = false)
         }
     }
 
     private suspend fun restore(option: SafetyOption) {
-        if (!state.available(option)) return
+        if (option in state.desired || !state.available(option)) return
         val target = saved(option) ?: return
         val action = state.action(option, target) ?: return
+        update(state.copy(desired = state.desired + (option to target)))
         applyChange(option, target, action, remember = false)
+        if (state.desired[option] == target) update(state.copy(desired = state.desired - option))
     }
 
     fun change(option: SafetyOption, target: Int) {
-        if (retired) return
-        val action = state.action(option, target) ?: return
+        if (retired || !state.available(option) || state.selected(option) == target) return
+        // Reversing a pending write can mean selecting the current confirmed value.
+        if (target != state.value(option) && state.action(option, target) == null) return
+        update(state.copy(desired = state.desired + (option to target)))
         if (option == SafetyOption.Gain) {
-            if (gainJob?.isActive == true) return
-            gainJob = scope.launch { applyChange(option, target, action, remember = true) }
-        } else {
-            if (settingsJob?.isActive == true) return
-            settingsJob = scope.launch { applyChange(option, target, action, remember = true) }
+            if (gainJob?.isActive != true) gainJob = scope.launch { drain(gain = true) }
+        } else if (settingsJob?.isActive != true) {
+            settingsJob = scope.launch { drain(gain = false) }
+        }
+    }
+
+    private suspend fun drain(gain: Boolean) {
+        while (!retired) {
+            val (option, target) = state.desired.entries.firstOrNull {
+                (it.key == SafetyOption.Gain) == gain
+            } ?: return
+            val action = state.action(option, target)
+            if (action != null) applyChange(option, target, action, remember = true)
+            if (state.desired[option] == target) update(state.copy(desired = state.desired - option))
         }
     }
 
@@ -236,17 +260,17 @@ internal class SessionSafetyController(
         val matched = next.matched
         if (matched && remember && !retired) persist(option, target)
         val message = when {
-            matched -> null
+            matched || (!next.refused && option in state.desired && state.desired[option] != target) -> null
             reply == SafetyReply.Result.Unsupported -> "被控端不支持此操作"
             reply == SafetyReply.Result.Rejected -> "被控端已拒绝此操作"
             reply == SafetyReply.Result.Failed -> "被控端未能应用设置"
-            else -> "被控端未确认设置，未保存偏好"
+            else -> "设置未生效"
         }
         val refused = next.refused
         val recheck = next.refresh
         update(if (gain) state.copy(changingGain = false, gainMessage = message,
-            gainUnsupported = refused, gain = if (recheck || refused) null else state.gain)
-        else state.copy(changing = null, message = message, snapshot = if (recheck) null else state.snapshot,
+            gainUnsupported = refused, gain = if (refused) null else state.gain)
+        else state.copy(changing = null, message = message,
             blocked = if (refused) state.blocked + option else state.blocked))
         if (recheck) readUntilReady(gain)
     }

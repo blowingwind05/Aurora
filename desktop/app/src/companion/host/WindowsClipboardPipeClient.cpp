@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "WindowsClipboardPipeClient.h"
+#include "aurora_clipboard.h"
 
 #include <utility>
 
@@ -18,7 +19,7 @@ namespace {
 const auto productionPipe = QStringLiteral("AuroraHostCompanion.Clipboard.v1");
 
 #ifdef Q_OS_WIN
-constexpr int frameLimit = 512 * 1024;
+constexpr int frameLimit = ClipboardFrameLimit;
 
 struct CloseHandleDeleter {
     void operator()(HANDLE handle) const { CloseHandle(handle); }
@@ -92,16 +93,68 @@ struct WindowsClipboardPipeClient::Reader {
         return std::move(result->error);
     }
 
-    QByteArray dispatch(const QByteArray &line, const CompanionPlatform &platform)
+    using Sessions = QHash<QString, std::shared_ptr<ClipboardSession>>;
+
+    QString syncClipboard(Sessions &sessions, const QJsonObject &request, QJsonObject &reply, const std::shared_ptr<QByteArray> &body,
+                          const CompanionPlatform &platform, const std::shared_ptr<void> &pipe)
     {
-        const auto request = QJsonDocument::fromJson(line).object();
+        const auto scope = request.value("scope").toString();
+        if (scope.isEmpty() || scope.size() > 20 || !scope.toULongLong())
+            return QStringLiteral("invalid clipboard scope");
+        if (request.value("method") == QStringLiteral("clipboard.close")) {
+            sessions.remove(scope);
+            return {};
+        }
+        if (!request.value("params").isObject() || !platform.readClipboard || !platform.writeClipboard ||
+            !platform.lockState || (!sessions.contains(scope) && sessions.size() >= 32))
+            return QStringLiteral("invalid clipboard request");
+
+        struct Result {
+            Handle done{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+            QJsonObject value;
+        };
+        const auto result = std::make_shared<Result>();
+        auto &session = sessions[scope];
+        if (!session) session = std::make_shared<ClipboardSession>();
+        // A blocked GUI can outlive the service's I/O deadline. Recheck this exact
+        // pipe instance and console on the GUI thread before touching the clipboard.
+        auto guarded = platform;
+        guarded.lockState = [stop = stopEvent, pipe, query = platform.lockState](bool &locked, bool &supported) {
+            DWORD current = MAXDWORD;
+            if (WaitForSingleObject(stop.get(), 0) != WAIT_TIMEOUT ||
+                !PeekNamedPipe(pipe.get(), nullptr, 0, nullptr, nullptr, nullptr) ||
+                !ProcessIdToSessionId(GetCurrentProcessId(), &current) || current != WTSGetActiveConsoleSessionId())
+                return QStringLiteral("clipboard stopped");
+            return query(locked, supported);
+        };
+        if (!result->done || !session->submit(guarded, request.value("params").toObject(), [result](QJsonObject value) {
+                result->value = std::move(value);
+                SetEvent(result->done.get());
+            }, body)) return QStringLiteral("clipboard unavailable");
+        const HANDLE events[] = {stopEvent.get(), result->done.get()};
+        for (;;) {
+            const auto status = WaitForMultipleObjects(2, events, FALSE, 100);
+            if (status == WAIT_OBJECT_0 + 1) break;
+            if (status != WAIT_TIMEOUT || !PeekNamedPipe(pipe.get(), nullptr, 0, nullptr, nullptr, nullptr))
+                return QStringLiteral("clipboard stopped");
+        }
+        reply.insert("result", result->value);
+        return {};
+    }
+
+    QByteArray dispatch(const QJsonObject &request, const CompanionPlatform &platform,
+                        Sessions &sessions, const std::shared_ptr<void> &pipe,
+                        const std::shared_ptr<QByteArray> &body)
+    {
         const auto id = request.value("id");
         const auto method = request.value("method").toString();
         QJsonObject reply{{"id", id.isDouble() ? id : QJsonValue(QJsonValue::Null)}};
         const bool writing = method == QLatin1String("clipboard.set");
         auto text = request.value("text").toString();
         QString error;
-        if (!id.isDouble() || (writing && (!request.value("text").isString() || !platform.writeClipboard)) ||
+        if (id.isDouble() && (method == QLatin1String("clipboard.sync") || method == QLatin1String("clipboard.close"))) {
+            error = syncClipboard(sessions, request, reply, body, platform, pipe);
+        } else if (!id.isDouble() || (writing && (!request.value("text").isString() || !platform.writeClipboard)) ||
             (!writing && (method != QLatin1String("clipboard.get") || !platform.readClipboard))) {
             error = QStringLiteral("invalid clipboard request");
         } else if (writing && (text.contains(QChar::Null) || text.toUtf8().size() > CompanionChunkLimit)) {
@@ -118,6 +171,12 @@ struct WindowsClipboardPipeClient::Reader {
         reply.insert("ok", error.isEmpty());
         if (!error.isEmpty())
             reply.insert("error", error);
+        if (body) {
+            const auto result = reply.value("result").toObject();
+            if (!error.isEmpty() || !result.value("ok").toBool() || !result.contains("chunk"))
+                body->clear();
+            reply.insert("length", int(body->size()));
+        }
         auto frame = QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n';
         if (frame.size() > frameLimit)
             frame = QJsonDocument(QJsonObject{{"id", id}, {"ok", false}, {"error", "reply too large"}})
@@ -125,10 +184,12 @@ struct WindowsClipboardPipeClient::Reader {
         return frame;
     }
 
-    void serve(HANDLE pipe, const CompanionPlatform &platform)
+    void serve(const std::shared_ptr<void> &connection, const CompanionPlatform &platform)
     {
+        const auto pipe = connection.get();
+        Sessions sessions; // Disconnect, stop or malformed frame invalidates all scopes.
         QByteArray pending;
-        char buffer[8192];
+        char buffer[65536];
         while (WaitForSingleObject(stopEvent.get(), 0) == WAIT_TIMEOUT) {
             DWORD count = 0;
             if (!transfer(pipe, false, buffer, sizeof(buffer), count, ioDone.get(), stopEvent.get()))
@@ -138,14 +199,37 @@ struct WindowsClipboardPipeClient::Reader {
             while ((end = pending.indexOf('\n')) >= 0) {
                 if (end >= frameLimit)
                     return;
-                auto reply = dispatch(pending.left(end), platform);
+                const auto request = QJsonDocument::fromJson(pending.left(end)).object();
+                pending.remove(0, end + 1);
+                // Only the local service can opt into a length-delimited binary body.
+                std::shared_ptr<QByteArray> body;
+                if (request.value("binary").toBool()) {
+                    const int size = request.value("length").toInt(-1);
+                    if (size < 0 || size > ACB_PNG_BYTES ||
+                        (size && !request.value("params").toObject().contains("chunk"))) return;
+                    body = std::make_shared<QByteArray>(pending.left(size));
+                    pending.remove(0, body->size());
+                    int at = int(body->size());
+                    body->resize(size);
+                    while (at < size) {
+                        if (!transfer(pipe, false, body->data()+at, DWORD(size-at), count,
+                                      ioDone.get(), stopEvent.get())) return;
+                        at += int(count);
+                    }
+                }
+                auto reply = dispatch(request, platform, sessions, connection, body);
                 if (WaitForSingleObject(stopEvent.get(), 0) != WAIT_TIMEOUT)
                     return;
-                pending.remove(0, end + 1);
                 for (int offset = 0; offset < reply.size(); offset += int(count)) {
                     if (!transfer(pipe, true, reply.data() + offset, DWORD(reply.size() - offset),
                                   count, ioDone.get(), stopEvent.get()))
                         return;
+                }
+                if (body && !body->isEmpty()) {
+                    for (int at=0; at<body->size(); at+=int(count)) {
+                        if (!transfer(pipe, true, body->data()+at, DWORD(body->size()-at),
+                                      count, ioDone.get(), stopEvent.get())) return;
+                    }
                 }
             }
             if (pending.size() >= frameLimit)
@@ -163,10 +247,10 @@ struct WindowsClipboardPipeClient::Reader {
             const auto raw = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
                 FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
             if (raw != INVALID_HANDLE_VALUE) {
-                Handle pipe(raw);
+                std::shared_ptr<void> pipe(raw, CloseHandleDeleter{});
                 if ((allowTestServer && name.startsWith(QLatin1String("AuroraClipboardTest-"))) || systemServer(raw)) {
                     delay = 1000;
-                    serve(raw, platform);
+                    serve(pipe, platform);
                 }
             }
             if (WaitForSingleObject(stopEvent.get(), delay) != WAIT_TIMEOUT)

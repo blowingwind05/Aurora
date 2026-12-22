@@ -15,8 +15,6 @@ const accountList = app.querySelector('[data-account-list]');
 const orb = app.querySelector('[data-orb]');
 const streamStage = app.querySelector('[data-stream-stage]');
 const remoteCursor = app.querySelector('[data-remote-cursor]');
-const privacyBadge = app.querySelector('[data-privacy-badge]');
-const privacyBadgeText = app.querySelector('[data-privacy-badge-text]');
 const drawerBackdrop = app.querySelector('[data-drawer-backdrop]');
 const drawer = app.querySelector('[data-drawer]');
 const drawerHeader = drawer.querySelector('[data-drawer-header]');
@@ -27,7 +25,7 @@ const kbdDock = app.querySelector('[data-keyboard-dock]');
 const displayChips = app.querySelector('[data-display-chips]');
 const audioSync = drawer.querySelector('[data-sync-audio]');
 const remoteMute = drawer.querySelector('[data-remote-mute]');
-const streamVolume = drawer.querySelector('#stream-volume');
+const captureVolume = drawer.querySelector('#capture-volume');
 const volumeOutput = drawer.querySelector('[data-volume-value]');
 const passwordInput = sheet.querySelector('[data-unlock-input]');
 const savePassword = sheet.querySelector('[data-save-unlock]');
@@ -73,7 +71,7 @@ const wallpapers = [
 ];
 const sheetTitles = {
   feedback: '反馈', 'device-copy-ip': '复制 IP 地址', 'device-unlock': '自动解锁',
-  quality: '默认分辨率', input: '默认输入方式', 'add-account': '添加 Tailscale 账户', logout: '退出登录'
+  codec: '编码格式', input: '默认输入方式', 'add-account': '添加 Tailscale 账户', logout: '退出登录'
 };
 
 let signedIn = true;
@@ -98,6 +96,10 @@ let streamRes = '1080p';
 let streamFps = '60';
 let streamBitrate = 25;
 let streamInput = '触控板';
+const previewHost = new URLSearchParams(location.hash.slice(1));
+const nativeTouch = (previewHost.get('host') || 'windows').toLowerCase() === 'windows' &&
+  previewHost.get('touch') !== '0';
+app.querySelector('[data-stream-input="原生触控"]').hidden = !nativeTouch;
 let streamPrivacy = '关闭';
 let drawerPage = 'main';
 let drawerCloseTimer;
@@ -106,7 +108,27 @@ let orbStowTimer;
 let orbDrag;
 let cursorPos = { x: 0.52, y: 0.46 };
 
+const startupScreen = stream.querySelector('[data-startup-screen]');
+const startupSteps = ['正在选择线路…', '正在验证设备…', '正在启动远程桌面…', '正在接收画面…'];
+let startupTimer;
+function connectPreview(step = null) {
+  navigate('stream');
+  clearTimeout(orbStowTimer);
+  startupScreen.hidden = false;
+  startupScreen.querySelector('strong').textContent = '正在连接「' + (previewHost.get('name') || '书房主机') + '」';
+  const label = startupScreen.querySelector('[data-startup-label]');
+  let i = Math.max(0, Math.min(3, Number(step) || 0));
+  label.textContent = startupSteps[i];
+  if (step === null) startupTimer = setInterval(() => {
+    if (++i < startupSteps.length) label.textContent = startupSteps[i];
+    else { clearInterval(startupTimer); startupScreen.hidden = true; resetOrbPosition(); }
+  }, 1400);
+}
+startupScreen.querySelector('button').addEventListener('click', () => navigate('devices'));
+
 function navigate(view) {
+  clearInterval(startupTimer);
+  startupScreen.hidden = true;
   closeSheet();
   closeDrawer(true);
   clearTimeout(toastTimer);
@@ -238,17 +260,18 @@ function showSheet(name) {
   if (name === 'device-unlock') {
     const inStream = app.dataset.view === 'stream';
     title = inStream ? (device.hasUnlock ? '更新解锁密码' : '设置解锁密码') : '自动解锁';
-    sheet.querySelector('[data-unlock-device]').textContent = device.name + ' · 原型演示，请使用测试文字';
     sheet.querySelector('[data-device-auto-row]').hidden = inStream;
     sheet.querySelector('[data-device-auto]').checked = device.autoUnlock;
     sheet.querySelector('[data-clear-unlock]').hidden = !device.hasUnlock;
-    passwordInput.placeholder = !inStream && device.hasUnlock ? '留空保留已保存的密码' : '输入锁屏密码';
+    passwordInput.placeholder = device.hasUnlock ? (inStream ? '输入新密码' : '留空保留原密码') : '输入锁屏密码或 PIN';
     resetPasswordField();
     updatePasswordSave();
   }
   if (name === 'device-power') {
     title = '要' + powerAction + '「' + device.name + '」吗？';
-    sheet.querySelector('[data-power-note]').textContent = powerAction === '关机'
+    sheet.querySelector('[data-power-note]').textContent = powerAction === '锁屏'
+      ? '远端设备将进入锁屏状态。'
+      : powerAction === '关机'
       ? '关机将断开当前连接。重新开机后才能再次连接，请先保存远端工作。'
       : '重启将断开当前连接，请先保存远端工作。';
     sheet.querySelector('[data-power-confirm]').textContent = '确认' + powerAction;
@@ -260,7 +283,14 @@ function showSheet(name) {
     syncSheetFrame();
     sheet.showModal();
   }
-  if (name === 'device-unlock' && app.dataset.view === 'stream') passwordInput.focus();
+  if (name === 'device-unlock') {
+    if (app.dataset.view === 'stream') passwordInput.focus();
+    else {
+      const heading = sheet.querySelector('h2');
+      heading.tabIndex = -1;
+      heading.focus({preventScroll:true});
+    }
+  }
   if (name === 'device-power') sheet.querySelector('[data-sheet-panel="device-power"] [data-cancel]').focus();
 }
 
@@ -582,6 +612,11 @@ function spawnRipple(px, py) {
 }
 let stageTouch;
 streamStage.addEventListener('pointerdown', event => {
+  if (streamInput === '原生触控') {
+    const point = streamPoint(event, streamStage);
+    spawnRipple(point.x, point.y);
+    return;
+  }
   if (!event.isPrimary || event.button !== 0 || streamInput === '游戏键位' || streamInput === '虚拟手柄') return;
   streamStage.setPointerCapture(event.pointerId);
   const point = streamPoint(event, streamStage);
@@ -656,7 +691,7 @@ app.querySelectorAll('.stick-ring').forEach(ring => {
 });
 
 const drawerPageTitles = {
-  video: '画面', input: '输入', audio: '声音', privacy: '隐私', safety: '安全',
+  video: '画面', input: '输入', audio: '声音', privacy: '隐私', safety: '安全', stats: '性能统计',
   screensaver: '设置隐私屏保'
 };
 
@@ -668,10 +703,10 @@ function updateMenuSummaries() {
   const sSafety = app.querySelector('[data-summary-safety]');
   if (sVideo) sVideo.textContent = streamRes + ' · ' + streamFps + ' FPS';
   if (sInput) sInput.textContent = streamInput;
-  const audible = audioSync.checked && streamVolume.valueAsNumber > 0;
+  const audible = audioSync.checked;
   const playback = remoteMute.checked ? '远端静音' : '同步播放';
   const silent = remoteMute.checked ? '全部静音' : '仅远端播放';
-  sAudio.textContent = audible ? playback + ' · ' + streamVolume.value + '%' : silent;
+  sAudio.textContent = audible ? playback : silent;
   if (sPrivacy) sPrivacy.textContent = streamPrivacy === '关闭' ? '已关闭' : streamPrivacy;
   if (sSafety) {
     const auto = app.querySelector('[data-auto-unlock]')?.checked;
@@ -686,6 +721,7 @@ function syncDrawerPage() {
   const isMenu = drawerPage === 'menu';
   drawer.dataset.wide = String(drawerPage === 'screensaver');
   drawerHeader.hidden = isMenu;
+  if (drawerPage === 'stats') updatePerfText();
   if (!isMenu) drawerTitle.textContent = drawerPageTitles[drawerPage] || '';
   drawer.setAttribute('aria-label', isMenu ? '远控菜单' : drawerTitle.textContent);
   drawerPages.forEach(p => { p.hidden = p.dataset.drawerPage !== drawerPage; });
@@ -740,15 +776,24 @@ function renderDisplayChips() {
   }));
 }
 
+// Illustrative RTT in milliseconds. Native clients read the actual receive window.
+const latencyHistory = [5,4,6,5,4,7,6,6,7,6,9,8,6,9,12,7,10,9,13,10,23,14,9,10,7,9,7,12,9,7,8];
+const trend = latencyHistory.map((ms, index) => (index ? 'L' : 'M') + (index * 10.13) + ' ' + (44 - ms * 1.5)).join(' ');
+drawer.querySelector('[data-trend-line]').setAttribute('d', trend);
+drawer.querySelector('[data-trend-fill]').setAttribute('d', trend + 'V58H0Z');
+
 function updatePerfText() {
   const slider = drawer.querySelector('[data-bitrate-slider]');
   slider.style.setProperty('--fill', (streamBitrate - slider.min) / (slider.max - slider.min) * 100 + '%');
-  const labelRes = streamRes === '跟随主机' ? '1440p' : streamRes;
-  // Simulated receive window for the preview. The app uses live measurements.
-  app.querySelector('[data-performance]').textContent = `${labelRes} · ${(streamFps * .999).toFixed(1)} FPS · ${(streamBitrate * .768).toFixed(1)} Mbps · P2P`;
+  const sizes = { '跟随主机':'2560 × 1440', '720p':'1280 × 720', '1080p':'1920 × 1080', '2K':'2560 × 1440', '4K':'3840 × 2160', '铺满全屏':'2340 × 1080' };
+  drawer.querySelector('[data-stat-size]').textContent = sizes[streamRes];
+  drawer.querySelector('[data-stat-fps]').textContent = (streamFps * .999).toFixed(1);
+  drawer.querySelector('[data-stat-rate]').textContent = (streamBitrate * .768).toFixed(1);
+  drawer.querySelector('[data-stat-chroma]').textContent = drawer.querySelector('[data-live-chroma][aria-pressed="true"]')?.dataset.liveChroma || '—';
 }
 
 function setStreamInputMode(mode) {
+  if (mode === '原生触控' && !nativeTouch) mode = '直接触控';
   streamInput = mode;
   stream.toggleAttribute('data-game-controls', mode === '游戏键位' || mode === '虚拟手柄');
   if (app.dataset.view === 'stream') {
@@ -756,7 +801,7 @@ function setStreamInputMode(mode) {
     else resetOrbPosition();
   }
   app.querySelectorAll('[data-stream-input]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.streamInput === mode)));
-  app.querySelectorAll('[data-input-value]').forEach(el => { el.textContent = mode; });
+
   app.querySelector('[data-overlay="gaming"]').hidden = mode !== '游戏键位';
   app.querySelector('[data-overlay="gamepad"]').hidden = mode !== '虚拟手柄';
 }
@@ -837,7 +882,7 @@ sheetBack.addEventListener('click', () => showSheet('device-more'));
 
 app.querySelectorAll('[data-connect]').forEach(button => button.addEventListener('click', () => {
   if (!signedIn || activeProfile !== profiles[0]) return;
-  navigate('stream');
+  connectPreview();
 }));
 app.querySelectorAll('[data-device-action]:enabled').forEach(button => button.addEventListener('click', () => {
   message(button.dataset.deviceAction + ' · 原型演示');
@@ -936,7 +981,8 @@ sheet.querySelectorAll('[data-power]').forEach(button => button.addEventListener
   powerAction = button.dataset.power; showSheet('device-power');
 }));
 sheet.querySelector('[data-power-confirm]').addEventListener('click', () => {
-  closeSheet(); message(powerAction + '请求 · 原型演示');
+  if (powerAction === '锁屏') devices[selectedDevice].locked = true;
+  closeSheet(); message('已发送「' + devices[selectedDevice].name + '」' + powerAction + '请求 · 原型演示');
 });
 
 app.querySelector('[data-check-update]').addEventListener('click', event => {
@@ -945,24 +991,16 @@ app.querySelector('[data-check-update]').addEventListener('click', event => {
   setTimeout(() => { label.textContent = '检查更新'; icon.classList.remove('is-refreshing'); button.disabled = false; message('当前已是最新版本', 3000); }, 600);
 });
 
-for (const kind of ['quality', 'input']) {
+for (const kind of ['input', 'codec']) {
   sheet.querySelectorAll('[data-' + kind + ']').forEach(button => button.addEventListener('click', () => {
     const val = button.dataset[kind];
     sheet.querySelectorAll('[data-' + kind + ']').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
     app.querySelectorAll('[data-' + kind + '-value]').forEach(el => { el.textContent = val; });
-    if (kind === 'quality') {
-      streamRes = val;
-      drawer.querySelectorAll('[data-res]').forEach(option => option.setAttribute('aria-pressed', String(option.dataset.res === val)));
-      updatePerfText();
-    }
     if (kind === 'input') setStreamInputMode(val);
     closeSheet();
   }));
 }
-app.querySelector('[data-statistics]').addEventListener('change', event => {
-  app.querySelector('[data-performance]').hidden = !event.target.checked;
-  app.querySelector('[data-stream-stats]').checked = event.target.checked;
-});
+
 
 // Stream Drawer Events
 document.addEventListener('keydown', event => {
@@ -1001,6 +1039,10 @@ app.querySelectorAll('[data-res]').forEach(btn => btn.addEventListener('click', 
   app.querySelectorAll('[data-res]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
   updatePerfText(); updateMenuSummaries();
 }));
+function selectChroma(value) {
+  drawer.querySelectorAll('[data-live-chroma]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.liveChroma === value)));
+}
+drawer.querySelectorAll('[data-live-chroma]').forEach(b => b.addEventListener('click', () => selectChroma(b.dataset.liveChroma)));
 app.querySelectorAll('[data-fps]').forEach(btn => btn.addEventListener('click', () => {
   streamFps = btn.dataset.fps;
   app.querySelectorAll('[data-fps]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
@@ -1025,25 +1067,21 @@ app.querySelector('[data-close-keyboard]').addEventListener('click', () => toggl
 app.querySelector('[data-stream-clipboard]').addEventListener('change', event => {
   devices[selectedDevice].clipboardSync = event.target.checked;
 });
-app.querySelector('[data-stream-stats]').addEventListener('change', event => {
-  app.querySelector('[data-performance]').hidden = !event.target.checked;
-  app.querySelector('[data-statistics]').checked = event.target.checked;
-});
+
 remoteMute.addEventListener('change', event => {
   updateMenuSummaries();
   message(event.target.checked ? '已静音被控端' : '已恢复被控端声音');
 });
 function renderVolume() {
-  const percent = streamVolume.value + '%';
-  streamVolume.disabled = !audioSync.checked;
-  streamVolume.style.setProperty('--fill', percent);
-  streamVolume.setAttribute('aria-valuetext', percent);
+  const percent = captureVolume.value + '%';
+  captureVolume.style.setProperty('--fill', percent);
+  captureVolume.setAttribute('aria-valuetext', percent);
   volumeOutput.value = percent;
   updateMenuSummaries();
 }
 
 audioSync.addEventListener('change', renderVolume);
-streamVolume.addEventListener('input', renderVolume);
+captureVolume.addEventListener('input', renderVolume);
 autoUnlock.addEventListener('change', () => {
   if (autoUnlock.checked && !devices.study.hasUnlock) {
     autoUnlock.checked = false;
@@ -1060,8 +1098,6 @@ app.querySelector('[data-lock-on-end]').addEventListener('change', updateMenuSum
 app.querySelectorAll('[data-privacy]').forEach(btn => btn.addEventListener('click', () => {
   streamPrivacy = btn.dataset.privacy;
   app.querySelectorAll('[data-privacy]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
-  privacyBadge.hidden = streamPrivacy === '关闭';
-  privacyBadgeText.textContent = streamPrivacy === '关闭显示器' ? '已关闭本地显示器' : '隐私屏保运行中';
   renderDisplayChips(); updateMenuSummaries();
   message(streamPrivacy === '关闭' ? '已关闭隐私保护' : '已开启' + streamPrivacy);
 }));
@@ -1122,6 +1158,7 @@ function applyHash() {
   }
   const view = params.get('view');
   if (panels.some(panel => panel.dataset.viewPanel === view)) navigate(view);
+  if (view === 'stream' && params.has('step')) connectPreview(params.get('step'));
   if (params.has('locked')) updateLock(params.get('locked') === '1');
   if (params.get('orb') === 'stowed') {
     clearTimeout(orbStowTimer);
@@ -1139,3 +1176,7 @@ function applyHash() {
 }
 applyHash();
 window.addEventListener('hashchange', applyHash);
+
+document.querySelector('[data-export-logs]').addEventListener('click', () => {
+  openExportPreview();
+});
