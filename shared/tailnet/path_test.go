@@ -10,6 +10,7 @@ import (
 
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
+	"tailscale.com/tstime/mono"
 	"tailscale.com/types/key"
 )
 
@@ -42,7 +43,18 @@ func TestPathObservation(t *testing.T) {
 			t.Fatalf("got %q want %q", got, want)
 		}
 	}
-	p.LastWrite = time.Now()
+	// Model an embedded clock ten minutes behind wall time after suspend.
+	now := mono.Now().Add(-10 * time.Minute)
+	target := pathTarget{Self: "self", PeerID: p.ID, Address: addr}
+	p.LastWrite = now.Add(-time.Second).WallTime()
+	if target.activePeer(f.s, now) != p {
+		t.Fatal("fresh send rejected after suspend")
+	}
+	p.LastWrite = now.Add(-8 * time.Second).WallTime()
+	if target.activePeer(f.s, now) != nil {
+		t.Fatal("expired send accepted after suspend")
+	}
+	p.LastWrite = mono.Now().WallTime()
 	check("unknown") // Configured region only.
 	f.reply = &ipnstate.PingResult{IP: addr.String(), DERPRegionID: 1}
 	check("derp")
@@ -59,9 +71,9 @@ func TestPathObservation(t *testing.T) {
 		t.Fatal("unnecessary probe")
 	}
 	p.Active = true
-	p.LastWrite = time.Now().Add(-time.Minute)
+	p.LastWrite = mono.Now().WallTime().Add(-time.Minute)
 	check("unknown")
-	p.LastWrite = time.Now()
+	p.LastWrite = mono.Now().WallTime()
 	p.PeerRelay = "malformed"
 	check("unknown")
 	p.PeerRelay = ""

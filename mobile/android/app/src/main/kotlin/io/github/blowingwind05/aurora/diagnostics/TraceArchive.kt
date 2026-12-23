@@ -22,9 +22,32 @@ internal class TraceArchive(private val folder: File, private val limit: Long = 
         files.first().appendBytes(bytes)
     }
 
-    fun writeTo(output: OutputStream) {
-        files.asReversed().filter { it.isFile }.forEach { file ->
-            file.inputStream().use { it.copyTo(output) }
+    // The export budget covers the entire UTF-8 file, including its header.
+    // Old installations may already have three full 2 MiB segments.
+    fun writeTo(output: OutputStream, header: ByteArray = byteArrayOf(), maxBytes: Long = 2_000_000L) {
+        require(header.size <= maxBytes)
+        output.write(header)
+        val segments = files.asReversed().filter { it.isFile }
+        var skip = (segments.sumOf { it.length() } - (maxBytes - header.size)).coerceAtLeast(0L)
+        for (file in segments) {
+            val length = file.length()
+            if (skip >= length) {
+                skip -= length
+                continue
+            }
+            file.inputStream().use { input ->
+                if (skip > 0) input.channel.position(skip - 1)
+                val source = input.buffered()
+                if (skip > 0) {
+                    // Starting one byte earlier preserves an exact line boundary.
+                    while (true) {
+                        val byte = source.read()
+                        if (byte == -1 || byte == '\n'.code) break
+                    }
+                    skip = 0
+                }
+                source.copyTo(output)
+            }
         }
     }
 

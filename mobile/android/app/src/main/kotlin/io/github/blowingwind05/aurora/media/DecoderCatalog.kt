@@ -26,12 +26,43 @@ internal fun Display?.supportsHdr10(): Boolean? = runCatching {
     types.any { it == Display.HdrCapabilities.HDR_TYPE_HDR10 || it == Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS }
 }.getOrNull()
 
+internal data class DecoderCandidate(val name: String, val hardware: Boolean, val known: Boolean,
+                                    val rate: Boolean, val adaptive: Boolean)
+
+internal fun orderedDecoders(bit: Int, codecs: List<DecoderCandidate>): List<DecoderCandidate> {
+    val ordered = codecs.sortedWith(compareByDescending<DecoderCandidate> { it.known }
+        .thenByDescending { it.rate }.thenByDescending { it.hardware }).distinctBy { it.name }
+    if (bit != AuroraNative.VF_H265_REXT8_444) return ordered
+    // FFmpeg supports the profile. Throughput at this geometry is unproven,
+    // so the software candidate alone must never opt into 4:4:4 at launch.
+    val software = DecoderCandidate(SOFTWARE_444, hardware = false, known = true, rate = false, adaptive = false)
+    val (confirmed, others) = ordered.partition { it.hardware && it.known }
+    return confirmed + software + others
+}
+
+internal fun canAdaptDecoder(bit: Int, ordered: List<DecoderCandidate>, name: String): Boolean {
+    val index = ordered.indexOfFirst { it.name == name }
+    if (index < 0) return false
+    val current = ordered[index]
+    if (!current.adaptive) return false
+    if (bit != AuroraNative.VF_H265_REXT8_444) return true
+    // Adaptive playback alone only promises resolution changes. Require
+    // explicit target profile and geometry support on this exact device.
+    return current.hardware && current.known && index < ordered.indexOfFirst { it.name == SOFTWARE_444 }
+}
+
+internal fun decoderOrderForSwitch(current: VideoFormat?, target: VideoFormat, names: List<String>): List<String> {
+    // If HEVC 4:2:0 could not adapt, go directly to FFmpeg on the new IDR.
+    // Keep the other implementations available if EGL or decode fails.
+    return if (current?.chroma == 420 && current.mime == VideoCodecMime.HEVC &&
+        target.bit == AuroraNative.VF_H265_REXT8_444) names.sortedByDescending { it == SOFTWARE_444 }
+    else names
+}
+
 // Limit the cache to the last geometry. Never persist failed attempts across devices/sessions.
 internal class DecoderCatalog {
-    private data class Candidate(val name: String, val hardware: Boolean, val known: Boolean,
-                                 val rate: Boolean, val adaptive: Boolean)
     private var size: VideoSize? = null
-    private var choices = emptyMap<Int, List<Candidate>>()
+    private var choices = emptyMap<Int, List<DecoderCandidate>>()
 
     private fun profiles(bit: Int): Set<Int>? = when (bit) {
         AuroraNative.VF_H264_MAIN -> setOf(Profile.AVCProfileMain, Profile.AVCProfileHigh, Profile.AVCProfileHigh444)
@@ -47,11 +78,12 @@ internal class DecoderCatalog {
         else -> null
     }
 
-    @Synchronized private fun candidates(target: VideoSize): Map<Int, List<Candidate>> {
+    @Synchronized private fun candidates(target: VideoSize): Map<Int, List<DecoderCandidate>> {
         if (target == size) return choices
         val infos = runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filterNot { it.isEncoder } }
-            .getOrNull() ?: return emptyMap()
-        val result = mutableMapOf<Int, MutableList<Candidate>>()
+            .getOrDefault(emptyList())
+        val result = mutableMapOf<Int, MutableList<DecoderCandidate>>()
+        result[AuroraNative.VF_H265_REXT8_444] = mutableListOf()
         for (info in infos) for (mime in VideoCodecMime.entries) {
             if (info.supportedTypes.none { it.equals(mime.mime, true) }) continue
             val caps = runCatching { info.getCapabilitiesForType(mime.mime) }.getOrNull()
@@ -67,14 +99,12 @@ internal class DecoderCatalog {
                 val expected = profiles(format.bit)
                 val known = expected != null && reported.isNotEmpty()
                 if (known && reported.none { it.profile in expected }) continue
+                val name = if (Build.VERSION.SDK_INT >= 29) info.canonicalName else info.name
                 result.getOrPut(format.bit) { mutableListOf() }.add(
-                    Candidate(info.name, hardware, known && fits == true, rate == true, adaptive))
+                    DecoderCandidate(name, hardware, known && fits == true, rate == true, adaptive))
             }
         }
-        choices = result.mapValues { (_, list) ->
-            list.sortedWith(compareByDescending<Candidate> { it.known }
-                .thenByDescending { it.rate }.thenByDescending { it.hardware })
-        }
+        choices = result.mapValues { (bit, list) -> orderedDecoders(bit, list) }
         size = target
         return choices
     }
@@ -94,5 +124,5 @@ internal class DecoderCatalog {
 
     fun names(target: VideoSize, format: VideoFormat) = candidates(target)[format.bit].orEmpty().map { it.name }
     fun adaptive(target: VideoSize, format: VideoFormat, name: String) =
-        candidates(target)[format.bit].orEmpty().any { it.name == name && it.adaptive }
+        canAdaptDecoder(format.bit, candidates(target)[format.bit].orEmpty(), name)
 }

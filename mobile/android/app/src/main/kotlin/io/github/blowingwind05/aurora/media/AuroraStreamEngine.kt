@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * Moonlight + Sunshine-Aurora Streaming Engine for Android:
  * - Driven by upstream `moonlight-common-c-aurora` (`AuroraNative.startMoonlightSession`)
- * - Zero-copy Hardware `MediaCodec` video decoder (`AV1` / `HEVC` / `H.264`, 8-bit & 10-bit HDR10, YUV 4:4:4)
+ * - Surface video via MediaCodec or FFmpeg/EGL for SDR HEVC 4:4:4
  * - Hardware/OS `MIMETYPE_AUDIO_OPUS` decoder + low-latency `AudioTrack` (`PERFORMANCE_MODE_LOW_LATENCY`)
  * - Haptic Rumble (`VibrationEffect`) + Gyroscope/Accelerometer Motion Aiming (`SensorManager`)
  * - Ordered encrypted `LiSendAuroraDisplayBarrier` virtual display cutover confirmation
@@ -65,6 +65,11 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
 
     @Volatile private var attachedSurface: Surface? = null
     @Volatile private var videoCodec: MediaCodec? = null
+    private var softwareHandle = 0L
+    private val softwareFrames = SoftwareFrames()
+    private val hasDecoder get() = videoCodec != null || softwareHandle != 0L
+    private val active444Failures = mutableSetOf<String>()
+    private var recover444 = false
     @Volatile private var negotiatedCodec: VideoCodecMime? = null
     @Volatile private var negotiatedWidth: Int = 0
     @Volatile private var negotiatedHeight: Int = 0
@@ -147,6 +152,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
     private var inPlace = false
     private var forceRebuild = false
     private var decoderMime: VideoCodecMime? = null
+    private var decoderName = ""
 
     internal fun decoderFormats(width: Int, height: Int, fps: Int) =
         catalog.formats(VideoSize(width, height, fps)).forDisplay(outputDisplay.supportsHdr10())
@@ -169,14 +175,14 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         val targetW = pending?.width ?: negotiatedWidth.takeIf { it > 0 } ?: width
         val targetH = pending?.height ?: negotiatedHeight.takeIf { it > 0 } ?: height
         val targetFps = pending?.fps ?: negotiatedFps.takeIf { it > 0 } ?: fps
-        val ok = configureHardwareVideoDecoder(surface, targetW, targetH, targetFps, targetMime)
+        val ok = configureVideoDecoder(surface, targetW, targetH, targetFps, targetMime)
         if (ok && sessionRunning) {
             AuroraNative.requestIdrFrame()
         }
         return ok
     }
 
-    private fun configureHardwareVideoDecoder(
+    private fun configureVideoDecoder(
         surface: Surface,
         width: Int,
         height: Int,
@@ -184,30 +190,55 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         codecMime: VideoCodecMime,
     ): Boolean {
         val target = resize.format?.takeIf { resize.switched } ?: activeFormat ?: launchFormat
-        val names = target?.takeIf { it.mime == codecMime }?.let {
+        val switching = resize.switched && (resize.format != null || target?.bit == AuroraNative.VF_H265_REXT8_444)
+        val candidates = target?.takeIf { it.mime == codecMime }?.let {
             catalog.names(VideoSize(width, height, fps), it)
         }.orEmpty()
+        val names = when {
+            switching && resize.format == null -> resize.remaining(candidates.filterNot { it in active444Failures })
+            switching -> resize.remaining(decoderOrderForSwitch(activeFormat, checkNotNull(target), candidates))
+            target?.bit == AuroraNative.VF_H265_REXT8_444 -> candidates.filterNot { it in active444Failures }
+            else -> candidates
+        }
         // Reserve a replacement before retiring the old instance when hardware
         // capacity permits. Single-instance decoders retry after release.
         val spare = if (videoCodec != null && resize.format != null)
-            names.firstOrNull()?.let { runCatching { MediaCodec.createByCodecName(it) }.getOrNull() }
+            names.firstOrNull()?.takeUnless { it == SOFTWARE_444 }
+                ?.let { runCatching { MediaCodec.createByCodecName(it) }.getOrNull() }
         else null
         releaseVideoDecoderOnly()
-        if (spare != null && startDecoder(surface, width, height, fps, codecMime, spare)) return true
-        for (name in names) {
-            val decoder = runCatching { MediaCodec.createByCodecName(name) }.getOrNull() ?: continue
-            if (startDecoder(surface, width, height, fps, codecMime, decoder)) return true
+        for ((index, name) in names.withIndex()) {
+            if (name == SOFTWARE_444) {
+                TraceLog.event("video", "configure", "codec" to codecMime.name, "format" to target?.bit,
+                    "width" to width, "height" to height, "fps" to fps, "decoder" to name)
+                softwareHandle = runCatching { Software444.create(surface, width, height) }
+                    .onFailure { TraceLog.fault("video", "configure", it) }.getOrDefault(0L)
+                if (softwareHandle != 0L) {
+                    decoderStarted(name, codecMime)
+                    return true
+                }
+                TraceLog.event("video", "decoderFailed", "ok" to false, "decoder" to name,
+                    "format" to target?.bit, "stage" to "create")
+                if (switching) resize.startFailed(name)
+                continue
+            }
+            val decoder = if (index == 0 && spare != null) spare
+                else runCatching { MediaCodec.createByCodecName(name) }.getOrNull()
+            if (decoder != null && startDecoder(surface, width, height, fps, codecMime, decoder)) return true
+            if (switching) resize.startFailed(name)
         }
-        if (names.isNotEmpty()) return false
+        if (switching || candidates.isNotEmpty()) return false
         val decoder = runCatching { MediaCodec.createDecoderByType(codecMime.mime) }.getOrNull() ?: return false
         return startDecoder(surface, width, height, fps, codecMime, decoder)
     }
 
     private fun startDecoder(surface: Surface, width: Int, height: Int, fps: Int,
                              codecMime: VideoCodecMime, codec: MediaCodec): Boolean {
-        TraceLog.event("video", "configure", "codec" to codecMime.name,
-            "width" to width, "height" to height, "fps" to fps)
         return runCatching {
+            val target = resize.format?.takeIf { resize.switched } ?: activeFormat ?: launchFormat
+            TraceLog.event("video", "configure", "codec" to codecMime.name, "format" to target?.bit,
+                "width" to width, "height" to height, "fps" to fps,
+                "decoder" to codec.name.replace('.', '_').take(48))
             val format = MediaFormat.createVideoFormat(codecMime.mime, width, height).apply {
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_PRIORITY, 0)
@@ -226,37 +257,16 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
             codec.setOnFrameRenderedListener({ source, ptsUs, _ ->
                 synchronized(this@AuroraStreamEngine) {
                     if (sessionRunning && source === videoCodec) {
-                        if (!tracedPresentation) {
-                            tracedPresentation = true
-                            val notify = firstRendered
-                            firstRendered = null
-                            notify?.invoke()
-                            TraceLog.event("video", "firstRendered", "ms" to (TraceLog.now() - traceStart))
-                        }
+                        notifyFirstRendered()
                         frameNumbers.remove(ptsUs)?.takeIf { it.releasedForRender }?.let { frame ->
-                            val number = frame.number
-                            val previous = lastPresentedNumber
-                            if (previous == null || number - previous > 0) {
-                                lastPresentedFormat = frame.format
-                                lastPresentedNumber = number
-                            }
-                            resize.presented(number) { generation, presented ->
-                                AuroraNative.sendDisplayBarrier(generation, presented) == 0
-                            }
-                            checkDisplayBarrier()
+                            framePresented(frame.number, frame.format)
                         }
                     }
                 }
             }, Handler(Looper.getMainLooper()))
             codec.start()
-            TraceLog.event("video", "decoderStarted", "codec" to codecMime.name)
             videoCodec = codec
-            decoderMime = codecMime
-            _stats.value = _stats.value.copy(
-                codecName = codec.name,
-                codecFamily = if (resize.format != null) _stats.value.codecFamily else codecMime.label,
-                active = true,
-            )
+            decoderStarted(codec.name, codecMime)
             true
         }.getOrElse {
             TraceLog.fault("video", "configure", it)
@@ -265,6 +275,35 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
             _stats.value = _stats.value.copy(active = false)
             false
         }
+    }
+
+    private fun decoderStarted(name: String, mime: VideoCodecMime) {
+        TraceLog.event("video", "decoderStarted", "codec" to mime.name)
+        decoderMime = mime
+        decoderName = name
+        _stats.value = _stats.value.copy(codecName = name, active = true,
+            codecFamily = if (resize.format != null) _stats.value.codecFamily else mime.label)
+    }
+
+    private fun notifyFirstRendered() {
+        if (tracedPresentation) return
+        tracedPresentation = true
+        val notify = firstRendered
+        firstRendered = null
+        notify?.invoke()
+        TraceLog.event("video", "firstRendered", "ms" to (TraceLog.now() - traceStart))
+    }
+
+    private fun framePresented(number: Int, format: VideoFormat) {
+        val previous = lastPresentedNumber
+        if (previous == null || number - previous > 0) {
+            lastPresentedFormat = format
+            lastPresentedNumber = number
+        }
+        resize.presented(number) { generation, presented ->
+            AuroraNative.sendDisplayBarrier(generation, presented) == 0
+        }
+        checkDisplayBarrier()
     }
 
     fun startRealMoonlightConnection(
@@ -290,6 +329,8 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         val generation = synchronized(this) {
             lostPlaybackTransport = false
             sessionRunning = true
+            active444Failures.clear()
+            recover444 = false
             resize = ResizeBarrier()
             prepareVideo(video)
             presentedFrames.set(0L)
@@ -354,7 +395,10 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
                             }
                         }
                     }
-                    if (result != 0) sessionRunning = false
+                    if (result != 0) {
+                        sessionRunning = false
+                        releaseSoftware()
+                    }
                     else if (!watchOnlySession) pointer.confirm(AuroraNative.nativeTouchAvailable(platform))
                 }
             }
@@ -367,6 +411,8 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
     override fun onVideoSetup(videoFormat: Int, width: Int, height: Int, fps: Int) {
         resize.decoderLost()
         val actual = VideoFormat.of(videoFormat)
+        active444Failures.clear()
+        recover444 = false
         activeFormat = actual
         if (actual == null) return
         val mime = actual.mime
@@ -377,7 +423,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         negotiatedHeight = height
         negotiatedFps = fps
         val surface = attachedSurface ?: return
-        if (configureHardwareVideoDecoder(surface, width, height, fps, mime)) {
+        if (configureVideoDecoder(surface, width, height, fps, mime)) {
             AuroraNative.requestIdrFrame()
         }
     }
@@ -396,9 +442,9 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         if (!tracedInput) {
             tracedInput = true
             TraceLog.event("video", "firstInput", "ms" to (TraceLog.now() - traceStart),
-                "decoder" to (videoCodec != null), "surface" to (attachedSurface != null), "idr" to isIdr)
+                "decoder" to hasDecoder, "surface" to (attachedSurface != null), "idr" to isIdr)
         }
-        if (attachedSurface == null && videoCodec == null) return -1
+        if (attachedSurface == null) return -1
         val next = resize.format
         val actual = VideoFormat.of(videoFormat) ?: return -1
         val current = activeFormat == actual
@@ -410,7 +456,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
                 val target = checkNotNull(resize.target)
                 val decoder = videoCodec
                 inPlace = !forceRebuild && next != null && decoder != null && decoderMime == next.mime &&
-                    catalog.adaptive(target, next, decoder.name)
+                    catalog.adaptive(target, next, decoderName)
                 frameNumbers.clear()
                 if (!inPlace && !restartVideo(target, next?.mime ?: negotiatedCodec)) {
                     resize.restartFailed()
@@ -420,12 +466,21 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
             }
             ResizeBarrier.Input.ACCEPT -> Unit
         }
-        if (resize.stalled(frameNumber, inPlace)) {
-            forceRebuild = true
-            return -1
+        if (recover444 && !resize.switched) {
+            if (!isIdr) return -1
+            recover444 = false
+            if (!restoreVideo()) return -1
         }
         if (decoderMime != actual.mime) return -1
+        if (resize.stalled(frameNumber)) {
+            retryFormat(actual, "stall")
+            return -1
+        }
+        if (softwareHandle != 0L) {
+            return decodeSoftware(annexBData, frameNumber, hostLatencyTenthMs / 10f, actual)
+        }
         val codec = videoCodec ?: return -1
+        var failedOutput = false
         val result = runCatching {
             val inIdx = codec.dequeueInputBuffer(3_000L)
             if (inIdx >= 0) {
@@ -461,43 +516,95 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
                     }
                     if (resize.switched && target != null && !matchesOutput(codec, outIdx, target)) {
                         codec.releaseOutputBuffer(outIdx, false)
+                        failedOutput = true
                         return@runCatching -1
                     }
                     // Keep the frame number until the Surface reports actual presentation.
                     frameNumbers[info.presentationTimeUs]?.let { frame ->
                         frame.releasedForRender = true
-                        val us = ((endNs - frame.startNs) / 1_000L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
-                        AuroraNative.videoDecoded(us)
-                        _stats.value = _stats.value.copy(
-                            decodedFrames = presentedFrames.incrementAndGet(),
-                            lastDecodeMs = us / 1_000f,
-                            hostLatencyMs = frame.hostMs,
-                            hdrActive = if (resize.format == null) frame.hdr else _stats.value.hdrActive,
-                        )
+                        recordDecode(endNs - frame.startNs, frame.hostMs, frame.hdr)
                     }
                 }
-                if (render && !tracedOutput) {
-                    tracedOutput = true
-                    TraceLog.event("video", "firstOutput", "ms" to (TraceLog.now() - traceStart))
-                }
+                if (render) traceOutput()
                 codec.releaseOutputBuffer(outIdx, render)
             }
             if (inIdx >= 0) 0 else -1
         }.onFailure {
+            failedOutput = true
             if (!tracedDecodeFailure) {
                 tracedDecodeFailure = true
                 TraceLog.fault("video", "decode", it)
             }
         }.getOrDefault(-1)
-        if (result != 0 && resize.switched) {
-            if (next != null && !inPlace && forceRebuild) {
-                resize.restartFailed()
-            } else {
-                forceRebuild = true
-                resize.decoderLost()
+        // A busy input queue only needs another IDR.
+        if (failedOutput) decoderError(actual)
+        else if (result != 0 && resize.switched && next == null) resize.decoderLost()
+        return result
+    }
+
+    private fun decodeSoftware(data: ByteArray, number: Int, hostMs: Float, format: VideoFormat): Int {
+        if (format.bit != AuroraNative.VF_H265_REXT8_444) return -1
+        softwareFrames.queue(number, hostMs)
+        val output = try {
+            Software444.decode(softwareHandle, data, number)
+        } catch (error: Throwable) {
+            TraceLog.fault("video", "decode", error)
+            -2L
+        }
+        if (output == -1L) return 0
+        if (!softwareFrames.consume(output)) {
+            decoderError(format)
+            return -1
+        }
+        recordDecode(System.nanoTime() - softwareFrames.startNs, softwareFrames.hostMs, false)
+        traceOutput()
+        notifyFirstRendered()
+        framePresented(output.toInt(), format)
+        return 0
+    }
+
+    private fun traceOutput() {
+        if (tracedOutput) return
+        tracedOutput = true
+        TraceLog.event("video", "firstOutput", "ms" to (TraceLog.now() - traceStart))
+    }
+
+    private fun recordDecode(elapsedNs: Long, hostMs: Float, hdr: Boolean) {
+        val us = (elapsedNs / 1_000L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        AuroraNative.videoDecoded(us)
+        _stats.value = _stats.value.copy(
+            decodedFrames = presentedFrames.incrementAndGet(),
+            lastDecodeMs = us / 1_000f,
+            hostLatencyMs = hostMs,
+            hdrActive = if (resize.format == null) hdr else _stats.value.hdrActive,
+        )
+    }
+
+    private fun decoderError(format: VideoFormat) {
+        when {
+            resize.switched && (resize.format != null || format.bit == AuroraNative.VF_H265_REXT8_444) ->
+                retryFormat(format, "decode")
+            resize.switched -> resize.decoderLost()
+            format.bit == AuroraNative.VF_H265_REXT8_444 -> {
+                // Direct launch or failure after a committed switch. Rebuild
+                // only at an IDR, retaining the negotiated wire format.
+                active444Failures.add(decoderName)
+                recover444 = true
+                TraceLog.event("video", "decoderFailed", "ok" to false, "format" to format.bit,
+                    "decoder" to decoderName.replace('.', '_').take(48), "stage" to "decode")
+                releaseVideoDecoderOnly()
             }
         }
-        return result
+    }
+
+    private fun retryFormat(format: VideoFormat, reason: String) {
+        val name = decoderName
+        forceRebuild = true
+        frameNumbers.clear()
+        val names = catalog.names(checkNotNull(resize.target), format)
+        resize.decoderFailed(name, inPlace, if (resize.format == null) names.filterNot { it in active444Failures } else names)
+        TraceLog.event("video", "decoderFailed", "ok" to false, "decoder" to name.replace('.', '_').take(48),
+            "format" to format.bit, "stage" to reason, "adaptive" to inPlace, "retry" to !resize.rejected)
     }
 
     private fun matchesOutput(codec: MediaCodec, index: Int, size: VideoSize): Boolean = runCatching {
@@ -604,6 +711,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
                 "ms" to (TraceLog.now() - traceStart))
             lostPlaybackTransport = hasRenderedFrame && RoutePolicy.transportLost(errorCode)
             sessionRunning = false
+            releaseSoftware()
             statsLog?.cancel()
             pointer.reset()
             gamepad.bind(null)
@@ -699,7 +807,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         val target = VideoSize(width, height, fps)
         val format = VideoFormat.of(bit) ?: return false
         if (!sessionRunning || attachedSurface?.isValid != true || pendingDisplay != null ||
-            !resize.prepare(target, format)) return false
+            catalog.names(target, format).isEmpty() || !resize.prepare(target, format)) return false
         forceRebuild = false
         inPlace = false
         if (AuroraNative.prepareVideoFormat(bit) == 0) return true
@@ -718,10 +826,11 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
     @Synchronized
     fun prepareResize(width: Int, height: Int, fps: Int): Boolean {
         val target = VideoSize(width, height, fps)
-        val codec = videoCodec ?: return false
         val mime = negotiatedCodec ?: return false
         if (!sessionRunning || attachedSurface?.isValid != true || pendingDisplay != null ||
             resize.target != null || !target.valid()) return false
+        if (softwareHandle != 0L) return resize.prepare(target)
+        val codec = videoCodec ?: return false
         // Probe the active decoder without taking the Surface away from the old stream.
         val supported = runCatching {
             codec.codecInfo.getCapabilitiesForType(mime.mime).videoCapabilities
@@ -746,7 +855,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
     private fun restartVideo(size: VideoSize, target: VideoCodecMime? = negotiatedCodec): Boolean {
         val surface = attachedSurface?.takeIf { it.isValid } ?: return false
         val mime = target ?: return false
-        return configureHardwareVideoDecoder(surface, size.width, size.height, size.fps, mime)
+        return configureVideoDecoder(surface, size.width, size.height, size.fps, mime)
     }
 
     private fun restoreVideo() = restartVideo(VideoSize(negotiatedWidth, negotiatedHeight, negotiatedFps))
@@ -756,20 +865,25 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         if (resize.target == null) return false
         val switched = resize.switched || resize.rejected
         val format = resize.format
+        val failed444 = if (applied && (format ?: activeFormat)?.bit == AuroraNative.VF_H265_REXT8_444)
+            resize.failedNames() else emptySet()
         val confirmed = resize.finish(applied)
         if (!sessionRunning) return false
         if (format != null) AuroraNative.prepareVideoFormat(0)
         if (confirmed != null) {
             if (format != null) {
+                active444Failures.clear()
+                recover444 = false
                 activeFormat = format
                 negotiatedCodec = format.mime
                 _stats.value = _stats.value.copy(codecFamily = format.label, hdrActive = format.hdr)
             }
+            active444Failures.addAll(failed444)
             negotiatedWidth = confirmed.width
             negotiatedHeight = confirmed.height
             negotiatedFps = confirmed.fps
         } else {
-            if (switched || videoCodec == null) restoreVideo()
+            if (switched || !hasDecoder) restoreVideo()
             AuroraNative.requestIdrFrame()
         }
         return confirmed != null
@@ -843,7 +957,16 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         },
     )
 
+    private fun releaseSoftware() {
+        val handle = softwareHandle
+        if (handle == 0L) return
+        softwareHandle = 0L
+        softwareFrames.clear()
+        runCatching { Software444.destroy(handle) }.onFailure { TraceLog.fault("video", "destroy", it) }
+    }
+
     private fun releaseVideoDecoderOnly() {
+        releaseSoftware()
         val old = videoCodec
         videoCodec = null
         frameNumbers.clear()
@@ -898,6 +1021,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
             lostPlaybackTransport = false
             firstRendered = null
             sessionRunning = false
+            releaseSoftware()
             statsLog?.cancel()
             pointer.reset()
             resize = ResizeBarrier()

@@ -2,6 +2,7 @@
 package io.github.blowingwind05.aurora.protocol
 
 import io.github.blowingwind05.aurora.core.AuroraNative
+import io.github.blowingwind05.aurora.diagnostics.TraceLog
 import io.github.blowingwind05.aurora.model.ActiveStreamSession
 import io.github.blowingwind05.aurora.model.HostResolutionMode
 import io.github.blowingwind05.aurora.model.PrivacyProtectionMode
@@ -119,18 +120,18 @@ internal class DisplaySession(
     private data class Change(
         val original: DisplayInventory, val target: VideoFormat, val hdrLast: Boolean,
         val wantedHdr: Boolean, val wantedChroma: Int, val revision: Long,
-        val tried: Int = target.bit, val restoring: Boolean = false,
+        val tried: Int = target.bit, val restoring: Boolean = false, val decoderFailed: Boolean = false,
     )
     private var change: Change? = null
     private var rejectedFormat = 0
 
     private fun pick(snapshot: DisplayInventory, hdr: Boolean, chroma: Int, hdrLast: Boolean,
-                     excluded: Int = 0): VideoFormat? {
+                     excluded: Int = 0,
+                     local: DecoderFormats = localFormats(snapshot.videoWidth, snapshot.videoHeight, snapshot.videoFps)): VideoFormat? {
         val current = VideoFormat.of(snapshot.videoFormat) ?: return null
         if (!snapshot.available || !snapshot.canConfigure || snapshot.active == null ||
             snapshot.videoFormats and current.bit == 0 || current.bit == rejectedFormat || !hasPresentedFormat(current.bit) ||
             snapshot.videoChroma?.let { it != current.chroma } == true) return null
-        val local = localFormats(snapshot.videoWidth, snapshot.videoHeight, snapshot.videoFps)
         val target = local.pick(snapshot.videoFormats and excluded.inv(), current.bit, hdr, chroma, hdrLast) ?: return null
         return target.takeUnless { it.bit == current.bit }
     }
@@ -154,7 +155,11 @@ internal class DisplaySession(
         val wantedHdr = hdr ?: current.hdr
         val wantedChroma = chroma ?: current.chroma
         if (wantedHdr == current.hdr && wantedChroma == current.chroma) return
-        val target = pick(snapshot, wantedHdr, wantedChroma, hdrLast)
+        val local = localFormats(snapshot.videoWidth, snapshot.videoHeight, snapshot.videoFps)
+        val target = pick(snapshot, wantedHdr, wantedChroma, hdrLast, local = local)
+        TraceLog.event("display", "format_plan", "from" to current.bit, "target" to target?.bit,
+            "hdr" to wantedHdr, "chroma" to wantedChroma, "hostFormats" to snapshot.videoFormats,
+            "possible" to local.possible, "confirmed" to local.confirmed)
         initialChroma = null
         if (target == null) {
             notice("当前设备无法使用所选画质组合")
@@ -212,6 +217,9 @@ internal class DisplaySession(
             height = height, chroma = chroma ?: 0, format = nextFormat?.target?.bit ?: 0) ?: return
         val prepared = if (nextFormat == null) prepareResize(width, height, fps)
             else prepareFormat(width, height, fps, nextFormat.target.bit)
+        if (nextFormat != null) TraceLog.event("display", "format_prepare",
+            "target" to nextFormat.target.bit, "tried" to nextFormat.tried,
+            "restoring" to nextFormat.restoring, "prepared" to prepared)
         if (!prepared) {
             if (nextFormat != null) {
                 // No write was sent. A local prepare failure leaves the old decoder intact.
@@ -279,7 +287,12 @@ internal class DisplaySession(
     private fun finishFormat(active: ActiveStreamSession, transaction: Change, applied: DisplayInventory?) {
         val actual = if (applied != null) transaction.target else VideoFormat.of(transaction.original.videoFormat)!!
         val failed = applied == null || transaction.restoring
-        if (failed) notice(if (applied == null && transaction.restoring) "画质恢复未确认" else "画质切换失败，保留原设置")
+        if (failed) notice(when {
+            applied == null && transaction.restoring -> "画质恢复未确认"
+            transaction.decoderFailed && transaction.wantedChroma == 444 ->
+                "手机未能显示 4:4:4，已恢复原画质"
+            else -> "画质切换失败，保留原设置"
+        })
         inventory = applied
         publish(active.copy(switchingDisplay = false, pendingChroma = null, pendingHdr = null,
             videoChroma = actual.chroma, videoFormat = actual.bit,
@@ -299,10 +312,17 @@ internal class DisplaySession(
         val active = session()
         val mode = active?.pendingResolution
         val chroma = active?.pendingChroma
+        val decoderFailed = change != null && formatFailed()
         val presented = finishResize(reply != null && (mode != null || chroma != null))
         if (active == null || (mode == null && chroma == null)) return
         val applied = reply.takeIf { presented }
-        val transaction = change
+        val transaction = change?.let { pending ->
+            TraceLog.event("display", "format_result", "target" to pending.target.bit,
+                "restoring" to pending.restoring, "rejected" to rejected,
+                "hostFormat" to (reply ?: unchanged)?.videoFormat, "presented" to presented,
+                "decoderFailed" to decoderFailed)
+            if (decoderFailed && !pending.restoring) pending.copy(decoderFailed = true) else pending
+        }
         change = null
         if (transaction != null) {
             // A transport error is ambiguous. Never probe another format until

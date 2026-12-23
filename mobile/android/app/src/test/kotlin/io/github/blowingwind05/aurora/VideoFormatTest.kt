@@ -115,15 +115,56 @@ class VideoFormatTest {
         assertTrue(barrier.prepare(size, VideoFormat.of(512)))
         assertTrue(barrier.arm(9, 20, size))
         assertEquals(ResizeBarrier.Input.RESTART, barrier.input(20, true, 512))
-        assertFalse(barrier.stalled(79, true))
-        assertTrue(barrier.stalled(80, true))
+        assertFalse(barrier.stalled(79))
+        assertTrue(barrier.stalled(80))
+        barrier.decoderFailed("a", true, listOf("a"))
         assertFalse(barrier.rejected)
         assertEquals(ResizeBarrier.Input.NEED_IDR, barrier.input(81, false, 512))
         assertEquals(ResizeBarrier.Input.RESTART, barrier.input(82, true, 512))
-        assertTrue(barrier.stalled(142, false))
+        assertTrue(barrier.stalled(142))
+        barrier.decoderFailed("a", false, listOf("a"))
         assertTrue(barrier.rejected)
         assertEquals(ResizeBarrier.Input.DROP, barrier.input(143, true, 512))
         assertNull(barrier.finish(true))
+    }
+
+    @Test fun adaptiveFailurePrefersAnotherComponentAndExhaustionIsScopedToOneSwitch() {
+        val barrier = ResizeBarrier()
+        val size = VideoSize(2560, 1440, 30)
+        val names = listOf("a", "b")
+        val bit = AuroraNative.VF_H265_REXT8_444
+        assertTrue(barrier.prepare(size, VideoFormat.of(bit)))
+        assertTrue(barrier.arm(1, 10, size))
+        for ((index, name) in listOf("a", "b", "a").withIndex()) {
+            assertEquals(name, barrier.remaining(names).first())
+            assertEquals(ResizeBarrier.Input.RESTART, barrier.input(10 + index, true, bit))
+            barrier.decoderFailed(name, index == 0, names)
+            assertEquals(index == 2, barrier.rejected)
+        }
+        assertEquals(ResizeBarrier.Input.DROP, barrier.input(13, true, bit))
+        assertNull(barrier.finish(false))
+        assertFalse(barrier.rejected)
+        assertEquals(names, barrier.remaining(names))
+    }
+
+    @Test fun realFrameFailureMovesToAnotherDecoderAtTheNextTaggedIdr() {
+        val size = VideoSize(2560, 1440, 30)
+        val barrier = ResizeBarrier()
+        val names = listOf("brokenStart", "hardware", "software")
+        val bit = AuroraNative.VF_H265_REXT8_444
+        assertTrue(barrier.prepare(size, VideoFormat.of(bit)))
+        assertTrue(barrier.arm(7, 10, size))
+        assertEquals(ResizeBarrier.Input.RESTART, barrier.input(10, true, bit))
+        barrier.startFailed(names.first())
+        barrier.decoderFailed("hardware", false, names)
+        assertFalse(barrier.rejected)
+        assertEquals(listOf("software"), barrier.remaining(names))
+        barrier.presented(10) { _, _ -> error("failed decoder acknowledged") }
+        assertEquals(ResizeBarrier.Input.NEED_IDR, barrier.input(11, false, bit))
+        assertEquals(ResizeBarrier.Input.RESTART, barrier.input(12, true, bit))
+        barrier.presented(12) { generation, frame -> generation == 7 && frame == 12 }
+        assertEquals(size, barrier.finish(true))
+        assertEquals(names, barrier.remaining(names))
     }
 
     @Test fun formatBarrierRequiresMatchingTaggedIdrAndSurfacePresentation() {

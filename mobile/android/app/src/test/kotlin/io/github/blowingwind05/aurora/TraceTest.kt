@@ -29,6 +29,31 @@ class TraceTest {
         assertEquals(0, output.size())
     }
 
+    @Test fun exportCountsHeaderAndKeepsWholeUtf8RecordsAcrossSegments() {
+        val archive = TraceArchive(temp.newFolder(), 10)
+        val header = "版本\n".encodeToByteArray()
+        listOf("old", "测试", "newest").forEach { archive.append(listOf(it)) }
+        fun export(room: Long) = ByteArrayOutputStream().also {
+            archive.writeTo(it, header, header.size + room)
+        }.toString("UTF-8")
+        assertEquals("版本\n测试\nnewest\n", export(14))
+        assertEquals("版本\nnewest\n", export(13))
+        assertEquals("版本\nnewest\n", export(7))
+        assertEquals("版本\n", export(6))
+        assertEquals("版本\n", export(0))
+    }
+
+    @Test fun legacySegmentsCannotOverflowExport() {
+        val archive = TraceArchive(temp.newFolder())
+        val row = "x".repeat(999)
+        repeat(3) { archive.append(List(1500) { row }) }
+        archive.append(listOf("latest"))
+        val output = ByteArrayOutputStream()
+        archive.writeTo(output, "Aurora\n".encodeToByteArray())
+        assertEquals(1_999_014, output.size())
+        assertTrue(output.toString("UTF-8").endsWith("latest\n"))
+    }
+
     @Test fun summarizesOnlyIdenticalSuccessfulPollsAndExpandsRecentEvidence() {
         val history = PollHistory()
         val rows = mutableListOf<String>()
