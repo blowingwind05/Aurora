@@ -72,6 +72,8 @@ public enum HostResolutionMode: String, CaseIterable, Codable, Sendable {
     case p1440 = "2K"
     case p2160 = "4K"
 
+    static let drawerOptions: [Self] = [.followHost, .p720, .p1080, .p1440]
+
     var preferenceKey: String {
         switch self {
         case .p720: return "1280x720"
@@ -222,16 +224,22 @@ public enum TouchInputMode: String, CaseIterable, Codable, Sendable {
     // Keep the persisted direct-touch key used by older profiles and UserDefaults.
     case directTouch = "多点直触 / Apple Pencil"
     case nativeTouch = "原生触控"
-    case gamingVkPlan = "游戏键鼠轮盘"
-    case virtualGamepad = "虚拟手柄"
+
+    // Retired virtual controls must not invalidate the rest of an old host profile.
+    static func saved(_ value: String?) -> Self {
+        if value == "直接触控" { return .directTouch }
+        return value.flatMap(Self.init(rawValue:)) ?? .touchpad
+    }
+
+    public init(from decoder: Decoder) throws {
+        self = Self.saved(try decoder.singleValueContainer().decode(String.self))
+    }
 
     public var shortLabel: String {
         switch self {
         case .touchpad: return "触控板"
         case .directTouch: return "直接触控"
         case .nativeTouch: return "原生触控"
-        case .gamingVkPlan: return "键鼠轮盘"
-        case .virtualGamepad: return "虚拟手柄"
         }
     }
 
@@ -240,10 +248,14 @@ public enum TouchInputMode: String, CaseIterable, Codable, Sendable {
         case .touchpad: return "非线性加速指针 + 双指滚轮 + 底部修饰键栏"
         case .directTouch: return "单指点击或拖动，鼠标定位到触摸位置"
         case .nativeTouch: return "原生 10 点触控 + Apple Pencil 压感与倾斜角映射"
-        case .gamingVkPlan: return "WASD 疾跑摇杆 + JSON 技能键位 (支持画布拖拽编辑)"
-        case .virtualGamepad: return "DualSense / Xbox 双摇杆 + 线性扳机 + 陀螺仪体感"
         }
     }
+}
+
+enum VirtualControlMode: String, CaseIterable, Sendable {
+    case off = "关闭"
+    case keys = "游戏键位"
+    case gamepad = "虚拟手柄"
 }
 
 public enum PrivacyProtectionMode: String, CaseIterable, Sendable {
@@ -362,48 +374,6 @@ public struct VkControlSpec: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
-public struct ExtendedKeyboardCatalog: Codable, Sendable {
-    public var layouts: [String: ExtendedKeyboardLayout]
-}
-
-public struct ExtendedKeyboardLayout: Codable, Equatable, Sendable {
-    public var title: String
-    public var rows: [[ExtendedKeySpec]]
-}
-
-public struct ExtendedKeySpec: Codable, Equatable, Sendable {
-    public var label: String
-    public var vk: Int
-    public var mod: Int
-    public var sticky: Bool
-    public var modBit: Int
-    public var text: String?
-    public var weight: Double
-
-    enum CodingKeys: String, CodingKey { case label, vk, mod, sticky, modBit, text, weight }
-
-    public init(label: String, vk: Int = 0, mod: Int = 0, sticky: Bool = false, modBit: Int = 0, text: String? = nil, weight: Double = 1.0) {
-        self.label = label
-        self.vk = vk
-        self.mod = mod
-        self.sticky = sticky
-        self.modBit = modBit
-        self.text = text
-        self.weight = weight
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        label = try c.decode(String.self, forKey: .label)
-        vk = try c.decodeIfPresent(Int.self, forKey: .vk) ?? 0
-        mod = try c.decodeIfPresent(Int.self, forKey: .mod) ?? 0
-        sticky = try c.decodeIfPresent(Bool.self, forKey: .sticky) ?? false
-        modBit = try c.decodeIfPresent(Int.self, forKey: .modBit) ?? 0
-        text = try c.decodeIfPresent(String.self, forKey: .text)
-        weight = try c.decodeIfPresent(Double.self, forKey: .weight) ?? 1.0
-    }
-}
-
 public enum AuroraVkPlanRepository {
     public static func loadBuiltInPresets() -> [VkPlanPreset] {
         if let url = Bundle.module.url(forResource: "default_vk_plans", withExtension: "json"),
@@ -413,16 +383,6 @@ public enum AuroraVkPlanRepository {
             return catalog.presets
         }
         return fallbackPresets
-    }
-
-    public static func loadKeyboards() -> [String: ExtendedKeyboardLayout] {
-        if let url = Bundle.module.url(forResource: "aurora_keyboards", withExtension: "json"),
-           let data = try? Data(contentsOf: url),
-           let catalog = try? JSONDecoder().decode(ExtendedKeyboardCatalog.self, from: data),
-           !catalog.layouts.isEmpty {
-            return catalog.layouts
-        }
-        return fallbackKeyboards
     }
 
     public static func exportPresetJSON(_ preset: VkPlanPreset) -> String {
@@ -452,46 +412,6 @@ public enum AuroraVkPlanRepository {
         ),
     ]
 
-    public static let fallbackKeyboards: [String: ExtendedKeyboardLayout] = [
-        "windows": ExtendedKeyboardLayout(
-            title: "Windows 全键盘",
-            rows: [[
-                ExtendedKeySpec(label: "Esc", vk: 27),
-                ExtendedKeySpec(label: "Tab", vk: 9),
-                ExtendedKeySpec(label: "Win", vk: 91, sticky: true, modBit: 8),
-                ExtendedKeySpec(label: "Ctrl", vk: 17, sticky: true, modBit: 2),
-                ExtendedKeySpec(label: "Alt", vk: 18, sticky: true, modBit: 4),
-                ExtendedKeySpec(label: "Shift", vk: 16, sticky: true, modBit: 1),
-                ExtendedKeySpec(label: "Del", vk: 46),
-                ExtendedKeySpec(label: "Enter", vk: 13, weight: 1.4),
-            ]]
-        ),
-        "macos": ExtendedKeyboardLayout(
-            title: "macOS 快捷键",
-            rows: [[
-                ExtendedKeySpec(label: "Esc", vk: 27),
-                ExtendedKeySpec(label: "⌘Space", vk: 32, mod: 8),
-                ExtendedKeySpec(label: "⌘Tab", vk: 9, mod: 8),
-                ExtendedKeySpec(label: "⌘C", vk: 67, mod: 8),
-                ExtendedKeySpec(label: "⌘V", vk: 86, mod: 8),
-                ExtendedKeySpec(label: "⌘Z", vk: 90, mod: 8),
-                ExtendedKeySpec(label: "Return", vk: 13, weight: 1.4),
-            ]]
-        ),
-        "terminal": ExtendedKeyboardLayout(
-            title: "极客终端",
-            rows: [[
-                ExtendedKeySpec(label: "Esc", vk: 27),
-                ExtendedKeySpec(label: "Tab", vk: 9),
-                ExtendedKeySpec(label: "Ctrl+C", vk: 67, mod: 2),
-                ExtendedKeySpec(label: "tmux ^B", vk: 66, mod: 2),
-                ExtendedKeySpec(label: "|", text: "|"),
-                ExtendedKeySpec(label: "~", text: "~"),
-                ExtendedKeySpec(label: "↑", vk: 38),
-                ExtendedKeySpec(label: "↓", vk: 40),
-            ]]
-        ),
-    ]
 }
 
 // MARK: - Device, Apps, Sidecar Tools & Active Session
@@ -574,6 +494,8 @@ public struct AuroraDevice: Identifiable, Equatable, Sendable {
     public let id: String
     public var name: String
     public var platform: String
+    var isMacHost: Bool { ["mac", "macos", "darwin"].contains(platform.lowercased()) }
+    var isWindowsHost: Bool { platform.lowercased() == "windows" }
     public var online: Bool
     public var canStream: Bool
     public var lanAddress: String?
@@ -759,10 +681,11 @@ public struct ActiveStreamSession: Equatable, Sendable {
         preference == .nativeTouch && !nativeTouchAvailable ? .directTouch : preference
     }
 
-    var inputModeRows: [[TouchInputMode]] {
-        let modes = TouchInputMode.allCases.filter { $0 != .nativeTouch || nativeTouchAvailable }
-        return stride(from: 0, to: modes.count, by: 2).map { Array(modes.dropFirst($0).prefix(2)) }
+    var inputModes: [TouchInputMode] {
+        TouchInputMode.allCases.filter { $0 != .nativeTouch || nativeTouchAvailable }
     }
+
+    let virtualControls: VirtualControlMode = .off
     // Control requests always use this playback's pinned endpoint. Keep LAN
     // and tailnet discovery addresses intact for subsequent path comparisons.
     var controlHost: String?
@@ -1029,8 +952,6 @@ public struct ActiveStreamSession: Equatable, Sendable {
     public var panOffset: CGSize
     public var audioMuted: Bool
     public var extendedKeyboardVisible: Bool
-    public var activeKeyboardKey: String
-    public var stickyModifiers: Int
     public var editingVkLayout: Bool
     public var activeWheelMask: UInt8
 
@@ -1075,8 +996,6 @@ public struct ActiveStreamSession: Equatable, Sendable {
         self.panOffset = .zero
         self.audioMuted = false
         self.extendedKeyboardVisible = false
-        self.activeKeyboardKey = device.platform.caseInsensitiveCompare("macOS") == .orderedSame ? "macos" : "windows"
-        self.stickyModifiers = 0
         self.editingVkLayout = false
         self.activeWheelMask = 0
     }

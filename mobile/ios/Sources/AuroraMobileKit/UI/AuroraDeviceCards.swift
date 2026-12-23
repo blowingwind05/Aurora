@@ -12,7 +12,12 @@ struct DevicesView: View {
                        refresh: store.refreshDevices)
 
             if let message = store.home.phase.message {
-                ForEach(Array(store.home.cards.enumerated()), id: \.offset) { _, card in
+                if store.home.phase == .discovering, store.confirmedHomeAccount != nil {
+                    ForEach(store.devices.filter { store.home.liveLANKeys[$0.id] != nil }) { device in
+                        DeviceCardView(store: store, device: device) { onPorts(device) }
+                    }
+                }
+                ForEach(Array(store.home.remainingCards.enumerated()), id: \.offset) { _, card in
                     VStack(spacing: 0) {
                         DeviceCover(name: card.name, wallpaper: card.wallpaper, online: false,
                                     image: store.coverImage(card.coverKey), waiting: store.waitingForCover(card.coverKey))
@@ -25,7 +30,7 @@ struct DevicesView: View {
                         }.padding(3).accessibilityHidden(true)
                     }.padding(1).homeCard(radius: 14)
                 }
-                if !store.home.refreshingCards {
+                if !store.home.refreshingCards && store.home.liveLANKeys.isEmpty {
                     ProgressView(message).frame(maxWidth: .infinity).padding()
                 }
             } else if store.home.phase == .signedOut {
@@ -98,6 +103,9 @@ private struct DeviceCardView: View {
         let key = store.coverKey(for: device)
         return DeviceCover(name: device.name, wallpaper: device.wallpaperId, online: device.online,
                            image: store.coverImage(key), waiting: store.waitingForCover(key))
+            .task(id: key) {
+                if store.home.liveLANKeys[device.id] == key { await store.loadStartupCover(key) }
+            }
     }
 
     private func tool(_ name: String, _ icon: HomeIcon, enabled: Bool, action: @escaping () -> Void) -> some View {

@@ -135,6 +135,10 @@ func sanitizeMobileEnv(cleanRoot string) {
 }
 
 func NewMobileTailnetManager(rootDir, deviceModel string) (*MobileTailnetManager, error) {
+	return newMobileTailnetManager(rootDir, deviceModel, time.Now())
+}
+
+func newMobileTailnetManager(rootDir, deviceModel string, started time.Time) (*MobileTailnetManager, error) {
 	if !filepath.IsAbs(rootDir) {
 		return nil, errors.New("rootDir must be an absolute path")
 	}
@@ -147,21 +151,21 @@ func NewMobileTailnetManager(rootDir, deviceModel string) (*MobileTailnetManager
 
 	sanitizeMobileEnv(cleanRoot)
 	ctx, cancel := context.WithCancel(context.Background())
-	var events *pathEvents
-	if runtime.GOOS == "android" {
-		events = &pathEvents{}
-	}
 	m := &MobileTailnetManager{
-		events:  events,
 		rootDir: cleanRoot,
 		ctx:     ctx,
 		cancel:  cancel,
-		nodeStarter: func(ctx context.Context, dir string) *embeddedNode {
-			if events != nil {
-				return startLoggedNode(ctx, dir, mobileHostname(deviceModel), events.logf)
-			}
-			return startNamedNode(ctx, dir, mobileHostname(deviceModel))
-		},
+	}
+	m.nodeStarter = func(ctx context.Context, dir string) *embeddedNode {
+		if runtime.GOOS == "android" {
+			// A switched-out node may still log during shutdown. Bind its
+			// callbacks to its own queue, never the replacement profile.
+			q := newPathEvents(started)
+			started = time.Time{}
+			m.events = q
+			return startLoggedNode(ctx, dir, mobileHostname(deviceModel), q.logf, q.startup)
+		}
+		return startNamedNode(ctx, dir, mobileHostname(deviceModel))
 	}
 	if err := m.loadIndexLocked(); err != nil {
 		cancel()
@@ -397,6 +401,12 @@ func (m *MobileTailnetManager) handleRPC(ctx context.Context, method string, par
 			"peers": peers,
 		}
 		if m.events != nil {
+			if !m.events.ready.Load() && st.BackendState == ipn.Running.String() {
+				m.events.startup("startup_running", time.Time{})
+				if m.activeNode.snapshot.Load() != nil {
+					m.events.startup("startup_snapshot", time.Time{})
+				}
+			}
 			status["pathEvents"] = m.events.drain(st)
 		}
 		return status, nil

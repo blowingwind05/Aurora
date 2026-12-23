@@ -5,6 +5,7 @@ import SwiftUI
 struct StreamIcon: View {
     enum Symbol {
         case sliders, monitor, pointer, touch, nativeTouch, grid, gamepad, volume, mute, privacy, shield
+        case pencil, trash, chevronDown
         case signal, keyboard, logout, next, back, close, plus, image, lock, key, clipboard
     }
 
@@ -17,10 +18,19 @@ struct StreamIcon: View {
     }
 
     var body: some View {
-        drawing.applying(CGAffineTransform(scaleX: size / 24, y: size / 24))
-            .stroke(style: StrokeStyle(lineWidth: size / 12, lineCap: .round, lineJoin: .round))
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        Group {
+            if symbol == .nativeTouch {
+                // Bootstrap Icons microsoft.svg (MIT, Resources/Bootstrap-Icons-LICENSE.txt).
+                let side = size * 15 / 19
+                drawing.applying(CGAffineTransform(scaleX: side / 16, y: side / 16))
+                    .fill().frame(width: side, height: side)
+            } else {
+                drawing.applying(CGAffineTransform(scaleX: size / 24, y: size / 24))
+                    .stroke(style: StrokeStyle(lineWidth: size / 12, lineCap: .round, lineJoin: .round))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 
     private var drawing: Path {
@@ -49,8 +59,10 @@ struct StreamIcon: View {
         case .pointer:
             box(3, 4, 18, 16, 4); line(3, 15, (21, 15)); line(12, 15, (12, 20))
         case .nativeTouch:
-            dot(7, 8, 4); dot(17, 15, 4)
-            dot(7, 8, 0.6); dot(17, 15, 0.6)
+            for x in [CGFloat.zero, 8.538] {
+                p.addRect(CGRect(x: x, y: 0, width: 7.462, height: 7.19))
+                p.addRect(CGRect(x: x, y: 8.211, width: 7.462, height: 7.789))
+            }
         case .touch:
             line(8, 14, (8, 4)); curve(11, 4, 9.5, 0); line(11, 4, (11, 11))
             line(11, 7); curve(14, 7, 12.5, 3); line(14, 7, (14, 11))
@@ -90,6 +102,33 @@ struct StreamIcon: View {
         case .next: line(9, 6, (15, 12), (9, 18))
         case .back: line(15, 6, (9, 12), (15, 18))
         case .close: line(6, 6, (18, 18)); line(6, 18, (18, 6))
+        // Lucide pencil, trash and chevron-down on the original 24 point grid.
+        case .chevronDown: line(6, 9, (12, 15), (18, 9))
+        case .trash:
+            line(10, 11, (10, 17)); line(14, 11, (14, 17))
+            line(19, 6, (19, 20))
+            curve(17, 22, 19, 22)
+            p.addLine(to: CGPoint(x: 7, y: 22))
+            curve(5, 20, 5, 22)
+            p.addLine(to: CGPoint(x: 5, y: 6))
+            line(3, 6, (21, 6))
+            line(8, 6, (8, 4))
+            curve(10, 2, 8, 2)
+            p.addLine(to: CGPoint(x: 14, y: 2))
+            curve(16, 4, 16, 2)
+            p.addLine(to: CGPoint(x: 16, y: 6))
+        case .pencil:
+            p.move(to: CGPoint(x: 21.174, y: 6.812))
+            p.addArc(center: CGPoint(x: 19.181, y: 4.8185), radius: 2.819,
+                     startAngle: .degrees(45), endAngle: .degrees(-135), clockwise: true)
+            p.addLine(to: CGPoint(x: 3.842, y: 16.174))
+            curve(3.342, 17.004, 3.48, 16.54)
+            p.addLine(to: CGPoint(x: 2.021, y: 21.356))
+            curve(2.644, 21.978, 1.81, 22.19)
+            p.addLine(to: CGPoint(x: 6.997, y: 20.658))
+            curve(7.827, 20.161, 7.46, 20.52)
+            p.closeSubpath()
+            line(15, 5, (19, 9))
         case .plus: line(5, 12, (19, 12)); line(12, 5, (12, 19))
         case .signal:
             line(4, 20, (4, 18)); line(9, 20, (9, 15)); line(14, 20, (14, 11)); line(19, 20, (19, 6))

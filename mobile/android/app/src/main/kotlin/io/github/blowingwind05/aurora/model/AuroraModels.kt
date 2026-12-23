@@ -83,14 +83,20 @@ enum class TouchInputMode(val label: String, val shortLabel: String, val subtitl
     GamingVkPlan("游戏键位", "游戏", "WASD 轮盘与自定义游戏按键"),
     VirtualGamepad("虚拟手柄", "手柄", "标准双摇杆手柄布局");
 
-    fun effective(nativeAvailable: Boolean) =
-        if (this == NativeTouch && !nativeAvailable) DirectTouch else this
+    // Legacy overlay identifiers are not pointer modes. Keep their layout data
+    // independent of the preference selected for a host.
+    fun effective(nativeAvailable: Boolean) = when {
+        this !in defaultModes -> Touchpad
+        this == NativeTouch && !nativeAvailable -> DirectTouch
+        else -> this
+    }
 
     companion object {
-        fun sessionModes(nativeAvailable: Boolean) = entries.filter { it != NativeTouch || nativeAvailable }
+        val defaultModes = listOf(Touchpad, DirectTouch, NativeTouch)
+        fun sessionModes(nativeAvailable: Boolean) = defaultModes.filter { it != NativeTouch || nativeAvailable }
 
         fun fromLabel(label: String?): TouchInputMode =
-            if (label == "触屏直连") DirectTouch else entries.firstOrNull { it.label == label || it.shortLabel == label } ?: Touchpad
+            if (label == "触屏直连") DirectTouch else defaultModes.firstOrNull { it.label == label || it.shortLabel == label } ?: Touchpad
     }
 }
 
@@ -175,6 +181,18 @@ data class SunshineAppEntry(
 // Both official desktop hosts ship the same image. Keep the asset contract covered in tests.
 val AuroraDesktop = SunshineAppEntry(881448767, "桌面", "完整桌面远控", isDesktop = true)
 
+internal enum class HostPlatform(val defaultKeyboard: String) {
+    Windows("windows"), Mac("macos"), Other("windows");
+
+    companion object {
+        fun from(platform: String): HostPlatform = when (platform.lowercase()) {
+            "windows" -> Windows
+            "mac", "macos", "darwin" -> Mac
+            else -> Other
+        }
+    }
+}
+
 data class AuroraDevice(
     val id: String,
     val name: String,
@@ -207,6 +225,7 @@ data class AuroraDevice(
         RemoteDisplay(id = "primary", name = "主显示器", width = 1920, height = 1080),
     ),
 ) {
+    internal val hostPlatform = HostPlatform.from(platform)
     private val features get() = AuroraNative.videoFeatures(serverCodecModeSupport)
     val hostSupportsHevc get() = features and 1 != 0
     val hostSupportsAv1 get() = features and 2 != 0
@@ -360,8 +379,6 @@ data class ActiveStreamSession(
     val panX: Float = 0f,
     val panY: Float = 0f,
     val extendedKeyboardVisible: Boolean = false,
-    val activeKeyboardKey: String = if (device.platform.equals("macOS", ignoreCase = true)) "macos" else "windows",
-    val stickyModifiers: Int = 0, // Bitmask: 1=Shift, 2=Ctrl, 4=Alt, 8=Meta
     val editingVkLayout: Boolean = false,
     val vkOpacity: Float = 0.80f,
     val activeWheelMask: Int = 0,
@@ -382,6 +399,8 @@ data class ActiveStreamSession(
 
     val selectedResolution get() = choices.resolution ?: pendingResolution ?: hostProfile.resolutionMode
     val selectedFps get() = choices.fps ?: pendingFps ?: hostProfile.fps
+    val windowsHost get() = device.hostPlatform == HostPlatform.Windows
+    fun nativeTouchEnabled(advertised: Boolean) = windowsHost && advertised && !watchOnly
     val selectedHdr get() = choices.hdr ?: pendingHdr ?: metrics.hdrActive
     val selectedChroma get() = choices.chroma ?: pendingChroma ?: videoChroma
     val selectedAdaptive get() = choices.adaptive ?: (hostProfile.adaptiveBitrate != changingAdaptive)
@@ -439,7 +458,6 @@ data class AuroraUiState(
 
     // Virtual Keymaps (`vkplan`) & Extended Keyboards
     val vkPresets: List<VkPlanPreset> = AuroraVkPlanRepository.fallbackPresets(),
-    val keyboardLayouts: Map<String, ExtendedKeyboardLayout> = AuroraVkPlanRepository.fallbackKeyboards(),
 
     // Real Sidecar Productivity States (`AuroraAgent` + `tsnet` — zero fake history!)
     val terminalSessionId: String? = null,

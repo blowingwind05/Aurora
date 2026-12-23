@@ -4,5 +4,6 @@
 
 #include "../../../../core/include/aurora_core.h"
 #include "aurora_ios_av1.h"
+#include "aurora_ios_keyboard.h"
 
 #endif /* AURORA_IOS_CORE_SHIM_H */

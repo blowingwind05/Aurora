@@ -62,11 +62,11 @@ int main(void) {
     assert(!network.poor);
     now = 0;
     assert(!strcmp(aurora_ml_path_label(NULL, 0, 0), "Tailscale"));
-    assert(!strcmp(aurora_ml_path_label("derp", 100, 200), "DERP"));
-    assert(!strcmp(aurora_ml_path_label("direct", 3100, 3300), "P2P"));
-    assert(!strcmp(aurora_ml_path_label("derp", 200, 3400), "P2P"));
+    assert(!strcmp(aurora_ml_path_label("derp", 100, 200), u8"Tailscale \u00b7 DERP"));
+    assert(!strcmp(aurora_ml_path_label("direct", 3100, 3300), u8"Tailscale \u00b7 P2P"));
+    assert(!strcmp(aurora_ml_path_label("derp", 200, 3400), u8"Tailscale \u00b7 P2P"));
     assert(!strcmp(aurora_ml_path_label(NULL, 0, 11300), "Tailscale"));
-    assert(!strcmp(aurora_ml_path_label("direct", 12100, 12200), "P2P"));
+    assert(!strcmp(aurora_ml_path_label("direct", 12100, 12200), u8"Tailscale \u00b7 P2P"));
     for (int i = 0; i < 60; i++) deliver(i * 1001 / 60, 0);
     assert(!aurora_ml_get_receive_stats(&fps, &rate));
     assert(!aurora_ml_adaptive_target(NULL, 0, 20000));

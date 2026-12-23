@@ -20,7 +20,7 @@ public:
     bool hasPendingAudioGainWrite() const { return writingAudioGain_ || queuedAudioGain_ || verifyingAudioGain_; }
     bool busy() const { return !safetyRequest_.isNull() || !audioGainRequest_.isNull(); }
     bool needsService() const { return busy() || safetyRefresh_.isActive() || audioGainRefresh_.isActive() ||
-        safetyMessageTimer_.isActive() || audioGainMessageTimer_.isActive(); }
+        sasMessageTimer_.isActive() || safetyMessageTimer_.isActive() || audioGainMessageTimer_.isActive(); }
     bool matches(Channel channel, const QUuid &token) const;
     void initializePreferences(const QJsonObject &preferences);
     void refresh();
@@ -38,6 +38,8 @@ signals:
 
 private:
     bool startSessionSafety(Stream::SessionSafetyAction action);
+    void requestSas();
+    void setSasMessage(const QString &message);
     void retryUnconfirmedSessionSafety();
     bool sendPendingSafetyChange();
     bool startSafetyCommand(Channel channel, QUuid &request, Stream::SessionSafetyAction action,
@@ -64,6 +66,8 @@ private:
     StreamSession::SafetyReadBackoff audioGainReadBackoff_;
     bool safetyConfirmed_ = false;
     QMap<QString, StreamSession::SafetyChange> safetyChanges_;
+    QString sasMessage_;
+    QTimer sasMessageTimer_{this};
     QString safetyMessage_;
     QTimer safetyMessageTimer_{this};
     QUuid audioGainRequest_;

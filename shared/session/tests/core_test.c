@@ -249,6 +249,15 @@ static void test_privacy_session(void) {
 }
 
 static void test_safety_decisions(void) {
+    const char sas_query[] = "session=0123456789abcdef0123456789abcdef&action=sas";
+    aurora_safety_request_t one_shot = {0};
+    assert(aurora_safety_action_valid("sas", 3));
+    assert(!aurora_safety_action_valid("sas\0", 4));
+    assert(!aurora_safety_action_valid("sas&action=sas", 14));
+    assert(aurora_safety_request(sas_query, sizeof(sas_query) - 1, &one_shot));
+    assert(one_shot.option == AURORA_SAFETY_SAS && one_shot.target == 0);
+    assert(!aurora_safety_action(AURORA_SAFETY_SAS, 1, NULL));
+    assert(!aurora_safety_request(sas_query, sizeof(sas_query), &one_shot));
     for (int i = 0; i < 3; ++i) {
         const aurora_safety_option_t *s = &aurora_safety_switches[i];
         assert(aurora_safety_action_valid(s->enable, strlen(s->enable)));
@@ -555,6 +564,10 @@ static void test_presence_catalog(void) {
 }
 
 static void test_route_planning(void) {
+    assert(!strcmp(aurora_tailnet_path_label(AURORA_PATH_DIRECT), u8"Tailscale \u00b7 P2P"));
+    assert(!strcmp(aurora_tailnet_path_label(AURORA_PATH_DERP), u8"Tailscale \u00b7 DERP"));
+    assert(!strcmp(aurora_tailnet_path_label(AURORA_PATH_PEER_RELAY), u8"Tailscale \u00b7 Peer Relay"));
+    assert(!strcmp(aurora_tailnet_path_label(AURORA_PATH_UNKNOWN), "Tailscale"));
     aurora_path_history_t history = {0};
     assert(aurora_path_observe(&history, "derp", 4, 0, 10));
     assert(aurora_path_observe(&history, "direct", 6, 3000, 3500));

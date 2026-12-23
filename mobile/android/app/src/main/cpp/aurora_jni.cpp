@@ -533,14 +533,16 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeSendKey(
 
 JNIEXPORT jint JNICALL
 Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeSendUtf8(
-    JNIEnv* env, jobject, jstring text
+    JNIEnv* env, jobject, jbyteArray text
 ) {
-    if (!text) return -1;
-    const char* utf8 = env->GetStringUTFChars(text, nullptr);
-    size_t len = utf8 ? std::strlen(utf8) : 0;
-    int rc = aurora_ml_send_utf8(utf8, len);
-    if (utf8) env->ReleaseStringUTFChars(text, utf8);
-    return (jint)rc;
+    // The wire protocol expects standard UTF-8, not JNI modified UTF-8.
+    const jsize size = text ? env->GetArrayLength(text) : 0;
+    if (size <= 0) return -1;
+    jbyte* bytes = env->GetByteArrayElements(text, nullptr);
+    if (!bytes) return -1;
+    const int rc = aurora_ml_send_utf8(reinterpret_cast<const char*>(bytes), size);
+    env->ReleaseByteArrayElements(text, bytes, JNI_ABORT);
+    return static_cast<jint>(rc);
 }
 
 JNIEXPORT jint JNICALL

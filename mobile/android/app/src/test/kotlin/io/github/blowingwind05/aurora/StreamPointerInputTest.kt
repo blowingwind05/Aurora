@@ -20,9 +20,14 @@ class StreamPointerInputTest {
         assertEquals(TouchInputMode.NativeTouch, preferred)
         assertEquals(TouchInputMode.DirectTouch, preferred.effective(false))
         assertEquals(preferred, preferred.effective(true))
-        assertEquals(preferred, TouchInputMode.sessionModes(true)[2])
-        assertEquals(listOf(TouchInputMode.Touchpad, TouchInputMode.DirectTouch,
-            TouchInputMode.GamingVkPlan, TouchInputMode.VirtualGamepad), TouchInputMode.sessionModes(false))
+        val base = listOf(TouchInputMode.Touchpad, TouchInputMode.DirectTouch)
+        assertEquals(base + preferred, TouchInputMode.defaultModes)
+        assertEquals(base + preferred, TouchInputMode.sessionModes(true))
+        assertEquals(base, TouchInputMode.sessionModes(false))
+        for (old in listOf("游戏键位", "虚拟手柄", "游戏", "手柄", "GamingVkPlan", "VirtualGamepad")) {
+            assertEquals(TouchInputMode.Touchpad, TouchInputMode.fromLabel(old))
+        }
+        assertEquals(TouchInputMode.DirectTouch, TouchInputMode.fromLabel("触屏直连"))
     }
 
     @Test fun trackpadTargetsTheDrawnTipWithoutAccumulatingHostMotion() {

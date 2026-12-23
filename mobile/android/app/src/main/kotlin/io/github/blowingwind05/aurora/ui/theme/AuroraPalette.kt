@@ -97,6 +97,14 @@ object AuroraColors {
     val ConnectionCancelFill = White.copy(alpha = .10f)
     val ConnectionCancelText = White.copy(alpha = .82f)
     val KeyboardSurface = Paper.copy(alpha = .96f)
+    val KeyboardShadow = StreamStageBg.copy(alpha = 0.267f)
+    val KeySurface = Paper
+    val KeyOutline = Color(0xFFC6D1E0)
+    val KeyDown = KeyOutline
+    val KeySelected = PresetSelectedFill
+    val KeyAuxiliary = Line
+    val KeyDanger = DestructiveRowText
+    val KeyHint = StreamChevron
     val TerminalOutput = StreamSecondaryText
     val TerminalInput = StreamRailBg
     val TerminalInputText = StreamText

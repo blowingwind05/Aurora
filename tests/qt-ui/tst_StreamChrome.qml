@@ -114,7 +114,7 @@ Item {
                 { id: "pending", name: "远端显示器 3", ready: false }
             ]
             chrome.activeDisplayId = "main"
-            chrome.connectionMetrics = ({ fps: "不使用", latency: "12 ms", frameRate: "59.9 fps", networkLoss: "0%", networkPath: "Tailscale · DERP 中继" })
+            chrome.connectionMetrics = ({ fps: "不使用", latency: "12 ms", frameRate: "59.9 fps", networkLoss: "0%", networkPath: "Tailscale · DERP" })
             chrome.preferences = ({
                 resolution: { value: "1920x1080", writable: true, options: [
                     {value: "1280x720", label: "720p"}, {value: "1920x1080", label: "1080p"},
@@ -188,9 +188,9 @@ Item {
             click("connectionStatus")
             tryCompare(chrome, "panelKind", "connection")
             compare(lookup("metric:接收帧率").text, "59.9 fps")
-            compare(lookup("metric:连接路径").text, "Tailscale · DERP 中继")
-            chrome.connectionMetrics = Object.assign({}, chrome.connectionMetrics, {networkPath: "Tailscale · P2P 直连", adaptiveKbps: 8500})
-            tryVerify(function() { return lookup("metric:连接路径").text === "Tailscale · P2P 直连" })
+            compare(lookup("metric:连接路径").text, "Tailscale · DERP")
+            chrome.connectionMetrics = Object.assign({}, chrome.connectionMetrics, {networkPath: "Tailscale · P2P", adaptiveKbps: 8500})
+            tryVerify(function() { return lookup("metric:连接路径").text === "Tailscale · P2P" })
             compare(lookup("metric:自适应目标").text, "8.5 Mbps")
             compare(lookup("metric:网络丢帧").text, "0%")
             compare(findChild(chrome, "metric:平均解码耗时"), null)

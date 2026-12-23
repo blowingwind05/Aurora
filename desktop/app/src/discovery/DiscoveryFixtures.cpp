@@ -63,6 +63,7 @@ void catalog()
     auto b = peer("b", "New", Far6);
     auto c = peer("c", "Other", QHostAddress("100.64.4.9"));
     b.online = false;
+    CHECK(schedule.update({}, 0).desktops.isEmpty());
     auto first = schedule.update({a, b, phone}, 0);
     CHECK(first.desktops.size() == 1 && first.phones.size() == 1 && !schedule.waiting());
     b.online = true;

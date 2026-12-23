@@ -265,9 +265,11 @@ void arguments(const QString &directory)
     const auto fresh = stream.read();
     CHECK(args(fresh).join('|') == "--absolute-mouse|--no-quit-after");
     CHECK(args(fresh, true, false).join('|') == "--absolute-mouse|--display-mode|windowed|--no-quit-after");
-    CHECK(args(fresh, false, true).join('|') == "--absolute-mouse|--no-frame-pacing|--keep-awake|--no-quit-after|--video-codec|auto|--video-decoder|auto|--vsync");
+    CHECK(Aurora::Stream::engineArguments({{"capture-system-keys", "never"}}, false, true)
+              .join('|').contains("--capture-system-keys|never|"));
+    CHECK(args(fresh, false, true).join('|') == "--absolute-mouse|--capture-system-keys|always|--no-frame-pacing|--keep-awake|--no-quit-after|--video-codec|auto|--video-decoder|auto|--vsync");
     CHECK(args(fresh, true, true).join('|') ==
-          "--absolute-mouse|--display-mode|windowed|--no-frame-pacing|--keep-awake|--no-quit-after|--video-codec|auto|--video-decoder|auto|--vsync");
+          "--absolute-mouse|--capture-system-keys|always|--display-mode|windowed|--no-frame-pacing|--keep-awake|--no-quit-after|--video-codec|auto|--video-decoder|auto|--vsync");
     CHECK(!QFileInfo::exists(directory));
 
     CHECK(QDir().mkpath(directory));
@@ -278,7 +280,7 @@ void arguments(const QString &directory)
     writeFile(path, saved);
     const auto base = stream.read();
     const auto baseArgs = args(base, true, true).join('|');
-    CHECK(baseArgs == "--absolute-mouse|--display-mode|borderless|--fps|30|--no-frame-pacing|--hdr|"
+    CHECK(baseArgs == "--absolute-mouse|--capture-system-keys|always|--display-mode|borderless|--fps|30|--no-frame-pacing|--hdr|"
                        "--no-keep-awake|--no-quit-after|--resolution|3840x2160|--video-codec|auto|--video-decoder|auto|--no-vsync");
     CHECK(base.value("bitrate") == "40000");
     CHECK(base.value("video-decoder") == "auto" && base.value("frame-pacing") == "on");

@@ -98,12 +98,24 @@ let streamBitrate = 25;
 let streamInput = '触控板';
 let virtualControls = '关闭';
 const previewHost = new URLSearchParams(location.hash.slice(1));
-const nativeTouch = (previewHost.get('host') || 'windows').toLowerCase() === 'windows' &&
-  previewHost.get('touch') !== '0';
-app.querySelector('[data-stream-input="原生触控"]').hidden = !nativeTouch;
-if (previewHost.get('host') === 'mac') {
-  app.querySelectorAll('[data-key^="Win+"], [data-key="Ctrl+Alt+Del"]').forEach(key => { key.hidden = true; });
+let nativeTouch;
+const hostPicker = document.querySelector('[data-preview-host]');
+const remoteKeys = createKeyboard(kbdDock, () => { if (orb.dataset.dock) parkOrb(); });
+hostPicker.addEventListener('change', () => {
+  const params = new URLSearchParams(location.hash.slice(1));
+  params.set('host', hostPicker.value);
+  applyHostKeyboard(params);
+  if (!nativeTouch && streamInput === '原生触控') setStreamInputMode('直接触控');
+});
+function applyHostKeyboard(params) {
+  const host = (params.get('host') || 'windows').toLowerCase();
+  const mac = ['mac', 'macos', 'darwin'].includes(host);
+  nativeTouch = host === 'windows' && params.get('touch') !== '0';
+  app.querySelector('[data-stream-input="原生触控"]').hidden = !nativeTouch;
+  hostPicker.value = mac ? 'mac' : host;
+  remoteKeys.setHost(host);
 }
+applyHostKeyboard(previewHost);
 let streamPrivacy = '关闭';
 let drawerPage = 'main';
 let drawerCloseTimer;
@@ -131,6 +143,7 @@ function connectPreview(step = null) {
 startupScreen.querySelector('button').addEventListener('click', () => navigate('devices'));
 
 function navigate(view) {
+  if (!kbdDock.hidden) toggleKeyboardDock(false);
   clearInterval(startupTimer);
   startupScreen.hidden = true;
   closeSheet();
@@ -527,6 +540,7 @@ new ResizeObserver(() => {
    COMPACT RIGHT-SLIDE DRAWER (All Stream Controls Live Here Directly)
    ===================================================================== */
 function openDrawer(page = 'menu', immediate = false) {
+  if (!kbdDock.hidden) toggleKeyboardDock(false);
   clearTimeout(orbStowTimer);
   clearTimeout(drawerCloseTimer);
   drawerPage = page === 'main' ? 'menu' : page;
@@ -837,14 +851,17 @@ function setVirtualControls(mode) {
   updateMenuSummaries();
 }
 
-function toggleKeyboardDock(force) {
-  const next = typeof force === 'boolean' ? force : kbdDock.hidden;
+function toggleKeyboardDock(force, tab = 'ime') {
+  const next = force ?? kbdDock.hidden;
+  if (next) closeDrawer(true);
   kbdDock.hidden = !next;
-  if (orb.dataset.dock) parkOrb();
-  app.querySelector('[data-keyboard-state]').textContent = next ? '已展开' : '已收起';
   if (next) {
-    closeDrawer();
-    kbdDock.querySelector('[aria-selected="true"]').focus({ preventScroll: true });
+    remoteKeys.select(tab);
+    if (document.activeElement === orb && orb.matches(':focus-visible')) kbdDock.querySelector('[aria-selected="true"]').focus({ preventScroll: true });
+  } else {
+    remoteKeys.release();
+    if (kbdDock.contains(document.activeElement)) orb.focus({ preventScroll: true });
+    if (orb.dataset.dock) parkOrb();
   }
 }
 
@@ -1149,16 +1166,6 @@ app.querySelector('[data-save]').addEventListener('click', () => {
   message('样式已保存到书房主机');
 });
 
-// Keyboard dock & touch overlay key feedback
-app.querySelectorAll('[data-kbd-tab]').forEach(btn => btn.addEventListener('click', () => {
-  app.querySelectorAll('[data-kbd-tab]').forEach(b => b.setAttribute('aria-selected', String(b === btn)));
-  app.querySelectorAll('[data-kbd-panel]').forEach(p => { p.hidden = p.dataset.kbdPanel !== btn.dataset.kbdTab; });
-}));
-app.querySelector('[data-kbd-ime]').addEventListener('click', () => message('唤起系统输入法'));
-app.querySelectorAll('.kbd-key.sticky').forEach(btn => btn.addEventListener('click', () => {
-  btn.setAttribute('aria-pressed', String(btn.getAttribute('aria-pressed') !== 'true'));
-}));
-
 // Initialize
 renderVolume();
 selectWallpaper(savedWallpaper);
@@ -1171,6 +1178,8 @@ function applyHash() {
   const hash = location.hash.slice(1);
   if (!hash) return;
   const params = new URLSearchParams(hash);
+  applyHostKeyboard(params);
+  if (!nativeTouch && streamInput === '原生触控') setStreamInputMode('直接触控');
   if (params.get('form')) {
     app.dataset.form = params.get('form');
     document.querySelectorAll('button[data-form]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.form === app.dataset.form)));
@@ -1190,7 +1199,7 @@ function applyHash() {
     const target = requested === 'privacy' ? 'safety' : requested;
     openDrawer(drawerPages.some(panel => panel.dataset.drawerPage === target) ? target : 'menu', true);
   }
-  if (params.get('kbd') === '1') toggleKeyboardDock(true);
+  if (params.get('kbd') === '1') toggleKeyboardDock(true, params.get('keys'));
   const mode = params.get('mode');
   if (mode === '游戏键位' || mode === '虚拟手柄') setVirtualControls(mode);
   else if (mode) setStreamInputMode(mode);

@@ -218,7 +218,18 @@ struct CompanionHost: Sendable {
 }
 
 enum CompanionDiscovery {
-    static func presence(_ peer: CompanionPeer) -> DecodedPresencePacket? {
+    // The Go call waits synchronously for UDP. Keep those waits off the
+    // cooperative pool used by the concurrently running pinned LAN probes.
+    private static func meshPresence(_ peer: CompanionPeer) async -> DecodedPresencePacket? {
+        guard !Task.isCancelled else { return nil }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(returning: presence(peer))
+            }
+        }
+    }
+
+    private static func presence(_ peer: CompanionPeer) -> DecodedPresencePacket? {
         guard peer.isNode else { return nil }
         let bridge = AuroraNativeBridge.shared
         var nonce = [UInt8](repeating: 0, count: 16)
@@ -237,11 +248,11 @@ enum CompanionDiscovery {
             var result: [String: DecodedPresencePacket] = [:]
             var remaining = online.makeIterator()
             for _ in 0..<min(online.count, 4) {
-                if let peer = remaining.next() { group.addTask { (peer.id, presence(peer)) } }
+                if let peer = remaining.next() { group.addTask { (peer.id, await meshPresence(peer)) } }
             }
             while let (id, packet) = await group.next() {
                 result[id] = packet
-                if !Task.isCancelled, let peer = remaining.next() { group.addTask { (peer.id, presence(peer)) } }
+                if !Task.isCancelled, let peer = remaining.next() { group.addTask { (peer.id, await meshPresence(peer)) } }
             }
             return result
         }
@@ -263,7 +274,7 @@ enum CompanionDiscovery {
                 // A fresh batch already tested these peers. Avoid a second UDP scan.
                 let reply: DecodedPresencePacket?
                 if let replies { reply = replies[peer.id] }
-                else { reply = peer.online ? presence(peer) : nil }
+                else { reply = peer.online ? await meshPresence(peer) : nil }
                 if let announcement = reply, announcement.hosting,
                    !Task.isCancelled,
                    let grant = try? await AuroraTailnetGrant.authorizeWithServerInfo(
@@ -303,9 +314,8 @@ enum CompanionDiscovery {
         return CompanionHost(binding: binding, device: device)
     }
 
-    private static func capabilities(address: String, pin: String, peerID: String, platform: String,
-                                     info: AuroraProtocolService.ServerInfo, client: AuroraAgentClient,
-                                     verified: CompanionHost? = nil) async -> CompanionHost {
+    static func authenticated(address: String, pin: String, peerID: String, platform: String,
+                              info: AuroraProtocolService.ServerInfo) -> CompanionHost {
         let kind = MobileAddressKind(address)
         let binding = CompanionBinding(peerID: peerID, hostUUID: info.uniqueId, pin: pin,
                                        name: info.hostname, platform: platform)
@@ -313,7 +323,19 @@ enum CompanionDiscovery {
             online: true, canStream: true, lanAddress: kind == .lan ? address : nil, tailscaleAddress: kind == .tailnetNode ? address : nil,
             macAddress: info.mac.flatMap { $0.isEmpty || $0 == "00:00:00:00:00:00" ? nil : $0 },
             hostUuid: info.uniqueId, certSha256Hex: pin, serverCodecModeSupport: info.codecSupport)
-        var host = CompanionHost(binding: binding, device: device)
+        return CompanionHost(binding: binding, device: device)
+    }
+
+    private static func capabilities(address: String, pin: String, peerID: String, platform: String,
+                                     info: AuroraProtocolService.ServerInfo, client: AuroraAgentClient) async -> CompanionHost {
+        let host = authenticated(address: address, pin: pin, peerID: peerID, platform: platform, info: info)
+        return await enriched(host, address: address, client: client)
+    }
+
+    static func enriched(_ source: CompanionHost, address: String, client: AuroraAgentClient,
+                         verified: CompanionHost? = nil) async -> CompanionHost {
+        var host = source
+        let pin = host.binding.pin
         if host.reuseCapabilities(from: verified) { return host }
         let capabilities = await client.queryCapabilities(host: address, certSha256Hex: pin)
         if host.apply(capabilities) {
@@ -322,14 +344,16 @@ enum CompanionDiscovery {
         return host
     }
 
-    static func direct(_ address: String, binding: CompanionBinding, client: AuroraAgentClient,
-                       verified: CompanionHost? = nil) async -> CompanionHost? {
-        guard !Task.isCancelled, MobileAddressKind(address) == .lan,
-              let info = await AuroraProtocolService.probeServerInfo(host: address, certSha256Hex: binding.pin,
-                                                                      expectedUUID: binding.hostUUID),
-              !Task.isCancelled else { return nil }
-        return await capabilities(address: address, pin: binding.pin, peerID: binding.peerID,
-                                  platform: binding.platform, info: info, client: client, verified: verified)
+    static func verifyLAN(_ candidate: CompanionInventory.LocalRoute) async -> AuroraProtocolService.ServerInfo? {
+        guard !Task.isCancelled, MobileAddressKind(candidate.address) == .lan,
+              let pin = AuroraHostPin(candidate.binding.pin),
+              let client = try? AuroraClientIdentity.existing(),
+              let connection = await AuroraProtocolService.startupConnection(
+                host: candidate.address, pin: pin, client: client) else { return nil }
+        let result = await AuroraProtocolService.startupProbe(connection, uuid: candidate.binding.hostUUID,
+                                                              timeout: Double(AURORA_ROUTE_PROBE_MS) / 1000)
+        guard case .paired(let info) = result, !Task.isCancelled else { return nil }
+        return info
     }
 }
 
@@ -362,34 +386,111 @@ struct CompanionInventory: Codable, Sendable {
         known[binding.peerID] = binding
     }
 
-    mutating func merge(_ mesh: [CompanionHost], peers: [CompanionPeer],
-                        client: AuroraAgentClient) async -> [CompanionHost] {
-        // Only the current account roster can admit a saved LAN route.
-        let members = Set(peers.filter { $0.isNode }.map { $0.id })
-        let currentMesh = mesh.filter { members.contains($0.binding.peerID) }
-        var local = [CompanionHost]()
-        var checked = Set<String>()
+    struct LocalRoute: Sendable, Equatable {
+        let address: String
+        let binding: CompanionBinding
+
+        func sameEndpoint(_ other: Self) -> Bool {
+            address == other.address && binding.matches(other.binding)
+        }
+    }
+
+    struct LocalScan: Sendable {
+        var attempted: [LocalRoute] = []
+        var verified: [CompanionHost] = []
+
+        func host(for route: LocalRoute) -> CompanionHost? {
+            verified.first { $0.binding.matches(route.binding) && $0.device.lanAddress == route.address }
+        }
+    }
+
+    // Only the current account's roster can admit a saved address. A peer
+    // marked offline by the mesh can still be reachable on its own LAN.
+    func localRoutes(_ peers: [CompanionPeer]) -> [LocalRoute] {
+        var routes = [LocalRoute]()
+        let members = Set(peers.filter(\.isNode).map(\.id))
+        func append(_ address: String, peer: String) {
+            guard !peer.isEmpty, members.contains(peer), MobileAddressKind(address) == .lan,
+                  let saved = known[peer], saved.peerID == peer, UUID(uuidString: saved.hostUUID) != nil,
+                  AuroraHostPin(saved.pin) != nil,
+                  !routes.contains(where: { $0.address == address && $0.binding.peerID == peer }) else { return }
+            routes.append(LocalRoute(address: address, binding: saved))
+        }
         for peer in peers where peer.online {
-            guard !Task.isCancelled, let address = peer.lanCandidate, let binding = known[peer.id],
-                  direct[address] != peer.id,
-                  let found = await CompanionDiscovery.direct(address, binding: binding, client: client,
-                    verified: currentMesh.first(where: { $0.binding.matches(binding) }))
-            else { continue }
-            attach(address, to: binding)
-            checked.insert(address)
-            local.append(found)
+            if let address = peer.lanCandidate { append(address, peer: peer.id) }
         }
         for address in direct.keys.sorted() {
-            guard !Task.isCancelled, MobileAddressKind(address) == .lan, !checked.contains(address), let peer = direct[address],
-                  members.contains(peer), let binding = known[peer] else { continue }
-            if mesh.contains(where: { $0.binding.peerID == peer && !$0.binding.matches(binding) }) { continue }
-            let found = await CompanionDiscovery.direct(address, binding: binding, client: client,
-                verified: currentMesh.first { $0.binding.matches(binding) })
-            if let found {
-                local.append(found)
-            } else if !mesh.contains(where: { $0.binding.peerID == peer && $0.device.online }) {
-                local.append(CompanionDiscovery.offline(binding, address: address))
+            if let peer = direct[address] { append(address, peer: peer) }
+        }
+        return routes
+    }
+
+    typealias LANProbe = @Sendable (LocalRoute) async -> AuroraProtocolService.ServerInfo?
+    typealias LANReady = @MainActor @Sendable (CompanionHost) -> Void
+
+    // Publish each pinned result before agent RPCs, other LAN addresses or
+    // Tailscale presence/grant finish. Do not cache successes across scans.
+    func scanLAN(_ peers: [CompanionPeer], previous: LocalScan = .init(),
+                 probe: @escaping LANProbe = { await CompanionDiscovery.verifyLAN($0) },
+                 ready: @escaping LANReady = { _ in }) async -> LocalScan {
+        let started = MobileMediaRoute.uptimeMs
+        let routes = localRoutes(peers)
+        var scan = LocalScan(attempted: routes, verified: routes.compactMap { previous.host(for: $0) })
+        let remaining = routes.filter { route in !previous.attempted.contains(where: route.sameEndpoint) }
+        guard !remaining.isEmpty, !Task.isCancelled else { return scan }
+        await withTaskGroup(of: CompanionHost?.self) { group in
+            var todo = remaining.makeIterator()
+            @Sendable func check(_ route: LocalRoute) async -> CompanionHost? {
+                guard !Task.isCancelled, let info = await probe(route), !Task.isCancelled,
+                      info.uniqueId == route.binding.hostUUID.lowercased() else { return nil }
+                let verified = CompanionDiscovery.authenticated(address: route.address, pin: route.binding.pin,
+                    peerID: route.binding.peerID, platform: route.binding.platform, info: info)
+                return CompanionHost(binding: route.binding, device: verified.device)
             }
+            for _ in 0..<min(4, remaining.count) {
+                if let route = todo.next() { group.addTask { await check(route) } }
+            }
+            for await result in group {
+                guard !Task.isCancelled else { group.cancelAll(); break }
+                if let result {
+                    scan.verified.append(result)
+                    await ready(result)
+                }
+                if let route = todo.next() { group.addTask { await check(route) } }
+            }
+        }
+        if !Task.isCancelled {
+            let verified = remaining.filter { scan.host(for: $0) != nil }.count
+            AuroraMobileLog.shared.record("discovery.lan", verified == 0 ? .ignored : .ok, .init("attempts", remaining.count),
+                .init("verified", verified), .init("elapsed_ms", MobileMediaRoute.uptimeMs - started))
+        }
+        return scan
+    }
+
+    mutating func merge(_ mesh: [CompanionHost], peers: [CompanionPeer], client: AuroraAgentClient,
+                        previous: LocalScan = .init(), ready: @escaping LANReady = { _ in }) async -> [CompanionHost] {
+        let members = Set(peers.filter(\.isNode).map(\.id))
+        let currentMesh = mesh.filter { members.contains($0.binding.peerID) }
+        // A grant can add a binding or establish a better LAN hint. Recheck
+        // membership and identity; probe only newly learned endpoints.
+        let scan = await scanLAN(peers, previous: previous, ready: ready)
+        var local = [CompanionHost]()
+        var selected = Set<String>()
+        for route in scan.attempted {
+            let binding = route.binding
+            guard !Task.isCancelled, let host = scan.host(for: route),
+                  !currentMesh.contains(where: { $0.binding.peerID == binding.peerID && !$0.binding.matches(binding) }),
+                  selected.insert(binding.peerID).inserted else { continue }
+            attach(route.address, to: binding)
+            local.append(await CompanionDiscovery.enriched(host, address: route.address, client: client,
+                verified: currentMesh.first(where: { $0.binding.matches(binding) })))
+        }
+        for address in direct.keys.sorted() {
+            guard let peer = direct[address], members.contains(peer), !selected.contains(peer),
+                  let binding = known[peer], binding.peerID == peer, MobileAddressKind(address) == .lan,
+                  !currentMesh.contains(where: { $0.binding.peerID == peer && ($0.device.online || !$0.binding.matches(binding)) })
+            else { continue }
+            local.append(CompanionDiscovery.offline(binding, address: address))
         }
         return Self.catalog(mesh: currentMesh, local: local)
     }

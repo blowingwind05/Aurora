@@ -74,6 +74,9 @@ struct SessionAuthorization
     QByteArray certificateSha256;
     bool resumeOnly = false;
     QString safetySessionId;
+    // Only the interactive desktop coordinator can opt in. Viewer sessions
+    // and other callers remain ineligible even when safety reads are allowed.
+    bool inputAllowed = false;
 };
 
 struct SessionPlaybackSettings
@@ -319,6 +322,7 @@ private:
     bool pinnedControlAvailable_ = false;
     bool pairedPlaybackControlAvailable_ = false;
     QString safetySessionId_;
+    bool sasAuthorized_ = false;
     bool finishSafetyOnStop_ = false;
     std::array<std::unique_ptr<Stream::Control::Adapter>, static_cast<std::size_t>(SessionControl::Channel::Count)> controlAdapters_;
     SessionControl::SessionControlCore controls_{*this, {}, this};

@@ -45,12 +45,12 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 internal enum class StreamPage(val title: String) {
-    Home("远控菜单"), Video("画面"), Input("输入"), Audio("声音"), Privacy("隐私"), Safety("安全"), Stats("性能统计"),
+    Home("远控菜单"), Video("画面"), Input("输入"), Audio("声音"), Safety("安全"), Stats("性能统计"),
     Wallpaper("设置隐私屏保"), SendText("发送文字");
 
     val parent: StreamPage? get() = when (this) {
         Home -> null
-        Wallpaper -> Privacy
+        Wallpaper -> Safety
         SendText -> Input
         else -> Home
     }

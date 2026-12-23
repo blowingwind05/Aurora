@@ -62,6 +62,19 @@ class StartupPagesTest {
         ui.onNodeWithText("登录 Tailscale").assertIsEnabled()
     }
 
+    @Test fun localReplyMakesOnlyThePairedCardClickableWhileStarting() {
+        val live = host.copy(serverUuid = "known", lanAddress = "192.168.0.10", certSha256Hex = "pin")
+        val offline = host.copy(id = "other", name = "笔记本", serverUuid = "offline")
+        val cache = cold.observe("Running", account, "owner").discovered(listOf(live, offline), false)
+        val starting = cold.copy(preview = cache.preview, earlyLanIds = setOf(live.id))
+        var tapped: AuroraDevice? = null
+        val state = AuroraUiState(startup = starting, devices = listOf(live), activeAccount = account)
+        ui.setContent { DevicesPage(state, {}, { tapped = it }, { _, _ -> }, {}, {}) }
+        ui.onNodeWithText("工作站").assertIsEnabled().performClick()
+        ui.onNodeWithText("笔记本").assertIsNotEnabled()
+        ui.runOnIdle { check(tapped == live) }
+    }
+
     @Test fun cachedCardsAreInertUntilTheLiveListArrives() {
         val confirmed = cold.observe("Running", account, "owner").discovered(listOf(host), false)
         val state = mutableStateOf(AuroraUiState(startup = cold.copy(preview = confirmed.preview)))

@@ -22,12 +22,17 @@ class NativeDevicePresence final : public QObject
 public:
     NativeDevicePresence(const QString &directory, DesktopLog &log);
 
+    void warmupLan(bool embedded);
     void update(const aurora::tailscale::Status &status, bool embedded, bool scan);
     void scanEmbedded(aurora::tailscale::EmbeddedStatusClient &client,
                       const aurora::tailscale::Status &status, quint64 generation);
     void setHosting(bool hosting);
     QByteArray announcementPacket(bool canHost) const;
-    bool scanning() const { return lanRequest || !peerRequests.isEmpty() || arrivalTimer.isActive() || embeddedDeadline.isActive() || bool(routeSurvey); }
+    bool scanning() const
+    {
+        return lanRequest || (currentNetwork.isAuthenticated() && catalogRequest) || lanBatch ||
+            !peerRequests.isEmpty() || arrivalTimer.isActive() || embeddedDeadline.isActive() || bool(routeSurvey);
+    }
     const Aurora::Discovery::NetworkSnapshot &network() const { return currentNetwork; }
     const Aurora::Discovery::LanSnapshot &lan() const { return lanDevices; }
     const Aurora::Discovery::TailnetSnapshot &tailnet() const { return tailnetDevices; }
@@ -41,6 +46,11 @@ signals:
     void sessionLanProbed(quint64 request, const QList<QHostAddress> &addresses);
 
 private:
+    friend class NativeDevicePresenceFixtures;
+    void beginLanScan(const QList<Aurora::Presence::LanSubnet> &links);
+    void cancelLanScan();
+    void receiveLan(QList<Aurora::Discovery::PresentDevice> devices);
+    void surveyLan(bool refresh = false);
     void receiveScan(quint64 request, const Aurora::Presence::ScanResult &result);
     void cancelPeerScans();
     void beginPeerScan();
@@ -62,7 +72,6 @@ private:
         QQueue<QPair<QString, QHostAddress>> targets;
         QList<Aurora::Discovery::ServerInfo::Candidate> candidates;
         QList<std::shared_ptr<aurora::tailscale::StreamLease>> leases;
-        QList<Aurora::Discovery::StreamHost> lan;
         QList<Aurora::Discovery::StreamHost> tailnet;
         QHostAddress openingAddress;
         quint64 opening = 0;
@@ -73,6 +82,21 @@ private:
     const QString directory;
     DesktopLog &diagnostics;
     std::unique_ptr<Aurora::Presence::UdpPresenceTransport> transport;
+    // Outgoing LAN scans have no responder or Tailscale peer access. They can
+    // overlap the first status request without sharing the system-peer socket.
+    std::unique_ptr<Aurora::Presence::UdpPresenceTransport> lanScanner;
+    QList<Aurora::Presence::LanSubnet> scannedLinks;
+    struct LanWarmup {
+        QList<Aurora::Discovery::PresentDevice> replies;
+        QDeadlineTimer deadline{8000};
+    };
+    std::optional<LanWarmup> warmup;
+    quint64 catalogRequest = 0;
+    bool firstLanResult = false;
+    Aurora::Discovery::ServerInfo::Client lanInfo;
+    quint64 lanBatch = 0;
+    QSet<QHostAddress> lanProbing;
+    QHash<QHostAddress, QUuid> surveyedLan;
     Aurora::Discovery::NetworkSnapshot currentNetwork;
     Aurora::Discovery::LanSnapshot lanDevices;
     Aurora::Discovery::TailnetSnapshot tailnetDevices;

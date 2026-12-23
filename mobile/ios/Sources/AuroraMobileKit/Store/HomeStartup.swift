@@ -37,7 +37,33 @@ struct HomeStartup {
     private static let key = "aurora.home.display.v1"
     private var snapshot: Snapshot?
     private(set) var avatar: CGImage?
-    var phase = Phase.checking
+    var phase = Phase.checking {
+        didSet {
+            if phase != .discovering && phase != .ready { liveLANKeys.removeAll() }
+        }
+    }
+    // Transient keys only. A partial discovery must never replace the disk
+    // snapshot or grant authority to a cached card.
+    private(set) var liveLANKeys: [String: String] = [:]
+
+    mutating func stageLAN(id: String, coverKey: String, for profile: AccountProfile) -> Bool {
+        guard phase == .discovering || phase == .ready,
+              snapshot?.scope == CompanionInventory.key(profile), liveLANKeys[id] == nil else { return false }
+        liveLANKeys[id] = coverKey
+        return true
+    }
+
+    mutating func removeLAN(_ ids: Set<String>) {
+        for id in ids { liveLANKeys.removeValue(forKey: id) }
+    }
+
+    mutating func endLANScan() { liveLANKeys.removeAll() }
+
+    var remainingCards: [Card] {
+        guard phase == .discovering, !liveLANKeys.isEmpty else { return cards }
+        let live = Set(liveLANKeys.values)
+        return cards.filter { card in card.coverKey.map { !live.contains($0) } ?? true }
+    }
     var cards: [Card] { snapshot?.cards ?? [] }
     var refreshingCards: Bool { !cards.isEmpty && (phase == .checking || phase == .discovering) }
     var preview: AccountProfile? {
@@ -57,6 +83,7 @@ struct HomeStartup {
     }
 
     mutating func clear(_ next: Phase) {
+        endLANScan()
         snapshot = nil
         avatar = nil
         defaults.removeObject(forKey: Self.key)
@@ -86,6 +113,7 @@ struct HomeStartup {
                          coverKeys: [String: String] = [:]) {
         guard phase == .discovering || phase == .ready,
               snapshot?.scope == CompanionInventory.key(profile) else { return }
+        endLANScan()
         if phase == .discovering && devices.isEmpty && warming { return }
         let rows = devices.map { Card(name: $0.name, wallpaper: $0.wallpaperId, coverKey: coverKeys[$0.id]) }
         if rows != cards { snapshot?.cards = rows; save() }

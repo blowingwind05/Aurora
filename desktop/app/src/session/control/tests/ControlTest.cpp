@@ -155,6 +155,36 @@ private slots:
         }
     }
 
+    void manualSafetyNeverLaunchesWorker()
+    {
+        auto request = grant(Operation::SessionSafety);
+        request.safetyAction = Aurora::Stream::SessionSafetyAction::Sas;
+        request.safetySessionId = QString(32, 'a');
+        request.certificateSha256 = QByteArray(32, 'b');
+        Adapter adapter;
+        auto reply = run(adapter, request);
+        QVERIFY(reply && reply->status == Status::RuntimeUnavailable);
+        int calls = 0;
+        QStringList sent;
+        for (auto dispatch : {Adapter::PlaybackDispatch::Unavailable, Adapter::PlaybackDispatch::Failed,
+                              Adapter::PlaybackDispatch::Sent}) {
+            request.token = QUuid::createUuid();
+            adapter.setPlaybackSender([&](const QUuid &token, const QStringList &args) {
+                ++calls;
+                sent = args;
+                if (dispatch == Adapter::PlaybackDispatch::Sent)
+                    QTimer::singleShot(0, &adapter, [&, token] { adapter.playbackReply(token, 0, "requested"); });
+                return dispatch;
+            });
+            reply = run(adapter, request);
+            QVERIFY(reply && reply->status == (dispatch == Adapter::PlaybackDispatch::Sent ? Status::Accepted :
+                dispatch == Adapter::PlaybackDispatch::Failed ? Status::Unconfirmed : Status::RuntimeUnavailable));
+            QCOMPARE(sent, QStringList({"session-safety", "192.0.2.30:48989", hostId, request.safetySessionId, "sas"}));
+        }
+        QCOMPARE(calls, 3);
+        QVERIFY(records(log_).isEmpty());
+    }
+
     void audioGainProtocol()
     {
         using Aurora::Stream::SessionSafetyAction;

@@ -7,6 +7,8 @@
 
 int main(void)
 {
+    CHECK(aurora_preference_valid("capture-system-keys", "never"));
+    CHECK(aurora_preference_valid("capture-system-keys", "fullscreen"));
     char line[AURORA_SETTING_LINE_MAX + 1];
     aurora_preference_record_t record;
     size_t n = aurora_reconfigure_write(line, sizeof(line), "fps", "120");
@@ -24,7 +26,7 @@ int main(void)
         {"display-mode", "windowed"}, {"vsync", "on"}, {"frame-pacing", "off"},
         {"audio-config", "stereo"}, {"audio-on-host", "off"}, {"mute-on-focus-loss", "off"},
         {"keep-awake", "on"}, {"absolute-mouse", "on"}, {"clipboard-sync", "on"},
-        {"capture-system-keys", "never"}, {"touchscreen-trackpad", "off"},
+        {"capture-system-keys", "always"}, {"touchscreen-trackpad", "off"},
         {"mouse-buttons-swap", "off"}, {"reverse-scroll-direction", "off"},
         {"swap-gamepad-buttons", "off"}, {"background-gamepad", "off"},
         {"video-decoder", "auto"}, {"video-codec", "auto"}, {"hdr", "off"},

@@ -90,16 +90,6 @@ enum HomePreference: String {
     case input = "默认输入方式"
 }
 
-private extension TouchInputMode {
-    var homeTitle: String {
-        switch self {
-        case .directTouch: return "直接触控"
-        case .gamingVkPlan: return "游戏键位"
-        default: return rawValue
-        }
-    }
-}
-
 struct HomeSettings: View {
     @ObservedObject var store: AuroraMobileStore
     @Binding var preference: HomePreference?
@@ -115,7 +105,7 @@ struct HomeSettings: View {
             .padding(.horizontal, 9).padding(.vertical, 5).homeCard()
             HomeHeading(title: "串流")
             VStack(spacing: 0) {
-                HomeRow(title: HomePreference.input.rawValue, value: store.defaultInputMode.homeTitle,
+                HomeRow(title: HomePreference.input.rawValue, value: store.defaultInputMode.shortLabel,
                         next: true) { preference = .input }
                     .dialogTrigger(preference == .input)
             }
@@ -144,7 +134,7 @@ struct PreferenceDialog: View {
             switch preference {
             case .input:
                 ForEach(TouchInputMode.allCases, id: \.rawValue) { mode in
-                    ChoiceModalRow(title: mode.homeTitle, selected: store.defaultInputMode == mode) {
+                    ChoiceModalRow(title: mode.shortLabel, selected: store.defaultInputMode == mode) {
                         store.defaultInputMode = mode
                         dismiss()
                     }

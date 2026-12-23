@@ -30,6 +30,8 @@ internal object StreamPreferences {
     }
 
     val resolutions = get("resolution").choices.mapNotNull(::sharedResolution)
+    val controlResolutions = listOf(HostResolutionMode.FollowHost, HostResolutionMode.P720,
+        HostResolutionMode.P1080, HostResolutionMode.P1440)
     val defaultResolution = requireNotNull(sharedResolution(get("resolution").default))
 
     private val defaults = rows.drop(specs.size + 1).associate { row ->

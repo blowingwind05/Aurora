@@ -77,6 +77,12 @@ for file, rules in [
     for value in rules:
         require(value in read(file), f'{file.relative_to(ROOT)}: missing {value}')
 
+# The native-touch glyph is distributed by both apps, including offline builds.
+bootstrap = read(ROOT / 'docs/visual-design/assets/icons/bootstrap/LICENSE').strip()
+require(bootstrap in read(ANDROID / 'assets/licenses/icons.txt'), 'Android: missing Bootstrap Icons license')
+require(any(bootstrap in read(p) for p in (KIT / 'Resources').glob('*.txt')),
+        'iOS: missing bundled Bootstrap Icons license')
+
 master = (ROOT / 'desktop/Assets/Aurora.png').read_bytes()
 res = ANDROID / 'res'
 for p in [KIT / 'Resources/aurora_logo.png', res / 'drawable-nodpi/aurora_logo.png']:

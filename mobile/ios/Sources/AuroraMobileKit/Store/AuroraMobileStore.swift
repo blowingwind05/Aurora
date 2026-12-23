@@ -6,6 +6,12 @@ import Foundation
 import Network
 import SwiftUI
 
+extension AuroraAgentLockState {
+    var ordinaryDesktop: Bool {
+        sessionStateKnown && supported && locked == false && !passwordFocused
+    }
+}
+
 @MainActor
 public final class AuroraMobileStore: ObservableObject {
     let log = AuroraMobileLog.shared
@@ -65,9 +71,8 @@ public final class AuroraMobileStore: ObservableObject {
     private var formatOperation: DisplayInventory.Resize?
     @Published public var lowLatencyDecode: Bool = true
 
-    // `vkplan` & Extended Keyboards
+    // Virtual game controls
     @Published public var vkPresets: [VkPlanPreset] = AuroraVkPlanRepository.loadBuiltInPresets()
-    @Published public var keyboardLayouts: [String: ExtendedKeyboardLayout] = AuroraVkPlanRepository.loadKeyboards()
 
     // Real Sidecar Productivity State (`AuroraAgent` + `tsnet` — zero mock history!)
     @Published public var terminalSessionId: String? = nil
@@ -115,7 +120,15 @@ public final class AuroraMobileStore: ObservableObject {
     private var routeMonitor: Task<Void, Never>?
     private var grantMonitor: Task<Void, Never>?
     private var lastGrant: (target: AuroraTailnetGrant.Renewal, time: Int64)?
+    private var keyboardState = aurora_ios_keys_t()
+    private var keyboardOwner: (epoch: UUID, account: UUID, host: String, pin: String)?
+    private var keyReleaseRetry: Task<Void, Never>?
+    private var deferredKeyboardBlur = false
     private var streamEpoch = UUID() {
+        willSet {
+            releaseKeyboardModifiers(epoch: streamEpoch, hardware: true)
+            resetDesktopKeyboard()
+        }
         didSet {
             log.resetStreamPolls()
             failedAV1 = nil
@@ -163,6 +176,7 @@ public final class AuroraMobileStore: ObservableObject {
     private var accountRead: Task<Void, Never>?
     @Published var home = HomeStartup()
     private var tailnetDir = ""
+    private let homeStarted = MobileMediaRoute.uptimeMs
     private var discoveryDeadline = ContinuousClock.now
 
     var confirmedHomeAccount: AccountProfile? {
@@ -191,8 +205,10 @@ public final class AuroraMobileStore: ObservableObject {
 
     public init() {
         let defaults = UserDefaults.standard
-        if let m = defaults.string(forKey: "aurora.defaultInput"), let mode = TouchInputMode(rawValue: m) {
+        if let previous = defaults.string(forKey: "aurora.defaultInput") {
+            let mode = TouchInputMode.saved(previous)
             defaultInputMode = mode
+            if previous != mode.rawValue { defaults.set(mode.rawValue, forKey: "aurora.defaultInput") }
         }
         if defaults.object(forKey: "aurora.lowLatencyDecode") != nil {
             lowLatencyDecode = defaults.bool(forKey: "aurora.lowLatencyDecode")
@@ -444,7 +460,7 @@ public final class AuroraMobileStore: ObservableObject {
     @Published private var missingCovers: Set<String> = []
 
     func coverKey(for device: AuroraDevice) -> String? {
-        coverTargets.first(where: { $0.id == device.id })?.key
+        home.liveLANKeys[device.id] ?? coverTargets.first(where: { $0.id == device.id })?.key
     }
 
     func coverImage(_ key: String?) -> CGImage? {
@@ -459,8 +475,8 @@ public final class AuroraMobileStore: ObservableObject {
     func loadStartupCover(_ key: String?) async {
         guard let key, waitingForCover(key) else { return }
         let cached = await coverCache.cached(key: key)
-        guard !Task.isCancelled, home.cards.contains(where: { $0.coverKey == key }),
-              previews[key] == nil else { return }
+        guard !Task.isCancelled, previews[key] == nil,
+              home.liveLANKeys.values.contains(key) || home.cards.contains(where: { $0.coverKey == key }) else { return }
         if let cached { previews[key] = cached }
         else { missingCovers.insert(key) }
     }
@@ -527,6 +543,7 @@ public final class AuroraMobileStore: ObservableObject {
 
     private func stopDiscovery() {
         discoveryID = UUID()
+        home.endLANScan()
         discoveryTask?.cancel()
         discoveryTask = nil
         devicesRefreshing = false
@@ -564,10 +581,45 @@ public final class AuroraMobileStore: ObservableObject {
         discover(profile, peers: nil)
     }
 
+    // Publish a real paired row, never a promoted snapshot. The full scan
+    // alone persists routes, refreshes wallpapers and reconciles other peers.
+    private func publishLAN(_ host: CompanionHost, profile: AccountProfile, inventory: CompanionInventory,
+                            peers: [CompanionPeer], generation: UUID, started: Int64) {
+        guard !Task.isCancelled, generation == discoveryID, !networkUnavailable,
+              signedIn, switchingAccountId == nil, confirmedHomeAccount == profile,
+              !profile.id.isEmpty, !profile.login.isEmpty, !profile.network.isEmpty,
+              let peer = peers.first(where: { $0.id == host.binding.peerID && $0.isNode }),
+              host.device.online, host.device.canStream, let address = host.device.lanAddress,
+              inventory.known[peer.id]?.matches(host.binding) == true,
+              home.phase == .discovering || !devices.contains(where: {
+                  $0.id == host.device.id && $0.online && $0.canStream
+              }) else { return }
+        var scoped = inventory
+        scoped.attach(address, to: host.binding)
+        guard let target = DeviceCoverTarget(host, account: profile, inventory: scoped),
+              home.stageLAN(id: host.device.id, coverKey: target.key, for: profile) else { return }
+        var device = host.device
+        device.tailscaleAddress = peer.ipv4
+        if let cached = home.cards.first(where: { $0.coverKey == target.key }) {
+            device.wallpaperId = cached.wallpaper
+        }
+        if let index = devices.firstIndex(where: { $0.id == device.id }) {
+            devices[index] = device
+        } else {
+            devices.append(device)
+        }
+        if selectedDeviceId.isEmpty { selectedDeviceId = device.id }
+        let now = MobileMediaRoute.uptimeMs
+        log.record("discovery.publish", .ok, .init("stage", "paired_lan"), .init("online", home.liveLANKeys.count),
+                   .init("elapsed_ms", now - started), .init("since_start_ms", now - homeStarted))
+    }
+
     private func discover(_ profile: AccountProfile, peers: [CompanionPeer]?,
                           replies: [String: DecodedPresencePacket]? = nil) {
         stopDiscovery()
         let generation = discoveryID
+        let started = MobileMediaRoute.uptimeMs
+        let early = home.phase == .discovering || !devices.contains(where: { $0.online && $0.canStream })
         devicesRefreshing = true
         discoveryTask = Task {
             defer { if generation == discoveryID { devicesRefreshing = false } }
@@ -590,10 +642,25 @@ public final class AuroraMobileStore: ObservableObject {
                 }
                 candidates = status.peers ?? []
             }
-            var inventory = CompanionInventory.load(profile)
-            let mesh = await CompanionDiscovery.discover(candidates, known: inventory.known, client: agentClient, replies: replies)
+            guard !Task.isCancelled, generation == discoveryID, confirmedHomeAccount == profile,
+                  switchingAccountId == nil else { return }
+            let saved = CompanionInventory.load(profile)
+            let ready: CompanionInventory.LANReady = { [weak self] host in
+                guard early else { return }
+                self?.publishLAN(host, profile: profile, inventory: saved, peers: candidates,
+                                 generation: generation, started: started)
+            }
+            let scanStart = MobileMediaRoute.uptimeMs
+            async let localScan = saved.scanLAN(candidates, ready: ready)
+            let mesh = await CompanionDiscovery.discover(candidates, known: saved.known, client: agentClient, replies: replies)
             guard !Task.isCancelled, generation == discoveryID else { return }
-            for host in mesh where host.device.online { inventory.known[host.binding.peerID] = host.binding }
+            if early {
+                log.record("discovery.mesh", .ok, .init("peers", candidates.count), .init("devices", mesh.count),
+                           .init("elapsed_ms", MobileMediaRoute.uptimeMs - scanStart))
+            }
+            let local = await localScan
+            guard !Task.isCancelled, generation == discoveryID else { return }
+            var inventory = saved
             // The first authenticated exchange may establish a direct path.
             // Read it after discovery so a cold connection need not wait for the next refresh.
             let latest = await Task.detached {
@@ -607,9 +674,38 @@ public final class AuroraMobileStore: ObservableObject {
                 home.phase = .waiting
                 return
             }
-            let resolved = await inventory.merge(mesh, peers: latest.peers ?? candidates, client: agentClient)
-            guard !Task.isCancelled, generation == discoveryID, signedIn, activeAccount == profile else { return }
+            let roster = latest.peers ?? []
+            let members = Set(roster.filter(\.isNode).map(\.id))
+            for host in mesh where host.device.online && members.contains(host.binding.peerID) {
+                inventory.known[host.binding.peerID] = host.binding
+            }
+            let revoked = Set(local.verified.filter { !members.contains($0.binding.peerID) }.map { $0.device.id })
+            if !revoked.isEmpty {
+                let staged = home.liveLANKeys
+                devices.removeAll { revoked.contains($0.id) && staged[$0.id] != nil }
+                home.removeLAN(revoked)
+            }
+            let refreshed = inventory
+            let resolved = await inventory.merge(mesh, peers: roster, client: agentClient, previous: local,
+                ready: { [weak self] host in
+                    guard early else { return }
+                    self?.publishLAN(host, profile: profile, inventory: refreshed, peers: roster,
+                                     generation: generation, started: started)
+                })
+            guard !Task.isCancelled, generation == discoveryID, confirmedHomeAccount == profile,
+                  switchingAccountId == nil else { return }
             inventory.save(profile)
+            if let current = activeSession, home.liveLANKeys[current.device.id] != nil,
+               let host = resolved.first(where: { $0.capabilitiesVerified &&
+                   $0.device.hostUuid == current.device.hostUuid && $0.binding.pin == current.device.certSha256Hex &&
+                   $0.device.lanAddress == current.controlHost }) {
+                var enriched = current.device
+                enriched.supportsClipboard = host.device.supportsClipboard
+                enriched.supportsPower = host.device.supportsPower
+                enriched.supportsFiles = host.device.supportsFiles
+                enriched.supportsTerminal = host.device.supportsTerminal
+                activeSession?.device = enriched
+            }
             let targets = resolved.compactMap { DeviceCoverTarget($0, account: profile, inventory: inventory) }
             if targets != coverTargets {
                 coverTargets = targets
@@ -628,12 +724,13 @@ public final class AuroraMobileStore: ObservableObject {
             }
             companionLockStates = states
             log.poll(.discovery, .ok, .init("peers", candidates.count), .init("devices", devices.count),
-                     .init("online", devices.filter(\.online).count))
+                     .init("online", devices.filter(\.online).count), .init("lan", local.verified.count),
+                     .init("elapsed_ms", MobileMediaRoute.uptimeMs - started))
             // An empty first mesh can precede the initial presence replies.
             let coverKeys = Dictionary(targets.map { ($0.id, $0.key) }, uniquingKeysWith: { first, _ in first })
             home.finish(devices, for: profile, warming: ContinuousClock.now < discoveryDeadline, coverKeys: coverKeys)
             if selectedDeviceId.isEmpty { selectedDeviceId = devices.first?.id ?? "" }
-            if peers == nil { showToast(devices.isEmpty ? "暂未发现已授权的电脑" : "设备列表已刷新") }
+            if peers == nil && currentView == .devices { showToast(devices.isEmpty ? "暂未发现已授权的电脑" : "设备列表已刷新") }
         }
     }
 
@@ -687,6 +784,16 @@ public final class AuroraMobileStore: ObservableObject {
             let revision = networkRevision
             let peers = status.peers ?? []
             // Presence is read-only. Do not issue a new client grant on every timer tick.
+            // This account-status already confirmed the signed-in profile and
+            // its roster. A newly arrived roster need not wait for a UDP round.
+            if previous != peers, signedIn, switchingAccountId == nil, confirmedHomeAccount == profile,
+               !devices.contains(where: { $0.online && $0.canStream }),
+               !CompanionInventory.load(profile).localRoutes(peers).isEmpty {
+                previous = peers
+                announcements = [:]
+                discover(profile, peers: peers)
+                continue
+            }
             let current = await CompanionDiscovery.announcements(peers)
             guard !Task.isCancelled, revision == networkRevision, currentView == .devices,
                   home.phase == .ready || home.phase == .discovering,
@@ -714,10 +821,15 @@ public final class AuroraMobileStore: ObservableObject {
         accountRead = Task {
             defer { if !Task.isCancelled { accountRefreshing = false } }
             let directory = tailnetDir
+            let initStart = MobileMediaRoute.uptimeMs
             let initialized = await Task.detached {
                 AuroraNativeBridge.shared.tailnetInit(rootDir: directory, deviceModel: "iPhone")
             }.value
             guard !Task.isCancelled else { return }
+            if home.phase == .checking {
+                log.record("home.tailnet_init", initialized ? .ok : .failed("unavailable"),
+                           .init("elapsed_ms", MobileMediaRoute.uptimeMs - initStart))
+            }
             guard initialized else {
                 log.poll(.account, .failed("initialization_failed"), .init("stage", "tailnet_init"))
                 home.phase = .waiting
@@ -738,6 +850,7 @@ public final class AuroraMobileStore: ObservableObject {
                 let profile = status.profiles.first { $0.id == status.activeId }
                 let running = status.state == .connected
                 log.accountPoll(status.state, hasProfile: profile?.id.isEmpty == false, offline: networkUnavailable, elapsed: MobileMediaRoute.uptimeMs - pollStart)
+                let scopeStart = MobileMediaRoute.uptimeMs
                 var scope: AuroraUnlockAccountScope? = nil
                 if running, let profile {
                     scope = await Task.detached { () -> AuroraUnlockAccountScope? in
@@ -768,6 +881,12 @@ public final class AuroraMobileStore: ObservableObject {
                     if scope != nil { startUnlockPlayback() }
                 }
                 if running, let profile, !profile.id.isEmpty, !networkUnavailable, pending || currentView == .devices {
+                    if pending {
+                        let now = MobileMediaRoute.uptimeMs
+                        log.record("home.account_ready", .ok, .init("peers", status.peers?.count ?? 0),
+                                   .init("scope_ms", now - scopeStart), .init("elapsed_ms", now - initStart),
+                                   .init("since_start_ms", now - homeStarted))
+                    }
                     discover(profile, peers: status.peers ?? [])
                 }
                 guard waitForLoginURL, !signedIn else { return }
@@ -1141,6 +1260,12 @@ public final class AuroraMobileStore: ObservableObject {
         } else if streamEngine.transportLost(epoch), routeMonitor != nil {
             log.record("stream.recovery", .started, .route(host))
         }
+        if connected, let session = activeSession, !session.watchOnly,
+           let pin = session.device.certSha256Hex, session.controlHost == host {
+            keyboardOwner = (epoch, accountEpoch, host, pin)
+        } else {
+            resetDesktopKeyboard()
+        }
         activeSession?.nativeTouchNegotiated = connected && streamEngine.connected(to: epoch) &&
             aurora_ml_supports_native_touch()
         activeSession?.playbackActive = connected
@@ -1321,7 +1446,18 @@ public final class AuroraMobileStore: ObservableObject {
 
     // MARK: - Stream Session Lifecycle
 
-    public func enterStream(device: AuroraDevice, watchOnly: Bool = false, app: SunshineAppEntry? = nil) {
+    public func enterStream(device requested: AuroraDevice, watchOnly: Bool = false, app: SunshineAppEntry? = nil) {
+        // Resolve the tap against the current roster instead of trusting a
+        // SwiftUI card captured before a profile switch or a refresh.
+        guard signedIn, confirmedHomeAccount != nil, switchingAccountId == nil,
+              let device = devices.first(where: { $0.id == requested.id && $0.hostUuid == requested.hostUuid &&
+                  $0.certSha256Hex == requested.certSha256Hex }),
+              home.phase == .ready || home.liveLANKeys[device.id] != nil else {
+            showToast("设备状态已变化，请重新选择")
+            return
+        }
+        let tapTime = MobileMediaRoute.uptimeMs
+        let earlyLAN = home.liveLANKeys[device.id] != nil && device.lanAddress != nil
         let candidates = MobileMediaRoute.startupCandidates(lan: device.lanAddress, tailnet: device.tailscaleAddress)
         guard device.online, device.canStream,
               let host = candidates.first,
@@ -1335,7 +1471,8 @@ public final class AuroraMobileStore: ObservableObject {
         onVkWheelVector(dx: 0, dy: 0)
         selectedDeviceId = device.id
         log.record("stream.connect", .started, .init("candidates", candidates.count),
-                   .init("mode", watchOnly ? "watch" : "control"))
+                   .init("mode", watchOnly ? "watch" : "control"),
+                   .init("early_lan", earlyLAN ? 1 : 0))
 
         cancelDisplayMonitoring()
         topology = DisplayInventory.Topology()
@@ -1412,7 +1549,10 @@ public final class AuroraMobileStore: ObservableObject {
                 return
             }
             guard current() else { return }
-            let selection = await AuroraProtocolService.selectStartup(candidates) { address, timeout in
+            // Give a freshly verified LAN route its existing probe budget.
+            // A negative result immediately releases the normal mesh fallback.
+            let stagger = Duration.milliseconds(earlyLAN ? Int(AURORA_ROUTE_PROBE_MS) : 200)
+            let selection = await AuroraProtocolService.selectStartup(candidates, stagger: stagger) { address, timeout in
                 guard let connection = await AuroraProtocolService.startupConnection(
                     host: address, pin: pin, client: client) else { return (.unavailable, nil) }
                 guard !Task.isCancelled, await MainActor.run(body: {
@@ -1461,7 +1601,8 @@ public final class AuroraMobileStore: ObservableObject {
                 return
             }
             let host = startup.host
-            log.record("route.selected", .ok, .route(host), .init("rtt_ms", info.rttMs))
+            log.record("route.selected", .ok, .route(host), .init("rtt_ms", info.rttMs),
+                       .init("elapsed_ms", MobileMediaRoute.uptimeMs - tapTime))
             let launchAppID = info.launchAppID(requested: app.flatMap { $0.id > 0 ? $0.id : nil },
                                                 continuing: continuingAppID)
             let action = AuroraProtocolService.StreamAction.resolve(currentGame: info.currentGame, appID: launchAppID)
@@ -1493,7 +1634,9 @@ public final class AuroraMobileStore: ObservableObject {
                 return
             }
             defer { if streamEpoch != epoch || mediaRoute == nil { route.close() } }
-            log.record("stream.launch", .started, .init("action", action == .resume ? "resume" : "launch"))
+            let launchStart = MobileMediaRoute.uptimeMs
+            log.record("stream.launch", .started, .init("action", action == .resume ? "resume" : "launch"),
+                       .init("elapsed_ms", launchStart - tapTime))
             if let launch = await AuroraProtocolService.launchOrResumeApp(
                 host: host,
                 certSha256Hex: cert,
@@ -1520,7 +1663,8 @@ public final class AuroraMobileStore: ObservableObject {
                 }
                 activeSession?.advanceConnection(to: .receive)
                 mediaRoute = route
-                installPlayback(launch, info: info, host: host, route: route, video: video)
+                log.record("stream.launch", .ok, .route(host), .init("elapsed_ms", MobileMediaRoute.uptimeMs - launchStart))
+                installPlayback(launch, info: info, host: host, route: route, video: video, tapTime: tapTime)
                 activateControls(binding, appID: launch.resolvedAppID)
                 if let binding {
                     monitorRoutes(binding, appID: launch.resolvedAppID, first: true)
@@ -1533,7 +1677,7 @@ public final class AuroraMobileStore: ObservableObject {
 
     private func installPlayback(_ launch: AuroraProtocolService.StreamLaunchSnapshot,
                                  info: AuroraProtocolService.ServerInfo, host: String,
-                                 route: MobileMediaRoute, video: aurora_video_plan_t) {
+                                 route: MobileMediaRoute, video: aurora_video_plan_t, tapTime: Int64? = nil) {
         guard let session = activeSession else { route.close(); return }
         let epoch = streamEpoch
         let accountEpoch = companionEpoch
@@ -1586,6 +1730,10 @@ public final class AuroraMobileStore: ObservableObject {
             firstPresentation: { [weak self] in
                 guard let self, self.streamEpoch == epoch, self.companionEpoch == accountEpoch,
                       self.playbackAttempt == attempt else { return }
+                if let tapTime {
+                    self.log.record("stream.first_frame", .ok, .route(host),
+                                    .init("elapsed_ms", MobileMediaRoute.uptimeMs - tapTime))
+                }
                 self.failedAV1 = nil
                 if let actual = self.streamEngine.presentedFormat {
                     self.activeSession?.confirmVideoFormat(actual, hdrSignal: self.streamEngine.presentedHDR)
@@ -2351,57 +2499,188 @@ public final class AuroraMobileStore: ObservableObject {
     }
 
     public func toggleExtendedKeyboard() {
-        guard var s = activeSession else { return }
-        s.extendedKeyboardVisible.toggle()
-        activeSession = s
+        guard let session = activeSession, !session.watchOnly else { return }
+        if session.extendedKeyboardVisible { releaseKeyboardModifiers(epoch: session.displayEpoch) }
+        activeSession?.extendedKeyboardVisible.toggle()
     }
 
-    public func switchKeyboardLayout(_ key: String) {
-        guard var s = activeSession else { return }
-        s.activeKeyboardKey = key
-        activeSession = s
+    private func resetDesktopKeyboard() {
+        sessionSafety?.cancelWindowsSecurity()
+        keyReleaseRetry?.cancel()
+        keyReleaseRetry = nil
+        keyboardOwner = nil
+        deferredKeyboardBlur = false
+        keyboardState = aurora_ios_keys_t()
     }
 
-    public func toggleStickyModifier(_ modBit: Int) {
-        guard var s = activeSession else { return }
-        s.stickyModifiers ^= modBit
-        let pressed = (s.stickyModifiers & modBit) != 0
-        let vk: Int16 = switch modBit {
-        case 1: 16
-        case 2: 17
-        case 4: 18
-        case 8: 91
-        default: 0
+    private func ordinaryKeyboard(_ epoch: UUID, releasing: Bool = false, hardware: Bool = false) -> Bool {
+        guard let owner = keyboardOwner, owner.epoch == epoch, owner.account == companionEpoch,
+              let session = activeSession, session.displayEpoch == epoch, streamEpoch == epoch,
+              session.controlHost == owner.host, session.device.certSha256Hex == owner.pin,
+              session.playbackActive, !session.watchOnly, !unlockBusy, switchingAccountId == nil,
+              streamLockState?.ordinaryDesktop == true else { return false }
+        return releasing || (currentView == .stream && unlockForeground && (hardware || session.extendedKeyboardVisible) &&
+            session.connectionPhase == nil && !session.editingVkLayout && session.pendingResolution == nil &&
+            activeSheet == nil)
+    }
+
+    private var pendingKeyUps: Bool {
+        keyboardState.pending
+    }
+
+    private func requestWindowsSecurity(epoch: UUID, hardware: Bool) {
+        guard let session = activeSession, session.device.isWindowsHost else {
+            showToast("仅 Windows 被控端支持此操作")
+            return
         }
-        if vk != 0 {
-            streamEngine.sendVirtualKey(vkCode: vk, pressed: pressed, modifiers: Int8(s.stickyModifiers))
+        guard !session.watchOnly, let controller = sessionSafety, controller.binding == safetyBinding,
+              !keyboardState.active, !pendingKeyUps, !deferredKeyboardBlur else {
+            showToast("当前会话无法请求 Windows 安全界面")
+            return
         }
-        activeSession = s
+        let attempt = playbackAttempt
+        controller.requestWindowsSecurity(focused: { [weak self, weak controller] in
+            guard let self, let controller, self.sessionSafety === controller,
+                  self.playbackAttempt == attempt, let current = self.activeSession,
+                  WindowsSecurityRequest.eligible(current, epoch: epoch, hardware: hardware),
+                  self.ordinaryKeyboard(epoch, hardware: hardware), self.streamEngine.connected(to: epoch)
+            else { return false }
+            return self.streamEngine.touchSurface?.hasKeyboardFocus(epoch: epoch, hardware: hardware) == true
+        }, sendOnce: { request in
+            await AuroraProtocolService.postWindowsSecurity(request)
+        })
+    }
+
+    private func desktopKeys(_ operation: Int32, vk: Int = 0, mods: Int = 0, epoch: UUID, chord: [UInt8] = []) {
+        let draining = operation == Int32(AIK_DRAIN)
+        let releasing = draining || operation == Int32(AIK_CLOSE) || operation == Int32(AIK_BLUR) ||
+            operation == Int32(AIK_UP) || operation == Int32(AIK_TOUCH_UP) || operation == Int32(AIK_RELEASE_MOD)
+        guard epoch == streamEpoch, keyboardOwner?.epoch == epoch else { return }
+        // Explicit button, sticky keys + Delete, or a physical forward Delete.
+        // Do not synthesize a security sequence or treat key-up as another tap.
+        if (operation == Int32(AIK_TAP) || operation == Int32(AIK_DOWN)),
+           WindowsSecurityRequest.matches(vk: vk, modifiers: mods, sticky: Int(keyboardState.sticky)) {
+            requestWindowsSecurity(epoch: epoch, hardware: operation == Int32(AIK_DOWN))
+            return
+        }
+        guard ordinaryKeyboard(epoch, releasing: releasing, hardware: operation == Int32(AIK_DOWN)) else {
+            // Focus loss can race the lock-state poll. Never send cleanup
+            // into an unknown desktop or carry it to another playback.
+            if releasing { deferredKeyboardBlur = true }
+            else if activeSession?.extendedKeyboardVisible == true { showToast("当前桌面暂不可用") }
+            return
+        }
+        if deferredKeyboardBlur && operation != Int32(AIK_BLUR) {
+            desktopKeys(Int32(AIK_BLUR), epoch: epoch)
+            guard !deferredKeyboardBlur, !pendingKeyUps else { return }
+        }
+        guard let code = Int32(exactly: vk), let mask = Int32(exactly: mods) else { return }
+        let engine = streamEngine
+        guard let result = engine.enqueueDesktopKeys(&keyboardState, operation: operation,
+                                                     vk: code, mods: mask, epoch: epoch, chord: chord) else {
+            log.record("keyboard.send", .failed("disconnected"), .init("stage", "queue"))
+            return
+        }
+        if operation == Int32(AIK_BLUR) { deferredKeyboardBlur = false }
+        if result.error != 0 {
+            let stage: StaticString
+            switch result.stage {
+            case Int32(AIK_MOD_DOWN): stage = "modifier_down"
+            case Int32(AIK_KEY_DOWN): stage = "primary_down"
+            case Int32(AIK_KEY_UP): stage = "primary_up"
+            case Int32(AIK_MOD_UP): stage = "modifier_up"
+            default: stage = "validation"
+            }
+            log.record("keyboard.send", .failed("enqueue"), .init("stage", stage), .init("code", result.error))
+            if !releasing { showToast("按键未完整发送") }
+        }
+        guard !draining, pendingKeyUps else { return }
+        keyReleaseRetry?.cancel()
+        keyReleaseRetry = Task { [weak self] in
+            for delay in [25, 75, 200] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self, self.streamEpoch == epoch, self.pendingKeyUps, !Task.isCancelled else { return }
+                self.desktopKeys(Int32(AIK_DRAIN), epoch: epoch)
+            }
+        }
+    }
+
+    func releaseKeyboardModifiers(epoch: UUID?, hardware: Bool = false) {
+        guard let epoch, epoch == streamEpoch else { return }
+        sessionSafety?.cancelWindowsSecurity()
+        guard keyboardState.sticky != 0 || pendingKeyUps || keyboardState.active else { return }
+        desktopKeys(Int32(hardware ? AIK_BLUR : AIK_CLOSE), epoch: epoch)
+    }
+
+    func canUseHardwareKeyboard(_ epoch: UUID) -> Bool {
+        ordinaryKeyboard(epoch, hardware: true) && streamEngine.connected(to: epoch)
+    }
+
+    func resumeKeyboardFocus(epoch: UUID) {
+        if deferredKeyboardBlur && canUseHardwareKeyboard(epoch) {
+            desktopKeys(Int32(AIK_BLUR), epoch: epoch)
+        }
+    }
+
+    func hardwareKey(vk: Int, mods: Int, down: Bool, epoch: UUID) {
+        desktopKeys(Int32(down ? AIK_DOWN : AIK_UP), vk: vk, mods: mods, epoch: epoch)
+    }
+
+    func remoteKeyboard(_ event: StreamPCPresses.Event, epoch: UUID, mac: Bool) {
+        guard let session = activeSession, session.displayEpoch == epoch,
+              session.device.isMacHost == mac, !session.watchOnly else { return }
+        switch event {
+        case .release:
+            releaseKeyboardModifiers(epoch: epoch)
+        case let .modifier(bit, down):
+            if down && session.switchingDisplay { return }
+            desktopKeys(Int32(down ? AIK_PRESS_MOD : AIK_RELEASE_MOD), mods: bit, epoch: epoch)
+        case let .key(vk, down, mods):
+            if down && session.switchingDisplay { return }
+            desktopKeys(Int32(down ? AIK_TOUCH_DOWN : AIK_TOUCH_UP), vk: Int(vk), mods: mods, epoch: epoch)
+        case .action(let action):
+            guard ordinaryKeyboard(epoch), !session.switchingDisplay,
+                  streamEngine.connected(to: epoch), !keyboardState.active, !pendingKeyUps else { return }
+            switch action {
+            case .lock:
+                guard (mac || session.device.isWindowsHost), canRequestPower(session.device) else {
+                    showToast("此设备未授权电源控制")
+                    return
+                }
+                toggleExtendedKeyboard()
+                requestPower(.lock)
+            case .security:
+                requestWindowsSecurity(epoch: epoch, hardware: false)
+            case .chord(let keys, let mask):
+                desktopKeys(Int32(AIK_CHORD), mods: mask, epoch: epoch, chord: keys)
+            }
+        }
+    }
+
+    func tapDesktopKey(vk: Int, mods: Int, epoch: UUID?) {
+        guard let epoch, epoch == streamEpoch, activeSession?.extendedKeyboardVisible == true,
+              activeSession?.watchOnly == false else { return }
+        desktopKeys(Int32(AIK_TAP), vk: vk, mods: mods, epoch: epoch)
     }
 
     public func sendKeyTap(vk: Int, mod: Int, pressed: Bool) {
         guard let s = activeSession, !s.watchOnly, vk > 0 else { return }
-        streamEngine.sendVirtualKey(vkCode: Int16(vk), pressed: pressed, modifiers: Int8(mod | s.stickyModifiers))
+        streamEngine.sendVirtualKey(vkCode: Int16(vk), pressed: pressed, modifiers: Int8(mod))
     }
 
     public func selectVkPreset(_ preset: VkPlanPreset) {
+        guard let s = activeSession, !s.watchOnly, s.virtualControls == .keys else { return }
         onVkWheelVector(dx: 0, dy: 0)
-        guard let s = activeSession else { return }
         var hp = profile(for: s.device)
         hp.activeVkPresetId = preset.id
-        hp.inputMode = .gamingVkPlan
         saveHostProfile(hp)
         showToast("已切换键位「\(preset.name)」")
     }
 
     public func toggleVkEditMode() {
+        guard let s = activeSession, !s.watchOnly, s.virtualControls == .keys else { return }
         onVkWheelVector(dx: 0, dy: 0)
-        guard var s = activeSession else { return }
-        var hp = profile(for: s.device)
-        hp.inputMode = .gamingVkPlan
-        saveHostProfile(hp)
-        s.editingVkLayout.toggle()
-        activeSession = s
+        activeSession?.editingVkLayout.toggle()
     }
 
     public func moveVkControl(id: String, relX: Double, relY: Double) {
@@ -2429,11 +2708,24 @@ public final class AuroraMobileStore: ObservableObject {
         activeSession = s
     }
 
-    public func sendKeyboardText(_ text: String) {
+    func forwardSystemInput(_ event: StreamIMEEvent, epoch: UUID) {
+        guard ordinaryKeyboard(epoch), streamEngine.connected(to: epoch),
+              activeSession?.switchingDisplay == false, !deferredKeyboardBlur,
+              !keyboardState.active, !pendingKeyUps else { return }
+        switch event {
+        case .text(let text): sendKeyboardText(text, epoch: epoch)
+        case .key(let vk): tapDesktopKey(vk: vk, mods: 0, epoch: epoch)
+        }
+    }
+
+    func sendKeyboardText(_ text: String, epoch: UUID?) {
         let trimmed = text.trimmingCharacters(in: .newlines)
-        guard !trimmed.isEmpty else { return }
-        streamEngine.sendUtf8Text(trimmed)
-        showToast("已发送文字到电脑")
+        guard !trimmed.isEmpty, let epoch, ordinaryKeyboard(epoch), !pendingKeyUps,
+              let result = streamEngine.enqueueDesktopText(trimmed, epoch: epoch) else { return }
+        if result != 0 {
+            log.record("keyboard.send", .failed("enqueue"), .init("stage", "text"), .init("code", result))
+            showToast("文字发送失败")
+        }
     }
 
     // MARK: - Sidecar Productivity (`AuroraAgent` Terminal, Port-Forward, Files)

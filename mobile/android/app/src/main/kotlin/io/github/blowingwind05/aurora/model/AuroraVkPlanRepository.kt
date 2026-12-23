@@ -90,11 +90,15 @@ object AuroraVkPlanRepository {
                 val raw = context.assets.open("keyboard/aurora_keyboards.json")
                     .bufferedReader(Charsets.UTF_8)
                     .use { it.readText() }
-                val parsed = json.decodeFromString<KeyboardCatalog>(raw)
-                if (parsed.layouts.isNotEmpty()) return parsed.layouts
+                return keyboardLayouts(raw)
             }
         }
         return fallbackKeyboards()
+    }
+
+    internal fun keyboardLayouts(raw: String): Map<String, ExtendedKeyboardLayout> {
+        val layouts = json.decodeFromString<KeyboardCatalog>(raw).layouts
+        return fallbackKeyboards() + layouts.filterValues { layout -> layout.rows.any { it.isNotEmpty() } }
     }
 
     fun exportPresetJson(preset: VkPlanPreset): String =
@@ -148,6 +152,27 @@ object AuroraVkPlanRepository {
                     ExtendedKeySpec("Enter", vk = 13, weight = 1.4f),
                 )
             )
+        ),
+        "macos" to ExtendedKeyboardLayout(
+            title = "macOS 原生快捷键键盘",
+            rows = listOf(
+                listOf(
+                    ExtendedKeySpec("Esc", 27), ExtendedKeySpec("聚焦 ⌘Space", 32, 8, weight = 1.6f),
+                    ExtendedKeySpec("复制 ⌘C", 67, 8, weight = 1.3f),
+                    ExtendedKeySpec("粘贴 ⌘V", 86, 8, weight = 1.3f),
+                    ExtendedKeySpec("撤销 ⌘Z", 90, 8, weight = 1.3f),
+                    ExtendedKeySpec("切应用 ⌘Tab", 9, 8, weight = 1.5f), ExtendedKeySpec("⌫", 8),
+                ),
+                listOf(
+                    ExtendedKeySpec("⌃ Ctrl", 17, sticky = true, modBit = 2),
+                    ExtendedKeySpec("⌥ Opt", 18, sticky = true, modBit = 4),
+                    ExtendedKeySpec("⇧ Shift", 16, sticky = true, modBit = 1),
+                    ExtendedKeySpec("⌘ Cmd", 91, sticky = true, modBit = 8),
+                    ExtendedKeySpec("Space", 32, weight = 2.2f), ExtendedKeySpec("Return", 13),
+                    ExtendedKeySpec("←", 37), ExtendedKeySpec("↑", 38),
+                    ExtendedKeySpec("↓", 40), ExtendedKeySpec("→", 39),
+                ),
+            ),
         ),
         "terminal" to ExtendedKeyboardLayout(
             title = "极客终端扩展键盘",

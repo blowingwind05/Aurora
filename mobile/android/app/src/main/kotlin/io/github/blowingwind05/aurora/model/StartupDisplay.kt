@@ -11,7 +11,7 @@ internal fun displayHash(value: String) = MessageDigest.getInstance("SHA-256")
 
 // Deliberately no addresses, profile objects, endpoints, capabilities or online flags.
 @Serializable
-data class DevicePreview(val name: String, val wallpaper: String, val coverKey: String? = null)
+data class DevicePreview(val name: String, val wallpaper: String, val coverKey: String? = null, val serverKey: String? = null)
 
 @Serializable
 data class HomePreview(
@@ -42,9 +42,33 @@ data class StartupDisplay(
     val phase: HomePhase = HomePhase.Ready,
     val preview: HomePreview? = null,
     val coverKeys: Map<String, String> = emptyMap(),
+    // Live LAN responses only. Never restored from the preview.
+    val earlyLanIds: Set<String> = emptySet(),
 ) {
     val pendingIdentity get() = phase == HomePhase.Checking || phase == HomePhase.Reconnecting ||
         phase == HomePhase.Approval
+
+    internal fun withLanResults(devices: List<AuroraDevice>, owner: String?, pin: (String) -> String?): StartupDisplay {
+        if (phase != HomePhase.Checking && phase != HomePhase.Reconnecting) return copy(earlyLanIds = emptySet())
+        if (owner == null || (preview != null && preview.owner != owner)) return copy(earlyLanIds = emptySet())
+        val ids = devices.mapNotNullTo(mutableSetOf()) { device ->
+            val uuid = device.serverUuid?.takeIf { it.isNotBlank() } ?: return@mapNotNullTo null
+            if (device.online && device.canStream && !device.lanAddress.isNullOrBlank() &&
+                device.tailscaleAddress == null && device.certSha256Hex != null &&
+                device.certSha256Hex.equals(pin(uuid), true)) device.id else null
+        }
+        return copy(earlyLanIds = ids)
+    }
+
+    internal fun remainingCards(live: List<AuroraDevice>): List<DevicePreview> {
+        val cards = preview?.devices.orEmpty()
+        if (live.isEmpty() || cards.isEmpty()) return cards
+        val servers = live.mapNotNull { it.serverUuid?.let(::displayHash) }.toSet()
+        return cards.filterNot { card ->
+            if (card.serverKey != null) card.serverKey in servers
+            else live.any { it.name == card.name }
+        }
+    }
 
     // A missing preview is normal after an upgrade. Only an explicit login requirement
     // or a completed logout can establish the signed-out view.
@@ -59,6 +83,8 @@ data class StartupDisplay(
             if ((backend == "Starting" || backend == "NoState") && phase == HomePhase.Checking)
                 HomePhase.Checking else HomePhase.Reconnecting,
             preview?.takeIf { owner == null || it.owner == owner },
+            earlyLanIds = if (owner != null && (preview == null || preview.owner == owner))
+                earlyLanIds else emptySet(),
         )
     }
 
@@ -68,7 +94,8 @@ data class StartupDisplay(
             account.avatarUrl.takeIf { it.isNotBlank() }?.let(::displayHash).orEmpty(),
             prior?.devices.orEmpty())
         return StartupDisplay(if (refresh || phase != HomePhase.Ready || prior == null)
-            HomePhase.Discovering else HomePhase.Ready, next, if (prior == null) emptyMap() else coverKeys)
+            HomePhase.Discovering else HomePhase.Ready, next, if (prior == null) emptyMap() else coverKeys,
+            if (prior != null) earlyLanIds else emptySet())
     }
 
     fun discovered(results: List<AuroraDevice>, warming: Boolean): StartupDisplay {
@@ -76,9 +103,9 @@ data class StartupDisplay(
         val cards = results.take(128).map { device ->
             val presets = WallpaperChoice.BuiltInPresets
             DevicePreview(device.name.take(256), presets.firstOrNull { it.id == device.wallpaperId }?.id
-                ?: presets.first().id, coverKeys[device.id])
+                ?: presets.first().id, coverKeys[device.id], device.serverUuid?.let(::displayHash))
         }
-        return copy(phase = HomePhase.Ready, preview = preview.copy(devices = cards))
+        return copy(phase = HomePhase.Ready, preview = preview.copy(devices = cards), earlyLanIds = emptySet())
     }
 }
 

@@ -4,6 +4,9 @@ Windows、macOS 和手机端共用这套界面图标。Lucide 官方 SVG 来源�
 
 | 使用位置 | 文件 |
 | --- | --- |
+| 手机端快捷键编辑 | [pencil.svg](lucide/pencil.svg) |
+| 手机端快捷键拖动移除 | [trash.svg](lucide/trash.svg) |
+| 手机端模拟输入法退格键 | [delete.svg](lucide/delete.svg) |
 | 手机端「原生触控」 | [Bootstrap Icons 1.13.1 · Microsoft](bootstrap/microsoft.svg) · [来源](https://icons.getbootstrap.com/icons/microsoft/) · [MIT 许可](bootstrap/LICENSE) |
 | 「我的设备」侧栏图标、设备列表空状态 | [monitor.svg](lucide/monitor.svg) |
 | 「本机被控」侧栏图标、「这台电脑」线框的源稿 | [panel-top.svg](lucide/panel-top.svg) |

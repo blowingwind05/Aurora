@@ -44,6 +44,18 @@ class SessionSafetyTransportTest {
                 val actions = listOf("status", "mute-on", "restore-off", "lock-on", "gain-0", "gain-status", "finish")
                 val replies = listOf("ok 0 1 0 1 1 1", "pending", "ok 1 0 0 1 1 1", "ok 1 0 1 1 1 1",
                     "gain 0", "x".repeat(65), "")
+                val manual = listOf(
+                    Triple(200, "requested", SasResult.Requested),
+                    Triple(200, "policy-disabled", SasResult.PolicyDisabled),
+                    Triple(403, "policy-disabled", SasResult.Rejected),
+                    Triple(200, "requested\n", SasResult.Unknown),
+                    Triple(200, "x".repeat(65), SasResult.Unknown),
+                    Triple(200, "unsupported", SasResult.Unsupported),
+                    Triple(403, "requested", SasResult.Rejected),
+                    Triple(307, "requested", SasResult.Unknown),
+                    Triple(503, "requested", SasResult.Unavailable),
+                    Triple(0, "", SasResult.Unknown),
+                )
                 val fixture = async(Dispatchers.IO) {
                     for (i in -2 until actions.size) {
                         (server.accept() as SSLSocket).use { socket ->
@@ -72,6 +84,27 @@ class SessionSafetyTransportTest {
                             socket.outputStream.flush()
                         }
                     }
+                    // Only this in-process loopback fixture receives the mock actions.
+                    for ((index, sample) in manual.withIndex()) {
+                        (server.accept() as SSLSocket).use { socket ->
+                            socket.soTimeout = 4000
+                            socket.startHandshake()
+                            assertEquals(client.certificate, socket.session.peerCertificates.single())
+                            val input = socket.inputStream.bufferedReader(Charsets.US_ASCII)
+                            val token = index.toString().padStart(32, '0')
+                            assertEquals("POST /aurora-session-safety?session=$token&action=sas HTTP/1.1", input.readLine())
+                            val headers = generateSequence { input.readLine() }.takeWhile { it.isNotEmpty() }.toList()
+                            assertTrue(headers.any { it.equals("Content-Length: 0", true) })
+                            val (code, body) = sample
+                            if (code != 0) {
+                                val response = "HTTP/1.1 $code Test\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+                                    "Location: /redirect\r\nRetry-After: 0\r\nConnection: close\r\n" +
+                                    "Content-Length: ${body.length}\r\n\r\n$body"
+                                socket.outputStream.write(response.toByteArray())
+                                socket.outputStream.flush()
+                            }
+                        }
+                    }
                     (server.accept() as SSLSocket).use { socket ->
                         socket.soTimeout = 4000
                         assertTrue(runCatching { socket.startHandshake() }.isFailure)
@@ -93,6 +126,10 @@ class SessionSafetyTransportTest {
                         assertEquals(when (i) { 1 -> 202; 6 -> 404; else -> 200 }, response?.first)
                         assertEquals(replies[i], response?.second?.toString(Charsets.US_ASCII))
                     }
+                }
+                assertEquals(SasResult.Unavailable, route.requestSas(id) { false })
+                for ((index, sample) in manual.withIndex()) {
+                    assertEquals(sample.third, route.requestSas(index.toString().padStart(32, '0')) { true })
                 }
                 val wrong = SessionSafetyTransport(client, address, port, "0".repeat(64))
                 assertNull(wrong.post(SafetyWire.query(id, "lock-on")))

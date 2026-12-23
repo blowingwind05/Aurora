@@ -8,9 +8,8 @@ struct StreamGameControls: View {
     let size: CGSize
     let usePreset: Bool
     let epoch: UUID
+    let gamepad: Bool
     @State private var pad = PadState()
-
-    private var gamepad: Bool { profile.inputMode == .virtualGamepad }
 
     var body: some View {
         ZStack {

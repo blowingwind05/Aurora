@@ -90,6 +90,8 @@ public:
     ProbePlan update(const QList<Device> &devices, qint64 now)
     {
         ProbePlan plan;
+        // A cold provider may report Connected before its first inventory.
+        if (initial && devices.isEmpty()) return plan;
         QSet<QString> online;
         for (const auto &peer : devices) {
             if (!peer.online || peer.id.isEmpty() || (peer.address.isNull() && peer.alternateAddress.isNull()))

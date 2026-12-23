@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "SessionControlCore.h"
+#include "SessionControlCodec.h"
 #include "../../AuroraStreamSessionProtocol.h"
 
 #include <QJsonDocument>
@@ -200,6 +201,7 @@ private slots:
     void idleServiceHonorsRefreshAndFeedbackDeadlines();
     void screensaverAllowsDisplayChanges();
     void screensaverRestoredAfterPlaybackReplacement();
+    void manualSafety();
     void safetyPreferencesAndFinish();
     void safetyReadsBackAfterLostWrite();
     void audioGainCoalescesAndReadsBack();
@@ -1876,6 +1878,77 @@ void SessionControlTests::idleServiceHonorsRefreshAndFeedbackDeadlines()
     QVERIFY(elapsed.elapsed() >= 4400);
     QCOMPARE(privacy.state().toMap().value("mode").toString(), QStringLiteral("off"));
     QCOMPARE(safety.audioGain().value("confirmedValue").toInt(), 25);
+}
+
+void SessionControlTests::manualSafety()
+{
+    QCOMPARE(safetyArgument(Action::Sas, {}), QString("sas"));
+    QVERIFY(safetyArgument(Action::Sas, 0).isEmpty());
+    QCOMPARE(safetyReply("requested", Action::Sas).status, Status::Accepted);
+    QCOMPARE(safetyReply("policy-disabled", Action::Sas).status, Status::SafetyPolicyDisabled);
+    for (const auto action : {Action::Status, Action::GainStatus, Action::MuteOn, Action::Finish}) {
+        QCOMPARE(safetyReply("requested", action).status, Status::Unconfirmed);
+        QCOMPARE(safetyReply("policy-disabled", action).status, Status::Unconfirmed);
+    }
+    for (const auto *bad : {"requested ", "requested\n", "policy-disabled\n", "pending", "ok 0 1 0 1 1 1", ""})
+        QCOMPARE(safetyReply(bad, Action::Sas).status, Status::Unconfirmed);
+
+    FakeTransport transport;
+    auto &safety = transport.core.safety();
+    QSignalSpy saved(&safety, &SafetySessionController::preferenceChangeRequested);
+    safety.initializePreferences({{"sas", "on"}});
+    const auto click = [&] { safety.requestSafety("sas", true); };
+    const auto message = [&] { return safety.state().value("sasMessage").toString(); };
+    click();
+    QVERIFY(!safety.state().value("sasAvailable").toBool());
+    transport.state.sasAvailable = true;
+    for (auto *required : {&transport.state.streaming, &transport.state.controlsAvailable,
+                           &transport.state.activePlayback, &transport.state.safetyReadable}) {
+        *required = false;
+        click();
+        QVERIFY(!safety.state().value("sasAvailable").toBool());
+        *required = true;
+    }
+    transport.state.finishing = true;
+    click();
+    transport.state.finishing = false;
+    safety.requestSafety("sas", false);
+    QCOMPARE(transport.sent(Channel::Safety), 0);
+    QVERIFY(safety.state().value("sasAvailable").toBool());
+    safety.refresh();
+    click();
+    QCOMPARE(transport.request(Channel::Safety).safetyAction, Action::Status);
+    Result state{Status::SafetyReported};
+    state.safety = SessionSafetyState{};
+    transport.reply(Channel::Safety, state);
+    replyGain(transport, 60);
+    QVERIFY(!transport.busy(Channel::Safety));
+    click();
+    click();
+    QCOMPARE(transport.sent(Channel::Safety), 2);
+    QCOMPARE(transport.request(Channel::Safety).safetyAction, Action::Sas);
+    transport.reply(Channel::Safety, safetyReply("requested", Action::Sas));
+    QVERIFY(message().isEmpty());
+    QVERIFY(safety.state().value("confirmed").toBool());
+    QVERIFY(safety.state().value("requested").toMap().isEmpty());
+    click();
+    transport.reply(Channel::Safety, safetyReply("policy-disabled", Action::Sas));
+    QCOMPARE(message(), QStringLiteral("被控电脑的系统策略未允许发送 Ctrl+Alt+Del。"));
+    QTRY_VERIFY_WITH_TIMEOUT(message().isEmpty(), 5200);
+    QCOMPARE(transport.sent(Channel::Safety), 3);
+    for (auto code : {Status::TimedOut, Status::Unconfirmed, Status::SafetyPending, Status::SafetyRejected,
+                      Status::SafetyFailed, Status::CapabilityUnavailable}) {
+        click();
+        transport.reply(Channel::Safety, {code});
+        QVERIFY(!message().isEmpty());
+        QVERIFY(!transport.busy(Channel::Safety));
+        QVERIFY(!safety.state().value("unsupported").toBool());
+        QVERIFY(safety.state().value("confirmed").toBool());
+    }
+    QVERIFY(saved.isEmpty());
+    QCOMPARE(transport.sent(Channel::Safety), 9);
+    safety.revoke();
+    QVERIFY(message().isEmpty());
 }
 
 void SessionControlTests::safetyPreferencesAndFinish()

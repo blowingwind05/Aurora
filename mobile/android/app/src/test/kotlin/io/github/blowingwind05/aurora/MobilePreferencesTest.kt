@@ -3,10 +3,30 @@ package io.github.blowingwind05.aurora
 
 import io.github.blowingwind05.aurora.model.*
 import io.github.blowingwind05.aurora.protocol.DisplayInventory
+import io.github.blowingwind05.aurora.ui.screens.StreamPage
+import io.github.blowingwind05.aurora.ui.screens.ShortcutHost
 import org.junit.Assert.*
 import org.junit.Test
 
 class MobilePreferencesTest {
+    @Test fun controlCenterFiltersByHostAndKeepsPrivacyUnderSafety() {
+        val session = ActiveStreamSession(AuroraDevice("pc", "PC", online = true), HostStreamProfile("pc"), "host", 48984)
+        assertTrue(session.nativeTouchEnabled(true))
+        assertFalse(session.nativeTouchEnabled(false))
+        assertFalse(session.copy(watchOnly = true).nativeTouchEnabled(true))
+        for (os in listOf("macOS", "mac", "darwin", "linux", "")) {
+            assertFalse(session.copy(device = session.device.copy(platform = os)).nativeTouchEnabled(true))
+        }
+        val windows = ShortcutHost.Windows.defaults().associateBy { it.name }
+        val other = ShortcutHost.Other.defaults().map { it.name }
+        for ((name, chord) in mapOf("任务视图" to "Win+Tab", "显示桌面" to "Win+D", "安全选项" to "Ctrl+Alt+Del")) {
+            assertEquals(chord, windows.getValue(name).chord)
+            assertFalse(name in other)
+        }
+        assertEquals(StreamPage.Safety, StreamPage.Wallpaper.parent)
+        assertEquals(listOf("host", "720p", "1080p", "1440p"), StreamPreferences.controlResolutions.map { it.wireKey })
+    }
+
     @Test fun sharedStreamingTableAndLegacyProfiles() {
         assertEquals(listOf(30, 60, 120, 144), StreamPreferences.fpsOptions)
         assertEquals(60, StreamPreferences.defaultFps)

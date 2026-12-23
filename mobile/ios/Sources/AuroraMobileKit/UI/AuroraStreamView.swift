@@ -30,12 +30,20 @@ struct AuroraStreamView: View {
     }
     #endif
     @State private var drawerOpen = false
-    @State private var composing = false
+    @State private var keyboardPage = StreamKeyboardPage.ime
+    @State private var keyboardEditing = false
     @State private var usePreset = false
     @State private var keyboardHeight: CGFloat = 0
     @AccessibilityFocusState private var orbFocused: Bool
 
     private var keyboardVisible: Bool { !session.watchOnly && session.extendedKeyboardVisible }
+    private var localTyping: Bool { keyboardVisible && (keyboardPage == .ime || keyboardEditing) }
+
+    private var inputEpoch: UUID? {
+        guard keyboardVisible, controllable, session.playbackActive, !session.switchingDisplay,
+              let epoch = session.displayEpoch, store.canUseHardwareKeyboard(epoch) else { return nil }
+        return epoch
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -61,17 +69,24 @@ struct AuroraStreamView: View {
         .onAppear { keepScreenAwake(shouldKeepAwake) }
         .onChange(of: shouldKeepAwake) { keepScreenAwake($0) }
         .onDisappear { keepScreenAwake(false) }
-        .background(StreamClipboardFocus(store: store, active: phase == .active && !composing,
+        .background(StreamClipboardFocus(store: store, active: phase == .active && !localTyping,
                                          clipboardEpoch: session.playbackActive && !session.watchOnly &&
                                             !session.editingVkLayout && session.pendingResolution == nil
                                             ? session.displayEpoch : nil,
-                                         gamepadEpoch: controllable ? session.displayEpoch : nil))
+                                         gamepadEpoch: controllable ? session.displayEpoch : nil,
+                                         keyboardBlur: dismissKeyboard))
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
             store.clipboardChanged()
         }
         #endif
         .ignoresSafeArea(.keyboard)
-        .onChange(of: phase) { if $0 != .active { releaseModifiers() } }
+        .onChange(of: phase) { if $0 != .active { dismissKeyboard() } }
+        .onChange(of: inputEpoch) { epoch in
+            if epoch == nil { releaseModifiers() }
+        }
+        .onChange(of: session.displayEpoch) { _ in dismissKeyboard() }
+        .onChange(of: session.device.platform) { _ in dismissKeyboard() }
+        .onDisappear { releaseModifiers() }
         .task(id: phase == .active ? session.displayEpoch : nil) {
             guard phase == .active, let epoch = session.displayEpoch else { return }
             await store.pollReceiveStats(epoch: epoch)
@@ -79,13 +94,6 @@ struct AuroraStreamView: View {
         .task(id: phase == .active ? session.displayEpoch : nil) {
             guard phase == .active, let epoch = session.displayEpoch else { return }
             await store.pollMediaPath(epoch: epoch)
-        }
-        .sheet(isPresented: $composing) {
-            StreamTextComposer { text in
-                guard let current = store.activeSession, !current.watchOnly,
-                      current.device.id == session.device.id else { return }
-                store.sendKeyboardText(text)
-            }
         }
         #if os(iOS)
         .statusBarHidden()
@@ -97,34 +105,37 @@ struct AuroraStreamView: View {
     }
 
     private var interactive: Bool {
-        session.connectionPhase == nil && store.activeSheet == nil && !drawerOpen && !composing && phase == .active &&
+        session.connectionPhase == nil && store.activeSheet == nil && !drawerOpen && phase == .active &&
             !session.watchOnly && !store.unlockBusy
     }
 
     private func stage(size: CGSize, profile: HostStreamProfile) -> some View {
         let mode = session.effectiveInputMode(profile.inputMode)
-        let playing = !session.watchOnly && (mode == .gamingVkPlan || mode == .virtualGamepad)
+        let playing = !session.watchOnly && session.virtualControls != .off
         let animation: Animation? = reduceMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: 0.22)
         return ZStack(alignment: .trailing) {
             ZStack {
                 StreamVideoSurface(store: store, session: session, mode: mode,
-                                   enabled: controllable && session.playbackActive && session.displayEpoch != nil,
+                                   enabled: controllable && !keyboardEditing && session.playbackActive && session.displayEpoch != nil,
+                                   systemInputActive: localTyping,
                                    size: size)
                 if playing && !keyboardVisible && controllable, let epoch = session.displayEpoch {
-                    StreamGameControls(store: store, profile: profile, size: size, usePreset: usePreset, epoch: epoch)
+                    StreamGameControls(store: store, profile: profile, size: size, usePreset: usePreset, epoch: epoch,
+                                       gamepad: session.virtualControls == .gamepad)
                         .id(epoch.uuidString + mode.rawValue)
                 }
                 if keyboardVisible {
-                    StreamKeyboard(store: store, session: session, maxHeight: size.height - 72,
-                                   compose: { composing = true }, close: toggleKeyboard)
+                    StreamKeyboard(store: store, session: session, size: size,
+                                   inputEpoch: inputEpoch, page: $keyboardPage, editing: $keyboardEditing,
+                                   close: dismissKeyboard)
+                        .id(session.device.platform)
                         .background(GeometryReader { geometry in
                             AuroraPalette.clear.preference(key: KeyboardHeight.self, value: geometry.size.height)
                         })
-                        .padding(8)
                         .disabled(!interactive)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 }
-                if !session.watchOnly && !composing {
+                if !session.watchOnly && !keyboardVisible {
                     VStack(spacing: 6) {
                         if store.streamLockState?.locked == true && store.canUnlockStream &&
                             !store.autoUnlockEnabled(for: session.device) {
@@ -153,7 +164,7 @@ struct AuroraStreamView: View {
                     .frame(maxHeight: .infinity, alignment: .bottom)
                 }
                 StreamOrb(size: size, playing: playing, keyboardHeight: keyboardVisible ? max(143, keyboardHeight) : 0,
-                          obstructed: drawerOpen || composing) {
+                          obstructed: drawerOpen || keyboardEditing) {
                     releaseModifiers()
                     withAnimation(animation) { drawerOpen = true }
                 }
@@ -168,7 +179,7 @@ struct AuroraStreamView: View {
                     .onTapGesture { dismissDrawer() }.accessibilityHidden(true)
                     .transition(.opacity)
                 StreamDrawer(store: store, session: session, size: size, usePreset: $usePreset,
-                             toggleKeyboard: toggleKeyboard, compose: { composing = true }, close: dismissDrawer)
+                             toggleKeyboard: toggleKeyboard, close: dismissDrawer)
                     .transition(reduceMotion ? .identity : .move(edge: .trailing))
             }
         }
@@ -180,16 +191,22 @@ struct AuroraStreamView: View {
     }
 
     private func releaseModifiers() {
-        guard let current = store.activeSession, current.device.id == session.device.id,
-              !current.watchOnly else { return }
-        for bit in [1, 2, 4, 8] where current.stickyModifiers & bit != 0 {
-            store.toggleStickyModifier(bit)
-        }
+        store.releaseKeyboardModifiers(epoch: session.displayEpoch, hardware: true)
+    }
+
+    private func dismissKeyboard() {
+        releaseModifiers()
+        keyboardEditing = false
+        guard store.activeSession?.displayEpoch == session.displayEpoch,
+              store.activeSession?.extendedKeyboardVisible == true else { return }
+        store.toggleExtendedKeyboard()
     }
 
     private func toggleKeyboard() {
         guard !session.watchOnly else { return }
-        if keyboardVisible { releaseModifiers() }
+        releaseModifiers()
+        keyboardEditing = false
+        keyboardPage = .ime
         store.toggleExtendedKeyboard()
         if drawerOpen { dismissDrawer() }
     }

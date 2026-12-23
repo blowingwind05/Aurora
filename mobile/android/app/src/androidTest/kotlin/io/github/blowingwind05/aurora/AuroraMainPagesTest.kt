@@ -7,6 +7,8 @@ import io.github.blowingwind05.aurora.model.ActiveStreamSession
 import io.github.blowingwind05.aurora.model.HostStreamProfile
 import io.github.blowingwind05.aurora.ui.screens.VideoSettings
 import io.github.blowingwind05.aurora.model.HostResolutionMode
+import io.github.blowingwind05.aurora.model.RemoteDisplay
+import io.github.blowingwind05.aurora.ui.screens.InputSettings
 import io.github.blowingwind05.aurora.viewmodel.readHostPicture
 import io.github.blowingwind05.aurora.viewmodel.writeHostPicture
 import io.github.blowingwind05.aurora.viewmodel.savedChroma
@@ -77,26 +79,25 @@ class AuroraMainPagesTest {
     }
 
     @Test
-    fun inputOnlyOffersAutomaticClipboardAndTextEntry() {
+    fun inputKeepsClipboardWithoutDuplicateKeyboardOrTextActions() {
         val session = io.github.blowingwind05.aurora.model.ActiveStreamSession(
             host, io.github.blowingwind05.aurora.model.HostStreamProfile(host.id), "192.168.1.10", 48984,
             clipboardPaired = true,
         )
         var toggled = false
-        var textOpened = false
         ui.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                io.github.blowingwind05.aurora.ui.screens.InputSettings(
-                    session, emptyList(), false, false, onMode = {}, onPlan = {}, onEdit = {},
-                    onDualStick = {}, onKeyboard = {}, onOpenText = { textOpened = true },
+                InputSettings(
+                    session, onMode = {},
                     clipboardReady = true, onClipboardSync = { toggled = it },
                 )
             }
         }
         ui.onAllNodes(hasText("剪贴板", substring = true)).assertCountEquals(1)
         ui.onNodeWithText("同步剪贴板").performScrollTo().assertIsOff().performClick()
-        ui.onNodeWithText("发送文字").performScrollTo().performClick()
-        ui.runOnIdle { assertEquals(true, toggled && textOpened) }
+        ui.onNodeWithText("发送文字").assertDoesNotExist()
+        ui.onNodeWithText("快捷扩展键盘").assertDoesNotExist()
+        ui.runOnIdle { assertEquals(true, toggled) }
     }
 
     @Test
@@ -104,11 +105,11 @@ class AuroraMainPagesTest {
         val session = ActiveStreamSession(host, HostStreamProfile(host.id), "192.168.1.10", 48984)
         ui.setContent {
             io.github.blowingwind05.aurora.ui.screens.PerformanceDetails(
-                "Tailscale · P2P", session,
+                "Tailscale · Peer Relay", session,
                 io.github.blowingwind05.aurora.core.AuroraNative.ReceiveStats(5994, 19200, 8, 0, 2100), "HEVC")
         }
         fun left(text: String) = ui.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
-        val start = left("Tailscale · P2P")
+        val start = left("Tailscale · Peer Relay")
         for (label in listOf("网络丢帧", "接收帧率", "平均解码耗时")) assertEquals(start, left(label), 1f)
         check(left("连接路径") < start)
     }
@@ -222,6 +223,65 @@ class AuroraMainPagesTest {
         item.assertIsDisplayed()
         item.performTouchInput { swipe(center, center + Offset(0f, long), 350L) }
         ui.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
+    }
+
+    @Test
+    fun inputChoicesShareOneRowAndHideNativeOnMac() {
+        var session by mutableStateOf(ActiveStreamSession(host,
+            HostStreamProfile(host.id, inputMode = TouchInputMode.NativeTouch), "host", 48984))
+        var advertised by mutableStateOf(true)
+        ui.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                InputSettings(session, onMode = {},
+                    clipboardReady = false, onClipboardSync = {}, nativeAvailable = advertised)
+            }
+        }
+        fun bounds(label: String) = ui.onNodeWithText(label).getUnclippedBoundsInRoot()
+        val first = bounds("触控板")
+        val firstWidth = first.right - first.left
+        for (title in listOf("直接触控", "原生触控")) {
+            val item = bounds(title)
+            check(item.top == first.top && item.left > first.left)
+            check(kotlin.math.abs((item.right - item.left - firstWidth).value) <= 1f)
+            check(kotlin.math.abs((item.bottom - item.top).value - 60f) <= 1f)
+        }
+        ui.onNodeWithText("原生触控").assertIsSelected()
+        ui.onNodeWithText("关闭").assertIsSelected().assertIsNotEnabled()
+        for (title in listOf("游戏键位", "虚拟手柄")) ui.onNodeWithText(title).assertIsNotEnabled()
+        check(bounds("暂不可用").top >= bounds("关闭").bottom)
+        ui.runOnIdle { session = session.copy(device = host.copy(platform = "macOS")) }
+        ui.onNodeWithText("原生触控").assertDoesNotExist()
+        ui.onNodeWithText("直接触控").assertIsSelected()
+        check(bounds("触控板").let { it.right - it.left } > firstWidth)
+        ui.runOnIdle { session = session.copy(device = host); advertised = false }
+        ui.onNodeWithText("原生触控").assertDoesNotExist()
+    }
+
+    @Test
+    fun displayNamesKeepSeparateActionsAndResolutionGridIsTwoByTwo() {
+        val primary = RemoteDisplay("7", "内置显示器")
+        val virtual = RemoteDisplay("8", "Aurora Virtual Display ".repeat(4), isVirtual = true, removable = true)
+        val session = ActiveStreamSession(host, HostStreamProfile(host.id), "host", 48984,
+            activeDisplay = primary, sessionDisplays = listOf(primary, virtual), canResize = true)
+        var selected: String? = null
+        var removed: String? = null
+        ui.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                VideoSettings(session, { selected = it.id }, {}, { removed = it.id }, { _, _, _, _ -> }, {}, {})
+            }
+        }
+        fun bounds(label: String) = ui.onNodeWithText(label).getUnclippedBoundsInRoot()
+        check(bounds(primary.name).bottom <= bounds(virtual.name).top)
+        assertEquals(bounds(primary.name).left, bounds(virtual.name).left)
+        ui.onNodeWithContentDescription("关闭" + virtual.name).performScrollTo().performClick()
+        ui.runOnIdle { assertEquals("8", removed); assertNull(selected) }
+        ui.onNodeWithText(virtual.name).performClick()
+        ui.runOnIdle { assertEquals("8", selected) }
+        check(bounds("跟随主机").top == bounds("720p").top)
+        check(bounds("1080p").top == bounds("2K").top)
+        check(bounds("720p").bottom <= bounds("2K").top)
+        ui.onNodeWithText("4K").assertDoesNotExist()
+        ui.onNodeWithText("铺满全屏").assertDoesNotExist()
     }
 
     @Test
@@ -357,11 +417,14 @@ class AuroraMainPagesTest {
         }
         ui.onNodeWithText("编码格式").assertDoesNotExist()
         ui.onNodeWithText("默认输入方式").performScrollTo().performClick()
-        ui.onNodeWithText("游戏键位").performScrollTo().performClick()
+        ui.onNodeWithText("游戏键位").assertDoesNotExist()
+        ui.onNodeWithText("虚拟手柄").assertDoesNotExist()
+        ui.onNodeWithText("直接触控").assertExists()
+        ui.onNodeWithText("原生触控").performScrollTo().performClick()
         ui.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
         ui.onNodeWithText("显示性能统计").assertDoesNotExist()
         ui.runOnIdle {
-            assertEquals(TouchInputMode.GamingVkPlan, state.defaultInputMode)
+            assertEquals(TouchInputMode.NativeTouch, state.defaultInputMode)
         }
     }
 

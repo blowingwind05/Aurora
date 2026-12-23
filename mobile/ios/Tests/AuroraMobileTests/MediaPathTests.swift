@@ -46,7 +46,7 @@ final class MediaPathTests: XCTestCase {
     func testPathRemainsVisibleWithoutReceiveRates() {
         var session = ActiveStreamSession(device: AuroraDevice(id: "pc", name: "PC", online: true))
         XCTAssertTrue(session.hudText.hasSuffix("— Mbps"))
-        session.mediaPathLabel = "对端中继"
-        XCTAssertTrue(session.hudText.hasSuffix("— Mbps · 对端中继"))
+        session.mediaPathLabel = "Tailscale · Peer Relay"
+        XCTAssertTrue(session.hudText.hasSuffix("— Mbps · Tailscale · Peer Relay"))
     }
 }

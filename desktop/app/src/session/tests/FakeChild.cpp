@@ -411,6 +411,15 @@ FakePlaybackReply inPlaybackReply(const QList<QByteArray> &args)
         return {0, "status " + QByteArray(32, 'a') + " 20000 16000 25000 7"};
     }
     if (args.size() == 5 && args[0] == "session-safety") {
+        if (args[4] == "sas") {
+            // Fixture only. No system calls, network requests or input injection.
+            QFile records(qEnvironmentVariable("AURORA_TEST_SAFETY_LOG") + ".manual");
+            if (qgetenv(Aurora::StreamSession::SasAllowed) != "1" ||
+                args[3] != qgetenv("AURORA_STREAM_SAFETY_SESSION") ||
+                !records.open(QIODevice::Append) || records.write("manual\n") != 7)
+                return {4, {}};
+            return {0, "policy-disabled"};
+        }
         if (args[4] == "gain-status")
             return {0, "gain 100"};
         if (args[4] == "status" || args[4] == "finish")

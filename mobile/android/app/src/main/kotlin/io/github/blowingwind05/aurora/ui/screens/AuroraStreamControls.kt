@@ -5,7 +5,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -56,13 +60,11 @@ private enum class Symbol(val icon: AuroraIconKind? = null, val path: String = "
     Mute(path = "M11 4 5 9H2v6h3l6 5zM16 9l6 6m0-6-6 6"),
     Signal(path = "M4 20v-2m5 2v-5m5 5v-9m5 9V6"),
     Image(path = "M5 3H19a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7 9a2 2 0 1 0 4 0a2 2 0 1 0-4 0M21 15l-3.086-3.086a2 2 0 0 0-2.828 0L6 21"),
-    Privacy(path = "M2 2l20 20M9 5q8-2 13 7l-2 3M5 7l-3 5q6 10 15 6M9 10a3 3 0 0 0 5 5"),
     Safety(path = "M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM9 12l2 2 4-4"),
     Lock(path = "M5 10h14q2 0 2 2v8q0 2-2 2H5q-2 0-2-2v-8q0-2 2-2M7 10V7a5 5 0 0 1 10 0v3"),
-    Grid(path = "M4 3h16q1 0 1 1v16q0 1-1 1H4q-1 0-1-1V4q0-1 1-1M12 3v18M3 12h18"),
-    Pen(path = "M4 16L16 4Q18 2 20 4Q22 6 20 8L8 20L3 21ZM14 6L18 10"),
+    // Bootstrap Icons bi-microsoft, MIT. See assets/licenses/icons.txt.
+    Microsoft(path = "M7.462 0H0v7.19h7.462zM16 0H8.538v7.19H16zM7.462 8.211H0V16h7.462zm8.538 0H8.538V16H16z"),
     Hand(path = "M8 13V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v7q0 7-7 7-4 0-6-3l-5-6q0-3 3-2l3 3"),
-    Gamepad(path = "M7 5h10q4 0 4 4l1 8q-1 4-6-1H8q-5 5-6 1l1-8q0-4 4-4M6 11h4M8 9v4M15 12h.1M18 10h.1"),
 }
 
 @Composable
@@ -72,7 +74,9 @@ private fun Glyph(symbol: Symbol, tint: Color = AuroraColors.Muted, size: Int = 
     } else {
         val path = remember(symbol) { PathParser().parsePathString(symbol.path).toPath() }
         Canvas(Modifier.size(size.dp)) {
-            scale(this.size.width / 24f, pivot = Offset.Zero) {
+            if (symbol == Symbol.Microsoft) {
+                scale(this.size.width / 16f, pivot = Offset.Zero) { drawPath(path, tint) }
+            } else scale(this.size.width / 24f, pivot = Offset.Zero) {
                 drawPath(path, tint, style = Stroke(2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
@@ -81,9 +85,7 @@ private fun Glyph(symbol: Symbol, tint: Color = AuroraColors.Muted, size: Int = 
 
 private val HostResolutionMode.shortName get() = when (this) {
     HostResolutionMode.FollowHost -> "跟随主机"
-    HostResolutionMode.FitScreen -> "铺满全屏"
     HostResolutionMode.P1440 -> "2K"
-    HostResolutionMode.P2160 -> "4K"
     else -> wireKey
 }
 
@@ -92,6 +94,7 @@ private val HostResolutionMode.shortName get() = when (this) {
 internal fun ColumnScope.StreamMenu(
     session: ActiveStreamSession,
     latency: String,
+    inputMode: TouchInputMode,
     navigate: (StreamPage) -> Unit,
     keyboard: () -> Unit,
     disconnect: () -> Unit,
@@ -105,13 +108,12 @@ internal fun ColumnScope.StreamMenu(
         muted == 1 -> "远端静音"
         else -> "同步播放"
     }
-    val privacy = when {
-        session.desiredPrivacy != null -> mode.label
+    val safety = when {
         session.privacyRestoring -> "正在恢复显示器…"
-        !session.device.supportsPrivacy || session.privacyUnsupported -> "不可用"
-        !session.privacyConfirmed -> ""
-        session.privacyMode == PrivacyProtectionMode.Off -> "已关闭"
-        else -> session.privacyMode.label
+        mode != PrivacyProtectionMode.Off -> mode.label
+        profile.autoUnlockEnabled -> "自动解锁已开"
+        session.safety.selected(SafetyOption.Lock) == 1 -> "结束时锁屏"
+        else -> ""
     }
     Column(
         Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 10.dp),
@@ -119,10 +121,9 @@ internal fun ColumnScope.StreamMenu(
     ) {
         val items = listOf(
             Triple(StreamPage.Video, Symbol.Monitor, "${session.selectedResolution.shortName} · ${session.selectedFps} FPS"),
-            Triple(StreamPage.Input, Symbol.Pad, if (session.watchOnly) "仅观看" else profile.inputMode.label),
+            Triple(StreamPage.Input, Symbol.Pad, if (session.watchOnly) "仅观看" else inputMode.label),
             Triple(StreamPage.Audio, Symbol.Audio, audio),
-            Triple(StreamPage.Privacy, Symbol.Privacy, privacy),
-            Triple(StreamPage.Safety, Symbol.Safety, if (session.safety.selected(SafetyOption.Lock) == 1) "结束时锁屏" else "电脑操作"),
+            Triple(StreamPage.Safety, Symbol.Safety, safety),
             Triple(StreamPage.Stats, Symbol.Signal, latency),
         )
         for ((page, symbol, summary) in items) {
@@ -192,22 +193,64 @@ private fun RowScope.Choice(
         active -> AuroraColors.Selected
         else -> AuroraColors.Paper
     }
-    Row(
-        Modifier.weight(weight).heightIn(min = 44.dp)
+    Column(
+        Modifier.weight(weight).heightIn(min = if (icon == null) 44.dp else 60.dp)
             .background(fill, shape)
             .then(if (enabled && focused) Modifier.border(1.dp, AuroraColors.Blue, shape) else Modifier)
             .semantics { selected = active }
             .clickable(interactionSource = interactions, indication = null, enabled = enabled,
-                role = Role.RadioButton, onClick = select).padding(horizontal = 3.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
+                role = Role.RadioButton, onClick = select).padding(horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
     ) {
-        if (icon != null) Glyph(icon, if (active) color else AuroraColors.choiceForeground(AuroraColors.Muted, enabled), 16)
-        // Input modes share a four-character label slot, independent of selection.
-        val labelSlot = if (icon == null) Modifier else Modifier.width(with(LocalDensity.current) { 52.sp.toDp() })
-        Text(label, modifier = labelSlot, color = color, fontSize = 13.sp,
-            textAlign = if (icon == null) TextAlign.Center else TextAlign.Start,
+        if (icon != null) {
+            Box(Modifier.size(19.dp), contentAlignment = Alignment.Center) {
+                Glyph(icon, if (active) color else AuroraColors.choiceForeground(AuroraColors.Muted, enabled),
+                    if (icon == Symbol.Microsoft) 15 else 19)
+            }
+        }
+        Text(label, color = color, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1,
+            softWrap = false, textAlign = TextAlign.Center,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+    }
+}
+
+@Composable
+private fun DisplayChoice(
+    display: RemoteDisplay, active: Boolean, selectable: Boolean, showClose: Boolean, closeable: Boolean,
+    select: (RemoteDisplay) -> Unit, remove: (RemoteDisplay) -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    val color = AuroraColors.choiceForeground(if (active) AuroraColors.SelectedChoiceInk else AuroraColors.Ink,
+        active || selectable)
+    Row(Modifier.fillMaxWidth().clip(shape).background(if (active) AuroraColors.Selected else AuroraColors.Paper),
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).heightIn(min = 44.dp).semantics { selected = active }
+            .clickable(enabled = selectable, role = Role.RadioButton) { select(display) }
+            .padding(start = 12.dp, end = if (showClose) 0.dp else 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Glyph(Symbol.Monitor, if (active) color else AuroraColors.choiceForeground(AuroraColors.Muted, selectable), 16)
+            var overflow by remember(display.name) { mutableStateOf(false) }
+            val fade = if (!overflow) Modifier else Modifier
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(Brush.horizontalGradient(listOf(AuroraColors.White, AuroraColors.Clear),
+                        startX = (size.width - 28.dp.toPx()).coerceAtLeast(0f), endX = size.width),
+                        blendMode = BlendMode.DstIn)
+                }
+            Text(display.name, Modifier.weight(1f).then(fade), color = color, fontSize = 13.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
+                onTextLayout = { overflow = it.didOverflowWidth })
+        }
+        if (showClose) {
+            Box(Modifier.size(44.dp).semantics { contentDescription = "关闭${display.name}" }
+                .clickable(enabled = closeable, role = Role.Button) { remove(display) },
+                contentAlignment = Alignment.Center) {
+                AuroraIcon(AuroraIconKind.Close, if (closeable) AuroraColors.Muted else AuroraColors.DisabledText, size = 16.dp)
+            }
+        }
     }
 }
 
@@ -295,24 +338,18 @@ internal fun VideoSettings(
     bitrate: (Int) -> Unit,
     adaptive: (Boolean) -> Unit,
 ) {
-    val device = session.device
     val ready = !session.watchOnly && !session.switchingDisplay && !session.changingAdaptive
     val idle = ready && session.pendingFps == null
-    Group("远端显示器", "新增虚拟屏", addDisplay.takeIf { idle && session.canCreateDisplay }) {
-        session.sessionDisplays.ifEmpty { listOf(session.activeDisplay) }.chunked(3).forEach { displays ->
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                displays.forEach { d ->
-                    val active = d.id == session.activeDisplayId
-                    Choice(d.name, active, ready && !active && d.selectable) { selectDisplay(d) }
-                    if (d.isVirtual) {
-                        val closeable = idle && (d.removable || (active && session.sessionDisplays.any { !it.isVirtual && it.selectable }))
-                        Box(Modifier.size(44.dp).semantics { contentDescription = "关闭${d.name}" }
-                            .clickable(enabled = closeable, role = Role.Button) { removeDisplay(d) },
-                            contentAlignment = Alignment.Center) {
-                            AuroraIcon(AuroraIconKind.Close, if (closeable) AuroraColors.Muted else AuroraColors.DisabledText, size = 16.dp)
-                        }
-                    }
-                }
+    val locked = session.privacyMode == PrivacyProtectionMode.DisplayOff || session.privacyRestoring
+    Group("远端显示器", "新增虚拟屏", addDisplay.takeIf { idle && !locked && session.canCreateDisplay }) {
+        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val displays = session.sessionDisplays.ifEmpty { listOf(session.activeDisplay) }
+            for (display in displays) key(display.id) {
+                val active = display.id == session.activeDisplayId
+                DisplayChoice(display, active, selectable = ready && !locked && !active && display.selectable,
+                    showClose = display.isVirtual && !locked,
+                    closeable = idle && (display.removable || (active && displays.any { !it.isVirtual && it.selectable })),
+                    select = selectDisplay, remove = removeDisplay)
             }
         }
     }
@@ -320,11 +357,7 @@ internal fun VideoSettings(
     val resolution = session.selectedResolution
     val canResize = editable && session.canResize
     Group("分辨率") {
-        val options = StreamPreferences.resolutions.filter { mode ->
-            mode != HostResolutionMode.P2160 || session.activeDisplay.width >= 3200 ||
-                device.hostSupportsHevc || device.hostSupportsAv1 || resolution == mode
-        } + HostResolutionMode.FitScreen
-        options.chunked(3).forEach { row ->
+        StreamPreferences.controlResolutions.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 row.forEach { mode ->
                     Choice(mode.shortName, mode == resolution, canResize) { video(mode, null, null, null) }
@@ -398,53 +431,40 @@ internal fun AudioSettings(
 
 @Composable
 internal fun InputSettings(
-    session: ActiveStreamSession, plans: List<VkPlanPreset>, usePlan: Boolean, dualStick: Boolean,
-    onMode: (TouchInputMode) -> Unit, onPlan: (VkPlanPreset?) -> Unit, onEdit: () -> Unit,
-    onDualStick: (Boolean) -> Unit, onKeyboard: () -> Unit, onOpenText: () -> Unit,
+    session: ActiveStreamSession, onMode: (TouchInputMode) -> Unit,
     clipboardReady: Boolean, onClipboardSync: (Boolean) -> Unit,
     nativeAvailable: Boolean = false,
 ) {
-    val p = session.hostProfile
+    val native = session.nativeTouchEnabled(nativeAvailable)
     val enabled = !session.watchOnly
+    val selected = session.hostProfile.inputMode.effective(native)
     Group("操控模式") {
-        TouchInputMode.sessionModes(nativeAvailable).chunked(2).forEach { modes ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                modes.forEach { mode ->
-                    val icon = when (mode) {
-                        TouchInputMode.Touchpad -> Symbol.Pad
-                        TouchInputMode.DirectTouch -> Symbol.Hand
-                        TouchInputMode.NativeTouch -> Symbol.Pen
-                        TouchInputMode.GamingVkPlan -> Symbol.Grid
-                        TouchInputMode.VirtualGamepad -> Symbol.Gamepad
-                    }
-                    Choice(mode.label, enabled && mode == p.inputMode.effective(nativeAvailable), enabled, icon) { onMode(mode) }
+        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (mode in TouchInputMode.sessionModes(native)) {
+                val icon = when (mode) {
+                    TouchInputMode.Touchpad -> Symbol.Pad
+                    TouchInputMode.DirectTouch -> Symbol.Hand
+                    TouchInputMode.NativeTouch -> Symbol.Microsoft
+                    else -> continue
                 }
-                if (modes.size == 1) Spacer(Modifier.weight(1f))
+                Choice(mode.label, selected == mode, enabled, icon) { onMode(mode) }
             }
         }
     }
+    Group("虚拟控件") {
+        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (label in listOf("关闭", "游戏键位", "虚拟手柄")) {
+                Choice(label, label == "关闭", enabled = false) {}
+            }
+        }
+        StreamHint("暂不可用")
+    }
     Column {
-        Setting("快捷扩展键盘", Symbol.Keyboard, enabled,
-            if (session.extendedKeyboardVisible) "已展开" else "已收起", click = onKeyboard)
         Setting("同步剪贴板", Symbol.Copy, clipboardReady, checked = session.clipboardEnabled) {
             onClipboardSync(!session.clipboardEnabled)
         }
-        Setting("发送文字", Symbol.Keyboard, enabled, click = onOpenText)
     }
     if (!enabled) StreamHint("当前为仅观看模式，无法发送输入。")
-    if (enabled && p.inputMode == TouchInputMode.GamingVkPlan) {
-        Group("键位方案") {
-            Row { Choice("精简键位", !usePlan) { onPlan(null) } }
-            plans.forEach { plan ->
-                Row { Choice(plan.name, usePlan && plan.id == p.activeVkPresetId) { onPlan(plan) } }
-            }
-            if (usePlan) Setting(if (session.editingVkLayout) "完成调整" else "拖动调整按键位置",
-                Symbol.Grid, click = onEdit)
-        }
-    }
-    if (enabled && p.inputMode == TouchInputMode.VirtualGamepad) {
-        Setting("显示右摇杆", Symbol.Gamepad, checked = dualStick) { onDualStick(!dualStick) }
-    }
 }
 
 @Composable
@@ -453,7 +473,7 @@ internal fun PrivacySettings(
 ) {
     val supported = !session.privacyUnsupported && session.device.supportsPrivacy && !session.device.certSha256Hex.isNullOrBlank()
     val available = supported && !session.watchOnly && !state.savingWallpaper
-    Group("隐私模式") {
+    Group("隐私保护") {
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             for (mode in PrivacyProtectionMode.entries) {
                 Choice(mode.label, session.selectedPrivacy == mode,
@@ -476,8 +496,6 @@ internal fun PrivacySettings(
 @Composable
 internal fun SafetySettings(
     session: ActiveStreamSession, onSessionSafety: (SafetyOption, Int) -> Unit,
-    onCtrlAltDel: () -> Unit, onDesktop: () -> Unit,
-    onTaskView: () -> Unit, onLock: () -> Unit,
     onAutoUnlock: (Boolean) -> Unit, onUnlockPassword: () -> Unit, onManualUnlock: () -> Unit,
 ) {
     val enabled = !session.watchOnly
@@ -494,12 +512,6 @@ internal fun SafetySettings(
         if (session.unlockBusy) StreamHint("正在解锁…")
         session.unlockNotice?.let { StreamHint(it) }
         SafetyToggle(session, SafetyOption.Lock, "结束后锁定电脑", Symbol.Lock, onSessionSafety)
-    }
-    Column {
-        Setting("发送 Ctrl + Alt + Del", Symbol.Keyboard, enabled, click = onCtrlAltDel)
-        Setting("显示桌面 (Win + D)", Symbol.Monitor, enabled, click = onDesktop)
-        Setting("任务视图 (Win + Tab)", Symbol.Grid, enabled, click = onTaskView)
-        Setting("锁定电脑屏幕", Symbol.Lock, enabled, click = onLock)
     }
 }
 

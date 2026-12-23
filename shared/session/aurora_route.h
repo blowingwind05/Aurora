@@ -28,6 +28,8 @@ bool aurora_path_observe(aurora_path_history_t *history, const char *value, size
                          int64_t requested_ms, int64_t now_ms);
 bool aurora_path_expire(aurora_path_history_t *history, int64_t now_ms);
 const char *aurora_path_name(aurora_path_kind_t path);
+// UTF-8 label for a measured Tailscale path, independent of wire tokens.
+const char *aurora_tailnet_path_label(aurora_path_kind_t path);
 
 typedef struct aurora_route_candidate_s {
     aurora_route_kind_t kind;

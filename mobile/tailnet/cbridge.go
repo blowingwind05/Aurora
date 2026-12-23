@@ -13,11 +13,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"time"
 	"unsafe"
 )
 
 //export AuroraTailnetInit
 func AuroraTailnetInit(rootDir *C.char, deviceModel *C.char) *C.char {
+	started := time.Now()
 	globalManagerMu.Lock()
 	defer globalManagerMu.Unlock()
 
@@ -34,7 +36,7 @@ func AuroraTailnetInit(rootDir *C.char, deviceModel *C.char) *C.char {
 		globalManager.Close()
 		globalManager = nil
 	}
-	mgr, err := NewMobileTailnetManager(root, C.GoString(deviceModel))
+	mgr, err := newMobileTailnetManager(root, C.GoString(deviceModel), started)
 	if err != nil {
 		payload, _ := json.Marshal(map[string]any{"ok": false, "error": err.Error()})
 		return C.CString(string(payload))

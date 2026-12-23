@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "SessionSupervisor.h"
 #include "aurora_preferences.h"
+#include "aurora_bitrate.h"
 #include "LocalSecretStore.h"
 #include "ControlAdapter.h"
 #include "StreamProcess.h"
@@ -242,6 +243,10 @@ bool SessionSupervisor::start(const SessionAuthorization &authorization, Session
     resolved_.certificateSha256 = authorization.certificateSha256;
     resumeOnly_ = authorization.resumeOnly;
     safetySessionId_ = authorization.safetySessionId;
+    const auto safetyId = safetySessionId_.toLatin1();
+    sasAuthorized_ = authorization.inputAllowed && verifiesHostIdentity_ &&
+        candidate_.hostPlatform.compare("windows", Qt::CaseInsensitive) == 0 &&
+        resolved_.certificateSha256.size() == 32 && aurora_valid_session_hex32(safetyId.constData(), safetyId.size());
     view_ = std::move(view);
     controls_.initializePreferences(view_.sessionPreferences);
     if (platform_ == Stream::RuntimePlatform::MacOS)
@@ -271,6 +276,7 @@ void SessionSupervisor::launchPlayback()
         (videoChange_->step == VideoStep::Applying || videoChange_->step == VideoStep::Restoring);
     request.resumeOnly = resumeOnly_ || macReplacement;
     request.safetySessionId = safetySessionId_;
+    request.allowSas = sasAuthorized_;
     request.readConnectionDetails = true;
     request.deviceName = candidate_.deviceName;
     if (videoChange_ && videoChange_->step == VideoStep::Applying) {
@@ -503,6 +509,7 @@ bool SessionSupervisor::handlePairedPlaybackControlLine(const QByteArray &line)
         pairedPlaybackControlAvailable_ = !probing_ && controlRoute_ && worker_ &&
             worker_->inputChannelMode() == QProcess::ManagedInputChannel &&
             worker_->processEnvironment().contains(StreamSession::DisplayChannel);
+        emit sessionSafetyChanged();
         qCInfo(sessionControlDiag) << "PairedControlAvailable"
             << "enabled=" << pairedPlaybackControlAvailable_
             << "hasControlRoute=" << controlRoute_.has_value();
@@ -929,6 +936,7 @@ void SessionSupervisor::completeFinish()
     controls_.display().clearRequest();
     controlRoute_.reset();
     safetySessionId_.clear();
+    sasAuthorized_ = false;
     surface_.requestStop();
     if (lease_) {
         lease_->close();

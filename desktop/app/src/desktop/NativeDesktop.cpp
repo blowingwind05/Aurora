@@ -223,14 +223,16 @@ void NativeDesktop::start(bool packaged)
         connect(&tailnetPoll, &QTimer::timeout, this, [this] {
             // Poll only while the desktop is visible. Never restart an in-flight probe.
             const bool warming = !discoveryWarmup.hasExpired() && !connection && localPresence &&
-                localPresence->lan().devices.isEmpty() && localPresence->tailnet().devices.isEmpty() &&
+                (localPresence->network().devices.isEmpty() ||
+                 (localPresence->lan().devices.isEmpty() && localPresence->tailnet().devices.isEmpty())) &&
                 snapshot.value(QStringLiteral("windowVisible")).toBool();
             const int interval = warming ? 450 : 3000;
             if (tailnetPoll.interval() != interval) tailnetPoll.setInterval(interval);
             // An idle status poll would retire the probe's generation.
             if (tailnetSwitch || manualRefresh || publicIpv6Probe || devicePower || (connection && !connection->launched))
                 return;
-            if (localPresence && localPresence->scanning())
+            if (localPresence && localPresence->scanning() &&
+                !(warming && localPresence->network().devices.isEmpty()))
                 return;
             const bool available = embeddedSelected ? tailnet && tailnet->isAvailable() : hasSystemRuntime;
             if (snapshot.value(QStringLiteral("windowVisible")).toBool() && available &&
@@ -241,6 +243,8 @@ void NativeDesktop::start(bool packaged)
         discoveryWarmup.setRemainingTime(8000);
         tailnetPoll.start(450);
         readTailnet();
+        if (tailnetBusy)
+            localPresence->warmupLan(embeddedSelected);
         initializeHost();
     }
     activate();

@@ -61,7 +61,7 @@ int aurora_gain_parse(const char *line, size_t length);
 
 // Stable order for preference replay and the mobile bindings.
 enum { AURORA_SAFETY_STATUS = -1, AURORA_SAFETY_LOCK, AURORA_SAFETY_MUTE, AURORA_SAFETY_RESTORE, AURORA_SAFETY_GAIN };
-enum { AURORA_SAFETY_INVALID = -4, AURORA_SAFETY_FINISH, AURORA_SAFETY_GAIN_STATUS };
+enum { AURORA_SAFETY_SAS = -5, AURORA_SAFETY_INVALID = -4, AURORA_SAFETY_FINISH, AURORA_SAFETY_GAIN_STATUS };
 typedef struct aurora_safety_request {
     const char *session; // 32 bytes borrowed from the query, not NUL terminated
     int option, target;

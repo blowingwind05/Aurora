@@ -69,7 +69,11 @@ struct Request
     QString safetySessionId;
     SessionSafetyAction safetyAction = SessionSafetyAction::Status;
     std::optional<int> audioGain;
+    bool allowSas = false;
 };
+
+// Only for the paired pipe of the current player. Never a process command.
+QStringList pairedSasArguments(const Request &request);
 
 struct Command
 {

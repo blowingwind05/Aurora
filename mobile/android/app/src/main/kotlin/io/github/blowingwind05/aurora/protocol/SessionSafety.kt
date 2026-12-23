@@ -95,7 +95,7 @@ internal object SafetyWire {
 
     fun query(id: String, action: String): String {
         require(idPattern.matches(id))
-        require(action in setOf("status", "finish", "gain-status", "mute-on", "mute-off",
+        require(action in setOf("status", "finish", "sas", "gain-status", "mute-on", "mute-off",
             "restore-on", "restore-off", "lock-on", "lock-off") ||
             (action.startsWith("gain-") && gain.matches(action.substring(5))))
         return "session=$id&action=$action"
@@ -138,11 +138,13 @@ internal class SessionSafetyController(
     private val publish: (SessionSafetyState) -> Unit,
     private val saved: (SafetyOption) -> Int?,
     private val persist: (SafetyOption, Int) -> Unit,
+    private val postSas: suspend (String, () -> Boolean) -> SasResult = { _, _ -> SasResult.Unsupported },
 ) {
     private var state = SessionSafetyState()
     private var settingsJob: Job? = null
     private var gainJob: Job? = null
-    private var retired = false
+    @Volatile private var retired = false
+    private var sasJob: Job? = null
     private var finished = false
 
     private fun update(next: SessionSafetyState) {
@@ -275,8 +277,36 @@ internal class SessionSafetyController(
         if (recheck) readUntilReady(gain)
     }
 
+    // A momentary user action has no desired state, persistence, polling or replay.
+    fun requestSas(current: () -> Boolean, notice: (String) -> Unit) {
+        if (retired || !current()) return
+        if (sasJob?.isActive == true) {
+            notice("正在提交请求，请勿重复操作")
+            return
+        }
+        if (state.unsupported || state.snapshot == null) {
+            notice(if (state.unsupported) SasResult.Unsupported.message!! else "当前串流尚未确认安全控制权限")
+            return
+        }
+        sasJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            val live = { !retired && current() }
+            val result = try {
+                postSas(session.id, live)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: java.io.IOException) {
+                SasResult.Unknown
+            }
+            currentCoroutineContext().ensureActive()
+            if (live()) result.message?.let(notice)
+        }
+    }
+
+    fun cancelSas() { sasJob?.cancel() }
+
     fun retire() {
         retired = true
+        cancelSas()
         settingsJob?.cancel()
         gainJob?.cancel()
     }

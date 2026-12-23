@@ -34,7 +34,8 @@ constexpr const char *chroma[] = {"420", "444"};
 constexpr const char *rates[] = {"60", "30", "120", "144"};
 constexpr const char *display[] = {"windowed", "fullscreen", "borderless"};
 constexpr const char *audio[] = {"stereo", "5.1-surround", "7.1-surround"};
-constexpr const char *keys[] = {"never", "fullscreen", "always"};
+// Forward system shortcuts in focused windowed and full-screen sessions.
+constexpr const char *keys[] = {"always", "fullscreen", "never"};
 // Keep the internal flags to override stale preferences in standalone players.
 constexpr const char *automatic[] = {"auto"};
 constexpr const char *privacy[] = {"off", "screensaver", "display-off"};

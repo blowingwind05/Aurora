@@ -10,6 +10,7 @@ struct StreamClipboardFocus: UIViewRepresentable {
     let active: Bool
     let clipboardEpoch: UUID?
     let gamepadEpoch: UUID?
+    let keyboardBlur: () -> Void
 
     func makeUIView(context: Context) -> StreamClipboardFocusView {
         let view = StreamClipboardFocusView()
@@ -22,11 +23,13 @@ struct StreamClipboardFocus: UIViewRepresentable {
         view.active = active
         view.clipboardEpoch = clipboardEpoch
         view.gamepadEpoch = gamepadEpoch
+        view.keyboardBlur = keyboardBlur
         view.refresh()
     }
 
     static func dismantleUIView(_ view: StreamClipboardFocusView, coordinator: ()) {
         view.active = false
+        view.keyboardBlur = nil
         view.refresh()
         view.store = nil
     }
@@ -38,6 +41,7 @@ final class StreamClipboardFocusView: UIView {
     var active = false
     var clipboardEpoch: UUID?
     var gamepadEpoch: UUID?
+    var keyboardBlur: (() -> Void)?
 
     var focused: Bool {
         active && window?.isKeyWindow == true && window?.windowScene?.activationState == .foregroundActive
@@ -66,6 +70,7 @@ final class StreamClipboardFocusView: UIView {
     }
     @objc private func activate(_ note: Notification) { refresh() }
     @objc private func resign(_ note: Notification) {
+        keyboardBlur?()
         store?.streamEngine.focusGamepad(self, epoch: nil)
         store?.clipboardWindow(self, focused: false)
     }

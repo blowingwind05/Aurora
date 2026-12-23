@@ -16,7 +16,8 @@ internal fun SharedPreferences.readHostPicture(hostKey: String): HostStreamProfi
     val bitrateKey = "${prefix}bitrate_kbps"
     return HostStreamProfile(
         hostKey = hostKey,
-        resolutionMode = HostResolutionMode.fromKey(getString("${prefix}res", StreamPreferences.defaultResolution.wireKey)),
+        resolutionMode = HostResolutionMode.fromKey(getString("${prefix}res", StreamPreferences.defaultResolution.wireKey))
+            .takeIf { it in StreamPreferences.controlResolutions } ?: HostResolutionMode.FollowHost,
         fps = StreamPreferences.restoreFps(getInt("${prefix}fps", StreamPreferences.defaultFps)),
         bitrateOverrideKbps = if (contains(bitrateKey))
             getInt(bitrateKey, 0).coerceIn(StreamPreferences.bitrateRange) else null,

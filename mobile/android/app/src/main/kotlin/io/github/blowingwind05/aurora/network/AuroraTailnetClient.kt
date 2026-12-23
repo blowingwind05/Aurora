@@ -347,9 +347,16 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
                 val event = it.jsonObject
                 val id = event["Peer"]?.jsonPrimitive?.contentOrNull
                 val peer = status.peers.firstOrNull { p -> p.id == id }
-                TraceLog.event("path", event.getValue("Event").jsonPrimitive.content,
-                    "peer" to peer?.let { p -> TraceLog.peer(p.ipv4) },
-                    "ageMs" to event["AgeMs"]?.jsonPrimitive?.longOrNull)
+                val step = event.getValue("Event").jsonPrimitive.content
+                val age = event["AgeMs"]?.jsonPrimitive?.longOrNull
+                val elapsed = event["ElapsedMs"]?.jsonPrimitive?.longOrNull
+                if (elapsed != null) {
+                    TraceLog.event("path", step, "ageMs" to age, "elapsedMs" to elapsed,
+                        "durationMs" to event["DurationMs"]?.jsonPrimitive?.longOrNull)
+                } else {
+                    TraceLog.event("path", step, "peer" to peer?.let { p -> TraceLog.peer(p.ipv4) },
+                        "ageMs" to age)
+                }
             }
             status
         }

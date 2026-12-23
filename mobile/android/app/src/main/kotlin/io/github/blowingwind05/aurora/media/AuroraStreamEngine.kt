@@ -808,15 +808,19 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
 
     internal val pointer = StreamPointerInput()
 
+    internal fun queueDesktopKey(wireVk: Int, pressed: Boolean, modifiers: Int): Int {
+        if (!sessionRunning || watchOnlySession || !AuroraNative.isJniLoaded) return -2
+        return AuroraNative.sendKey(wireVk, pressed, modifiers)
+    }
+
     fun sendVirtualKey(vkCode: Int, pressed: Boolean, modifiers: Int = 0) {
         if (watchOnlySession) return
         AuroraNative.sendKey(vkCode, pressed, modifiers)
     }
 
-    fun sendKeyCombo(vkCode: Int, modifiers: Int) {
-        if (watchOnlySession) return
-        AuroraNative.sendKey(vkCode, true, modifiers)
-        AuroraNative.sendKey(vkCode, false, modifiers)
+    internal fun queueDesktopText(text: String): Int {
+        if (!sessionRunning || watchOnlySession || !AuroraNative.isJniLoaded) return -2
+        return AuroraNative.sendUtf8(text)
     }
 
     fun sendUtf8Text(text: String) {

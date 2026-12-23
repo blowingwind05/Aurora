@@ -58,12 +58,7 @@ const char *aurora_ml_path_label(const char *value, int64_t requested_ms, int64_
     aurora_path_expire(&network.path, now_ms);
     const aurora_path_kind_t current = network.path.current;
     unlock_stats();
-    switch (current) {
-        case AURORA_PATH_DIRECT: return "P2P";
-        case AURORA_PATH_DERP: return "DERP";
-        case AURORA_PATH_PEER_RELAY: return u8"\u5bf9\u7aef\u4e2d\u7ee7";
-        default: return "Tailscale";
-    }
+    return aurora_tailnet_path_label(current);
 }
 
 void aurora_ml_video_decoded(uint32_t decode_us) {

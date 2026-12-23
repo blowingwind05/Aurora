@@ -59,6 +59,15 @@ const char *aurora_path_name(aurora_path_kind_t path) {
     }
 }
 
+const char *aurora_tailnet_path_label(aurora_path_kind_t path) {
+    switch (path) {
+    case AURORA_PATH_DIRECT: return u8"Tailscale \u00b7 P2P";
+    case AURORA_PATH_DERP: return u8"Tailscale \u00b7 DERP";
+    case AURORA_PATH_PEER_RELAY: return u8"Tailscale \u00b7 Peer Relay";
+    default: return "Tailscale";
+    }
+}
+
 bool aurora_path_expire(aurora_path_history_t *history, int64_t now) {
     if (!history->current || now < history->observed_ms || now - history->observed_ms < AURORA_PATH_EXPIRE_MS)
         return false;

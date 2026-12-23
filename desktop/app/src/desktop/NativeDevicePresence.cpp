@@ -76,12 +76,135 @@ NativeDevicePresence::NativeDevicePresence(const QString &directory, DesktopLog 
         finishRouteSurvey(true);
     });
     connect(&serverInfo, &ServerInfo::Client::batchFinished, this, &NativeDevicePresence::receiveRouteBatch);
+    connect(&lanInfo, &ServerInfo::Client::batchFinished, this,
+            [this](quint64 request, const ServerInfo::BatchResult &result) {
+        if (request != lanBatch) return;
+        lanBatch = 0;
+        if (sessionActive || !currentNetwork.isAuthenticated() || result.status == ServerInfo::Status::AccessChanged)
+            return;
+        // The first reply may already have completed before the full LAN
+        // scan supplies additional addresses. Preserve those verified results.
+        auto &hosts = lanDevices.hosts;
+        hosts.erase(std::remove_if(hosts.begin(), hosts.end(), [this](const StreamHost &host) {
+            return lanProbing.contains(host.endpoint.address);
+        }), hosts.end());
+        hosts.append(result.hosts);
+        emit changed();
+    });
+}
+
+void NativeDevicePresence::warmupLan(bool embedded)
+{
+    if (sessionActive || account || warmup || catalogRequest) return;
+    embeddedMode = embedded;
+    warmup.emplace();
+    beginLanScan(localLinks());
+}
+
+void NativeDevicePresence::beginLanScan(const QList<LanSubnet> &links)
+{
+    if (!lanScanner) {
+        if (localIdentity.isNull()) localIdentity = readOrCreatePresenceIdentity(directory);
+        lanScanner = std::make_unique<UdpPresenceTransport>(Announcement{localIdentity, {}, localPlatform(), false});
+        connect(lanScanner.get(), &UdpPresenceTransport::firstReply, this,
+                [this](quint64 request, const Response &reply) {
+            if (request != catalogRequest || sessionActive || !lanDevices.devices.isEmpty()) return;
+            const auto &a = reply.announcement;
+            receiveLan({{a.id, reply.address, a.name, platformName(a.platform), a.hosting}});
+        });
+        connect(lanScanner.get(), &UdpPresenceTransport::scanFinished, this,
+                [this](quint64 request, const ScanResult &result) {
+            if (request != catalogRequest) return;
+            catalogRequest = 0;
+            diagnostics.devices(true, result.status, result.replies.size());
+            if (sessionActive || result.status != ScanStatus::Complete) return;
+            QList<PresentDevice> replies;
+            for (const auto &reply : result.replies) {
+                const auto &a = reply.announcement;
+                replies.append({a.id, reply.address, a.name, platformName(a.platform), a.hosting});
+            }
+            receiveLan(std::move(replies));
+        });
+    }
+    scannedLinks = links;
+    lanScanner->updateAccess(links, nullptr, accountGeneration);
+    diagnostics.beginPoll("devices.poll.lan");
+    firstLanResult = true;
+    catalogRequest = lanScanner->probeLan();
+}
+
+void NativeDevicePresence::cancelLanScan()
+{
+    if (catalogRequest) lanScanner->cancelScan(std::exchange(catalogRequest, 0));
+    if (lanBatch) lanInfo.cancel(std::exchange(lanBatch, 0));
+    surveyedLan.clear();
+    lanProbing.clear();
+    warmup.reset();
+}
+
+void NativeDevicePresence::receiveLan(QList<PresentDevice> devices)
+{
+    if (warmup) {
+        // Anonymous observations alone cannot create a catalog or authorize a route.
+        warmup->replies = std::move(devices);
+        return;
+    }
+    if (sessionActive || !currentNetwork.isAuthenticated()) return;
+    lanDevices.devices = std::move(devices);
+    // Do not invalidate an in-flight relay batch. It synchronizes the
+    // revalidation allowlist on completion, or when a session takes over.
+    if (!routeSurvey)
+        serverInfo.updateDiscovery(accountGeneration, currentNetwork, lanDevices.devices, tailnetDevices.devices, embeddedMode);
+    surveyLan(std::exchange(firstLanResult, false));
+    emit changed();
+}
+
+void NativeDevicePresence::surveyLan(bool refresh)
+{
+    // A slow peer or a pending embedded relay must not gate a known local desktop.
+    const auto ids = tailnetDevices.known.values();
+    const QSet<QUuid> known(ids.cbegin(), ids.cend());
+    QHash<QHostAddress, QUuid> targets;
+    for (const auto &device : lanDevices.devices) {
+        if (device.hosting && !device.id.isNull() && known.contains(device.id))
+            targets.insert(device.address, device.id);
+    }
+    if (!refresh && targets == surveyedLan && (!targets.isEmpty() || lanDevices.hosts.isEmpty())) return;
+    if (lanBatch) lanInfo.cancel(std::exchange(lanBatch, 0));
+    // Never carry a route across address reuse by another presence ID.
+    auto &hosts = lanDevices.hosts;
+    hosts.erase(std::remove_if(hosts.begin(), hosts.end(), [&](const StreamHost &host) {
+        const auto &address = host.endpoint.address;
+        return !targets.contains(address) || targets.value(address) != surveyedLan.value(address);
+    }), hosts.end());
+    surveyedLan = targets;
+    lanProbing.clear();
+    if (targets.isEmpty()) return;
+    lanInfo.updateDiscovery(accountGeneration, currentNetwork, lanDevices.devices, {}, embeddedMode);
+    QList<ServerInfo::Candidate> candidates;
+    for (auto it = targets.cbegin(); it != targets.cend(); ++it) {
+        if (!refresh && std::any_of(hosts.cbegin(), hosts.cend(), [&](const StreamHost &host) {
+                return host.endpoint.address == it.key();
+            })) continue;
+        lanProbing.insert(it.key());
+        candidates.append({it.key(), {}});
+    }
+    if (!candidates.isEmpty()) lanBatch = lanInfo.probeBatch(candidates);
 }
 
 void NativeDevicePresence::update(const aurora::tailscale::Status &status, bool embedded, bool scan)
 {
+    using aurora::tailscale::BackendState;
     currentNetwork = networkFromStatus(status);
-    if (!(account == status.account) || embeddedMode != embedded) {
+    const bool sameContext = account == status.account && embeddedMode == embedded;
+    // Only the first authenticated snapshot of the same provider may take
+    // the startup scan. Logout, provider changes and hidden windows discard it.
+    if (warmup && (!scan || sessionActive || embeddedMode != embedded || warmup->deadline.hasExpired() ||
+        status.state == BackendState::NeedsLogin || status.state == BackendState::NeedsApproval ||
+        status.state == BackendState::Stopped || (account && !sameContext)))
+        cancelLanScan();
+    if (!sameContext) {
+        if (!warmup) cancelLanScan();
         finishRouteSurvey(false);
         clearEmbeddedScan();
         account = status.account;
@@ -96,6 +219,7 @@ void NativeDevicePresence::update(const aurora::tailscale::Status &status, bool 
     }
     serverInfo.updateDiscovery(accountGeneration, currentNetwork, lanDevices.devices, tailnetDevices.devices, embeddedMode);
     if (!currentNetwork.isAuthenticated()) {
+        if (!warmup) cancelLanScan();
         schedule = {};
         cancelPeerScans();
         clearEmbeddedScan();
@@ -108,7 +232,7 @@ void NativeDevicePresence::update(const aurora::tailscale::Status &status, bool 
     }
 
     if (!transport) {
-        localIdentity = readOrCreatePresenceIdentity(directory);
+        if (localIdentity.isNull()) localIdentity = readOrCreatePresenceIdentity(directory);
         const Announcement announce{localIdentity, QHostInfo::localHostName(), localPlatform(), hosting};
         transport = std::make_unique<UdpPresenceTransport>(announce);
         connect(transport.get(), &UdpPresenceTransport::probeHandled, this,
@@ -123,16 +247,18 @@ void NativeDevicePresence::update(const aurora::tailscale::Status &status, bool 
                 if (sessionActive || !currentNetwork.isAuthenticated() || !sessionLanPeer.isEmpty()) return;
                 const auto &a = reply.announcement;
                 const PresentDevice first{a.id, reply.address, a.name, platformName(a.platform), a.hosting};
-                if (request == lanRequest && lanDevices.devices.isEmpty()) {
-                    lanDevices.devices.append(first);
-                    emit changed();
-                } else if (peerRequests.contains(request) && tailnetDevices.devices.isEmpty()) {
+                if (peerRequests.contains(request) && tailnetDevices.devices.isEmpty()) {
                     publishTailnetScan({first});
                 }
             });
         connect(transport.get(), &UdpPresenceTransport::scanFinished, this, &NativeDevicePresence::receiveScan);
     }
     const auto links = localLinks();
+    if (scannedLinks != links && !sessionActive) {
+        cancelLanScan();
+        lanDevices = {};
+        serverInfo.updateDiscovery(accountGeneration, currentNetwork, {}, tailnetDevices.devices, embeddedMode);
+    }
     lanDevices.address = links.isEmpty() ? QHostAddress{} : links.first().address;
     tailnetDevices.known = readKnownDevices(directory, currentNetwork);
     transport->updateAccess(links, embedded ? nullptr : &status, accountGeneration);
@@ -141,10 +267,21 @@ void NativeDevicePresence::update(const aurora::tailscale::Status &status, bool 
     if (!scan || sessionActive)
         return;
 
-    if (lanRequest)
-        transport->cancelScan(lanRequest);
-    diagnostics.beginPoll("devices.poll.lan");
-    lanRequest = transport->probeLan();
+    if (warmup && !catalogRequest && warmup->replies.isEmpty())
+        cancelLanScan();
+    if (warmup) {
+        lanDevices.devices = std::move(warmup->replies);
+        warmup.reset();
+        if (!lanDevices.devices.isEmpty()) {
+            serverInfo.updateDiscovery(accountGeneration, currentNetwork, lanDevices.devices, tailnetDevices.devices, embeddedMode);
+            surveyLan(std::exchange(firstLanResult, false));
+        }
+    } else {
+        // A connected account can precede the first peer inventory. Keep
+        // its in-flight scan and match again as soon as those peers arrive.
+        surveyLan();
+        if (!catalogRequest) beginLanScan(links);
+    }
     cancelPeerScans();
     if (!embedded) {
         clearEmbeddedScan();
@@ -341,6 +478,7 @@ void NativeDevicePresence::publishTailnetScan(QList<PresentDevice> devices)
     // account inventory. Peer status only determines which addresses to probe.
     tailnetDevices.devices = std::move(devices);
     tailnetDevices.known = rememberKnownDevices(directory, currentNetwork, tailnetDevices.devices);
+    surveyLan();
     emit changed();
 }
 
@@ -370,6 +508,7 @@ void NativeDevicePresence::setSessionActive(bool active)
         return;
     }
     sessionLanPeer.clear();
+    cancelLanScan();
     if (transport) {
         if (const auto request = std::exchange(lanRequest, 0))
             transport->cancelScan(request);
@@ -377,6 +516,7 @@ void NativeDevicePresence::setSessionActive(bool active)
     cancelPeerScans();
     clearEmbeddedScan();
     finishRouteSurvey(false);
+    serverInfo.updateDiscovery(accountGeneration, currentNetwork, lanDevices.devices, tailnetDevices.devices, embeddedMode);
 }
 
 quint64 NativeDevicePresence::probeSessionLan(const QString &peerId)
@@ -444,8 +584,6 @@ void NativeDevicePresence::receiveScan(quint64 request, const Aurora::Presence::
         emit sessionLanProbed(request, nearbyHostAddresses(currentNetwork, tailnetDevices.known, activePeer, devices));
         return;
     }
-    emit changed();
-    startRouteSurvey();
 }
 
 void NativeDevicePresence::startRouteSurvey()
@@ -456,10 +594,6 @@ void NativeDevicePresence::startRouteSurvey()
     serverInfo.updateDiscovery(accountGeneration, currentNetwork, lanDevices.devices, tailnetDevices.devices, embeddedMode);
     diagnostics.beginPoll("devices.routes");
     routeSurvey.emplace();
-    for (const auto &device : lanDevices.devices) {
-        if (device.hosting)
-            routeSurvey->candidates.append({device.address, {}});
-    }
     for (const auto &device : tailnetDevices.devices) {
         if (!device.hosting)
             continue;
@@ -539,14 +673,7 @@ void NativeDevicePresence::receiveRouteBatch(quint64 request, const ServerInfo::
         finishRouteSurvey(false);
         return;
     }
-    for (const auto &route : result.hosts) {
-        const auto address = route.endpoint.address;
-        const bool onLan = !route.viaEmbeddedTailnet &&
-            std::any_of(lanDevices.devices.cbegin(), lanDevices.devices.cend(), [&address](const PresentDevice &item) {
-                return item.address == address;
-            });
-        (onLan ? routeSurvey->lan : routeSurvey->tailnet).append(route);
-    }
+    routeSurvey->tailnet.append(result.hosts);
     continueRouteSurvey();
 }
 
@@ -561,8 +688,8 @@ void NativeDevicePresence::finishRouteSurvey(bool keep)
     if (survey->batch)
         serverInfo.cancel(survey->batch);
     if (keep) {
-        diagnostics.routes(survey->status, survey->lan.size() + survey->tailnet.size());
-        lanDevices.hosts = std::move(survey->lan);
+        serverInfo.updateDiscovery(accountGeneration, currentNetwork, lanDevices.devices, tailnetDevices.devices, embeddedMode);
+        diagnostics.routes(survey->status, lanDevices.hosts.size() + survey->tailnet.size());
         tailnetDevices.hosts = std::move(survey->tailnet);
         emit changed();
     }

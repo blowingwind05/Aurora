@@ -34,6 +34,7 @@ inline constexpr char UnlockInputDelivered[] = "aurora-unlock/1,delivered";
 inline constexpr char UnlockInputRejected[] = "aurora-unlock/1,rejected";
 inline constexpr int UnlockInputLimit = 512;
 constexpr char SwitchChannel[] = "AURORA_STREAM_ROUTE_SWITCH";
+constexpr char SasAllowed[] = "AURORA_STREAM_SAS_ALLOWED";
 constexpr char DisplayChannel[] = "AURORA_STREAM_DISPLAY_CONTROL";
 constexpr char StderrCapture[] = "AURORA_STREAM_CAPTURE_STDERR";
 constexpr int DisplaySnapshotMaxBytes = 32 * 1024;

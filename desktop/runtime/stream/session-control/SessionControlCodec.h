@@ -13,6 +13,7 @@ inline QString safetyArgument(SessionSafetyAction action, std::optional<int> gai
     if (gain && action != A::GainSet) return {};
     switch (action) {
     case A::Status: return QStringLiteral("status");
+    case A::Sas: return QStringLiteral("sas");
     case A::Finish: return QStringLiteral("finish");
     case A::GainStatus: return QStringLiteral("gain-status");
     case A::GainSet: {
@@ -51,6 +52,21 @@ inline Result safetyReply(const QByteArray &bytes, bool gainRequest)
             state.mute_available, state.keep_muted_available, state.lock_available, state.starting};
         return result;
     }
+    return {Status::Unconfirmed};
+}
+
+// SAS is a one-shot command, never a safety preference or status read.
+inline Result safetyReply(const QByteArray &bytes, SessionSafetyAction action)
+{
+    using A = SessionSafetyAction;
+    if (action != A::Sas)
+        return safetyReply(bytes, action == A::GainStatus || action == A::GainSet);
+    if (bytes == "requested") return {Status::Accepted};
+    if (bytes == "policy-disabled") return {Status::SafetyPolicyDisabled};
+    if (bytes == "unsupported") return {Status::CapabilityUnavailable};
+    if (bytes == "unavailable") return {Status::SafetyUnavailable};
+    if (bytes == "rejected") return {Status::SafetyRejected};
+    if (bytes == "failed") return {Status::SafetyFailed};
     return {Status::Unconfirmed};
 }
 

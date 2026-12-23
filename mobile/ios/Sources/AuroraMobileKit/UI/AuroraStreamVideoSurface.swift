@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AVFoundation
+import AuroraCoreC
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -11,6 +12,7 @@ struct StreamVideoSurface: View {
     let session: ActiveStreamSession
     let mode: TouchInputMode
     let enabled: Bool
+    let systemInputActive: Bool
     let size: CGSize
     @State private var lastPoint: CGPoint?
     @State private var moved = false
@@ -35,7 +37,9 @@ struct StreamVideoSurface: View {
         let scale = video.width > 0 ? viewport.width / video.width : 1
         ZStack {
             #if canImport(UIKit)
-            UIKitVideoLayerBridge(engine: store.streamEngine, epoch: enabled ? session.displayEpoch : nil, mode: mode)
+            UIKitVideoLayerBridge(engine: store.streamEngine, store: store,
+                                 epoch: enabled ? session.displayEpoch : nil, mode: mode,
+                                 systemInputActive: systemInputActive)
                 .frame(width: video.width, height: video.height)
             #else
             AuroraPalette.clear
@@ -95,6 +99,7 @@ private struct StreamCursor: Shape {
 }
 
 @MainActor protocol StreamTouchSurface: AnyObject {
+    func hasKeyboardFocus(epoch: UUID, hardware: Bool) -> Bool
     func cancelContacts()
 }
 
@@ -131,12 +136,15 @@ struct StreamContacts<Key: Hashable> {
 #if canImport(UIKit)
 private struct UIKitVideoLayerBridge: UIViewRepresentable {
     let engine: AuroraAppleStreamEngine
+    let store: AuroraMobileStore
     let epoch: UUID?
     let mode: TouchInputMode
+    let systemInputActive: Bool
 
     func makeUIView(context: Context) -> AppleTouchPencilVideoView {
         let view = AppleTouchPencilVideoView()
         view.engine = engine
+        view.store = store
         engine.touchSurface?.cancelContacts()
         engine.touchSurface = view
         view.isMultipleTouchEnabled = true
@@ -149,9 +157,11 @@ private struct UIKitVideoLayerBridge: UIViewRepresentable {
         view.epoch = epoch
         view.mode = mode
         view.isUserInteractionEnabled = epoch != nil
+        view.keyboardEpoch = systemInputActive ? nil : epoch.flatMap { store.canUseHardwareKeyboard($0) ? $0 : nil }
     }
 
     static func dismantleUIView(_ view: AppleTouchPencilVideoView, coordinator: ()) {
+        view.endKeyboardFocus()
         view.cancelContacts()
         if view.engine?.displayLayer.superlayer === view.layer { view.engine?.displayLayer.removeFromSuperlayer() }
     }
@@ -162,20 +172,139 @@ private final class AppleTouchPencilVideoView: UIView, StreamTouchSurface {
     var epoch: UUID?
     var mode: TouchInputMode = .touchpad
     private var contacts = StreamContacts<UITouch>()
+    weak var store: AuroraMobileStore?
+    var keyboardEpoch: UUID? {
+        didSet {
+            guard keyboardEpoch != oldValue else { return }
+            // Never publish session changes from updateUIView.
+            DispatchQueue.main.async { [weak self] in self?.refreshKeyboardFocus() }
+        }
+    }
+    private var focusedEpoch: UUID?
+    private var forwarded: [Int: Int] = [:]
+
+    private var eligible: Bool {
+        guard let keyboardEpoch, keyboardEpoch == epoch, engine?.touchSurface === self,
+              isUserInteractionEnabled, window?.isKeyWindow == true,
+              window?.windowScene?.activationState == .foregroundActive,
+              UIApplication.shared.applicationState == .active else { return false }
+        return store?.canUseHardwareKeyboard(keyboardEpoch) == true
+    }
+
+    func hasKeyboardFocus(epoch: UUID, hardware: Bool) -> Bool {
+        guard keyboardEpoch == epoch, eligible, let window, !hasLocalInput(window) else { return false }
+        return !hardware || (isFirstResponder && focusedEpoch == epoch)
+    }
+
+    override var canBecomeFirstResponder: Bool { eligible }
+
+    private func hasLocalInput(_ view: UIView) -> Bool {
+        if view.isFirstResponder && view is UITextInput { return true }
+        return view.subviews.contains(where: hasLocalInput)
+    }
+
+    private func refreshKeyboardFocus() {
+        if focusedEpoch != keyboardEpoch || !eligible { endKeyboardFocus() }
+        guard eligible, let window, !hasLocalInput(window) else { return }
+        if let keyboardEpoch, isFirstResponder || becomeFirstResponder() {
+            focusedEpoch = keyboardEpoch
+            store?.resumeKeyboardFocus(epoch: keyboardEpoch)
+        }
+    }
+
+    private func releaseForwarded() {
+        let previous = focusedEpoch
+        focusedEpoch = nil
+        forwarded.removeAll()
+        if let previous { store?.releaseKeyboardModifiers(epoch: previous, hardware: true) }
+    }
+
+    func endKeyboardFocus() {
+        releaseForwarded()
+        if isFirstResponder { resignFirstResponder() }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { releaseForwarded() }
+        return resigned
+    }
+
+    // UIKit handles reserved shortcuts first. Never install global commands
+    // or forward a lone modifier (e.g. Command held for the local switcher).
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard eligible, isFirstResponder, let focusedEpoch, focusedEpoch == keyboardEpoch, let store else {
+            super.pressesBegan(presses, with: event)
+            return
+        }
+        var local = presses
+        for press in presses {
+            guard let key = press.key else { continue }
+            let usage = Int(key.keyCode.rawValue)
+            let flags = key.modifierFlags
+            var mask = 0
+            if flags.contains(.shift) { mask |= 1 }
+            if flags.contains(.control) { mask |= 2 }
+            if flags.contains(.alternate) { mask |= 4 }
+            if flags.contains(.command) { mask |= 8 } // Cmd on Mac, Win on Windows
+            if usage == 41 && store.activeSession?.extendedKeyboardVisible == true { continue }
+            let vk = Int(aurora_ios_desktop_vk(Int32(clamping: usage), Int32(mask)))
+            guard vk != 0 else { continue }
+            local.remove(press)
+            guard forwarded[usage] == nil else { continue }
+            if !forwarded.values.contains(vk) {
+                store.hardwareKey(vk: vk, mods: mask, down: true, epoch: focusedEpoch)
+            }
+            forwarded[usage] = vk
+        }
+        if !local.isEmpty { super.pressesBegan(local, with: event) }
+    }
+
+    private func finishPresses(_ presses: Set<UIPress>) -> Set<UIPress> {
+        var local = presses
+        for press in presses {
+            guard let key = press.key, let vk = forwarded.removeValue(forKey: Int(key.keyCode.rawValue)) else { continue }
+            local.remove(press)
+            if let focusedEpoch, !forwarded.values.contains(vk) {
+                store?.hardwareKey(vk: vk, mods: 0, down: false, epoch: focusedEpoch)
+            }
+        }
+        return local
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let local = finishPresses(presses)
+        if !local.isEmpty { super.pressesEnded(local, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let local = finishPresses(presses)
+        if !local.isEmpty { super.pressesCancelled(local, with: event) }
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         cancelContacts()
         let center = NotificationCenter.default
+        center.removeObserver(self, name: UIWindow.didBecomeKeyNotification, object: nil)
+        center.removeObserver(self, name: UIScene.didActivateNotification, object: nil)
         center.removeObserver(self, name: UIWindow.didResignKeyNotification, object: nil)
         center.removeObserver(self, name: UIScene.willDeactivateNotification, object: nil)
         if let window {
+            center.addObserver(self, selector: #selector(gainedFocus(_:)), name: UIWindow.didBecomeKeyNotification, object: window)
+            center.addObserver(self, selector: #selector(gainedFocus(_:)), name: UIScene.didActivateNotification, object: window.windowScene)
             center.addObserver(self, selector: #selector(lostFocus(_:)), name: UIWindow.didResignKeyNotification, object: window)
             center.addObserver(self, selector: #selector(lostFocus(_:)), name: UIScene.willDeactivateNotification, object: window.windowScene)
         }
+        DispatchQueue.main.async { [weak self] in self?.refreshKeyboardFocus() }
     }
 
-    @objc private func lostFocus(_ notification: Notification) { cancelContacts() }
+    @objc private func gainedFocus(_ notification: Notification) { refreshKeyboardFocus() }
+
+    @objc private func lostFocus(_ notification: Notification) {
+        endKeyboardFocus()
+        cancelContacts()
+    }
 
     // AURORA_TOUCH_* values passed unchanged through aurora_ml_send_touch.
     private enum Phase: UInt8 { case down = 1, up = 2, move = 3, cancel = 4 }

@@ -254,6 +254,23 @@ void checkCommands(const QDir &root)
         result = makeCommand(program, safety, platform, environment);
         CHECK(result.command && result.command->environment.value(safetySessionKey) == pairId);
     }
+    auto inherited = environment;
+    inherited.insert("AURORA_STREAM_SAS_ALLOWED", "1");
+    for (const auto platform : {windows, mac}) {
+        auto interactive = safety;
+        CHECK(!makeCommand(program, interactive, platform, inherited).command->environment.contains("AURORA_STREAM_SAS_ALLOWED"));
+        interactive.allowSas = true;
+        CHECK(makeCommand(program, interactive, platform, inherited).command->environment.value("AURORA_STREAM_SAS_ALLOWED") == "1");
+        interactive.operation = Operation::SessionSafety;
+        interactive.safetyAction = SessionSafetyAction::Sas;
+        CHECK(makeCommand(program, interactive, platform, inherited).error == CommandError::InvalidArguments);
+        CHECK(pairedSasArguments(interactive).join('|') == "session-safety|[2001:db8::5]:48989|" + uuid + "|" + pairId + "|sas");
+        interactive.safetySessionId.clear();
+        CHECK(pairedSasArguments(interactive).isEmpty());
+        interactive.safetySessionId = pairId;
+        interactive.route.certificateSha256.clear();
+        CHECK(pairedSasArguments(interactive).isEmpty());
+    }
     safety.operation = Operation::SessionSafety;
     safety.safetyAction = SessionSafetyAction::RestoreOff;
     result = makeCommand(program, safety, windows, environment);

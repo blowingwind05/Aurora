@@ -87,10 +87,7 @@ QString NativeDesktop::streamPathLabel() const
     if (!connection || !connection->selected || connection->attempt != streamPath.attempt ||
         streamPath.attempt.isNull()) return {};
     const auto &route = *connection->selected;
-    if (route.publicIpv6) return tr("公网 IPv6");
+    if (route.publicIpv6) return tr("IPv6");
     if (!pathPoll.isActive()) return tr("局域网");
-    if (streamPath.history.current == AURORA_PATH_DIRECT) return tr("Tailscale · P2P 直连");
-    if (streamPath.history.current == AURORA_PATH_DERP) return tr("Tailscale · DERP 中继");
-    if (streamPath.history.current == AURORA_PATH_PEER_RELAY) return tr("Tailscale · Peer Relay");
-    return tr("Tailscale · 未知");
+    return QString::fromUtf8(aurora_tailnet_path_label(streamPath.history.current));
 }

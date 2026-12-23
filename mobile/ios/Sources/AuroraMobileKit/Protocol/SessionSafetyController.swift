@@ -17,6 +17,7 @@ final class SessionSafetyController {
     private let report: (String) -> Void
     private let send: Send
     private let delay: Delay
+    private var securityRequest: Task<Void, Never>?
     private var safetyTask: Task<Void, Never>?
     private var gainTask: Task<Void, Never>?
     private var revoked = false
@@ -41,10 +42,41 @@ final class SessionSafetyController {
 
     func revoke() {
         revoked = true
+        cancelWindowsSecurity()
         state.desired.removeAll()
         state.desiredGain = nil
         safetyTask?.cancel()
         gainTask?.cancel()
+    }
+
+    func cancelWindowsSecurity() { securityRequest?.cancel() }
+
+    // Keep one in-flight gesture. Overlapping presses must never schedule
+    // another operation for when the first response arrives.
+    @discardableResult
+    func requestWindowsSecurity(focused: @escaping @MainActor @Sendable () -> Bool,
+                                sendOnce: @escaping @MainActor (WindowsSecurityRequest) async -> WindowsSecurityRequest.Reply)
+        -> Task<Void, Never>? {
+        guard active, focused(), SessionSafetyBinding.validID(binding.id) else {
+            if !revoked { report("当前会话无法请求 Windows 安全界面") }
+            return nil
+        }
+        guard securityRequest == nil else {
+            report("Windows 安全请求正在处理中")
+            return nil
+        }
+        let request = WindowsSecurityRequest(binding: binding, current: { [weak self] in
+            self?.active == true && focused()
+        })
+        let task = Task { @MainActor [weak self] in
+            defer { self?.securityRequest = nil }
+            guard request.current() else { return }
+            let reply = await sendOnce(request)
+            guard request.current(), let message = reply.message else { return }
+            self?.report(message)
+        }
+        securityRequest = task
+        return task
     }
 
     /// No speculative defaults and no polling task allowed to race a mutation on the same channel.

@@ -80,6 +80,8 @@ SessionControl::Context SessionSupervisor::context() const
     state.safetyReadable = safetyAuthorized && (phase_ == Phase::Connecting || state.streaming) && running;
     state.videoSettingsPending = videoSettingsPending();
     state.finishing = pendingFinish_.has_value();
+    state.sasAvailable = sasAuthorized_ && state.safetyReadable && state.activePlayback &&
+        pairedPlaybackControlAvailable_ && !state.finishing;
     state.safetyFinishAvailable = safetyAuthorized && phase_ == Phase::Stopping && state.finishing;
     return state;
 }
@@ -104,6 +106,9 @@ bool SessionSupervisor::startRequest(Channel channel, const SessionControl::Requ
             return state.controlsAvailable && state.displayAvailable;
         case Channel::Safety:
         case Channel::AudioGain:
+            if (action == Stream::SessionSafetyAction::Sas)
+                return channel == Channel::Safety && state.sasAvailable && !state.videoSettingsPending &&
+                    !controls_.display().blocksPlaybackReplacement();
             if (action == Stream::SessionSafetyAction::Finish)
                 return state.safetyFinishAvailable;
             return state.safetyReadable && (state.activePlayback || action == Stream::SessionSafetyAction::Status ||

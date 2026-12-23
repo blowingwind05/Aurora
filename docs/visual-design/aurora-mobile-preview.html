@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Aurora 手机端原型</title>
   <link rel="stylesheet" href="source/aurora-mobile.css">
+  <script src="source/aurora-mobile-keyboard.js" defer></script>
   <script src="source/aurora-mobile.js" defer></script>
   <script src="source/aurora-video-preview.js" defer></script>
   <link rel="stylesheet" href="source/aurora-export-preview.css">
@@ -18,6 +19,7 @@
       <button type="button" data-form="19.5:9" aria-pressed="true">19.5:9 全面屏</button>
       <button type="button" data-form="4:3" aria-pressed="false">4:3 平板</button>
     </div>
+    <select class="preview-host" aria-label="被控系统" data-preview-host><option value="windows">Windows</option><option value="mac">macOS</option></select>
     <label class="preview-lock"><input type="checkbox" data-demo-lock>模拟锁屏</label>
   </div>
 
@@ -192,65 +194,18 @@
         <i class="icon sliders" aria-hidden="true"></i>
       </button>
 
-      <!-- Extended Keyboard Dock (compact bottom overlay) -->
-      <div class="stream-keyboard" data-keyboard-dock hidden role="region" aria-label="快捷扩展键盘">
+      <section class="stream-keyboard" data-keyboard-dock hidden aria-label="远程键盘">
+        <output hidden aria-live="polite"></output>
         <div class="kbd-bar">
-          <div class="kbd-tabs" role="tablist">
-            <button type="button" role="tab" data-kbd-tab="common" aria-selected="true">常用键</button>
-            <button type="button" role="tab" data-kbd-tab="fn" aria-selected="false">功能 / 方向</button>
-            <button type="button" data-kbd-ime><i class="icon keyboard" aria-hidden="true"></i><span>系统输入法</span></button>
+          <div class="kbd-tabs" role="tablist" aria-label="键盘类型">
+            <button id="kbd-ime" role="tab" aria-controls="keyboard-panel" data-kbd-tab="ime" aria-selected="true">系统输入法</button>
+            <button id="kbd-shortcuts" role="tab" aria-controls="keyboard-panel" data-kbd-tab="shortcuts" aria-selected="false">快捷键</button>
+            <button id="kbd-pc" role="tab" aria-controls="keyboard-panel" data-kbd-tab="pc" aria-selected="false">电脑键盘</button>
           </div>
-          <button type="button" class="icon-button kbd-close" data-close-keyboard aria-label="收起扩展键盘"><i class="icon close" aria-hidden="true"></i></button>
+          <button class="kbd-close" data-close-keyboard aria-label="收起键盘"><img src="assets/icons/lucide/chevron-down.svg" alt=""><span>收起</span></button>
         </div>
-        <div class="kbd-rows" data-kbd-panel="common">
-          <div class="kbd-row">
-            <button type="button" class="kbd-key" data-key="Esc">Esc</button>
-            <button type="button" class="kbd-key" data-key="Tab">Tab</button>
-            <button type="button" class="kbd-key sticky" data-mod="Ctrl" aria-pressed="false">Ctrl</button>
-            <button type="button" class="kbd-key sticky" data-mod="Alt" aria-pressed="false">Alt</button>
-            <button type="button" class="kbd-key sticky" data-mod="Shift" aria-pressed="false">Shift</button>
-            <button type="button" class="kbd-key sticky" data-mod="Win" aria-pressed="false">Win</button>
-            <button type="button" class="kbd-key" data-key="Del">Del</button>
-            <button type="button" class="kbd-key" data-key="←">←</button>
-            <button type="button" class="kbd-key" data-key="↑">↑</button>
-            <button type="button" class="kbd-key" data-key="↓">↓</button>
-            <button type="button" class="kbd-key" data-key="→">→</button>
-          </div>
-          <div class="kbd-row">
-            <button type="button" class="kbd-key combo" data-key="Ctrl+C">复制</button>
-            <button type="button" class="kbd-key combo" data-key="Ctrl+V">粘贴</button>
-            <button type="button" class="kbd-key combo" data-key="Ctrl+Z">撤销</button>
-            <button type="button" class="kbd-key combo" data-key="Alt+Tab">切换窗口</button>
-            <button type="button" class="kbd-key combo" data-key="Win+Tab">任务视图</button>
-            <button type="button" class="kbd-key combo" data-key="Win+D">显示桌面</button>
-            <button type="button" class="kbd-key combo" data-key="Ctrl+Alt+Del">Ctrl+Alt+Del</button>
-          </div>
-        </div>
-        <div class="kbd-rows" data-kbd-panel="fn" hidden>
-          <div class="kbd-row">
-            <button type="button" class="kbd-key" data-key="F1">F1</button>
-            <button type="button" class="kbd-key" data-key="F2">F2</button>
-            <button type="button" class="kbd-key" data-key="F3">F3</button>
-            <button type="button" class="kbd-key" data-key="F4">F4</button>
-            <button type="button" class="kbd-key" data-key="F5">F5</button>
-            <button type="button" class="kbd-key" data-key="F6">F6</button>
-            <button type="button" class="kbd-key" data-key="F7">F7</button>
-            <button type="button" class="kbd-key" data-key="F8">F8</button>
-            <button type="button" class="kbd-key" data-key="F9">F9</button>
-            <button type="button" class="kbd-key" data-key="F10">F10</button>
-            <button type="button" class="kbd-key" data-key="F11">F11</button>
-            <button type="button" class="kbd-key" data-key="F12">F12</button>
-          </div>
-          <div class="kbd-row">
-            <button type="button" class="kbd-key" data-key="Home">Home</button>
-            <button type="button" class="kbd-key" data-key="End">End</button>
-            <button type="button" class="kbd-key" data-key="PgUp">PgUp</button>
-            <button type="button" class="kbd-key" data-key="PgDn">PgDn</button>
-            <button type="button" class="kbd-key" data-key="PrtSc">截屏</button>
-            <button type="button" class="kbd-key" data-key="Enter">Enter</button>
-          </div>
-        </div>
-      </div>
+        <div class="kbd-panel" id="keyboard-panel" role="tabpanel"></div>
+      </section>
 
       <!-- Gaming Virtual Keys Overlay -->
       <div class="stream-touch-overlay" data-overlay="gaming" hidden aria-label="游戏键位层">
@@ -429,12 +384,6 @@
               <span id="controls-unavailable">暂不可用</span>
             </div>
             <div class="drawer-card">
-              <button type="button" class="drawer-row" data-toggle-keyboard>
-                <i class="icon keyboard" aria-hidden="true"></i>
-                <span class="drawer-row-text"><strong>快捷扩展键盘</strong></span>
-                <span class="drawer-row-val" data-keyboard-state>已收起</span>
-                <i class="icon next" aria-hidden="true"></i>
-              </button>
               <label class="drawer-row">
                 <i class="icon copy" aria-hidden="true"></i>
                 <span class="drawer-row-text"><strong>同步剪贴板</strong></span>

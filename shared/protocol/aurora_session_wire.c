@@ -39,6 +39,7 @@ const aurora_safety_option_t aurora_safety_switches[3] = {
 
 static int parse_safety_action(const char *action, size_t length, int *target) {
     if (wire_exact(action, length, "status")) return AURORA_SAFETY_STATUS;
+    if (wire_exact(action, length, "sas")) return AURORA_SAFETY_SAS;
     if (wire_exact(action, length, "finish")) return AURORA_SAFETY_FINISH;
     if (wire_exact(action, length, "gain-status")) return AURORA_SAFETY_GAIN_STATUS;
     for (size_t i = 0; i < sizeof(aurora_safety_switches) / sizeof(*aurora_safety_switches); ++i) {

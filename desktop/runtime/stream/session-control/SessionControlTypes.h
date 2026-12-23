@@ -30,7 +30,7 @@ struct DisplayChange
     quint32 format = 0;
 };
 
-enum class SessionSafetyAction { Status, MuteOn, MuteOff, RestoreOn, RestoreOff, LockOn, LockOff, Finish, GainStatus, GainSet };
+enum class SessionSafetyAction { Status, MuteOn, MuteOff, RestoreOn, RestoreOff, LockOn, LockOff, Finish, GainStatus, GainSet, Sas };
 
 namespace Control {
 
@@ -43,7 +43,7 @@ enum class Status {
     AppearanceReported, AppearanceRefreshQueued, DisplayReported, InvalidImage, PairingRequired, Unconfirmed, InvalidAuthorization,
     RouteChanged, CapabilityUnavailable, RuntimeUnavailable, RelayProbeFailed, StartFailed,
     WorkerCrashed, TimedOut, Cancelled, OutputLimitExceeded,
-    SafetyReported, SafetyUnavailable, SafetyRejected, SafetyFailed, SafetyPending
+    SafetyReported, SafetyUnavailable, SafetyRejected, SafetyFailed, SafetyPending, SafetyPolicyDisabled
 };
 
 struct VideoBitrate

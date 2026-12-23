@@ -586,9 +586,16 @@ void NativeDesktop::launchPreparedSession()
         return;
     }
 #endif
+    // Require the same Windows platform on the selected entry and the
+    // current authenticated peer. A display name or local OS is not evidence.
+    const bool interactiveWindows = ownsConnection() &&
+        connection->hostPlatform.compare("windows", Qt::CaseInsensitive) == 0 &&
+        std::any_of(tailnetStatus.peers.cbegin(), tailnetStatus.peers.cend(), [this](const auto &peer) {
+            return peer.nodeId == connection->peerId && peer.platform.compare("windows", Qt::CaseInsensitive) == 0;
+        });
     if (!sessionSupervisor->start({attempt.attempt, attempt.generation, connection->controls,
                                   connection->certificateSha256, !connection->resumeCertificateSha256.isEmpty(),
-                                  connection->safetySessionId},
+                                  connection->safetySessionId, interactiveWindows},
                                  std::move(view))) {
         failRoute(tr("无法启动串流会话。"), false);
         return;

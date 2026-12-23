@@ -8,12 +8,11 @@ struct StreamDrawer: View {
     let size: CGSize
     @Binding var usePreset: Bool
     let toggleKeyboard: () -> Void
-    let compose: () -> Void
     let close: () -> Void
 
     private enum Page: String {
         case home = "控制中心", video = "画面", input = "输入", audio = "声音"
-        case stats = "性能统计", privacy = "隐私", safety = "安全", editor = "设置隐私屏保"
+        case stats = "性能统计", safety = "安全", editor = "设置隐私屏保"
     }
 
     @State private var page = Page.home
@@ -44,8 +43,9 @@ struct StreamDrawer: View {
                             case .video: video
                             case .input: input
                             case .audio: audio
-                            case .privacy: privacy
-                            case .safety: safety
+                            case .safety:
+                                safety
+                                privacy
                             default: EmptyView()
                             }
                         }
@@ -99,7 +99,7 @@ struct StreamDrawer: View {
     private func back() {
         switch page {
         case .home: close()
-        case .editor: page = .privacy; focus = .editor
+        case .editor: page = .safety; focus = .editor
         default: focus = page; page = .home
         }
     }
@@ -184,9 +184,8 @@ struct StreamDrawer: View {
             ScrollView {
                 VStack(spacing: 2) {
                     entry(.video, .monitor, "\(resolutionName(session.choices.resolution ?? session.pendingResolution ?? profile.resolutionMode)) · \(session.choices.fps ?? session.pendingFps ?? session.fps) FPS")
-                    entry(.input, .pointer, session.watchOnly ? "仅观看" : modeName(currentMode))
+                    entry(.input, .pointer, session.watchOnly ? "仅观看" : currentMode.shortLabel)
                     entry(.audio, .volume, audioSummary)
-                    entry(.privacy, .privacy, privacySummary)
                     entry(.safety, .shield, safetySummary)
                     entry(.stats, .signal, latency)
                 }
@@ -239,6 +238,37 @@ struct StreamDrawer: View {
         }
     }
 
+    private func displayRow(_ screen: RemoteDisplay) -> some View {
+        let selected = screen.id == session.selectedDisplayID
+        let closable = screen.isVirtual && session.privacyMode != .displayOff
+        return HStack(spacing: 0) {
+            Button { store.selectDisplay(screen, from: session) } label: {
+                HStack(spacing: 9) {
+                    StreamIcon(.monitor, size: 16)
+                        .foregroundStyle(selected ? AuroraPalette.strongBlue : AuroraPalette.muted)
+                    DisplayName(name: screen.name)
+                }
+                .padding(.leading, 12).padding(.trailing, closable ? 0 : 12)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? AuroraPalette.strongBlue : AuroraPalette.ink)
+                .contentShape(Rectangle())
+            }
+            .disabled(!session.canSwitchDisplay || !screen.selectable || selected)
+            .accessibilityLabel(screen.name)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            if closable {
+                Button { store.removeDisplay(screen, from: session) } label: {
+                    StreamIcon(.close, size: 16).foregroundStyle(AuroraPalette.muted)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("关闭" + screen.name)
+                .disabled(!session.canRemove(screen))
+            }
+        }
+        .background(selected ? AuroraPalette.selected : AuroraPalette.paper, in: RoundedRectangle(cornerRadius: 8))
+    }
+
     private var video: some View {
         Group {
             VStack(alignment: .leading, spacing: 4) {
@@ -252,38 +282,19 @@ struct StreamDrawer: View {
                         }.frame(minHeight: 44)
                     }
                     .font(.system(size: 12, weight: .semibold))
-                    .disabled(!session.canCreateDisplay || !session.canEditDisplays)
+                    .disabled(!session.canCreateDisplay || !session.canEditDisplays || session.privacyMode == .displayOff)
                 }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        ForEach(session.sessionDisplays.isEmpty ? [session.activeDisplay] : session.sessionDisplays) { screen in
-                            HStack(spacing: 0) {
-                                Button { store.selectDisplay(screen, from: session) } label: {
-                                    Text(screen.name).padding(.horizontal, 13).frame(minHeight: 44)
-                                }
-                                .disabled(!screen.selectable || screen.id == session.selectedDisplayID)
-                                .accessibilityAddTraits(screen.id == session.selectedDisplayID ? .isSelected : [])
-                                if screen.isVirtual {
-                                    Button { store.removeDisplay(screen, from: session) } label: {
-                                        StreamIcon(.close, size: 16).frame(width: 44, height: 44)
-                                    }
-                                    .accessibilityLabel("关闭" + screen.name)
-                                    .disabled(!session.canRemove(screen))
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!session.canSwitchDisplay)
-                            .background(screen.id == session.selectedDisplayID ? AuroraPalette.selected : AuroraPalette.paper,
-                                        in: RoundedRectangle(cornerRadius: 8))
-                        }
+                VStack(spacing: 6) {
+                    ForEach(session.sessionDisplays.isEmpty ? [session.activeDisplay] : session.sessionDisplays) { screen in
+                        displayRow(screen)
                     }
                 }
                 if session.switchingDisplay && session.pendingChroma == nil { hint("正在更新显示器…") }
             }
             VStack(alignment: .leading, spacing: 4) {
                 label("分辨率")
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 3), spacing: 5) {
-                    ForEach([HostResolutionMode.followHost, .p720, .p1080, .p1440, .p2160, .fitScreen], id: \.rawValue) { mode in
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 2), spacing: 6) {
+                    ForEach(HostResolutionMode.drawerOptions, id: \.rawValue) { mode in
                         chip(resolutionName(mode), selected: (session.choices.resolution ?? session.pendingResolution ?? profile.resolutionMode) == mode) {
                             store.updateHostVideo(resolutionMode: mode, from: session)
                         }
@@ -343,58 +354,57 @@ struct StreamDrawer: View {
 
     private var currentMode: TouchInputMode { session.effectiveInputMode(profile.inputMode) }
 
-    private func modeName(_ mode: TouchInputMode) -> String {
-        switch mode {
-        case .touchpad: return "触控板"
-        case .directTouch, .nativeTouch: return mode.shortLabel
-        case .gamingVkPlan: return "游戏键位"
-        case .virtualGamepad: return "虚拟手柄"
-        }
-    }
-
     private func modeIcon(_ mode: TouchInputMode) -> StreamIcon.Symbol {
         switch mode {
         case .touchpad: return .pointer
         case .directTouch: return .touch
         case .nativeTouch: return .nativeTouch
-        case .gamingVkPlan: return .grid
-        case .virtualGamepad: return .gamepad
         }
     }
 
-    private func selectMode(_ mode: TouchInputMode) {
-        guard !session.watchOnly else { return }
-        if mode == .gamingVkPlan || mode == .virtualGamepad {
-            if session.extendedKeyboardVisible { store.toggleExtendedKeyboard() }
-            close()
+    private func inputChoice(_ mode: TouchInputMode) -> some View {
+        let selected = currentMode == mode
+        return Button {
+            if !selected { store.updateHostInputMode(mode) }
+        } label: {
+            VStack(spacing: 5) {
+                StreamIcon(modeIcon(mode), size: 19)
+                    .foregroundStyle(selected ? AuroraPalette.strongBlue : AuroraPalette.muted)
+                Text(mode.shortLabel)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? AuroraPalette.strongBlue : AuroraPalette.ink)
+                    .lineLimit(1).minimumScaleFactor(0.8).frame(height: 18)
+            }
+            .frame(minWidth: 0, maxWidth: .infinity)
+            .frame(height: 60)
+            .background(selected ? AuroraPalette.selected : AuroraPalette.paper, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
         }
-        if currentMode != mode { store.updateHostInputMode(mode) }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var input: some View {
         Group {
             VStack(alignment: .leading, spacing: 5) {
                 label("操控模式")
-                VStack(spacing: 6) {
-                    ForEach(session.inputModeRows, id: \.self) { row in
-                        HStack(spacing: 6) {
-                            ForEach(row, id: \.self) { mode in
-                                chip(modeName(mode), icon: modeIcon(mode), selected: currentMode == mode) {
-                                    selectMode(mode)
-                                }
-                            }
-                            if row.count == 1 {
-                                AuroraPalette.clear.frame(height: 44).frame(maxWidth: .infinity).accessibilityHidden(true)
-                            }
-                        }
-                    }
+                HStack(spacing: 6) {
+                    ForEach(session.inputModes, id: \.self) { mode in inputChoice(mode) }
                 }
                 .disabled(session.watchOnly)
                 if session.watchOnly { hint("当前为观看模式，远端输入不可用。") }
             }
+            VStack(alignment: .leading, spacing: 5) {
+                label("虚拟控件")
+                HStack(spacing: 6) {
+                    ForEach(VirtualControlMode.allCases, id: \.self) { control in
+                        chip(control.rawValue, selected: control == session.virtualControls) {}
+                    }
+                }
+                .disabled(true)
+                .opacity(AuroraPalette.disabledControlOpacity)
+                hint("暂不可用").frame(minHeight: 18)
+            }
             VStack(spacing: 0) {
-                row("快捷扩展键盘", .keyboard, session.extendedKeyboardVisible ? "已展开" : "已收起",
-                    action: toggleKeyboard).disabled(session.watchOnly)
                 #if os(iOS)
                 toggle("同步剪贴板", .clipboard, store.syncClipboard, store.updateClipboardSync)
                     .disabled(!store.canSyncClipboard)
@@ -402,11 +412,9 @@ struct StreamDrawer: View {
                     hint("前台控制时同步新复制的文字和图片。旧版仅同步文字，不同步文件。")
                 }
                 #endif
-                if profile.inputMode == .gamingVkPlan {
+                if session.virtualControls == .keys {
                     presetSelector.disabled(session.watchOnly)
                 }
-                row("发送文字", .keyboard, action: compose)
-                    .disabled(session.watchOnly)
             }
         }
     }
@@ -442,15 +450,14 @@ struct StreamDrawer: View {
 
     private var safetySummary: String {
         if session.watchOnly { return "仅观看" }
+        if session.privacyRestoring && session.desiredPrivacy == nil { return "正在恢复显示器…" }
+        if let mode = session.selectedPrivacy, mode != .off { return mode.rawValue }
         if store.autoUnlockEnabled(for: session.device) && store.hasUnlockPassword(for: session.device) {
             return "自动解锁已开启"
         }
         let state = session.safety
-        guard let snapshot = state.snapshot else {
-            return "电脑操作"
-        }
-        guard snapshot.lockAvailable else { return "电脑操作" }
-        return state.selection(.lock) ? "结束时锁屏" : "结束锁屏已关"
+        guard state.snapshot?.lockAvailable == true else { return "" }
+        return state.selection(.lock) ? "结束时锁屏" : ""
     }
 
     private func hostSwitch(_ setting: SessionSafetySetting, title: String, icon: StreamIcon.Symbol) -> some View {
@@ -476,17 +483,10 @@ struct StreamDrawer: View {
         }
     }
 
-    private var privacySummary: String {
-        if session.desiredPrivacy == nil && session.privacyRestoring { return "正在恢复显示器…" }
-        if !session.device.supportsPrivacy { return "不可用" }
-        guard let mode = session.selectedPrivacy else { return "" }
-        return mode == .off ? "已关闭" : mode.rawValue
-    }
-
     private var privacy: some View {
         Group {
             VStack(alignment: .leading, spacing: 6) {
-                label("隐私模式")
+                label("隐私保护")
                 HStack(spacing: 5) {
                     ForEach(PrivacyProtectionMode.allCases, id: \.rawValue) { mode in
                         chip(mode.rawValue, selected: session.selectedPrivacy == mode) {
@@ -533,11 +533,6 @@ struct StreamDrawer: View {
                 hint(status)
             }
             hostSwitch(.lock, title: "结束后锁定电脑", icon: .lock)
-            row("锁定电脑", .lock) {
-                close()
-                store.requestPower(.lock)
-            }
-            .disabled(!store.canRequestPower(session.device))
         }
     }
 
@@ -550,18 +545,14 @@ struct StreamDrawer: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func chip(_ title: String, icon: StreamIcon.Symbol? = nil, selected: Bool,
+    private func chip(_ title: String, selected: Bool,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                if let icon { StreamIcon(icon, size: 16) }
-                Text(title).lineLimit(1).minimumScaleFactor(0.8)
-                    .frame(width: icon == nil ? nil : 52, alignment: .leading)
-            }
-            .font(.system(size: 13, weight: selected ? .semibold : .regular))
-            .foregroundColor(selected ? AuroraPalette.strongBlue : AuroraPalette.ink)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(selected ? AuroraPalette.selected : AuroraPalette.paper, in: RoundedRectangle(cornerRadius: 8))
+            Text(title).lineLimit(1).minimumScaleFactor(0.8)
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .foregroundColor(selected ? AuroraPalette.strongBlue : AuroraPalette.ink)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 44)
+                .background(selected ? AuroraPalette.selected : AuroraPalette.paper, in: RoundedRectangle(cornerRadius: 8))
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -591,6 +582,32 @@ struct StreamDrawer: View {
                         _ update: @escaping (Bool) -> Void) -> some View {
         Toggle(isOn: Binding(get: { value }, set: update)) { rowLabel(title, icon) }
             .toggleStyle(.switch)
+    }
+}
+
+// The first candidate uses the label's intrinsic width. Only the fallback
+// clips it, leaving the monitor and the independent close button unmasked.
+private struct DisplayName: View {
+    let name: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(name).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            GeometryReader { box in
+                Text(name).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    .frame(width: box.size.width, height: box.size.height, alignment: .leading)
+                    .clipped()
+                    .mask {
+                        HStack(spacing: 0) {
+                            AuroraPalette.white
+                            LinearGradient(colors: [AuroraPalette.white, AuroraPalette.clear],
+                                           startPoint: .leading, endPoint: .trailing)
+                                .frame(width: min(28, box.size.width))
+                        }
+                    }
+            }
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 22, alignment: .leading)
     }
 }
 

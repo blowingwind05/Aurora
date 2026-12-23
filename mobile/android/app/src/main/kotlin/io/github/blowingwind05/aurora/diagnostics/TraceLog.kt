@@ -90,7 +90,7 @@ internal object TraceLog {
         val failure = reason != null
         if (!BuildConfig.DIAGNOSTICS && !failure && (area == "ui" || area == "http" || (area == "https" && step != "response") ||
             (area == "video" && step !in listOf("firstRendered", "configure", "negotiated")) ||
-            (area == "discovery" && step !in listOf("publish", "refresh", "meshReply", "probe", "invalid_reply")))) return
+            (area == "discovery" && step !in listOf("publish", "refresh", "meshReply", "probe", "invalid_reply", "lan_ready", "lan_start")))) return
         val op = fields.firstOrNull { it.first == "op" }?.second as? String
         val poll = when {
             area == "login" && step in listOf("status", "poll_failed") -> "login"

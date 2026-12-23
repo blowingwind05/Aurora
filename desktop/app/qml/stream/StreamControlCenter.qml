@@ -399,6 +399,34 @@ Column {
         id: inputPage
         Column {
             spacing: 10
+            StreamButton {
+                id: sasButton
+                objectName: "sendCtrlAltDel"
+                width: parent.width
+                height: 32
+                rowStyle: true
+                flushRow: true
+                text: "Ctrl+Alt+Del"
+                summary: qsTr("Windows 安全选项")
+                Accessible.description: summary
+                visible: !!center.sessionSafety && center.sessionSafety.sasAvailable === true
+                enabled: visible && center.sessionSafety.busy !== true
+                    && typeof center.session.sessionSafetyRequested === "function"
+                autoRepeat: false
+                Keys.onReturnPressed: function(event) { if (!event.isAutoRepeat) clicked() }
+                Keys.onEnterPressed: function(event) { if (!event.isAutoRepeat) clicked() }
+                onClicked: if (enabled) center.session.sessionSafetyRequested("sas", true)
+            }
+            StreamText {
+                objectName: "sasMessage"
+                width: parent.width
+                text: sasButton.visible ? center.sessionSafety.sasMessage || "" : ""
+                visible: text.length > 0
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                font.pixelSize: 11
+                color: Aurora.AuroraTheme.danger
+            }
             StreamToggle {
                 width: parent.width
                 objectName: "clipboardSync"

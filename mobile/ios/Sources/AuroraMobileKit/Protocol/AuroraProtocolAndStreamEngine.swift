@@ -371,6 +371,28 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
         )
     }
 
+    // Keep each sequence on one verified playback, even if transport loss
+    // arrives during the tap. A zero return only means the event was queued.
+    @MainActor func enqueueDesktopKeys(_ state: inout aurora_ios_keys_t, operation: Int32,
+                                       vk: Int32, mods: Int32, epoch: UUID, chord: [UInt8] = []) -> aurora_ios_key_result_t? {
+        connectionLock.withLock {
+            guard connectedStream == epoch, !watchOnly else { return nil }
+            if operation == Int32(AIK_CHORD) {
+                return chord.withUnsafeBufferPointer { keys in
+                    aurora_ios_chord(&state, keys.baseAddress, Int32(keys.count), mods, aurora_ml_send_key)
+                }
+            }
+            return aurora_ios_keyboard(&state, operation, vk, mods, aurora_ml_send_key)
+        }
+    }
+
+    @MainActor func enqueueDesktopText(_ text: String, epoch: UUID) -> Int32? {
+        connectionLock.withLock {
+            guard connectedStream == epoch, !watchOnly else { return nil }
+            return text.withCString { aurora_ml_send_utf8($0, text.utf8.count) }
+        }
+    }
+
     public func sendVirtualKey(vkCode: Int16, pressed: Bool, modifiers: Int8 = 0) {
         guard !watchOnly else { return }
         _ = AuroraNativeBridge.shared.sendKey(vkCode: vkCode, pressed: pressed, modifiers: modifiers)
@@ -1082,11 +1104,23 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         return configuration
     }
 
+    static func postWindowsSecurity(_ request: WindowsSecurityRequest) async -> WindowsSecurityRequest.Reply {
+        guard !Task.isCancelled, await request.current(),
+              let client = try? AuroraClientIdentity.existing() else { return .unconfirmed }
+        let binding = request.binding
+        guard let response = await pinnedHTTP(host: binding.host, httpsPort: binding.port,
+            certSha256Hex: binding.scope.fingerprint, path: request.path, query: request.query,
+            method: request.method, body: request.body, contentType: nil, timeoutSeconds: 4,
+            includeUniqueId: false, responseLimit: 64, client: client, manualRequest: request)
+        else { return .unconfirmed }
+        return .parse(status: response.status, body: response.data)
+    }
+
     private static func pinnedHTTP(
         host: String, httpsPort: Int, certSha256Hex: String, path: String, query: String,
         method: String, body: Data?, contentType: String?, timeoutSeconds: TimeInterval,
         includeUniqueId: Bool, responseLimit: Int? = nil, client: AuroraClientIdentity? = nil,
-        startup: StartupConnection? = nil
+        startup: StartupConnection? = nil, manualRequest: WindowsSecurityRequest? = nil
     ) async -> (status: Int, data: Data, apply: String?)? {
         guard !Task.isCancelled, let pin = AuroraHostPin(certSha256Hex),
               let port = UInt16(exactly: httpsPort), port > 0 else { return nil }
@@ -1141,6 +1175,10 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         if let contentType {
             req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
+        // Route creation and identity lookup may have outlived the original gesture.
+        if let manualRequest {
+            guard await manualRequest.current() else { return nil }
+        }
         guard !Task.isCancelled else { return nil }
         do {
             if let responseLimit {
@@ -1148,6 +1186,10 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
                 guard delegate.authenticated, response.url == url,
                       let http = response as? HTTPURLResponse else { return nil }
                 let code = http.statusCode
+                if manualRequest != nil {
+                    guard code == 200, WindowsSecurityRequest.acceptsContentType(
+                        http.value(forHTTPHeaderField: "Content-Type")) else { return (code, Data(), nil) }
+                }
                 if path == "aurora-session-privacy" || path == "aurora-privacy-appearance" {
                     // A pinned missing endpoint needs no body. Never accept a nonempty 204.
                     if code == 404 { return (code, Data(), nil) }

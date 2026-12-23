@@ -85,10 +85,10 @@ func startNode(parent context.Context, dir string) *embeddedNode {
 }
 
 func startNamedNode(parent context.Context, dir, hostname string) *embeddedNode {
-	return startLoggedNode(parent, dir, hostname, logger.Discard)
+	return startLoggedNode(parent, dir, hostname, logger.Discard, nil)
 }
 
-func startLoggedNode(parent context.Context, dir, hostname string, logf logger.Logf) *embeddedNode {
+func startLoggedNode(parent context.Context, dir, hostname string, logf logger.Logf, timing func(string, time.Time)) *embeddedNode {
 	ctx, cancel := context.WithCancel(parent)
 	n := &embeddedNode{
 		ctx: ctx, cancel: cancel, done: make(chan struct{}), ready: make(chan struct{}),
@@ -99,19 +99,44 @@ func startLoggedNode(parent context.Context, dir, hostname string, logf logger.L
 		leases: make(map[string]nodeLease),
 		aux:    make(map[string]auxiliaryLease),
 	}
-	go n.run(dir)
+	go n.run(dir, timing)
 	return n
 }
 
-func (n *embeddedNode) run(dir string) {
+func (n *embeddedNode) run(dir string, timing func(string, time.Time)) {
 	defer close(n.done)
-	n.server.Store, n.startErr = store.NewFileStore(logger.Discard, filepath.Join(dir, stateFile))
+	n.openStore(dir, timing)
 	if n.startErr != nil {
 		close(n.ready)
 		return
 	}
+	n.runBackend(timing)
+}
+
+// Only fixed stage names and monotonic clock readings cross the hook.
+func (n *embeddedNode) openStore(dir string, timing func(string, time.Time)) {
+	start := time.Now()
+	n.server.Store, n.startErr = store.NewFileStore(logger.Discard, filepath.Join(dir, stateFile))
+	if timing != nil {
+		if n.startErr != nil {
+			timing("startup_store_failed", start)
+		} else {
+			timing("startup_store", start)
+		}
+	}
+}
+
+func (n *embeddedNode) runBackend(timing func(string, time.Time)) {
 	defer n.server.Close()
+	start := time.Now()
 	n.client, n.startErr = n.server.LocalClient()
+	if timing != nil {
+		if n.startErr != nil {
+			timing("startup_client_failed", start)
+		} else {
+			timing("startup_client", start)
+		}
+	}
 	close(n.ready)
 	if n.startErr != nil {
 		return

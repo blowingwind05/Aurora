@@ -2,6 +2,17 @@
 package io.github.blowingwind05.aurora.protocol
 
 import java.net.URI
+import java.net.Proxy
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import io.github.blowingwind05.aurora.core.AuroraNative
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.CancellationException
@@ -15,14 +26,67 @@ internal class SessionSafetyTransport(
     private val port: Int,
     private val pin: String,
 ) {
-    private val context by lazy { AuroraProtocolClient.createPinnedMutualTlsContext(identity, pin) }
+    private val tls by lazy {
+        AuroraProtocolClient.pinnedTls(identity, requireNotNull(AuroraNative.certificatePin(pin)))
+    }
+
+    // Unlike persistent safety options, this POST must never be replayed by
+    // an HTTP client, including after a stale socket, redirect or Retry-After.
+    suspend fun requestSas(id: String, current: () -> Boolean): SasResult = withContext(Dispatchers.IO) {
+        val query = SafetyWire.query(id, "sas")
+        if (!current()) return@withContext SasResult.Unavailable
+        try {
+            val url = URI("https", null, host, port, "/${SafetyWire.PATH}", query, null).toURL()
+            val started = AtomicBoolean()
+            val client = OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
+                .sslSocketFactory(tls.context.socketFactory, tls.trust)
+                .hostnameVerifier { _, session -> session.peerCertificates.firstOrNull()?.let {
+                    MessageDigest.isEqual(MessageDigest.getInstance("SHA-256").digest(it.encoded),
+                        AuroraNative.certificatePin(pin))
+                } == true }
+                .protocols(listOf(Protocol.HTTP_1_1))
+                .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+                .callTimeout(2500, TimeUnit.MILLISECONDS)
+                .addNetworkInterceptor { chain ->
+                    if (!current() || !started.compareAndSet(false, true)) throw IOException("Inactive security request")
+                    chain.proceed(chain.request())
+                }.build()
+            val empty = object : RequestBody() {
+                override fun contentType() = null
+                override fun contentLength() = 0L
+                override fun isOneShot() = true
+                override fun writeTo(sink: BufferedSink) = Unit
+            }
+            val call = client.newCall(Request.Builder().url(url).post(empty)
+                .header("Connection", "close").header("Accept-Encoding", "identity").build())
+            suspendCancellableCoroutine { continuation ->
+                continuation.invokeOnCancellation { call.cancel() }
+                continuation.resumeWith(runCatching {
+                    call.execute().use { response ->
+                        val body = response.body
+                        val text = if (response.code == 200 && body != null &&
+                            response.header("Content-Type")?.substringBefore(';')?.trim().equals("text/plain", true) &&
+                            body.contentLength() <= 64 && !body.source().request(65))
+                            body.bytes().toString(Charsets.US_ASCII) else null
+                        SasResult.parse(response.code, text)
+                    }
+                })
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            SasResult.Unknown
+        }
+    }
 
     suspend fun post(query: String): Pair<Int, ByteArray>? = withContext(Dispatchers.IO) {
+        // SAS is an explicit one-shot action, never a settings or polling request.
+        require(!query.endsWith("&action=sas"))
         try {
             val url = URI("https", null, host, port, "/${SafetyWire.PATH}", query, null).toURL()
             val connection = url.openConnection() as HttpsURLConnection
             try {
-                connection.sslSocketFactory = context.socketFactory
+                connection.sslSocketFactory = tls.context.socketFactory
                 // LAN addresses and loopback relays aren't DNS names on the host certificate.
                 connection.setHostnameVerifier { _, session ->
                     val der = session.peerCertificates.first().encoded

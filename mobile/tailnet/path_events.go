@@ -6,9 +6,12 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
+
+	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
-	"time"
 )
 
 type discoveryPinger interface {
@@ -38,20 +41,83 @@ func primePath(parent context.Context, client discoveryPinger, ip netip.Addr) st
 }
 
 type pathEvent struct {
-	at    time.Time
-	key   string
-	Event string
-	AgeMs int64
-	Peer  string
+	at         time.Time
+	key        string
+	Event      string
+	AgeMs      int64
+	Peer       string
+	ElapsedMs  *int64 `json:",omitempty"`
+	DurationMs *int64 `json:",omitempty"`
 }
 type pathEvents struct {
 	mu      sync.Mutex
 	pending []pathEvent
+	started time.Time
+	seen    map[string]bool
+	ready   atomic.Bool
+}
+
+func newPathEvents(started time.Time) *pathEvents {
+	if started.IsZero() {
+		started = time.Now()
+	}
+	zero := int64(0)
+	q := &pathEvents{
+		started: started, seen: make(map[string]bool),
+		pending: []pathEvent{{at: started, Event: "startup_begin", ElapsedMs: &zero}},
+	}
+	q.startup("startup_node", started)
+	return q
+}
+
+// Only fixed stage labels are passed here. Keep the original event timestamp
+// even if Android does not poll account-status until after startup.
+func (q *pathEvents) startup(stage string, since time.Time) {
+	if q.ready.Load() || q.started.IsZero() {
+		return
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.seen[stage] || q.ready.Load() {
+		return
+	}
+	q.seen[stage] = true
+	now := time.Now()
+	elapsed := now.Sub(q.started).Milliseconds()
+	e := pathEvent{at: now, Event: stage, ElapsedMs: &elapsed}
+	if !since.IsZero() {
+		ms := now.Sub(since).Milliseconds()
+		e.DurationMs = &ms
+	}
+	q.pending = append(q.pending, e)
+	if stage == "startup_snapshot" {
+		q.ready.Store(true)
+	}
+}
+
+// Tailscale's control client logs these milestones before LocalClient.Status
+// sees them. Match only the format string. Never render the arguments.
+func (q *pathEvents) controlStartup(format string, args []any) {
+	switch {
+	case strings.Contains(format, "control: doLogin("):
+		q.startup("startup_control", time.Time{})
+	case strings.Contains(format, "control: RegisterReq: onode="):
+		q.startup("startup_register", time.Time{})
+	case strings.Contains(format, "control: RegisterReq: got response;"):
+		q.startup("startup_reply", time.Time{})
+	case strings.Contains(format, "mapRoutine: netmap received:") && len(args) > 0 && args[0] == true:
+		q.startup("startup_netmap", time.Time{})
+	case strings.Contains(format, "Switching ipn state %v -> %v") && len(args) > 1 && args[1] == ipn.Running:
+		q.startup("startup_running", time.Time{})
+	}
 }
 
 // Only recognize fixed event types. Never copy formatted log lines, keys,
 // addresses or errors into the Android diagnostic stream.
 func (q *pathEvents) logf(format string, args ...any) {
+	if !q.ready.Load() && !q.started.IsZero() {
+		q.controlStartup(format, args)
+	}
 	var event string
 	switch {
 	case strings.Contains(format, "Sending handshake initiation"):
@@ -83,7 +149,11 @@ func (q *pathEvents) logf(format string, args ...any) {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if len(q.pending) < 128 {
+	limit := 128
+	if !q.started.IsZero() && !q.ready.Load() {
+		limit -= 10 // Reserve the one-time startup milestones even during a burst.
+	}
+	if len(q.pending) < limit {
 		q.pending = append(q.pending, e)
 	}
 }
@@ -95,15 +165,22 @@ func (q *pathEvents) drain(st *ipnstate.Status) []pathEvent {
 	if len(batch) == 0 {
 		return nil
 	}
-	ids := map[string]string{}
-	for k, p := range st.Peer {
-		if p != nil {
-			ids[k.ShortString()] = string(p.ID)
-		}
-	}
+	var ids map[string]string
+	now := time.Now()
 	for i := range batch {
 		e := &batch[i]
-		e.AgeMs = time.Since(e.at).Milliseconds()
+		e.AgeMs = now.Sub(e.at).Milliseconds()
+		if e.key == "" {
+			continue
+		}
+		if ids == nil {
+			ids = make(map[string]string, len(st.Peer))
+			for k, p := range st.Peer {
+				if p != nil {
+					ids[k.ShortString()] = string(p.ID)
+				}
+			}
+		}
 		e.Peer = ids[e.key]
 		e.key = ""
 	}

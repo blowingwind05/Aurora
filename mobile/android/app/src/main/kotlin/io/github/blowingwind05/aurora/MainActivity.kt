@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (resumed) viewModel.onStreamWindowFocus(hasFocus)
         if (resumed) gamepad.focus(hasFocus)
     }
 
@@ -97,6 +98,7 @@ class MainActivity : ComponentActivity() {
         gamepad.focus(hasWindowFocus())
         TraceLog.event("app", "resume")
         viewModel.onAppResumed()
+        viewModel.onStreamWindowFocus(hasWindowFocus())
     }
 
     override fun onPause() {

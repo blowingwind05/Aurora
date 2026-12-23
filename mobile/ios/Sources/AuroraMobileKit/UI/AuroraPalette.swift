@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 public enum AuroraPalette {
     public static let frame = Color(red: 0xED / 255.0, green: 0xF1 / 255.0, blue: 0xF8 / 255.0)
@@ -50,11 +53,22 @@ public enum AuroraPalette {
     public static let wheelShadow = Color.black.opacity(0.25)
     public static let gameLabel = Color.white.opacity(0.8)
     public static let keyboardSurface = AuroraPalette.paper.opacity(0.95)
-    public static let keyboardShadow = AuroraPalette.streamStageBg.opacity(0.18)
+    public static let keyboardShadow = connectionBackground.opacity(0.267)
+    public static let keySurface = paper
+    public static let keyOutline = Color(red: 0xC6 / 255.0, green: 0xD1 / 255.0, blue: 0xE0 / 255.0)
+    public static let keyDown = keyOutline
+    public static let keySelected = presetFill
+    public static let keyAuxiliary = line
+    public static let keyDanger = destructiveText
+    public static let keyHint = Color(red: 0x8C / 255.0, green: 0x99 / 255.0, blue: 0xAC / 255.0)
     public static let cursorShadow = Color.black.opacity(0.45)
     public static let drawerScrim = AuroraPalette.ink.opacity(0.24)
     public static let floatingSurface = Color(red: 0.969, green: 0.976, blue: 0.992)
     public static let clear = Color.clear
+    #if os(iOS)
+    public static let uiClear = UIColor(clear)
+    public static let uiKeyboardSurface = UIColor(keyboardSurface)
+    #endif
     public static let loginFill = blue
     public static let loginDisabled = loginFill.opacity(0.5)
     public static let primaryDisabled = primarySolid.opacity(0.5)

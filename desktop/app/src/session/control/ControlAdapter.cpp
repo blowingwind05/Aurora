@@ -80,6 +80,7 @@ const char *statusName(Status status)
     case Status::SafetyRejected: return "SafetyRejected";
     case Status::SafetyFailed: return "SafetyFailed";
     case Status::SafetyPending: return "SafetyPending";
+    case Status::SafetyPolicyDisabled: return "SafetyPolicyDisabled";
     case Status::CapabilityUnavailable: return "CapabilityUnavailable";
     case Status::InvalidAuthorization: return "InvalidAuthorization";
     case Status::InvalidImage: return "InvalidImage";
@@ -124,6 +125,7 @@ bool warrantsDiagnostics(const Result &result)
     case Status::BitrateReported:
     case Status::BitratePending:
     case Status::Cancelled:
+    case Status::SafetyPolicyDisabled:
     case Status::SafetyPending:
     case Status::SafetyReported:
         return false;
@@ -249,6 +251,8 @@ Result parseResult(const Authorization &grant, int exitCode, const QByteArray &o
         return {Status::DisplayReported, {}, {}, {}, response};
     }
     if (operation == Operation::SessionSafety) {
+        if (grant.safetyAction == SessionSafetyAction::Sas)
+            return safetyReply(output, grant.safetyAction);
         const bool gainRequest = grant.safetyAction == SessionSafetyAction::GainStatus ||
                                  grant.safetyAction == SessionSafetyAction::GainSet;
         if (!gainRequest)
@@ -419,6 +423,18 @@ void Adapter::begin()
     request.safetySessionId = grant.safetySessionId;
     request.safetyAction = grant.safetyAction;
     request.audioGain = grant.audioGain;
+    if (grant.operation == Operation::SessionSafety && grant.safetyAction == SessionSafetyAction::Sas) {
+        const auto args = pairedSasArguments(request);
+        if (args.isEmpty()) return finish({Status::InvalidAuthorization});
+        if (!playbackSender_) return finish({Status::RuntimeUnavailable});
+        if (!checkCurrent()) return;
+        const auto dispatch = playbackSender_(grant.token, args);
+        if (dispatch != PlaybackDispatch::Sent)
+            return finish({dispatch == PlaybackDispatch::Unavailable ? Status::RuntimeUnavailable : Status::Unconfirmed});
+        waitingForPlayback_ = true;
+        watchdog_.start();
+        return;
+    }
     auto command = makeCommand(grant.executable, request);
     if (!command.command) {
         const bool runtimeError = command.error == CommandError::UnsupportedPlatform ||
@@ -570,7 +586,7 @@ std::optional<Diagnostic> Adapter::playbackDiagnostic(const QByteArray &line)
     if (fields.size() != 2) return {};
     const int channel = fields[0].toInt();
     const int status = fields[1].toInt();
-    if (channel < 0 || channel >= int(Channel::Count) || status < 0 || status > int(Status::SafetyPending) ||
+    if (channel < 0 || channel >= int(Channel::Count) || status < 0 || status > int(Status::SafetyPolicyDisabled) ||
         fields[0] != QByteArray::number(channel) || fields[1] != QByteArray::number(status)) return {};
     const char *operation = nullptr;
     switch (Channel(channel)) {

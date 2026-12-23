@@ -19,6 +19,11 @@ import io.github.blowingwind05.aurora.core.AuroraUnlockController
 import io.github.blowingwind05.aurora.core.DeviceSecretKey
 import io.github.blowingwind05.aurora.core.PrivacySession
 import io.github.blowingwind05.aurora.media.AuroraStreamEngine
+import io.github.blowingwind05.aurora.media.DesktopKeyboard
+import io.github.blowingwind05.aurora.media.canType
+import io.github.blowingwind05.aurora.media.DockKey
+import io.github.blowingwind05.aurora.media.DockResult
+import io.github.blowingwind05.aurora.media.dispatchDock
 import io.github.blowingwind05.aurora.model.AccountProfile
 import io.github.blowingwind05.aurora.model.HomePhase
 import io.github.blowingwind05.aurora.model.HomePreview
@@ -68,10 +73,13 @@ import io.github.blowingwind05.aurora.protocol.DisplayTransport
 import io.github.blowingwind05.aurora.protocol.SafetyOption
 import io.github.blowingwind05.aurora.protocol.SafetyOwner
 import io.github.blowingwind05.aurora.protocol.SafetySession
+import io.github.blowingwind05.aurora.protocol.canRequestSas
 import io.github.blowingwind05.aurora.protocol.SessionSafetyController
 import io.github.blowingwind05.aurora.protocol.SessionSafetyState
 import io.github.blowingwind05.aurora.protocol.SessionSafetyTransport
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.Dispatchers
 import io.github.blowingwind05.aurora.core.RoutePolicy
 import io.github.blowingwind05.aurora.protocol.PlaybackRoute
@@ -143,13 +151,14 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     private var accountObserver: Job? = null
     private var discoveryJob: Job? = null
     private var capabilityJob: Job? = null
-    private var resumed = false
+    @Volatile private var resumed = false
+    @Volatile private var streamWindowFocused = false
     private var loginLinkDeadline = 0L
     private var grantJob: Job? = null
     private var grantRenewal: Pair<String, GrantRenewal>? = null
     private var playbackRoutes: PlaybackRoutes? = null
     private var routeJob: Job? = null
-    private var handingOff = false
+    @Volatile private var handingOff = false
     private var settingsRevision = 0L
 
     private fun cancelRoutes() {
@@ -318,13 +327,11 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         val lowLatencyDecode = prefs.getBoolean("low_latency_hw_decode", true)
 
         val vkPresets = AuroraVkPlanRepository.loadBuiltInPresets(app)
-        val keyboards = AuroraVkPlanRepository.loadKeyboards(app)
 
         return AuroraUiState(
             defaultInputMode = defaultInput,
             lowLatencyHwDecode = lowLatencyDecode,
             vkPresets = vkPresets,
-            keyboardLayouts = keyboards,
             defaultVideo = VideoDefaults(
                 hdr = prefs.getBoolean("default_hdr", StreamPreferences.defaultHdr),
             ),
@@ -630,7 +637,17 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         )
     }
 
-    private suspend fun discoverDevices(status: AuroraTailnetClient.TailnetStatusSnapshot?, silent: Boolean, warmUntil: Long, awaitingPeers: Boolean) {
+    private suspend fun scanLan(emit: suspend (AuroraProtocolClient.LanPresenceHit) -> Unit): Int {
+        val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        return protocolClient.scanLanPresence(timeoutMs = 700) { hit ->
+            if (seen.add(hit.address) && seen.size <= 128) emit(hit)
+        }.size
+    }
+
+    private suspend fun discoverDevices(
+        status: AuroraTailnetClient.TailnetStatusSnapshot?, silent: Boolean, warmUntil: Long,
+        awaitingPeers: Boolean, firstLan: ReceiveChannel<AuroraProtocolClient.LanPresenceHit>? = null,
+    ) {
         val scan = TraceLog.now()
         TraceLog.event("discovery", "begin", "scan" to scan, "onlinePeers" to status?.peers?.count { it.online })
         val lan = sortedMapOf<Int, Pair<AuroraDevice, String>>()
@@ -722,7 +739,15 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 val display = state.startup.copy(coverKeys = keys)
                 if (final) display.discovered(results, SystemClock.elapsedRealtime() < settleUntil)
                 else display.copy(phase = HomePhase.Ready)
-            } else state.startup
+            } else if (status?.nodeState == AuroraNative.NODE_STARTING && profile?.id == status.activeId) {
+                state.startup.withLanResults(results, accountBinding(profile)?.let(::displayHash)) { uuid ->
+                    savedCertFor(uuid, null)
+                }
+            } else state.startup.copy(earlyLanIds = emptySet())
+            if (startup.earlyLanIds.isNotEmpty() && state.startup.earlyLanIds.isEmpty()) {
+                TraceLog.event("discovery", "lan_ready", "count" to startup.earlyLanIds.size,
+                    "ms" to (TraceLog.now() - scan))
+            }
             if (final) savePreview(startup)
             _uiState.update { it.copy(
                 startup = startup,
@@ -743,11 +768,14 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             launch {
                 if (cellular) return@launch
                 probeAsReceived({ emit: suspend (AuroraProtocolClient.LanPresenceHit) -> Unit ->
-                    val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-                    val hits = protocolClient.scanLanPresence(timeoutMs = 700) { hit ->
-                        if (seen.add(hit.address) && seen.size <= 128) emit(hit)
-                    }
-                    TraceLog.event("discovery", "lanReplies", "scan" to scan, "count" to hits.size, "ms" to (TraceLog.now() - scan))
+                    var count = 0
+                    if (firstLan != null) {
+                        for (hit in firstLan) {
+                            count++
+                            emit(hit)
+                        }
+                    } else count = scanLan(emit)
+                    TraceLog.event("discovery", "lanReplies", "scan" to scan, "count" to count, "ms" to (TraceLog.now() - scan))
                 }, { idx, hit ->
                     val device = probeHostDevice(
                         ip = hit.address,
@@ -828,7 +856,16 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         observeAccount()
     }
 
+    fun onStreamWindowFocus(focused: Boolean) {
+        streamWindowFocused = focused
+        if (!focused) {
+            safetyController?.cancelSas()
+            releaseDesktopKeys()
+        }
+    }
+
     fun onAppPaused() {
+        onStreamWindowFocus(false)
         coverJob?.cancel()
         resumed = false
         stopClipboard()
@@ -847,6 +884,25 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         accountObserver?.cancel()
         if (!resumed || accountAction?.isActive == true) return
         accountObserver = viewModelScope.launch {
+            // Buffer only this scan's announcements while the local account is loading.
+            // A new observer owns a new channel, including after an account change.
+            val cold = _uiState.value
+            var firstLan = if (cold.startup.phase == HomePhase.Checking && cold.currentView == MobileView.Devices &&
+                cold.activeSession == null && !tailnetClient.cellularOnly) {
+                Channel<AuroraProtocolClient.LanPresenceHit>(128).also { channel ->
+                    launch {
+                        try {
+                            scanLan { channel.trySend(it) }
+                        } catch (failure: CancellationException) {
+                            throw failure
+                        } catch (failure: Exception) {
+                            TraceLog.fault("discovery", "lan_start", failure)
+                        } finally {
+                            channel.close()
+                        }
+                    }
+                }
+            } else null
             var previous: AuroraTailnetClient.TailnetStatusSnapshot? = null
             var networkChanged = true
             var warmUntil = SystemClock.elapsedRealtime() + 8_000L
@@ -866,7 +922,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                     val active = profiles.firstOrNull { it.id == status.activeId }
                     val changedAccount = accountBinding(before.activeAccount) != accountBinding(active)
                     val owner = accountBinding(active)?.let(::displayHash)
-                    val prior = before.startup
+                    val prior = if (changedAccount) before.startup.copy(earlyLanIds = emptySet()) else before.startup
                     val startup = prior.observe(status.backendState, active, owner,
                         changedAccount || !before.signedIn)
                     if (startup.phase == HomePhase.Discovering &&
@@ -953,8 +1009,10 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                         capabilityJob?.cancel()
                     }
                     val silent = !_uiState.value.devicesRefreshing
+                    val buffered = firstLan
+                    firstLan = null
                     discoveryJob = viewModelScope.launch {
-                        discoverDevices(status, silent, warmUntil, awaitingPeers)
+                        discoverDevices(status, silent, warmUntil, awaitingPeers, buffered)
                         _uiState.update { it.copy(devicesRefreshing = false) }
                     }
                 }
@@ -1051,6 +1109,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     // =========================================================================
 
     fun setDefaultInputMode(mode: TouchInputMode) {
+        if (mode !in TouchInputMode.defaultModes) return
         prefs.edit().putString("default_input_mode", mode.label).apply()
         _uiState.update { it.copy(defaultInputMode = mode) }
     }
@@ -1201,8 +1260,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         settingsRevision++
         releaseAllVkWheelKeys()
         val sess = _uiState.value.activeSession ?: return
-        if (sess.watchOnly || (mode == TouchInputMode.NativeTouch &&
-                streamEngine.pointer.ready.value?.let { it.epoch == sess.streamEpoch && it.nativeAvailable } != true)) return
+        val native = streamEngine.pointer.ready.value?.let { it.epoch == sess.streamEpoch && it.nativeAvailable } == true
+        if (sess.watchOnly || mode !in TouchInputMode.sessionModes(sess.nativeTouchEnabled(native))) return
         streamEngine.pointer.cancel()
         val updated = sess.hostProfile.copy(inputMode = mode)
         saveHostProfile(updated)
@@ -1659,6 +1718,16 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                     it.controlHost == targetHost && it.controlPort == httpsPort
             }
         }
+        fun canSendInput() = currentStream()?.let {
+            !it.watchOnly && !it.remoteLocked && !it.unlockBusy && it.connectionError == null
+        } == true
+        desktopKeyboard = if (session.watchOnly) null else DesktopKeyboard(epoch,
+            send = { vk, down, mask ->
+                if (canSendInput()) streamEngine.queueDesktopKey(vk, down, mask) else -2
+            },
+            sendText = { text -> if (canSendInput()) streamEngine.queueDesktopText(text) else -2 },
+            failure = { stage, error -> TraceLog.event("keyboard", stage, "error" to error) },
+        )
         renewStreamGrant(session, identity, owner, ::currentStream)
         if (session.metrics.routeKind == RouteKindLabel.TailnetRelay) activeRelayLease?.let { lease ->
             pathJob = viewModelScope.launch {
@@ -1730,6 +1799,11 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 _uiState.value.activeAccount?.id.orEmpty() == owner.account
             val controller = SessionSafetyController(
                 session = safety,
+                postSas = { id, live ->
+                    channel.requestSas(id) {
+                        live() && currentStream() != null && identityStore.loadExisting() === identity
+                    }
+                },
                 scope = viewModelScope,
                 post = { query ->
                     if (!current() && query != "session=${safety.id}&action=finish") {
@@ -2031,6 +2105,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                         },
                         detach = {
                             if (!handingOff) {
+                                retireDesktopKeyboard()
                                 handingOff = true
                                 streamEngine.pointer.reset()
                                 streamEngine.gamepad.bind(null)
@@ -2123,6 +2198,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     fun disconnectStream() = closeStream(finish = true)
 
     private fun closeStream(finish: Boolean) {
+        retireDesktopKeyboard()
         TraceLog.event("stream", "close", "finish" to finish)
         cancelRoutes()
         grantRenewal = null
@@ -2431,48 +2507,123 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun toggleExtendedKeyboard() {
-        _uiState.update { st ->
-            val s = st.activeSession ?: return@update st
-            st.copy(activeSession = s.copy(extendedKeyboardVisible = !s.extendedKeyboardVisible))
-        }
-    }
+    private var desktopKeyboard: DesktopKeyboard? = null
+    private var keyboardCleanup: Job? = null
 
-    fun switchKeyboardLayout(key: String) {
-        _uiState.update { st ->
-            val s = st.activeSession ?: return@update st
-            st.copy(activeSession = s.copy(activeKeyboardKey = key))
-        }
-    }
-
-    fun toggleStickyModifier(modBit: Int) {
-        _uiState.update { st ->
-            val s = st.activeSession ?: return@update st
-            val nextMask = s.stickyModifiers xor modBit
-            val pressed = (nextMask and modBit) != 0
-            val vk = when (modBit) {
-                1 -> 16 // Shift
-                2 -> 17 // Ctrl
-                4 -> 18 // Alt
-                8 -> 91 // Win / Meta
-                else -> 0
+    private fun afterKeyboardEvent(keys: DesktopKeyboard, queued: Boolean) {
+        if (!queued && resumed) showToast("按键发送未完成")
+        if (!keys.pending || keyboardCleanup?.isActive == true) return
+        keyboardCleanup = viewModelScope.launch {
+            // A full native queue can recover once the sender drains it.
+            for (wait in listOf(32L, 96L, 250L)) {
+                delay(wait)
+                if (keys !== desktopKeyboard || keys.epoch != streamEpoch || !keys.pending) break
+                val done = keys.drain()
+                if (done) break
             }
-            if (vk != 0) streamEngine.sendVirtualKey(vk, pressed, nextMask)
-            st.copy(activeSession = s.copy(stickyModifiers = nextMask))
         }
+    }
+
+    fun releaseDesktopKeys(epoch: Long = streamEpoch) {
+        val keys = desktopKeyboard?.takeIf { it.epoch == epoch } ?: return
+        afterKeyboardEvent(keys, keys.releaseAll())
+    }
+
+    private fun retireDesktopKeyboard() {
+        keyboardCleanup?.cancel()
+        keyboardCleanup = null
+        val keys = desktopKeyboard ?: return
+        desktopKeyboard = null
+        if (!keys.releaseAll()) keys.drain()
+    }
+
+    fun toggleExtendedKeyboard(epoch: Long) {
+        val active = _uiState.value.activeSession ?: return
+        if (epoch != streamEpoch || active.streamEpoch != epoch || active.watchOnly || handingOff) return
+        val opening = !active.extendedKeyboardVisible
+        if (!opening) releaseDesktopKeys()
+        _uiState.update { state ->
+            val session = state.activeSession
+            if (session == null || session.streamEpoch != epoch) state
+            else state.copy(activeSession = session.copy(extendedKeyboardVisible = opening))
+        }
+    }
+
+    private fun ordinaryKeyboard(epoch: Long, hardware: Boolean = false): DesktopKeyboard? {
+        val state = _uiState.value
+        if (!resumed || handingOff || epoch != streamEpoch || state.currentView != MobileView.Stream ||
+            state.activeSheet != null || state.activeSession?.canType(epoch, hardware) != true ||
+            !streamEngine.sessionRunning || !streamEngine.hasRenderedFrame) return null
+        return desktopKeyboard?.takeIf { it.epoch == epoch }
+    }
+
+    fun commitStreamIme(epoch: Long, text: String): Boolean {
+        if (!streamWindowFocused) return false
+        val keys = ordinaryKeyboard(epoch) ?: return false
+        val queued = keys.commitIme(text)
+        afterKeyboardEvent(keys, queued)
+        return queued
+    }
+
+    internal fun sendDockKey(epoch: Long, event: DockKey): Boolean {
+        val active = _uiState.value.activeSession ?: return false
+        val releasing = event is DockKey.Hold && !event.down
+        val keys = if (releasing) desktopKeyboard?.takeIf { it.epoch == epoch }
+            else ordinaryKeyboard(epoch)?.takeIf { streamWindowFocused }
+        if (keys == null) return false
+        when (keys.dispatchDock(event, active.device.hostPlatform)) {
+            DockResult.Sent -> return true
+            DockResult.Failed -> afterKeyboardEvent(keys, false)
+            DockResult.Invalid -> showToast("当前设备无法使用此组合", 1800L)
+            DockResult.Security -> {
+                releaseDesktopKeys(epoch)
+                if (!keys.pending) sendCtrlAltDel(epoch)
+            }
+            DockResult.Lock -> {
+                if (!active.device.online || !active.device.supportsPower) {
+                    showToast("被控端暂不支持锁屏", 1800L)
+                } else {
+                    toggleExtendedKeyboard(epoch)
+                    requestPowerConfirmation(PowerActionKind.Lock)
+                }
+            }
+        }
+        // Stop a gesture here. Dedicated actions never generate an ordinary key-up.
+        return false
+    }
+
+    fun physicalDesktopKey(epoch: Long, vk: Int, flags: Int, down: Boolean): Boolean {
+        val keys = if (down) ordinaryKeyboard(epoch, hardware = true)
+            else desktopKeyboard?.takeIf { it.epoch == epoch }
+        if (keys == null) return false
+        afterKeyboardEvent(keys, keys.physicalKey(vk, flags, down))
+        return true
     }
 
     fun onKeyTap(vkCode: Int, modifiers: Int, pressed: Boolean) {
         val sess = _uiState.value.activeSession ?: return
         if (sess.watchOnly || vkCode <= 0) return
-        streamEngine.sendVirtualKey(vkCode, pressed, modifiers or sess.stickyModifiers)
+        streamEngine.sendVirtualKey(vkCode, pressed, modifiers)
     }
 
-    fun sendCtrlAltDel() {
-        val sess = _uiState.value.activeSession ?: return
-        if (sess.watchOnly) return
-        streamEngine.sendKeyCombo(46 /* VK_DELETE */, 6 /* Ctrl + Alt */)
-        showToast("已发送 Ctrl+Alt+Del")
+    fun sendCtrlAltDel(epoch: Long, hardware: Boolean = false) {
+        val bound = _uiState.value.activeSession ?: return
+        if (bound.watchOnly || bound.streamEpoch != epoch || epoch != streamEpoch || !bound.windowsHost ||
+            !resumed || !streamWindowFocused) return
+        val controller = safetyController
+        fun notice(message: String) = showToast(message, 1800L)
+        if (controller == null) {
+            notice("当前串流未绑定安全控制会话")
+            return
+        }
+        fun current() = resumed && streamWindowFocused && !handingOff && epoch == streamEpoch &&
+            controller === safetyController && streamEngine.sessionRunning && streamEngine.hasRenderedFrame &&
+            _uiState.value.canRequestSas(bound, controller.session, hardware)
+        if (!current()) {
+            notice("当前串流无法请求 Windows 安全界面")
+            return
+        }
+        controller.requestSas(::current, ::notice)
     }
 
     fun selectVkPreset(preset: VkPlanPreset) {
@@ -2963,6 +3114,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     override fun onCleared() {
+        retireDesktopKeyboard()
         cancelRoutes()
         stopClipboard()
         stopUnlockMonitor()

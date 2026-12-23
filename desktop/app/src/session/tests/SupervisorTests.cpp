@@ -230,6 +230,8 @@ private slots:
     void transportLossCanResume_data();
     void transportLossCanResume();
     void unresponsiveWorkerIsReaped();
+    void manualSafetyPlatform_data();
+    void manualSafetyPlatform();
     void macHostLiveVideoAlongsideSafety_data();
     void macHostLiveVideoAlongsideSafety();
     void sessionSafetyReconcilesHostState();
@@ -1539,6 +1541,53 @@ void SupervisorTests::unresponsiveWorkerIsReaped()
     QCOMPARE(outcome(finished).reason, SessionEnd::Cancelled);
     QVERIFY(outcome(finished).forced);
     QCOMPARE(session.phase(), SessionSupervisor::Phase::Idle);
+}
+
+void SupervisorTests::manualSafetyPlatform_data()
+{
+    QTest::addColumn<QString>("platform");
+    QTest::addColumn<bool>("inputAllowed");
+    QTest::addColumn<bool>("available");
+    QTest::newRow("interactive") << QString("WiNdOwS") << true << true;
+    QTest::newRow("mac") << QString("macOS") << true << false;
+    QTest::newRow("unknown") << QString() << true << false;
+    QTest::newRow("viewer") << QString("windows") << false << false;
+}
+
+void SupervisorTests::manualSafetyPlatform()
+{
+    QFETCH(QString, platform);
+    QFETCH(bool, inputAllowed);
+    QFETCH(bool, available);
+    Fixture fixture;
+    QVERIFY(fixture.install("video-format"));
+    qputenv("AURORA_TEST_PAIRED_PLAYBACK_CONTROL", "1");
+    const QByteArray pin(32, 'f');
+    qputenv("AURORA_TEST_STREAM_PIN", pin.toHex());
+    QWindow owner;
+    SessionSupervisor session(fixture.program);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy finished(&session, &SessionSupervisor::finished);
+    auto candidate = directCandidate();
+    candidate.hostPlatform = platform;
+    candidate.deviceName = "Windows";
+    const auto attempt = session.prepare(candidate);
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 5000);
+    QVERIFY(session.start({attempt, generation, privacyRoute(preparedAt(prepared)), pin, false,
+                           QString(32, 'a'), inputAllowed}, pictureView(owner)));
+    QTRY_VERIFY_WITH_TIMEOUT(session.sessionSafety().value("confirmed").toBool(), 3000);
+    QCOMPARE(session.sessionSafety().value("sasAvailable").toBool(), available);
+    const auto calls = [&] { return Fixture::records(fixture.safetyLog + ".manual").size(); };
+    QCOMPARE(calls(), 0);
+    session.requestSessionSafety("sas", true);
+    if (available) {
+        QTRY_COMPARE_WITH_TIMEOUT(calls(), 1, 3000);
+        QTRY_VERIFY(!session.sessionSafety().value("sasMessage").toString().isEmpty());
+    }
+    session.requestStop();
+    session.requestSessionSafety("sas", true);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+    QCOMPARE(calls(), available ? 1 : 0);
 }
 
 void SupervisorTests::macHostLiveVideoAlongsideSafety_data()

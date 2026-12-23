@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "StreamCommand.h"
+#include "../../../runtime/stream/AuroraStreamSessionProtocol.h"
 #include "../../../runtime/stream/AuroraStreamOptions.h"
 #include "aurora_session.h"
 #include "../../../runtime/stream/session-control/SessionControlCodec.h"
@@ -84,6 +85,7 @@ Command baseCommand(const QString &program, QProcessEnvironment environment)
 {
     for (const auto &key : {embeddedKey, deviceNameKey, preferencesKey, detailsKey, relayBaseKey, relayHostKey, pairedHostKey, hostCertificateKey, resumeOnlyKey, safetySessionKey, appearanceBinaryKey})
         environment.remove(key);
+    environment.remove(StreamSession::SasAllowed);
     environment.remove(QString::fromLatin1(OptionsKey));
     return {program, QFileInfo(program).absolutePath(), {}, std::move(environment), true};
 }
@@ -199,6 +201,15 @@ CommandResult failure(CommandError error)
 
 } // namespace
 
+QStringList pairedSasArguments(const Request &request)
+{
+    if (request.operation != Operation::SessionSafety || request.safetyAction != SessionSafetyAction::Sas)
+        return {};
+    const auto endpoint = endpointArgument(request.route);
+    if (endpoint.isEmpty()) return {};
+    return operationArguments(request, endpoint);
+}
+
 bool validBitrateSession(const QString &session)
 {
     return validSessionId(session);
@@ -284,6 +295,8 @@ CommandResult makeCommand(const QString &program, const Request &request, Runtim
 {
     if (platform == RuntimePlatform::Unsupported)
         return failure(CommandError::UnsupportedPlatform);
+    if (request.operation == Operation::SessionSafety && request.safetyAction == SessionSafetyAction::Sas)
+        return failure(CommandError::InvalidArguments);
     if (!absoluteFilesystemPath(program) || QFileInfo(program).fileName().isEmpty())
         return failure(CommandError::InvalidProgram);
 
@@ -331,6 +344,8 @@ CommandResult makeCommand(const QString &program, const Request &request, Runtim
             if (!bundled || !validSessionId(request.safetySessionId))
                 return failure(CommandError::InvalidArguments);
             command.environment.insert(safetySessionKey, request.safetySessionId);
+            if (request.allowSas && request.route.certificateSha256.size() == 32)
+                command.environment.insert(StreamSession::SasAllowed, QStringLiteral("1"));
         }
         if (request.resumeOnly) {
             if (!bundled || request.route.certificateSha256.size() != 32)

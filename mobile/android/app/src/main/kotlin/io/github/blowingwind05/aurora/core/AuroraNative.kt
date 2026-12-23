@@ -362,7 +362,7 @@ object AuroraNative {
         tilt: Int,
     ): Int
     private external fun nativeSendKey(vkCode: Int, pressed: Boolean, modifiers: Int, nonNormalized: Boolean): Int
-    private external fun nativeSendUtf8(text: String): Int
+    private external fun nativeSendUtf8(text: ByteArray): Int
     private external fun nativeSendUnlockUtf8(bytes: ByteArray): Int
     private external fun nativeSendGamepad(
         controllerNum: Int,
@@ -659,7 +659,7 @@ object AuroraNative {
         if (jniLoaded) nativeSendKey(vkCode, pressed, modifiers, nonNormalized) else 0
 
     fun sendUtf8(text: String): Int =
-        if (jniLoaded) nativeSendUtf8(text) else 0
+        if (jniLoaded) nativeSendUtf8(text.encodeToByteArray()) else -1
 
     fun sendUnlockUtf8(bytes: ByteArray): Int =
         if (jniLoaded) nativeSendUnlockUtf8(bytes) else -1

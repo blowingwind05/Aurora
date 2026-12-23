@@ -20,7 +20,7 @@ class StreamPathTest {
         }
         assertEquals("IPv6", streamPathBadge(RouteKindLabel.LanDirect, "[2001:db8::1]"))
         assertEquals("IPv6", streamPathBadge(RouteKindLabel.PublicIpv6, "host"))
-        for (label in listOf("P2P", "DERP", "对端中继", "Tailscale")) {
+        for (label in listOf("Tailscale · P2P", "Tailscale · DERP", "Tailscale · Peer Relay", "Tailscale")) {
             assertEquals(label, streamPathBadge(RouteKindLabel.TailnetRelay, "127.0.0.1") { label })
         }
         assertEquals("Tailscale", streamPathBadge(RouteKindLabel.TailnetRelay, "127.0.0.1"))

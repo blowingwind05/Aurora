@@ -42,6 +42,7 @@ inline QStringList engineArguments(QJsonObject effective, bool useViewerDefault,
         addDefault(QStringLiteral("vsync"));
         addDefault(QStringLiteral("frame-pacing"));
         addDefault(QStringLiteral("keep-awake"));
+        addDefault(QStringLiteral("capture-system-keys"));
         // Aurora's displayed defaults own these choices, including when an
         // older player has saved a manual codec or decoder selection.
         addDefault(QStringLiteral("video-codec"));

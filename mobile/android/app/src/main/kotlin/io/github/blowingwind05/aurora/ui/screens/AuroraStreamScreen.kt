@@ -2,6 +2,7 @@
 package io.github.blowingwind05.aurora.ui.screens
 
 import android.app.Activity
+import android.hardware.input.InputManager
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -17,6 +18,14 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import io.github.blowingwind05.aurora.media.PhysicalKeyboard
+import io.github.blowingwind05.aurora.media.desktopFlags
+import io.github.blowingwind05.aurora.media.isDesktopInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -28,10 +37,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -78,11 +91,10 @@ import io.github.blowingwind05.aurora.media.AuroraStreamEngine
 import io.github.blowingwind05.aurora.model.ActiveStreamSession
 import io.github.blowingwind05.aurora.model.AuroraUiState
 import io.github.blowingwind05.aurora.model.HostResolutionMode
-import io.github.blowingwind05.aurora.model.PowerActionKind
+import io.github.blowingwind05.aurora.media.DockKey
 import io.github.blowingwind05.aurora.model.PrivacyProtectionMode
 import io.github.blowingwind05.aurora.model.RemoteDisplay
 import io.github.blowingwind05.aurora.model.TouchInputMode
-import io.github.blowingwind05.aurora.model.VkPlanPreset
 import io.github.blowingwind05.aurora.model.WallpaperChoice
 import io.github.blowingwind05.aurora.protocol.SafetyOption
 import io.github.blowingwind05.aurora.ui.icons.AuroraIcon
@@ -97,7 +109,7 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun AuroraStreamScreen(
+internal fun AuroraStreamScreen(
     state: AuroraUiState,
     session: ActiveStreamSession,
     streamEngine: AuroraStreamEngine,
@@ -112,22 +124,22 @@ fun AuroraStreamScreen(
     onUpdateHostPhoneAudio: (Boolean) -> Unit,
     onClipboardFocus: (Long, Boolean) -> Unit,
     onClipboardSync: (Boolean) -> Unit,
-    onSelectVkPreset: (VkPlanPreset) -> Unit,
     onToggleVkEditMode: () -> Unit,
     onMoveVkControl: (String, Float, Float) -> Unit,
     onVkWheelVector: (Float, Float) -> Unit,
     onToggleExtendedKeyboard: () -> Unit,
-    onSwitchKeyboardLayout: (String) -> Unit,
     onKeyTap: (Int, Int, Boolean) -> Unit,
-    onToggleStickyModifier: (Int) -> Unit,
-    onSendCtrlAltDel: () -> Unit,
+    onDockKey: (DockKey) -> Boolean,
+    onReleaseDesktopKeys: () -> Unit,
+    onPhysicalKey: (Int, Int, Boolean) -> Boolean,
+    onSendCtrlAltDel: (hardware: Boolean) -> Unit,
     onSetPrivacyMode: (PrivacyProtectionMode) -> Unit,
     onSelectWallpaper: (WallpaperChoice) -> Unit,
     onImportWallpaper: (Uri, String) -> Unit,
     onRestoreWallpaper: () -> Unit,
     onSaveWallpaper: () -> Unit,
-    onRequestPower: (PowerActionKind) -> Unit,
     onSendText: (String) -> Unit,
+    onImeCommit: (String) -> Boolean,
     onTouchpadMove: (Float, Float, Float, Float) -> Unit,
     onTouchpadClick: (Boolean) -> Unit,
     onTouchpadScroll: (Float) -> Unit,
@@ -154,22 +166,21 @@ fun AuroraStreamScreen(
             onClipboardFocus(session.streamEpoch, false)
         }
     }
-    val safePadding = WindowInsets.safeDrawing.asPaddingValues()
     val density = LocalDensity.current
     val hostProfile = session.hostProfile
     val pointer = streamEngine.pointer
     val pointerReady by pointer.ready.collectAsState()
     val currentPointer = pointerReady?.takeIf { it.epoch == session.streamEpoch && !session.watchOnly }
-    val nativeAvailable = currentPointer?.nativeAvailable == true
+    val nativeAvailable = session.nativeTouchEnabled(currentPointer?.nativeAvailable == true)
     val inputMode = hostProfile.inputMode.effective(nativeAvailable)
 
     val host = session.device.id
     var page by rememberSaveable(host) { mutableStateOf<StreamPage?>(null) }
     var keyboardHeight by remember { mutableIntStateOf(0) }
-    var usePlan by rememberSaveable(host) {
+    val usePlan by rememberSaveable(host) {
         mutableStateOf(session.editingVkLayout || hostProfile.activeVkPresetId != "fps-pro")
     }
-    var dualStick by rememberSaveable(host) { mutableStateOf(false) }
+    val dualStick by rememberSaveable(host) { mutableStateOf(false) }
     val keyboard = !session.watchOnly && session.extendedKeyboardVisible
     val gaming = !session.watchOnly && !keyboard &&
         (inputMode == TouchInputMode.GamingVkPlan || inputMode == TouchInputMode.VirtualGamepad)
@@ -189,6 +200,38 @@ fun AuroraStreamScreen(
     val pad = streamEngine.gamepad
     val epoch = session.streamEpoch
     val pointerEnabled = padEnabled && currentPointer != null
+    val hardwareEnabled = padEnabled && !keyboard && !gaming && !session.remoteLocked && !session.unlockBusy &&
+        state.connectingDesktop == null && decoderStats.active && decoderStats.decodedFrames > 0
+    val stageFocus = remember(epoch) { FocusRequester() }
+    val hardware = remember(epoch) { PhysicalKeyboard(onPhysicalKey) }
+    LaunchedEffect(epoch, hardwareEnabled) {
+        if (hardwareEnabled) stageFocus.requestFocus()
+    }
+    DisposableEffect(hardware, hardwareEnabled, view) {
+        val manager = if (hardwareEnabled) view.context.getSystemService(InputManager::class.java) else null
+        val listener = object : InputManager.InputDeviceListener {
+            override fun onInputDeviceRemoved(id: Int) = hardware.reset(id)
+            override fun onInputDeviceAdded(id: Int) = Unit
+            override fun onInputDeviceChanged(id: Int) = Unit
+        }
+        manager?.registerInputDeviceListener(listener, null)
+        onDispose {
+            manager?.unregisterInputDeviceListener(listener)
+            hardware.reset()
+        }
+    }
+    val hardwareModifier = if (!hardwareEnabled) Modifier else Modifier
+        .focusRequester(stageFocus)
+        .onFocusChanged { if (!it.isFocused) hardware.reset() }
+        .onPreviewKeyEvent { key ->
+            val event = key.nativeKeyEvent
+            if (!event.isDesktopInput()) return@onPreviewKeyEvent false
+            val flags = event.desktopFlags()
+            val down = event.action == android.view.KeyEvent.ACTION_DOWN
+            if (down && (event.isCanceled || !view.hasWindowFocus())) return@onPreviewKeyEvent false
+            hardware.handle(event.deviceId, event.keyCode, flags, down, event.repeatCount,
+                onSecurity = if (session.windowsHost) ({ onSendCtrlAltDel(true) }) else null)
+        }.focusable()
     DisposableEffect(pointer, epoch, pointerEnabled, inputMode, keyboard) {
         onDispose { pointer.cancel() }
     }
@@ -200,12 +243,6 @@ fun AuroraStreamScreen(
     fun toggleKeyboard() {
         if (session.watchOnly) return
         if (editing) onToggleVkEditMode()
-        if (keyboard) {
-            // Sticky modifiers are real key-downs. Release them before hiding the dock.
-            for (bit in listOf(1, 2, 4, 8)) {
-                if (session.stickyModifiers and bit != 0) onToggleStickyModifier(bit)
-            }
-        }
         onToggleExtendedKeyboard()
         page = null
     }
@@ -375,6 +412,7 @@ fun AuroraStreamScreen(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
+                .then(hardwareModifier)
                 .then(if (page != null) Modifier.clearAndSetSemantics {} else stageGestureModifier),
         ) {
             Box(
@@ -441,7 +479,9 @@ fun AuroraStreamScreen(
             }
         }
 
-        Box(Modifier.fillMaxSize().padding(safePadding)) {
+        // Apply animated IME/system insets only to the controls. Never shrink
+        // the SurfaceView or change its pointer mapping when the IME opens.
+        StreamControlsLayer {
             // Removing the overlays cancels held buttons when opening the drawer.
             if (page == null && gaming && session.pendingResolution == null) {
                 if (inputMode == TouchInputMode.GamingVkPlan) {
@@ -469,13 +509,12 @@ fun AuroraStreamScreen(
             if (keyboard && page == null) {
                 StreamKeyboard(
                     modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { keyboardHeight = it.height },
-                    layouts = state.keyboardLayouts,
                     session = session,
-                    onLayout = onSwitchKeyboardLayout,
-                    onModifier = onToggleStickyModifier,
-                    onKey = onKeyTap,
-                    onCtrlAltDel = onSendCtrlAltDel,
-                    onSendText = onSendText,
+                    onDockKey = onDockKey,
+                    onRelease = onReleaseDesktopKeys,
+                    imeAllowed = padEnabled && !session.remoteLocked && !session.unlockBusy &&
+                        state.connectingDesktop == null,
+                    onImeCommit = onImeCommit,
                     onCollapse = ::toggleKeyboard,
                 )
             }
@@ -483,13 +522,15 @@ fun AuroraStreamScreen(
                 visible = page == null,
                 game = gaming,
                 keyboardHeight = if (keyboard) keyboardHeight else 0,
-                onOpen = { page = StreamPage.Home },
+                onOpen = {
+                    if (keyboard) toggleKeyboard()
+                    page = StreamPage.Home
+                },
             )
-            if (page == null && !session.watchOnly && session.remoteLocked &&
+            if (page == null && !keyboard && !session.watchOnly && session.remoteLocked &&
                 hostProfile.hasSavedPassword && (!hostProfile.autoUnlockEnabled || session.unlockRetryNeeded || session.unlockBusy)) {
-                val dockHeight = if (keyboard) with(density) { keyboardHeight.toDp() } else 0.dp
                 Row(
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp + dockHeight)
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp)
                         .clip(RoundedCornerShape(50))
                         .background(AuroraColors.White)
                         .clickable(enabled = session.unlockReady && !session.unlockBusy,
@@ -523,7 +564,7 @@ fun AuroraStreamScreen(
         }
         StreamDrawer(page, onBack = ::back, onClose = { page = null }) { current ->
             when (current) {
-                StreamPage.Home -> StreamMenu(session, latency, { page = it }, ::toggleKeyboard, onDisconnect)
+                StreamPage.Home -> StreamMenu(session, latency, inputMode, { page = it }, ::toggleKeyboard, onDisconnect)
                 StreamPage.Stats -> PerformanceDetails(
                     path, session, sample,
                     if (decoderStats.decodedFrames > 0L) decoderStats.codecFamily else "—",
@@ -532,52 +573,23 @@ fun AuroraStreamScreen(
                     session, onSelectDisplay, onAddDisplay, onRemoveDisplay, onUpdateHostVideo, onUpdateHostBitrate, onAdaptiveBitrate,
                 )
                 StreamPage.Input -> InputSettings(
-                    session, state.vkPresets, usePlan, dualStick, nativeAvailable = nativeAvailable,
-                    onMode = { mode ->
-                        if (editing) onToggleVkEditMode()
-                        if (mode == TouchInputMode.GamingVkPlan || mode == TouchInputMode.VirtualGamepad) {
-                            if (keyboard) toggleKeyboard()
-                            page = null
-                        }
-                        onUpdateHostInputMode(mode)
-                    },
-                    onPlan = {
-                        if (editing) onToggleVkEditMode()
-                        usePlan = it != null
-                        if (it != null) onSelectVkPreset(it)
-                    },
-                    onEdit = {
-                        if (keyboard) toggleKeyboard()
-                        page = null
-                        onToggleVkEditMode()
-                    },
-                    onDualStick = { dualStick = it },
-                    onKeyboard = ::toggleKeyboard,
+                    session, nativeAvailable = nativeAvailable, onMode = onUpdateHostInputMode,
                     clipboardReady = clipboardReady, onClipboardSync = onClipboardSync,
-                    onOpenText = { page = StreamPage.SendText },
                 )
                 StreamPage.Audio -> AudioSettings(
                     session, onSessionSafety,
                     onUpdateHostPhoneAudio,
                 )
-                StreamPage.Privacy -> PrivacySettings(session, state, onSetPrivacyMode) {
-                    page = StreamPage.Wallpaper
-                }
                 StreamPage.Wallpaper -> StreamWallpaperEditor(
                     session, state, onSelectWallpaper, onImportWallpaper, onRestoreWallpaper, onSaveWallpaper,
                 )
-                StreamPage.Safety -> SafetySettings(
-                    session,
-                    onSessionSafety = onSessionSafety,
-                    onCtrlAltDel = { page = null; onSendCtrlAltDel() },
-                    onDesktop = { page = null; streamEngine.sendKeyCombo(68, 8) },
-                    onTaskView = { page = null; streamEngine.sendKeyCombo(9, 8) },
-                    onLock = { page = null; onRequestPower(PowerActionKind.Lock) },
-                    onAutoUnlock = onAutoUnlock,
-                    onUnlockPassword = onUnlockPassword,
-                    onManualUnlock = onManualUnlock,
-                )
-                StreamPage.SendText -> StreamTextEntry(false) {
+                StreamPage.Safety -> {
+                    SafetySettings(
+                        session, onSessionSafety, onAutoUnlock, onUnlockPassword, onManualUnlock,
+                    )
+                    PrivacySettings(session, state, onSetPrivacyMode) { page = StreamPage.Wallpaper }
+                }
+                StreamPage.SendText -> StreamTextEntry {
                     onSendText(it)
                     page = null
                 }
@@ -586,6 +598,19 @@ fun AuroraStreamScreen(
     }
 }
 
+
+// Union takes the larger bottom inset on each animation frame. Navigation
+// bars already covered by the IME must not introduce another gap.
+internal fun streamControlInsets(bars: WindowInsets, cutout: WindowInsets, ime: WindowInsets) =
+    bars.union(cutout).union(ime)
+
+@Composable
+internal fun StreamControlsLayer(
+    insets: WindowInsets = streamControlInsets(WindowInsets.systemBars, WindowInsets.displayCutout, WindowInsets.ime),
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(Modifier.fillMaxSize().windowInsetsPadding(insets), content = content)
+}
 
 @Composable
 internal fun LandscapeStreamOrientation() {

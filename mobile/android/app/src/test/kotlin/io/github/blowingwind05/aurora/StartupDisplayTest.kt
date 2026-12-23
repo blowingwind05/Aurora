@@ -77,6 +77,24 @@ class StartupDisplayTest {
         assertEquals(saved, display.discovered(listOf(host), warming = true))
     }
 
+    @Test fun pairedLanCanReplaceOnlyItsOwnPreviewWhileStarting() {
+        val live = host.copy(serverUuid = "server-a")
+        val other = live.copy(id = "other", serverUuid = "server-b")
+        val cache = saved.discovered(listOf(live, other), false).preview!!
+        assertFalse(cache.encode().contains("server-a"))
+        val initial = cold.copy(preview = cache)
+        val ready = initial.withLanResults(listOf(live, other), owner) { if (it == "server-a") "private-pin" else null }
+        assertEquals(setOf(live.id), ready.earlyLanIds)
+        assertEquals(listOf(cache.devices.last()), ready.remainingCards(listOf(live.copy(name = "Renamed"))))
+        assertEquals(ready.earlyLanIds, ready.observe("Starting", account, owner).earlyLanIds)
+        assertEquals(ready.earlyLanIds, ready.observe("Running", account, owner, true).earlyLanIds)
+        assertTrue(ready.observe("NeedsLogin").earlyLanIds.isEmpty())
+        assertTrue(ready.observe("Starting", account, "other").earlyLanIds.isEmpty())
+        assertTrue(ready.withLanResults(emptyList(), owner) { "private-pin" }.earlyLanIds.isEmpty())
+        assertTrue(initial.withLanResults(listOf(live), owner) { "wrong" }.earlyLanIds.isEmpty())
+        assertTrue(initial.withLanResults(listOf(host), owner) { "private-pin" }.earlyLanIds.isEmpty())
+    }
+
     @Test fun previewCannotSupplyAuthorizationOrActionTargets() {
         val raw = saved.preview!!.encode()
         for (value in listOf(account.address, account.id, account.avatarUrl, host.id, host.lanAddress!!,

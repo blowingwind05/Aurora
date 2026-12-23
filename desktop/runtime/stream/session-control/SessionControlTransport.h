@@ -23,6 +23,8 @@ struct Context
     bool videoSettingsPending = false;
     bool finishing = false;
     bool liveBitrateSupported = true;
+    // Positive authorization only: Windows target, paired interactive playback.
+    bool sasAvailable = false;
 };
 
 struct Request

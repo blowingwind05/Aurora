@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "SafetySessionController.h"
 #include "SessionControlText.h"
+#include "../AuroraStreamSessionProtocol.h"
 
 #include <QDebug>
 
@@ -11,6 +12,17 @@ namespace {
 
 namespace Control = Stream::Control;
 using Action = Stream::SessionSafetyAction;
+
+bool canRequestSas(const Context &context)
+{
+#if defined(Q_OS_MACOS) && defined(AURORA_STREAM_RUNTIME)
+    // The in-process macOS toolbar must also check the coordinator's
+    // per-launch Windows target decision. Never infer it from the client OS.
+    if (qgetenv(StreamSession::SasAllowed) != "1") return false;
+#endif
+    return context.sasAvailable && context.streaming && context.controlsAvailable &&
+        context.safetyReadable && context.activePlayback && !context.finishing;
+}
 
 Action safetySettingAction(int option, bool enabled)
 {
@@ -47,11 +59,12 @@ SafetySessionController::SafetySessionController(SessionControlTransport &transp
     connect(&safetyRefresh_, &QTimer::timeout, this, &SafetySessionController::retryUnconfirmedSessionSafety);
     audioGainRefresh_.setSingleShot(true);
     connect(&audioGainRefresh_, &QTimer::timeout, this, &SafetySessionController::refreshAudioGain);
-    for (auto *timer : {&safetyMessageTimer_, &audioGainMessageTimer_}) {
+    for (auto *timer : {&safetyMessageTimer_, &audioGainMessageTimer_, &sasMessageTimer_}) {
         timer->setSingleShot(true);
         timer->setTimerType(Qt::PreciseTimer);
         timer->setInterval(4500);
     }
+    connect(&sasMessageTimer_, &QTimer::timeout, this, [this] { setSasMessage({}); });
     connect(&safetyMessageTimer_, &QTimer::timeout, this, [this] {
         safetyMessage_.clear();
         emit changed();
@@ -99,7 +112,8 @@ void SafetySessionController::initializePreferences(const QJsonObject &preferenc
 
 QVariantMap SafetySessionController::state() const
 {
-    const bool streaming = transport_.context().streaming;
+    const auto context = transport_.context();
+    const bool streaming = context.streaming;
     const auto state = streaming ? safetyState_.value_or(Control::SessionSafetyState{}) : Control::SessionSafetyState{};
     QVariantMap requested;
     for (const auto &setting : StreamSession::SafetyOptions) {
@@ -107,7 +121,9 @@ QVariantMap SafetySessionController::state() const
         if (change != safetyChanges_.cend())
             requested.insert(QLatin1String(setting.value), change->enabled);
     }
-    return {{QStringLiteral("lockOnEnd"), state.lockOnEnd},
+    return {{QStringLiteral("sasAvailable"), canRequestSas(context)},
+            {QStringLiteral("sasMessage"), sasMessage_},
+            {QStringLiteral("lockOnEnd"), state.lockOnEnd},
             {QStringLiteral("muted"), state.muted},
             {QStringLiteral("restoreAudio"), state.restoreAudio},
             {QStringLiteral("lockAvailable"), state.lockAvailable},
@@ -157,8 +173,34 @@ void SafetySessionController::retryUnconfirmedSessionSafety()
     emit changed();
 }
 
+void SafetySessionController::setSasMessage(const QString &message)
+{
+    sasMessageTimer_.stop();
+    sasMessage_ = message;
+    if (!message.isEmpty()) sasMessageTimer_.start();
+    emit changed();
+}
+
+void SafetySessionController::requestSas()
+{
+    const auto context = transport_.context();
+    if (!canRequestSas(context))
+        return;
+    if (context.videoSettingsPending || !safetyRequest_.isNull() || !safetyChanges_.isEmpty() || safetyRefresh_.isActive())
+        return setSasMessage(SessionControlText::tr("当前会话正忙，未发送 Ctrl+Alt+Del。"));
+    // Do not enter safetyChanges_, retry scheduling or preference persistence.
+    if (!startSafetyCommand(Channel::Safety, safetyRequest_, Action::Sas))
+        return setSasMessage(SessionControlText::tr("未能发送 Ctrl+Alt+Del 请求。"));
+    safetyAction_ = Action::Sas;
+    setSasMessage({});
+}
+
 void SafetySessionController::requestSafety(const QString &option, bool enabled)
 {
+    if (option == "sas") {
+        if (enabled) requestSas();
+        return;
+    }
     if (safetyUnsupported_ || !canUseActiveSafetyControls())
         return;
 
@@ -243,6 +285,33 @@ void SafetySessionController::completeSafety(const Control::Result &result)
         return;
 
     using Control::Status;
+    if (safetyAction_ == Action::Sas) {
+        safetyAction_ = Action::Status;
+        if (!canRequestSas(context)) return;
+        QString message;
+        switch (result.status) {
+        case Status::Accepted: break; // Submission is not evidence of a desktop switch.
+        case Status::CapabilityUnavailable:
+            message = SessionControlText::tr("被控端不支持 Ctrl+Alt+Del。"); break;
+        case Status::SafetyPolicyDisabled:
+            message = SessionControlText::tr("被控电脑的系统策略未允许发送 Ctrl+Alt+Del。"); break;
+        case Status::SafetyRejected:
+            message = SessionControlText::tr("被控端拒绝了 Ctrl+Alt+Del 请求。"); break;
+        case Status::SafetyUnavailable:
+            message = SessionControlText::tr("被控端暂时无法处理 Ctrl+Alt+Del。"); break;
+        case Status::SafetyFailed:
+            message = SessionControlText::tr("被控端未能提交 Ctrl+Alt+Del 请求。"); break;
+        case Status::PairingRequired: case Status::InvalidAuthorization:
+            message = SessionControlText::tr("当前会话没有发送 Ctrl+Alt+Del 的权限。"); break;
+        case Status::RuntimeUnavailable: case Status::StartFailed:
+            message = SessionControlText::tr("当前播放器无法发送 Ctrl+Alt+Del。"); break;
+        default:
+            message = SessionControlText::tr("未能确认 Ctrl+Alt+Del 请求是否已提交。"); break;
+        }
+        setSasMessage(message);
+        if (!safetyChanges_.isEmpty()) retryUnconfirmedSessionSafety();
+        return;
+    }
     const bool reading = safetyAction_ == Action::Status;
     const auto next = decision(result, AURORA_SAFETY_STATUS, reading ? AURORA_SAFE_READ : AURORA_SAFE_WRITE,
                                -1, unsupportedStatusSeen_, safetyReadBackoff_.takeAttempt());
@@ -299,6 +368,8 @@ void SafetySessionController::revokeSessionSafety()
     unsupportedStatusSeen_ = false;
     safetyMessageTimer_.stop();
     safetyMessage_.clear();
+    sasMessageTimer_.stop();
+    sasMessage_.clear();
     if (!safetyRequest_.isNull())
         transport_.cancelRequest(Channel::Safety, safetyRequest_);
 }

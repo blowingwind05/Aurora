@@ -108,12 +108,11 @@ fun DevicesPage(
         }
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             val startup = state.startup
-            val cards = startup.preview?.devices.orEmpty()
-            if (startup.pendingIdentity || (startup.phase == HomePhase.Discovering && cards.isNotEmpty())) {
-                cards.forEach { card ->
-                    AuroraDeviceCard(card.name, card.wallpaper, card.coverKey, null, null, {}, {}, {})
-                }
-            } else state.devices.forEach { device ->
+            val previewing = startup.pendingIdentity ||
+                (startup.phase == HomePhase.Discovering && !startup.preview?.devices.isNullOrEmpty())
+            val live = if (previewing) state.devices.filter { it.id in startup.earlyLanIds } else state.devices
+            val cards = if (previewing) startup.remainingCards(live) else emptyList()
+            live.forEach { device ->
                 key(device.id) {
                     AuroraDeviceCard(
                         name = device.name,
@@ -127,8 +126,11 @@ fun DevicesPage(
                     )
                 }
             }
+            cards.forEach { card ->
+                AuroraDeviceCard(card.name, card.wallpaper, card.coverKey, null, null, {}, {}, {})
+            }
             if (startup.pendingIdentity || startup.phase == HomePhase.Discovering) {
-                if (cards.isEmpty() && (startup.pendingIdentity || state.devices.isEmpty())) {
+                if (cards.isEmpty() && live.isEmpty()) {
                     Text(startup.phase.message, color = AuroraColors.Muted, fontSize = 13.sp)
                 }
             } else if (!state.signedIn && onLoginTailscale != null) {
@@ -534,7 +536,7 @@ fun SettingsPage(
         PageHeader("设置", onBack)
         GroupHeading("串流", first = true)
         AuroraCard {
-            AuroraSettingRow(Preference.Input.title, valueText = state.defaultInputMode.label, showChevron = true) {
+            AuroraSettingRow(Preference.Input.title, valueText = state.defaultInputMode.effective(true).label, showChevron = true) {
                 preference = Preference.Input
             }
         }
@@ -551,8 +553,8 @@ fun SettingsPage(
         AuroraModalSheet(page.title, onDismiss = { preference = null }) {
             Column(Modifier.selectableGroup()) {
                 when (page) {
-                    Preference.Input -> TouchInputMode.entries.forEach { mode ->
-                        AuroraChoiceRow(mode.label, state.defaultInputMode == mode) {
+                    Preference.Input -> TouchInputMode.defaultModes.forEach { mode ->
+                        AuroraChoiceRow(mode.label, state.defaultInputMode.effective(true) == mode) {
                             onInput(mode)
                             preference = null
                         }
