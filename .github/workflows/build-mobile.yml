@@ -2,7 +2,7 @@ name: Build Aurora Mobile (Android & iOS)
 
 on:
   push:
-    branches: [main, release-preview/0.8.0-alpha.1]
+    branches: [main]
     paths:
       - '.github/workflows/build-mobile.yml'
       - 'mobile/**'
@@ -20,12 +20,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: preview-ios-${{ github.ref }}-${{ inputs.apple_runner || 'macos-15-intel' }}
+  group: mobile-${{ github.ref }}-${{ inputs.apple_runner || 'macos-15-intel' }}
   cancel-in-progress: true
 
 jobs:
   android:
-    if: github.ref_name != 'release-preview/0.8.0-alpha.1'
     name: C17 Core & Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
