@@ -124,6 +124,13 @@ QByteArray runAuroraBitrateCommand(const AuroraPrivacyTarget& target, const Auro
     std::abort();
 }
 
+// The toolbar fixture has no paired host. Keep remote calls out of the UI tests.
+AuroraPairedControlResult runAuroraPairedControl(const QStringList&, bool, QDeadlineTimer,
+                                               std::function<bool()>, const AuroraManualSafety*)
+{
+    return {1, {}};
+}
+
 QByteArray runAuroraSessionSafetyCommand(const AuroraPrivacyTarget& target, const QString& sessionId,
                                         const QString& action, const std::atomic<bool>& live, int,
                                         const std::atomic<bool>* requestLive)
