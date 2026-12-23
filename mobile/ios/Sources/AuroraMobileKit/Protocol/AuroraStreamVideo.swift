@@ -123,6 +123,7 @@ final class AuroraStreamVideo: @unchecked Sendable {
     @MainActor private(set) var presentedHDR = false
     @MainActor private(set) var presentedFormat: UInt32?
     @MainActor private weak var presented: Stream?
+    @MainActor var requestIDR: @MainActor @Sendable () -> Void = { aurora_ml_request_idr() }
     @MainActor var av1Failure: (@MainActor @Sendable (UInt32) -> Void)?
     @MainActor var onFirstPresentation: (@MainActor @Sendable () -> Void)?
     @MainActor var hasVideo: Bool {
@@ -320,9 +321,7 @@ final class AuroraStreamVideo: @unchecked Sendable {
                     }
                     if recover {
                         stream.decoder.reset()
-                        if isIDR && stream.decoder.codec == .av1 {
-                            self.failedAV1Key(stream)
-                        }
+                        if isIDR { self.failedKey(stream) }
                     }
                     return
                 }
@@ -335,11 +334,12 @@ final class AuroraStreamVideo: @unchecked Sendable {
         }
     }
 
-    // One more IDR may carry a missing sequence header. After that, ask the
-    // owner for a video-only handoff. Never change codecs based on packet data.
-    private func failedAV1Key(_ source: Stream) {
+    // submit already returned success. A static desktop may send no further
+    // frames, so request one fresh IDR per failure streak. Only AV1 can fall back.
+    private func failedKey(_ source: Stream) {
         let attempt = lock.withLock { () -> Int in
-            guard stream === source else { return 0 }
+            let limit = source.decoder.codec == .av1 ? 2 : 1
+            guard stream === source, source.failedKeys < limit else { return 0 }
             source.failedKeys += 1
             return source.failedKeys
         }
@@ -348,7 +348,7 @@ final class AuroraStreamVideo: @unchecked Sendable {
             guard let self, let wire = self.lock.withLock({ () -> UInt32? in
                 self.active && self.stream === source && source.failedKeys == attempt ? source.format.wire : nil
             }) else { return }
-            if attempt == 1 { aurora_ml_request_idr() }
+            if attempt == 1 { self.requestIDR() }
             else { self.av1Failure?(wire) }
         }
     }

@@ -109,6 +109,13 @@ final class StreamIMETextView: UITextView, UITextViewDelegate {
             UIApplication.shared.applicationState == .active
     }
 
+    override func willMove(toWindow newWindow: UIWindow?) {
+        // A pending focus request can outlive removal before first responder
+        // acquisition. Invalidate it before UIKit can commit marked text.
+        if let window, window !== newWindow { finish(notify: true) }
+        super.willMove(toWindow: newWindow)
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard let window, !finished else { return }

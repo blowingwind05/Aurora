@@ -16,6 +16,7 @@ struct StreamVideoSurface: View {
     let size: CGSize
     @State private var lastPoint: CGPoint?
     @State private var moved = false
+    @GestureState private var tracking = false
 
     @Environment(\.displayScale) private var displayScale
 
@@ -62,6 +63,7 @@ struct StreamVideoSurface: View {
         .frame(width: size.width, height: size.height)
         .contentShape(Rectangle())
         .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("streamStage"))
+            .updating($tracking) { _, active, _ in active = true }
             .onChanged { value in
                 guard enabled, mode == .touchpad else { return }
                 if let previous = lastPoint {
@@ -71,13 +73,16 @@ struct StreamVideoSurface: View {
                 lastPoint = value.location
                 if hypot(value.translation.width, value.translation.height) >= 5 { moved = true }
             }
-            .onEnded { _ in
-                if enabled && mode == .touchpad && lastPoint != nil && !moved {
+            .onEnded { value in
+                if enabled && mode == .touchpad && lastPoint != nil && !moved &&
+                    hypot(value.translation.width, value.translation.height) < 5 {
                     store.handleTouchpadClick(right: false)
                 }
                 lastPoint = nil
                 moved = false
             }, including: enabled && mode == .touchpad ? .all : .subviews)
+        // A system gesture can cancel the drag without calling onEnded.
+        .onChange(of: tracking) { if !$0 { lastPoint = nil; moved = false } }
         .onChange(of: enabled) { _ in lastPoint = nil; moved = false }
         .onChange(of: mode) { _ in lastPoint = nil; moved = false }
         .onChange(of: session.displayEpoch) { _ in lastPoint = nil; moved = false }

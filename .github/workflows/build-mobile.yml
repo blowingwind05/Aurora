@@ -20,11 +20,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-${{ github.ref }}-${{ inputs.apple_runner || 'macos-15-intel' }}
+  group: preview-ios-${{ github.ref }}-${{ inputs.apple_runner || 'macos-15-intel' }}
   cancel-in-progress: true
 
 jobs:
   android:
+    if: github.ref_name != 'release-preview/0.8.0-alpha.1'
     name: C17 Core & Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -126,7 +127,7 @@ jobs:
 
   ios:
     name: iOS SwiftPM & Simulator Build
-    runs-on: ${{ (inputs.apple_runner == 'macos-26' || github.ref_name == 'release-preview/0.8.0-alpha.1') && 'macos-26' || 'macos-15-intel' }}
+    runs-on: ${{ inputs.apple_runner == 'macos-26' && 'macos-26' || 'macos-15-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4

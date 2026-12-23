@@ -214,6 +214,27 @@ final class AuroraStreamVideoTests: XCTestCase {
         XCTAssertFalse(barrier.pending)
     }
 
+    @MainActor func testStaticDesktopRetriesFailedKeyOnceWithoutWaitingForDelta() async {
+        for format: Int32 in [1, 0x100] {
+            let video = AuroraStreamVideo()
+            let retry = expectation(description: "Request a replacement key frame")
+            let duplicate = expectation(description: "No repeated request after a second failure")
+            duplicate.isInverted = true
+            video.requestIDR = { retry.fulfill() }
+            video.av1Failure = { _ in XCTFail("Only AV1 can initiate fallback") }
+            video.begin()
+            video.setup(format: format, fps: 60)
+            // Nonempty input passes submit but has no Annex B start code.
+            let invalid = Data([0xff])
+            XCTAssertEqual(video.submit(invalid, number: 1, isIDR: true, ptsMs: 0), 0)
+            await fulfillment(of: [retry], timeout: 2)
+            video.requestIDR = { duplicate.fulfill() }
+            XCTAssertEqual(video.submit(invalid, number: 2, isIDR: true, ptsMs: 16), 0)
+            await fulfillment(of: [duplicate], timeout: 0.2)
+            video.stop()
+        }
+    }
+
     @MainActor func testStreamRejectsDeltasUntilConfiguredAndStopsAcceptingFrames() async throws {
         let video = AuroraStreamVideo()
         let key = try XCTUnwrap(Data(base64Encoded: Self.avc))
