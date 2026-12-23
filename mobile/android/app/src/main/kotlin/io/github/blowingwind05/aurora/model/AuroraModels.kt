@@ -246,14 +246,14 @@ data class WallpaperChoice(
     companion object {
         val Default = WallpaperChoice("aurora-gradient", "Aurora 默认", "wallpapers/aurora-gradient.webp")
         val BuiltInPresets: List<WallpaperChoice> = listOf(
-            WallpaperChoice("mountain-valley", "晴空山谷", "wallpapers/mountain-valley.webp"),
-            WallpaperChoice("forest-path", "林间小径", "wallpapers/forest-path.webp"),
-            WallpaperChoice("blossom-grove", "花树下", "wallpapers/blossom-grove.webp"),
-            WallpaperChoice("ginkgo-lakeside", "银杏湖畔", "wallpapers/ginkgo-lakeside.webp"),
-            WallpaperChoice("baikal-piano", "冰湖钢琴", "wallpapers/baikal-piano.webp"),
-            WallpaperChoice("baikal-accordion", "冰湖手风琴", "wallpapers/baikal-accordion.webp"),
-            WallpaperChoice("sunflower-field", "向日葵花田", "wallpapers/sunflower-field.webp"),
-            WallpaperChoice("sunset-sky", "逆光云海", "wallpapers/sunset-sky.webp"),
+            WallpaperChoice("mountain-valley", "教会山极光", "wallpapers/mountain-valley.webp"),
+            WallpaperChoice("forest-path", "祇园夜巷", "wallpapers/forest-path.webp"),
+            WallpaperChoice("blossom-grove", "五渔村海港", "wallpapers/blossom-grove.webp"),
+            WallpaperChoice("ginkgo-lakeside", "丽江灯火", "wallpapers/ginkgo-lakeside.webp"),
+            WallpaperChoice("baikal-piano", "富士山下", "wallpapers/baikal-piano.webp"),
+            WallpaperChoice("baikal-accordion", "新天鹅堡", "wallpapers/baikal-accordion.webp"),
+            WallpaperChoice("sunflower-field", "巴黎街头", "wallpapers/sunflower-field.webp"),
+            WallpaperChoice("sunset-sky", "圆光寺庭院", "wallpapers/sunset-sky.webp"),
         )
     }
 }

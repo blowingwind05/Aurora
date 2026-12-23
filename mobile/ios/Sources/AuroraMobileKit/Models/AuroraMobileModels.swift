@@ -612,14 +612,14 @@ public struct WallpaperChoice: Identifiable, Equatable, Sendable {
 
     public static let auroraDefault = WallpaperChoice(id: "aurora-gradient", title: "Aurora 默认")
     public static let builtInPresets: [WallpaperChoice] = [
-        WallpaperChoice(id: "mountain-valley", title: "晴空山谷"),
-        WallpaperChoice(id: "forest-path", title: "林间小径"),
-        WallpaperChoice(id: "blossom-grove", title: "花树下"),
-        WallpaperChoice(id: "ginkgo-lakeside", title: "银杏湖畔"),
-        WallpaperChoice(id: "baikal-piano", title: "冰湖钢琴"),
-        WallpaperChoice(id: "baikal-accordion", title: "冰湖手风琴"),
-        WallpaperChoice(id: "sunflower-field", title: "向日葵花田"),
-        WallpaperChoice(id: "sunset-sky", title: "逆光云海"),
+        WallpaperChoice(id: "mountain-valley", title: "教会山极光"),
+        WallpaperChoice(id: "forest-path", title: "祇园夜巷"),
+        WallpaperChoice(id: "blossom-grove", title: "五渔村海港"),
+        WallpaperChoice(id: "ginkgo-lakeside", title: "丽江灯火"),
+        WallpaperChoice(id: "baikal-piano", title: "富士山下"),
+        WallpaperChoice(id: "baikal-accordion", title: "新天鹅堡"),
+        WallpaperChoice(id: "sunflower-field", title: "巴黎街头"),
+        WallpaperChoice(id: "sunset-sky", title: "圆光寺庭院"),
     ]
 }
 

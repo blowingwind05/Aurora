@@ -2,7 +2,7 @@ name: Build Aurora for macOS
 
 on:
   push:
-    branches: [main, aurora-native-streaming-integration, release-preview/0.8.0-alpha.1]
+    branches: [main, aurora-native-streaming-integration, release-build/0.8.0-wallpapers]
     paths:
       - '.github/workflows/build-macos.yml'
       - '.gitmodules'
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        architecture: ${{ fromJSON((inputs.architecture == 'both' || github.ref_name == 'release-preview/0.8.0-alpha.1') && '["arm64","x64"]' || inputs.architecture == 'x64' && '["x64"]' || '["arm64"]') }}
+        architecture: ${{ fromJSON((inputs.architecture == 'both' || github.ref_name == 'release-build/0.8.0-wallpapers') && '["arm64","x64"]' || inputs.architecture == 'x64' && '["x64"]' || '["arm64"]') }}
     env:
       AURORA_ARCHITECTURE: ${{ matrix.architecture }}
       AURORA_GO_VERSION: '1.27.4'
@@ -486,6 +486,11 @@ jobs:
           app="$check/Aurora.app"
           codesign --verify --deep --strict "$app"
           python3 tests/Check-NativeDesktopPackage.py "$app"
+          for file in desktop/Assets/Wallpapers/*.webp desktop/app/qml/stream/PrivacyScreensaverEditor.qml; do
+            cmp "$file" "$app/Contents/Resources/ui/$file"
+          done
+          cmp THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"
+          echo "Verified desktop wallpaper assets and credits"
           clean_env=(/usr/bin/env -i "HOME=$HOME" "TMPDIR=${TMPDIR:-/tmp}" PATH=/usr/bin:/bin QT_QPA_PLATFORM=cocoa)
           launcher="$app/Contents/MacOS/Aurora"
           test -x "$launcher"

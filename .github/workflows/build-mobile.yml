@@ -2,7 +2,7 @@ name: Build Aurora Mobile (Android & iOS)
 
 on:
   push:
-    branches: [main, release-preview/0.8.0-alpha.1]
+    branches: [main, release-build/0.8.0-wallpapers]
     paths:
       - '.github/workflows/build-mobile.yml'
       - 'mobile/**'
@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   android:
-    if: github.ref_name != 'release-preview/0.8.0-alpha.1'
+    if: github.ref_name != 'release-build/0.8.0-wallpapers'
     name: C17 Core & Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -180,6 +180,11 @@ jobs:
           test -x "$app/Aurora"
           lipo "$app/Aurora" -verify_arch arm64
           test "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$app/Info.plist")" = "iPhoneOS"
+          for file in mobile/ios/Sources/AuroraMobileKit/Resources/*.webp mobile/ios/Sources/AuroraMobileKit/Resources/Wallpapers.txt; do
+            target="$(find "$app" -name "$(basename "$file")" -type f -print -quit)"
+            cmp "$file" "$target"
+          done
+          echo "Verified iPhone wallpaper assets and credits"
           stage="$(mktemp -d)"
           mkdir -p "$stage/Payload"
           ditto "$app" "$stage/Payload/Aurora.app"
