@@ -38,6 +38,7 @@ foreach(name AuroraNativePalette.h AuroraConnectionView.h AuroraMacConnectionDra
              AuroraPrivacyArtwork.h AuroraDisplayControls.h)
     configure_file("${desktop}/runtime/stream/qt-session/${name}" "${engine}/qt-session/${name}" COPYONLY)
 endforeach()
+configure_file("${moonlight}/app/backend/aurora-paired-control.h" "${engine}/backend/aurora-paired-control.h" COPYONLY)
 configure_file("${desktop}/runtime/stream/qt-session/QtBitrate.h" "${engine}/backend/aurora-bitrate.h" COPYONLY)
 configure_file("${desktop}/runtime/stream/AuroraStreamSessionProtocol.h" "${engine}/AuroraStreamSessionProtocol.h" COPYONLY)
 configure_file("${desktop}/runtime/stream/AuroraStreamSessionSafety.h" "${engine}/AuroraStreamSessionSafety.h" COPYONLY)

@@ -32,7 +32,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: preview-arm-${{ github.ref }}-${{ inputs.architecture || 'arm64' }}
+  group: macos-${{ github.ref }}-${{ inputs.architecture || 'arm64' }}
   cancel-in-progress: true
 
 jobs:
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        architecture: [arm64]
+        architecture: ${{ fromJSON((inputs.architecture == 'both' || github.ref_name == 'release-preview/0.8.0-alpha.1') && '["arm64","x64"]' || inputs.architecture == 'x64' && '["x64"]' || '["arm64"]') }}
     env:
       AURORA_ARCHITECTURE: ${{ matrix.architecture }}
       AURORA_GO_VERSION: '1.27.4'
@@ -263,15 +263,28 @@ jobs:
         if: steps.components.outputs.streamer != 'true' || steps.components.outputs.host != 'true'
         id: native-dependencies
         run: |
-          packages=(cmake ccache)
+          packages=(cmake)
+          if [[ "$AURORA_ARCHITECTURE" != x64 ]]; then packages+=(ccache); fi
           if [[ "${{ steps.components.outputs.host }}" != true ]]; then
             packages+=(pkgconf icu4c@78 openssl@3 opus)
             python -m venv "$RUNNER_TEMP/aurora-host-python"
             "$RUNNER_TEMP/aurora-host-python/bin/python" -m pip install 'Jinja2==3.1.6'
             echo "$RUNNER_TEMP/aurora-host-python/bin" >> "$GITHUB_PATH"
           fi
-          brew install "${packages[@]}"
-          ccache --zero-stats
+          missing=()
+          for package in "${packages[@]}"; do
+            if ! brew list --versions "$package" >/dev/null 2>&1; then missing+=("$package"); fi
+          done
+          if (( ${#missing[@]} )); then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 brew install "${missing[@]}"
+          fi
+          if command -v ccache >/dev/null; then
+            ccache --zero-stats
+            echo "AURORA_MACOS_QMAKE_CCACHE=1" >> "$GITHUB_ENV"
+            for lang in C CXX OBJC OBJCXX; do
+              echo "CMAKE_${lang}_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+            done
+          fi
 
       - name: Verify Qt session chrome
         env:
@@ -305,11 +318,6 @@ jobs:
           BUILD_STREAMER: ${{ steps.components.outputs.streamer != 'true' }}
           BUILD_HOST: ${{ steps.components.outputs.host != 'true' }}
           AURORA_VERIFY_COCOA_TOOLBAR: '1'
-          AURORA_MACOS_QMAKE_CCACHE: '1'
-          CMAKE_C_COMPILER_LAUNCHER: ccache
-          CMAKE_CXX_COMPILER_LAUNCHER: ccache
-          CMAKE_OBJC_COMPILER_LAUNCHER: ccache
-          CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
         run: |
           set -euo pipefail
           jobs="$(sysctl -n hw.logicalcpu)"
@@ -372,7 +380,7 @@ jobs:
           key: ${{ steps.host-cache.outputs.cache-primary-key }}
 
       - name: Report native compiler cache statistics
-        if: ${{ always() && steps.native-dependencies.outcome == 'success' }}
+        if: ${{ always() && steps.native-dependencies.outcome == 'success' && env.AURORA_MACOS_QMAKE_CCACHE == '1' }}
         run: ccache --show-stats
 
       - name: Save native compiler cache
