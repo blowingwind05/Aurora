@@ -32,18 +32,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-${{ github.ref }}-${{ inputs.architecture || 'arm64' }}
+  group: preview-arm-${{ github.ref }}-${{ inputs.architecture || 'arm64' }}
   cancel-in-progress: true
 
 jobs:
   build:
     name: macOS ${{ matrix.architecture }}
-    runs-on: ${{ matrix.architecture == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    runs-on: ${{ matrix.architecture == 'arm64' && 'macos-26' || 'macos-15-intel' }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        architecture: ${{ fromJSON((inputs.architecture == 'both' || github.ref_name == 'release-preview/0.8.0-alpha.1') && '["arm64","x64"]' || inputs.architecture == 'x64' && '["x64"]' || '["arm64"]') }}
+        architecture: [arm64]
     env:
       AURORA_ARCHITECTURE: ${{ matrix.architecture }}
       AURORA_GO_VERSION: '1.27.4'
