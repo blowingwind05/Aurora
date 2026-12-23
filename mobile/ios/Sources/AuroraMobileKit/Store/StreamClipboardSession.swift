@@ -100,7 +100,7 @@ final class StreamClipboardSession {
         }
     }
 
-    private func apply(_ item: ClipboardItem, at revision: Int) -> Bool {
+    func apply(_ item: ClipboardItem, at revision: Int) -> Bool {
         guard !Task.isCancelled, current(), board.revision == revision else { return false }
         if item.kind == Int32(ACB_TEXT) {
             guard let text = String(data: item.data, encoding: .utf8),
