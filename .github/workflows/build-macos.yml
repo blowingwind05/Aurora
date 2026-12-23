@@ -38,7 +38,7 @@ concurrency:
 jobs:
   build:
     name: macOS ${{ matrix.architecture }}
-    runs-on: ${{ matrix.architecture == 'arm64' && 'macos-26' || 'macos-15-intel' }}
+    runs-on: ${{ matrix.architecture == 'arm64' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -57,6 +57,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      # Qt 6.6 links the AGL framework, which is absent in the macOS 26 SDK.
+      - name: Select the macOS 15 SDK for Qt 6.6
+        run: |
+          if [[ -d /Applications/Xcode_16.4.app/Contents/Developer ]]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
 
       - name: Identify native build inputs
         id: native-inputs
