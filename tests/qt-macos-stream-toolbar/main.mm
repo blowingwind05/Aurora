@@ -790,10 +790,12 @@ bool testUnconfirmedSafety()
     }), "update the same switch after the automatic status read")) return false;
     const auto initialY = mute->y();
     if (!check(clickQuickControl(mute) && viewer.wait([&] {
-        return requests().count("mute-off\n") == 1 && !mute->isEnabled() && !selected() && lock->isEnabled();
-    }), "show the requested value and keep other switches usable")) return false;
+        return requests().count("mute-off\n") == 1 && mute->isEnabled() && !selected() && lock->isEnabled();
+    }), "show the requested value and keep both switches usable during readback")) return false;
     const bool confirmed = viewer.wait([&] {
-        return requests().count("mute-off\n") == 2 && mute->isEnabled() && !selected();
+        const auto log = requests();
+        return log.count("mute-off\n") == 2 && log.endsWith("status\n") &&
+               mute->isEnabled() && !selected();
     });
     if (!confirmed)
         std::fprintf(stderr, "Safety commands:\n%s", requests().constData());
