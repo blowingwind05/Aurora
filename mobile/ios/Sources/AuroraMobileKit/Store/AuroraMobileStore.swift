@@ -1330,7 +1330,7 @@ public final class AuroraMobileStore: ObservableObject {
         #if os(iOS)
         guard syncClipboard, let target = clipboardSession, canSyncClipboard, activeSheet == nil,
               !unlockBusy, streamLockState?.locked != true,
-              clipboardFocus?.clipboardEpoch == target.epoch, clipboardFocus?.focused == true else {
+              clipboardFocus?.clipboardEpoch == target.epoch, clipboardFocus?.hasStreamFocus == true else {
             clipboard?.stop()
             clipboard = nil
             return
@@ -1341,7 +1341,7 @@ public final class AuroraMobileStore: ObservableObject {
             return self.clipboardSession == target && self.syncClipboard &&
                 self.activeSheet == nil && !self.unlockBusy && self.streamLockState?.locked != true &&
                 self.clipboardFocus?.clipboardEpoch == target.epoch &&
-                self.clipboardFocus?.focused == true && self.canSyncClipboard
+                self.clipboardFocus?.hasStreamFocus == true && self.canSyncClipboard
         })
         clipboard?.start(target)
         #endif
