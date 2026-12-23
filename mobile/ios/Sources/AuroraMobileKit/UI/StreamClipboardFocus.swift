@@ -43,7 +43,7 @@ final class StreamClipboardFocusView: UIView {
     var gamepadEpoch: UUID?
     var keyboardBlur: (() -> Void)?
 
-    var focused: Bool {
+    var hasStreamFocus: Bool {
         active && window?.isKeyWindow == true && window?.windowScene?.activationState == .foregroundActive
             && UIApplication.shared.applicationState == .active
     }
@@ -65,8 +65,8 @@ final class StreamClipboardFocusView: UIView {
     }
 
     func refresh() {
-        store?.streamEngine.focusGamepad(self, epoch: focused ? gamepadEpoch : nil)
-        store?.clipboardWindow(self, focused: focused)
+        store?.streamEngine.focusGamepad(self, epoch: hasStreamFocus ? gamepadEpoch : nil)
+        store?.clipboardWindow(self, focused: hasStreamFocus)
     }
     @objc private func activate(_ note: Notification) { refresh() }
     @objc private func resign(_ note: Notification) {

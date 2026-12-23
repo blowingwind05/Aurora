@@ -103,7 +103,7 @@ final class StreamIMETextView: UITextView, UITextViewDelegate {
     override var hasText: Bool { true }
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
 
-    private var focused: Bool {
+    private var hasStreamFocus: Bool {
         !finished && window?.isKeyWindow == true &&
             window?.windowScene?.activationState == .foregroundActive &&
             UIApplication.shared.applicationState == .active
@@ -124,7 +124,7 @@ final class StreamIMETextView: UITextView, UITextViewDelegate {
         center.addObserver(self, selector: #selector(lostFocus(_:)), name: UIScene.willDeactivateNotification, object: window.windowScene)
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.finished else { return }
-            if !self.focused || !self.becomeFirstResponder() { self.finish(notify: true) }
+            if !self.hasStreamFocus || !self.becomeFirstResponder() { self.finish(notify: true) }
         }
     }
 
@@ -166,7 +166,7 @@ final class StreamIMETextView: UITextView, UITextViewDelegate {
     }
 
     override func deleteBackward() {
-        guard focused, isFirstResponder else { return }
+        guard hasStreamFocus, isFirstResponder else { return }
         if markedTextRange != nil {
             // Let the IME edit its own phonetic buffer, even on its last key.
             super.deleteBackward()
@@ -189,7 +189,7 @@ final class StreamIMETextView: UITextView, UITextViewDelegate {
     }
 
     private func commit() {
-        guard focused, isFirstResponder, let value = text, !value.isEmpty else { return }
+        guard hasStreamFocus, isFirstResponder, let value = text, !value.isEmpty else { return }
         let events = StreamIMEEvent.committed(value, marked: markedTextRange != nil)
         guard markedTextRange == nil else { return }
         text = ""
