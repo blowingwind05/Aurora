@@ -83,6 +83,10 @@ bool HostServiceProvisioner::start(Mode mode, bool &cancelled, QString &error)
     std::wstring arguments = L"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART ";
     arguments += mode == Mode::Remove ? L"/AuroraHostRemove" : L"/AuroraHostEnable";
 
+    // Request a local decision only. The installer requires an explicit Yes.
+    if (mode == Mode::Install && QFileInfo::exists(QFileInfo(path).absoluteDir().filePath(QStringLiteral("portable-host-setup"))))
+        arguments += L" /AuroraPromptServiceSas";
+
     SHELLEXECUTEINFOW launch{};
     launch.cbSize = sizeof(launch);
     launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;

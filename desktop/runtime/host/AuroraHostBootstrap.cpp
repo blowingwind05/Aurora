@@ -365,8 +365,10 @@ AuroraHostServiceDesktop auroraHostServiceDesktop()
     if (!equal(name, L"Winlogon"))
         return Desktop::Denied;
 
-    // Winlogon also protects certain system prompts. Permit only an actual locked console.
-    return auroraHostConsoleLocked() ? Desktop::Locked : Desktop::Denied;
+    // Permit the active console's Winlogon desktop (lock screen, Ctrl+Alt+Del
+    // security options, and UAC prompts). Auto-unlock focus probing and
+    // companion lock state still check auroraHostConsoleLocked() / lock flag.
+    return Desktop::Locked;
 #else
     return Desktop::Denied;
 #endif
@@ -387,7 +389,7 @@ AuroraHostLockFocus auroraHostServiceLockFocus()
 {
     AuroraHostLockFocus result;
 #ifdef _WIN32
-    if (auroraHostServiceDesktop() != AuroraHostServiceDesktop::Locked)
+    if (auroraHostServiceDesktop() != AuroraHostServiceDesktop::Locked || !auroraHostConsoleLocked())
         return {};
 
     HDESK input = nullptr;

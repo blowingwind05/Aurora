@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #define WIN32_LEAN_AND_MEAN
-#include "../AuroraHostServiceSecurity.h"
+#include "../AuroraHostSecurityRequest.h"
 
+#include <bit>
 #include <cstdio>
 
 namespace {
@@ -39,9 +40,9 @@ void report(SERVICE_STATUS_HANDLE controller, DWORD phase, DWORD error = ERROR_S
     SetServiceStatus(controller, &status);
 }
 
-Handle protectedEvent(const wchar_t* name, std::wstring_view reader = {})
+Handle protectedEvent(const wchar_t* name, std::wstring_view reader = {}, bool privateSignal = false)
 {
-    std::wstring acl = L"O:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)";
+    std::wstring acl = privateSignal ? L"O:SYD:P(A;;GA;;;SY)" : L"O:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)";
     if (!reader.empty()) {
         acl += L"(A;;0x00100000;;;";
         acl += reader;
@@ -53,7 +54,7 @@ Handle protectedEvent(const wchar_t* name, std::wstring_view reader = {})
         return {};
     SECURITY_ATTRIBUTES security{sizeof(security), descriptor, FALSE};
     SetLastError(ERROR_SUCCESS);
-    Handle stop(CreateEventW(&security, TRUE, FALSE, name));
+    Handle stop(CreateEventW(&security, !privateSignal, FALSE, name));
     const auto error = GetLastError();
     LocalFree(descriptor);
     if (error == ERROR_ALREADY_EXISTS)
@@ -64,7 +65,37 @@ Handle protectedEvent(const wchar_t* name, std::wstring_view reader = {})
 struct Worker {
     Handle process;
     Handle job;
+    Handle request;
+    Handle submitted;
+    Handle rejected;
 };
+
+bool submitSecurityRequest()
+{
+    const auto module = LoadLibraryExW(L"sas.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module) return false;
+    struct module_guard_t {
+      HMODULE handle;
+      ~module_guard_t() { FreeLibrary(handle); }
+    } module_guard {module};
+
+    using send_sas_t = void (WINAPI *)(BOOL);
+    const auto send = std::bit_cast<send_sas_t>(GetProcAddress(module, "SendSAS"));
+    if (!send) return false;
+
+    send(FALSE);
+    return true;
+}
+
+void serviceSecurityRequest(const Worker& worker, DWORD bound, const std::wstring& owner, HANDLE stop)
+{
+    const bool permitted = WaitForSingleObject(stop, 0) == WAIT_TIMEOUT &&
+        WaitForSingleObject(worker.process.get(), 0) == WAIT_TIMEOUT &&
+        WTSGetActiveConsoleSessionId() == bound && sessionOwnedBy(bound, owner) &&
+        readConsoleLockFlag(bound) == false && serviceSasAllowed();
+    const bool submitted = permitted && submitSecurityRequest();
+    SetEvent(submitted ? worker.submitted.get() : worker.rejected.get());
+}
 
 Worker startWorker(DWORD session)
 {
@@ -106,11 +137,20 @@ Worker startWorker(DWORD session)
         return {};
     Handle process(child.hProcess);
     Handle thread(child.hThread);
+    // Create the SYSTEM-only signals before the child can issue requests.
+    auto signal = [&](const wchar_t* kind) {
+        return protectedEvent(securityEventName(child.dwProcessId, kind).c_str(), {}, true);
+    };
+    auto request = signal(L"Request");
+    auto submitted = signal(L"Submitted");
+    auto rejected = signal(L"Rejected");
+    if (!submitted || !rejected) request.reset();
     if (!AssignProcessToJobObject(job.get(), process.get()) || ResumeThread(thread.get()) == MAXDWORD) {
         TerminateProcess(process.get(), ERROR_ACCESS_DENIED);
         return {};
     }
-    return {std::move(process), std::move(job)};
+    return {std::move(process), std::move(job), std::move(request),
+            std::move(submitted), std::move(rejected)};
 }
 
 void stopWorker(Worker& worker, HANDLE stop)
@@ -163,8 +203,10 @@ void WINAPI serviceMain(DWORD, wchar_t**)
             worker = startWorker(active);
             bound = active;
         }
-        const HANDLE wait[] = {stop.get(), changed.get()};
-        WaitForMultipleObjects(2, wait, FALSE, 1500);
+        const HANDLE wait[] = {stop.get(), changed.get(), worker.request.get()};
+        const auto event = WaitForMultipleObjects(worker.request ? 3 : 2, wait, FALSE, 1500);
+        if (event == WAIT_OBJECT_0 + 2)
+            serviceSecurityRequest(worker, bound, owner, stop.get());
     }
     report(run.status, SERVICE_STOP_PENDING);
     ResetEvent(workerReady.get());

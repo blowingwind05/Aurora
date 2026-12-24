@@ -1,4 +1,4 @@
-#define ViGEmBusInstaller "ViGEmBus_1.22.0_x64_x86_arm64.exe"
+﻿#define ViGEmBusInstaller "ViGEmBus_1.22.0_x64_x86_arm64.exe"
 #define ViGEmBusSha256 "89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A"
 
 #ifdef AuroraPortableHostProvisioner
@@ -99,6 +99,8 @@ Name: "{autoprograms}\Aurora"; Filename: "{app}\Aurora.exe"; WorkingDir: "{app}"
 #ifdef AuroraHostServicePayload
 [Files]
 Source: "{#AuroraHostServicePayload}"; Flags: dontcopy
+
+
 #endif
 #endif
 
@@ -167,6 +169,74 @@ begin
   SetHostSetupEnvironment('AURORA_HOST_SETUP_MIGRATE', '');
 end;
 
+{ Machine-wide Windows policy. Only the elevated local installer may
+  request consent, never a remote session or an unattended update. }
+const
+  SasPolicyKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System';
+  SasPolicyName = 'SoftwareSASGeneration';
+  SasOwnerKey = 'SOFTWARE\Aurora\Installer';
+  SasOwnerName = 'ServiceSasConsent';
+
+function SasUnconfigured: Boolean;
+var
+  Names: TArrayOfString;
+  I: Integer;
+begin
+  Result := False;
+  if not RegGetValueNames(HKLM64, SasPolicyKey, Names) then Exit;
+  for I := 0 to GetArrayLength(Names) - 1 do
+    if CompareText(Names[I], SasPolicyName) = 0 then Exit;
+  Result := True;
+end;
+
+procedure OfferServiceSas;
+var
+  Choice: Integer;
+  Prompt: String;
+begin
+  if HostServiceError or not IsAdminInstallMode or
+     RegValueExists(HKLM64, SasOwnerKey, SasOwnerName) or not SasUnconfigured then Exit;
+  Prompt := 'Allow Windows services to send Ctrl+Alt+Del on this PC?' + #13#10#13#10 +
+    'This lets an authorized Aurora controller open Windows Security. The setting applies to ALL Windows services, including other software.' + #13#10#13#10 +
+    'It stays enabled until changed in Windows or removed by Aurora Setup during uninstall. Choose No to keep the current Windows policy.';
+  if (GetUILanguage and $3FF) = 4 then
+    Prompt := '允许 Windows 服务发送 Ctrl+Alt+Del 吗？' + #13#10#13#10 +
+      '授权后，已获控制权限的 Aurora 设备可以打开这台电脑的 Windows 安全选项。' + #13#10#13#10 +
+      '此设置对本机所有 Windows 服务生效，包括其他软件的服务。授权持续有效，可在 Windows 中撤销。卸载时将清理 Aurora 设置的授权。' + #13#10#13#10 +
+      '选择“否”可继续安装并保留当前策略。';
+  Choice := MsgBox(Prompt, mbConfirmation, MB_YESNO or MB_DEFBUTTON2);
+  if Choice <> IDYES then begin
+    RegWriteDWordValue(HKLM64, SasOwnerKey, SasOwnerName, 0);
+    Exit;
+  end;
+  if not SasUnconfigured then begin
+    MsgBox('The Windows policy changed during setup. The current setting was preserved.', mbInformation, MB_OK);
+    Exit;
+  end;
+  if not RegWriteDWordValue(HKLM64, SasOwnerKey, SasOwnerName, 1) then begin
+    MsgBox('Could not record consent. The Windows policy was preserved.', mbError, MB_OK);
+    Exit;
+  end;
+  if not SasUnconfigured or not RegWriteDWordValue(HKLM64, SasPolicyKey, SasPolicyName, 1) then begin
+    RegDeleteValue(HKLM64, SasOwnerKey, SasOwnerName);
+    MsgBox('Could not enable Ctrl+Alt+Del. Check the Windows policy with your administrator.', mbError, MB_OK);
+    Exit;
+  end;
+  Log('Local administrator approved Windows service SAS during setup.');
+end;
+
+procedure RestoreServiceSas;
+var
+  Owned, Current: Cardinal;
+begin
+  if not RegQueryDWordValue(HKLM64, SasOwnerKey, SasOwnerName, Owned) then Exit;
+  if (Owned = 1) and RegQueryDWordValue(HKLM64, SasPolicyKey, SasPolicyName, Current) and (Current = 1) then
+    if not RegDeleteValue(HKLM64, SasPolicyKey, SasPolicyName) then
+      RaiseException('Unable to restore the Windows Ctrl+Alt+Del policy. Retry uninstall as administrator.');
+  RegDeleteValue(HKLM64, SasOwnerKey, SasOwnerName);
+  RegDeleteKeyIfEmpty(HKLM64, SasOwnerKey);
+end;
+
 function VerifyHostSetupUser: Boolean;
 begin
   Result := RunHostSetup('Verify', False);
@@ -182,7 +252,7 @@ end;
 
 #ifdef AuroraPortableHostProvisioner
 var
-  EnableHost, RemoveHost, MigrateHost, OfferMigration: Boolean;
+  EnableHost, RemoveHost, MigrateHost, OfferMigration, AskServiceSas: Boolean;
 
 function InitializeSetup: Boolean;
 var
@@ -190,6 +260,7 @@ var
 begin
   for I := 1 to ParamCount do
   begin
+    if CompareText(ParamStr(I), '/AuroraPromptServiceSas') = 0 then AskServiceSas := True;
     if CompareText(ParamStr(I), '/AuroraHostEnable') = 0 then EnableHost := True;
     if CompareText(ParamStr(I), '/AuroraHostRemove') = 0 then RemoveHost := True;
     if CompareText(ParamStr(I), '/AuroraMigratePairs') = 0 then MigrateHost := True;
@@ -215,8 +286,12 @@ begin
       MigrateHost := MsgBox('Keep the existing Aurora remote-control pairings for the Windows lock-screen service?',
         mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
     ApplyHostSetup('Install', MigrateHost);
+    if AskServiceSas then OfferServiceSas;
   end
-  else ApplyHostSetup('Remove', False);
+  else begin
+    ApplyHostSetup('Remove', False);
+    if not HostServiceError then RestoreServiceSas;
+  end;
 end;
 
 function GetCustomSetupExitCode: Integer;
@@ -541,7 +616,10 @@ begin
 #ifdef AuroraHostServicePayload
   { Never import a user's pairing keys implicitly during a new service install. }
   if not HostServiceDeferred then
-    HostServiceError := not RunHostSetup('Install', False);
+    begin
+      HostServiceError := not RunHostSetup('Install', False);
+      if not WizardSilent then OfferServiceSas;
+    end;
 #endif
 end;
 
@@ -604,6 +682,7 @@ begin
   if (RegKeyExists(HKLM, HostServiceKey) or DirExists(ExpandConstant('{app}\Service')) or
       DirExists(ExpandConstant(HostProfileDirectory))) and not RunHostSetup('Remove', False) then
     RaiseException('Could not remove the Aurora host service. See the uninstall log and retry uninstalling.');
+  RestoreServiceSas;
 #ifdef AuroraVirtualDisplay
   UninstallVirtualDisplay;
 #endif
