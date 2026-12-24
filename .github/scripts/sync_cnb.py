@@ -1,5 +1,8 @@
 """Mirror the latest GitHub release and its static feeds, without rebuilding."""
 import argparse
+import base64
+import subprocess
+import time
 import hashlib
 import json
 import os
@@ -12,6 +15,7 @@ from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
 
+FEEDS = ("latest.json", "macos-arm64.xml", "macos-x64.xml")
 ROOT = Path(__file__).resolve().parents[2]
 SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 
@@ -32,8 +36,7 @@ def prepare(release, updates, folder, repo, local=None, mirror_repo="", allow_pe
           and not release["prerelease"], "Expected a stable release")
     github = f"https://github.com/{repo}/releases/download/{tag}/"
     assets = {a["name"]: a for a in release["assets"]}
-    feeds = {p.name: p for p in (updates / "latest.json", updates / "macos-arm64.xml",
-                                 updates / "macos-x64.xml")}
+    feeds = {p.name: p for p in (updates / name for name in FEEDS)}
     check(assets and len(assets) == len(release["assets"]) and not assets.keys() & feeds.keys(),
           "Empty release or duplicate names")
     manifest = json.loads(feeds["latest.json"].read_bytes())
@@ -95,6 +98,7 @@ class Mirror:
     def __init__(self, repo, token):
         check(re.fullmatch(r"[\w.-]+(?:/[\w.-]+)+", repo, re.ASCII)
               and not {".", ".."}.intersection(repo.split("/")) and token, "Set CNB_REPO and CNB_TOKEN")
+        self.repo = repo
         self.public = f"https://cnb.cool/{repo}/-/releases/download/"
         self.base = f"https://api.cnb.cool/{repo}/-/releases"
         self.token = token
@@ -132,6 +136,47 @@ class Mirror:
                 actual = hashlib.file_digest(response, "sha256").hexdigest()
         check(actual == digest, f"CNB digest mismatch: {path.name}")
 
+    def publish_feeds(self, tag, files):
+        if not all(name in files for name in FEEDS):
+            return
+        check(self.api("/latest")["tag_name"] == tag, "Latest release changed")
+        origin = f"https://cnb.cool/{self.repo}"
+        auth = base64.b64encode(("cnb:" + self.token).encode()).decode()
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_COUNT="1",
+                   GIT_CONFIG_KEY_0="http.https://cnb.cool/.extraheader",
+                   GIT_CONFIG_VALUE_0="Authorization: Basic " + auth)
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.run(["git", *args], env=env, cwd=tmp, check=True,
+                                      stdout=subprocess.PIPE, timeout=90).stdout
+
+            git("clone", "--quiet", "--depth=1", "--branch=main", origin + ".git", ".")
+            dest = Path(tmp) / "updates"
+            check(not dest.is_symlink(), "Unexpected updates symlink")
+            dest.mkdir(exist_ok=True)
+            for name in FEEDS:
+                check(not (dest / name).is_symlink(), "Unexpected feed symlink")
+                shutil.copyfile(files[name][0], dest / name)
+            git("add", "--", *("updates/" + name for name in FEEDS))
+            if git("diff", "--cached", "--name-only"):
+                git("-c", "user.name=Aurora", "-c", "user.email=blowingwind05@users.noreply.github.com",
+                    "commit", "-qm", "Sync Aurora update feeds " + tag)
+                git("push", "origin", "HEAD:main")
+        for name in FEEDS:
+            url = f"{origin}/-/git/raw/main/updates/{name}"
+            for delay in (0, 3, 10, 30):
+                time.sleep(delay)
+                try:
+                    with urlopen(url, timeout=30) as response:
+                        if response.read(1024 * 1024) == files[name][0].read_bytes():
+                            break
+                except HTTPError as error:
+                    if error.code != 404:
+                        raise
+            else:
+                raise ValueError("Public feed not refreshed: " + name)
+            print("Public feed OK", name)
+
     def check_public(self, tag, files):
         for name, (path, digest) in files.items():
             req = Request(self.public + tag + "/" + name, headers={"Accept-Encoding": "identity"})
@@ -167,11 +212,13 @@ class Mirror:
             self.api(rid, notes, "PATCH")
         existing = {a["name"]: a for a in target.get("assets") or []}
         if "latest.json" not in files:
-            for key in ("latest.json", "macos-arm64.xml", "macos-x64.xml"):
+            for key in FEEDS:
                 existing.pop(key, None)
         check(existing.keys() <= files.keys(), "Unexpected files on CNB")
         for name, asset in existing.items():
-            self.verify(tag, asset, *files[name])
+            # Versioned feed attachments are snapshots. The stable URLs track later edits.
+            if target["draft"] or name not in FEEDS:
+                self.verify(tag, asset, *files[name])
         if not target["draft"]:
             missing = files.keys() - existing.keys()
             check(missing <= {"latest.json", "macos-arm64.xml", "macos-x64.xml"},
@@ -215,4 +262,5 @@ if __name__ == "__main__":
         print(f"Ready: {len(files)} files")
         if mirror:
             mirror.sync(release, files)
-            mirror.check_public(release["tag_name"], files)
+            mirror.check_public(release["tag_name"], {k: v for k, v in files.items() if k not in FEEDS})
+            mirror.publish_feeds(release["tag_name"], files)

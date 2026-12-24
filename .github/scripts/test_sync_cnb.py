@@ -58,6 +58,10 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(self.mirror.api.call_args_list[1].args, ("/42", {"name": "test", "body": ""}, "PATCH"))
         self.mirror.upload.assert_not_called()
 
+    def test_incomplete_feeds_never_advance(self):
+        self.mirror.publish_feeds("v1.2.3", self.files)
+        self.mirror.api.assert_not_called()
+
     def test_conflict(self):
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             self.sync(dict(self.target, assets=[dict(self.asset, hash_value="bad")]))
