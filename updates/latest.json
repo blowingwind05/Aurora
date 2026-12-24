@@ -1,0 +1,20 @@
+{
+  "tag_name": "v0.8.1",
+  "draft": false,
+  "prerelease": false,
+  "body": "Windows、macOS 和 Android 现在支持应用内更新。首次发现新版会显示更新详情，关闭后只保留下载图标。远控期间会推迟自动检查。\n\n- Windows 安装版此次使用完整安装包。macOS 有可用差分包时优先下载差分包。\n- Android 从 0.8.0 升级请手动安装本页的 APK。之后可在应用内更新，安装时按系统提示确认。\n- Intel Mac 和 iOS 仍为测试版。iOS 安装包未签名，需要自行签名。\n\n[使用指南](https://github.com/blowingwind05/Aurora#readme) · [反馈问题](https://github.com/blowingwind05/Aurora/issues)",
+  "assets": [
+    {
+      "name": "Aurora-0.8.1-Setup.exe",
+      "size": 145769858,
+      "digest": "sha256:6907982ea1af7496e347a4df53a62704acc7bf4083f4b18d0e368110ca408c6e",
+      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.1/Aurora-0.8.1-Setup.exe"
+    },
+    {
+      "name": "Aurora-Android-0.8.1.apk",
+      "size": 68941833,
+      "digest": "sha256:117a07cc23180280d2aafc95ebe3256638d235146e0cd09008837359a609b698",
+      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.1/Aurora-Android-0.8.1.apk"
+    }
+  ]
+}
