@@ -147,7 +147,7 @@ Aurora 源码基于 [GPL-3.0-only](LICENSE) 发布。随包分发的第三方组
 | 作品 | 画师 | Pixiv |
 | --- | --- | --- |
 | 太陽の畑 | [O絃](https://www.pixiv.net/users/6935448) | [109737975](https://www.pixiv.net/artworks/109737975) |
-| まだ先は長いよ | [七五三懸](https://www.pixiv.net/users/1867674) | [144850702](https://www.pixiv.net/artworks/144850702) |
+| 芒种 | [fasnakegod](https://www.pixiv.net/users/8605991) | [99141632](https://www.pixiv.net/artworks/99141632) |
 | 贝加尔湖畔 | [fasnakegod](https://www.pixiv.net/users/8605991) | [125739568](https://www.pixiv.net/artworks/125739568) |
 | 霜叶知秋 | [fasnakegod](https://www.pixiv.net/users/8605991) | [114342410](https://www.pixiv.net/artworks/114342410) |
 | 笔中的呓喃之境 | [fasnakegod](https://www.pixiv.net/users/8605991) | [115191853](https://www.pixiv.net/artworks/115191853) |
