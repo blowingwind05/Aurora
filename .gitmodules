@@ -1,9 +1,0 @@
-[submodule "moonlight"]
-	path = engine/moonlight-aurora
-	url = https://github.com/blowingwind05/moonlight-aurora.git
-[submodule "sunshine"]
-	path = engine/sunshine-aurora
-	url = https://github.com/blowingwind05/Sunshine-aurora.git
-[submodule "moonlight-common-c"]
-	path = shared/moonlight-common-c
-	url = https://github.com/blowingwind05/moonlight-common-c-aurora.git

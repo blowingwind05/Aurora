@@ -20,7 +20,7 @@ The output is a portable directory with Aurora.exe at its root. Installer and dr
 
 Run `pwsh -File desktop/packaging/Build-Mac.ps1 -Architecture arm64 -TailscaleDirectory <tailnet-output>` to build and package the app directly from its components. Use `x64` for Intel. The deployer uses the same Qt 6 SDK for the app and AuroraStream.
 
-For assembly against an existing build, use an integrated `Aurora.app` for the same architecture, Qt SDK, and engine submodule revisions. The donor supplies the deployed streamer, Qt frameworks and plugins, AuroraTailnet, and its signed AuroraHost helper. The native verification workflow checks both engine source manifests before reusing the donor.
+For assembly against an existing build, use an integrated `Aurora.app` for the same architecture, Qt SDK, and engine source tree IDs. The donor supplies the deployed streamer, Qt frameworks and plugins, AuroraTailnet, and its signed AuroraHost helper. The native verification workflow checks both engine source manifests before reusing the donor.
 
 ~~~sh
 qt_prefix="/path/to/Qt/6.6.3/macos"

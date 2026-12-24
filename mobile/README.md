@@ -31,18 +31,14 @@ Aurora 手机和平板客户端共用 `moonlight-common-c`、Aurora Core 和内�
 | 目录 | 说明 |
 | --- | --- |
 | [`../docs/protocol-design/companion.md`](../docs/protocol-design/companion.md) | 宿主机伴生服务 `HostCompanionServer` 线协议契约（TCP `43827` over mTLS，早期独立 Go `agent/` 已退役） |
-| [`core/`](core) | 跨平台移动端桥接库 `AuroraMobileBridge` 和共享库 `AuroraCore`（直接链接 `moonlight-common-c-aurora` + `enet`，内置零 OpenSSL 依赖 NIST AES-128-GCM/CBC、WOL 魔术包、二阶弹道触控与 `vkplan` WASD 疾跑轮盘解析） |
+| [`core/`](core) | 跨平台移动端桥接库 `AuroraMobileBridge` 和共享库 `AuroraCore`（直接链接 `moonlight-common-c` 和 ENet，内置零 OpenSSL 依赖 NIST AES-128-GCM/CBC、WOL 魔术包、二阶弹道触控与 `vkplan` WASD 疾跑轮盘解析） |
 | [`tailnet/`](tailnet) | 进程内免 VPN 权限的用户态 Tailscale 引擎（多账户秒级切换、串流端口簇中继与 `127.0.0.1` 本地安全端口映射 `port-forward-*`） |
 | [`android/`](android) | Kotlin、Jetpack Compose、NDK JNI、MediaCodec 和 AudioTrack |
 | [`ios/`](ios) | SwiftPM、XcodeGen、SwiftUI、VideoToolbox 和通过 SwiftPM 固定版本的 libopus，当前视频路径支持 H.264 和 HEVC |
 
 ## 快速构建与验证
 
-### 0. 初始化主控串流库
-
-```powershell
-git submodule update --init --recursive -- shared/moonlight-common-c
-```
+Android 和 iOS 直接编译主仓中的 [Common C](../shared/moonlight-common-c) 和内含的 ENet，无需单独下载。
 
 ### 1. 移动端原生桥接层 (`mobile/core`)
 

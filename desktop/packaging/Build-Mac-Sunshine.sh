@@ -39,8 +39,13 @@ source_dir="$work/source"
 build="$work/build"
 staged="$work/stage"
 python3 "$source_tool" checkout sunshine macos "$source_dir"
-tag="$(sed -n 's/^Upstream release: //p' "$source_dir/AURORA-SOURCE.txt")"
-revision="$(git -C "$source_dir" rev-parse HEAD)"
+manifest="$source_dir/AURORA-SOURCE.txt"
+tag="$(sed -n 's/^Upstream release: //p' "$manifest" | tr -d '\r')"
+aurora_commit="$(sed -n 's/^Aurora commit: //p' "$manifest" | tr -d '\r')"
+if [[ -z "$tag" || ! "$aurora_commit" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "Missing or invalid Sunshine version metadata in $manifest." >&2
+  exit 1
+fi
 
 entry_sources=("$desktop/runtime/host"/AuroraHost*)
 cp "${entry_sources[@]}" "$source_dir/src/"
@@ -55,7 +60,7 @@ cp "$client_proof_source" "$source_dir/src/aurora_client_proof.h"
 source_index="$desktop/obj/upstream-sources/sunshine/macos-$architecture"
 python3 "$source_tool" index "$source_index" "$source_dir"
 
-BRANCH="$tag" BUILD_VERSION="$tag" COMMIT="$revision" \
+BRANCH="$tag" BUILD_VERSION="$tag" COMMIT="$aurora_commit" \
   cmake -S "$source_dir" -B "$build" \
     "-DCMAKE_PROJECT_Sunshine_INCLUDE:FILEPATH=$source_dir/src/AuroraHostShared.cmake" \
     -DCMAKE_BUILD_TYPE=Release \
@@ -107,7 +112,7 @@ mkdir -p "$licenses"
 cp "$source_dir/LICENSE" "$source_dir/NOTICE" "${entry_sources[@]}" "$bitrate_source" "$client_proof_source" "$privacy_provenance" "$licenses/"
 cp "${host_wire[@]}" "$licenses/"
 cp "$source_dir/cmake/dependencies/Boost-Locale-1.89-CMake.patch" "$licenses/"
-cp "$source_dir/AURORA-SOURCE.txt" "$licenses/SOURCE.txt"
+cp "$manifest" "$licenses/SOURCE.txt"
 
 /usr/bin/codesign --force --deep --sign - "$helper"
 /usr/bin/codesign --verify --deep --strict "$helper"

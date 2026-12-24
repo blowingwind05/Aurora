@@ -1,6 +1,6 @@
 # Aurora 跨端共享代码
 
-[moonlight-common-c](moonlight-common-c) 是四端主控共用的独立串流库，包含 ENet 子模块。运行 `git submodule update --init --recursive -- shared/moonlight-common-c` 即可检出。Android 和 iOS 使用本目录的源码，Windows 和 macOS 从同一提交准备构建副本。更新时只需在主仓更新这个子模块指针。
+四端主控共用 [moonlight-common-c](moonlight-common-c) 及其内含的 [ENet](moonlight-common-c/enet)。两者的源码直接在主仓维护。Android 和 iOS 使用本目录的源码，Windows 和 macOS 从这里准备[构建副本](../engine/README.md)。
 
 `shared/` 是跨端源码目录。CMake 将 `protocol/` 和 `session/` 编译为 **AuroraCore** 静态库，调用方链接 `Aurora::Shared`。SwiftPM 和 qmake 使用同一份源文件。Go 节点单独构建，用户无需再安装共享库。
 
@@ -29,7 +29,7 @@
 
 ## 调用方式
 
-在仓库根目录可单独编译并验证共享核心。只需要 C11、C++17 和 CMake，不需要 Qt、移动端 SDK 或引擎子模块。
+在仓库根目录可单独编译并验证共享核心。只需要 C11、C++17 和 CMake，不需要 Qt、移动端 SDK 或桌面引擎。
 
 ```sh
 cmake -S shared -B desktop/obj/shared-tests -DBUILD_TESTING=ON

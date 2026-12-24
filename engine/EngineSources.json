@@ -2,11 +2,84 @@
   "moonlight": {
     "upstreamRepository": "https://github.com/moonlight-stream/moonlight-qt.git",
     "upstreamRelease": "v6.0.0",
-    "upstreamRevision": "e7a2d9f44d7b43fe7f6d2e0f08bf55b7cca48818"
+    "upstreamRevision": "e7a2d9f44d7b43fe7f6d2e0f08bf55b7cca48818",
+    "dependencies": {
+      "app/SDL_GameControllerDB": {
+        "repository": "https://github.com/gabomdq/SDL_GameControllerDB.git",
+        "revision": "e5a5fa2ac6e645d72c619ea99520a3a4586ee005"
+      },
+      "h264bitstream/h264bitstream": {
+        "repository": "https://github.com/aizvorski/h264bitstream.git",
+        "revision": "34f3c58afa3c47b6cf0a49308a68cbf89c5e0bff"
+      },
+      "libs": {
+        "repository": "https://github.com/cgutman/moonlight-qt-prebuilts.git",
+        "revision": "76d8d4fc9c511e5ac36b183ae8c836b4db2fe475"
+      },
+      "soundio/libsoundio": {
+        "repository": "https://github.com/cgutman/libsoundio.git",
+        "revision": "34bbab80bd4034ba5080921b6ba6d61314126310"
+      }
+    },
+    "importedRevision": "2805a6e99fd5093c7be13eeca15b1cd3b5c93203"
   },
   "sunshine": {
     "upstreamRepository": "https://github.com/SunshineStream/Sunshine.git",
     "upstreamRelease": "v2026.914.233613",
-    "upstreamRevision": "63d35f702ee9e362e43263742981836ec0710384"
+    "upstreamRevision": "63d35f702ee9e362e43263742981836ec0710384",
+    "dependencies": {
+      "third-party/Simple-Web-Server": {
+        "repository": "https://github.com/LizardByte-infrastructure/Simple-Web-Server.git",
+        "revision": "546895a93a29062bb178367b46c7afb72da9881e"
+      },
+      "third-party/TPCircularBuffer": {
+        "repository": "https://github.com/michaeltyson/TPCircularBuffer.git",
+        "revision": "cc520397504bb72bc6df79ff03eb72988a6dc50d"
+      },
+      "third-party/ViGEmClient": {
+        "repository": "https://github.com/LizardByte/Virtual-Gamepad-Emulation-Client.git",
+        "revision": "8d71f6740ffff4671cdadbca255ce528e3cd3fef"
+      },
+      "third-party/build-deps": {
+        "repository": "https://github.com/LizardByte/build-deps.git",
+        "revision": "a1fe2841cbc0d8c4501a1006d2d1cb88f219cc8c"
+      },
+      "third-party/libdisplaydevice": {
+        "repository": "https://github.com/LizardByte/libdisplaydevice.git",
+        "revision": "6e9722f89103320c948dc1199066c9e17a69e88a"
+      },
+      "third-party/libvirtualhid": {
+        "repository": "https://github.com/LizardByte/libvirtualhid.git",
+        "revision": "53e1a949fc0784af716b782ddfa6c647cafd1f05"
+      },
+      "third-party/lizardbyte-common": {
+        "repository": "https://github.com/LizardByte/lizardbyte-common.git",
+        "revision": "f9d91e1d29b7473f58e43acde4579da4e56c4abe"
+      },
+      "third-party/moonlight-common-c": {
+        "repository": "https://github.com/moonlight-stream/moonlight-common-c.git",
+        "revision": "62e066388f1a1b133e0bee947b9a374311a3354b"
+      },
+      "third-party/moonlight-common-c/enet": {
+        "repository": "https://github.com/cgutman/enet.git",
+        "revision": "aca87840b57f045a1f7f9299e4b1b9b8e2a5e2f1"
+      },
+      "third-party/moonlight-common-c/nanors": {
+        "repository": "https://github.com/sleepybishop/nanors.git",
+        "revision": "b1e3c22ca0cdc0bb83e3cd6ed1a2fc77869ed99a"
+      },
+      "third-party/nvapi": {
+        "repository": "https://github.com/NVIDIA/nvapi.git",
+        "revision": "cd6918f60b3c9a0476fdfe7e89bb32330602049d"
+      }
+    },
+    "importedRevision": "7d1c8e8aa1cfd4f9f21d8c53b092d12cfa0816e7",
+    "libvirtualhidImportedRevision": "aff65a6978d96c203cf0a01d034fbdee3531c684"
+  },
+  "common": {
+    "upstreamRepository": "https://github.com/moonlight-stream/moonlight-common-c.git",
+    "enetRepository": "https://github.com/cgutman/enet.git",
+    "enetRevision": "9e1cfe280aa2ae1aab9f5750ac5974d42ad9e480",
+    "importedRevision": "1ecb70bb3b1abd390d7428ff6678d7720e5c6249"
   }
 }

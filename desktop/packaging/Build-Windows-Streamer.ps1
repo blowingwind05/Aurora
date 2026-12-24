@@ -1,8 +1,7 @@
 #Requires -Version 7.3
 
 param(
-    [string] $Qmake = 'qmake',
-    [string] $SourceDirectory
+    [string] $Qmake = 'qmake'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,10 +43,8 @@ $deploy = Join-Path $work 'Streamer'
 $null = New-Item -ItemType Directory -Force -Path $build, $deploy
 $source = Join-Path $work 'source'
 $sourceTool = Join-Path (Split-Path -Parent $desktop) 'engine/Prepare-EngineSource.py'
-$sourceArgs = @('checkout', 'moonlight', 'windows', $source)
-if ($SourceDirectory) { $sourceArgs += @('--origin', $SourceDirectory) }
-& python $sourceTool @sourceArgs
-if ($LASTEXITCODE -ne 0) { throw 'Preparing the Moonlight fork failed.' }
+& python $sourceTool checkout moonlight windows $source
+if ($LASTEXITCODE -ne 0) { throw 'Preparing the Moonlight sources failed.' }
 $codecTool = Join-Path $PSScriptRoot 'WindowsStreamerDeps.py'
 & python $codecTool stage $source | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Preparing the pinned Windows FFmpeg dependencies failed.' }

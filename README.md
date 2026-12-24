@@ -136,7 +136,7 @@ Aurora/
 
 ## 许可
 
-Aurora 源码基于 [GPL-3.0-only](LICENSE) 发布。随包分发的第三方组件保留各自的许可证与源码记录，见 [第三方声明](THIRD-PARTY-NOTICES.txt)。
+Aurora 自有源码基于 [GPL-3.0-only](LICENSE) 发布。[主仓中的引擎源码](engine/README.md)和随包分发的第三方组件保留各自的许可证与源码记录，见 [第三方声明](THIRD-PARTY-NOTICES.txt)。
 
 ## 素材说明
 

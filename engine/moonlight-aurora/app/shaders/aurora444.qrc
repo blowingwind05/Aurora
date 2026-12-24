@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/data">
+        <file>d3d11_ayuv_pixel.fxc</file>
+        <file>d3d11_y410_pixel.fxc</file>
+    </qresource>
+</RCC>

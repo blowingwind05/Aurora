@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Fetch a locked Aurora engine build tree and record its source provenance."""
+"""Assemble a local Aurora engine build tree and record its source provenance."""
 
 import argparse
 import json
@@ -17,20 +17,46 @@ REPOSITORY = HERE.parent
 METADATA = HERE / "EngineSources.json"
 
 
-def engine_submodule(component, git):
+COMPONENTS = {
+    "moonlight": "engine/moonlight-aurora",
+    "sunshine": "engine/sunshine-aurora",
+    "common": "shared/moonlight-common-c",
+}
+REPO_URL = "https://github.com/blowingwind05/Aurora.git"
+
+
+def source_tree(component, git):
+    """Identify the local sources, including edits made between commits."""
+    relative = COMPONENTS[component]
     command = [git, "-C", str(REPOSITORY)]
-    key = f"submodule.{component}"
-    config = [*command, "config", "--file", ".gitmodules", "--get"]
-    relative = subprocess.check_output([*config, f"{key}.path"], encoding="utf-8").strip()
-    repository = subprocess.check_output([*config, f"{key}.url"], encoding="utf-8").strip()
-    entries = subprocess.check_output([*command, "ls-files", "--stage", "--", relative],
-                                      encoding="utf-8").splitlines()
-    if len(entries) != 1:
-        raise RuntimeError(f"Expected one Git submodule entry at {relative}")
-    mode, revision, stage = entries[0].split("\t", 1)[0].split()
-    if mode != "160000" or stage != "0":
-        raise RuntimeError(f"Resolve the Git submodule entry for {relative} before building")
-    return REPOSITORY / relative, repository, revision
+    if not subprocess.check_output([*command, "status", "--porcelain", "--", relative]):
+        return subprocess.check_output([*command, "rev-parse", "HEAD:" + relative], text=True).strip()
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / "index"))
+        staged = subprocess.check_output([*command, "ls-files", "--stage", "-z", "--", relative])
+        subprocess.run([*command, "update-index", "-z", "--index-info"], input=staged, env=env, check=True)
+        subprocess.run([*command, "-c", "core.safecrlf=false", "add", "-A", "--", relative], env=env, check=True)
+        return subprocess.check_output([*command, "write-tree", "--prefix=" + relative + "/"],
+                                       env=env, text=True).strip()
+
+
+def source_fields(component, git):
+    fields = {"Repository": REPO_URL, "Revision": source_tree(component, git)}
+    if component == "moonlight":
+        fields["Common C repository"] = REPO_URL
+        fields["Common C revision"] = source_tree("common", git)
+    return fields
+
+
+def copy_sources(component, target, git):
+    base = REPOSITORY / COMPONENTS[component]
+    paths = subprocess.check_output(
+        [git, "-C", str(base), "ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+    for name in paths.decode("utf-8").split("\0"):
+        if name and (base / name).is_file():
+            dest = target / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(base / name, dest)
 
 
 def stage_runtime(component, source):
@@ -68,69 +94,28 @@ def stage_runtime(component, source):
             shutil.copyfile(path, directory / path.name)
 
 
-def checkout_pinned(component, source, git, environment, origin=None):
-    local_checkout, repository, locked_revision = engine_submodule(component, git)
-    if not origin and (local_checkout / ".git").exists():
-        has_revision = subprocess.run(
-            [git, "-C", str(local_checkout), "cat-file", "-e", f"{locked_revision}^{{commit}}"],
-            env=environment, capture_output=True, check=False,
-        )
-        if has_revision.returncode == 0:
-            origin = local_checkout
-
-    source.mkdir(parents=True)
-    command = [git, "-C", str(source), "-c", "core.longpaths=true",
-               "-c", "core.autocrlf=false", "-c", "credential.helper=",
-               "-c", "submodule.recurse=false"]
-    subprocess.run([*command, "init", "--quiet"], env=environment, check=True)
-    subprocess.run([*command, "remote", "add", "origin", repository],
-                   env=environment, check=True)
-    subprocess.run([*command, "fetch", "--quiet", "--no-tags", "--depth=1",
-                    str(origin) if origin else "origin", locked_revision], env=environment, check=True)
-    subprocess.run([*command, "checkout", "--quiet", "--detach", "FETCH_HEAD"],
-                   env=environment, check=True)
-    revision = subprocess.check_output([*command, "rev-parse", "HEAD"],
-                                       encoding="ascii", env=environment).strip()
-    if revision != locked_revision:
-        raise RuntimeError(f"Unexpected {component} revision {revision}")
-
-    return repository, revision
-
-
-def checkout(component, platform, source, git, origin):
+def checkout(component, platform, source, git):
     metadata = json.loads(METADATA.read_text(encoding="utf-8"))[component]
-    environment = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    # The parent index selects the revision. Each component checkout owns its index.
-    environment.pop("GIT_INDEX_FILE", None)
-    repository, revision = checkout_pinned(component, source, git, environment, origin)
-    common = source / "shared/moonlight-common-c"
-    client_sources = []
-    if component == "moonlight":
-        url, commit = checkout_pinned("moonlight-common-c", common, git, environment)
-        client_sources = [f"Common C repository: {url}", f"Common C revision: {commit}"]
-
+    fields = source_fields(component, git)
+    fields["Aurora commit"] = subprocess.check_output(
+        [git, "-C", str(REPOSITORY), "rev-parse", "HEAD"], text=True).strip()
+    source.mkdir(parents=True)
     subprocess.run([sys.executable, str(HERE / "Initialize-BuildSubmodules.py"),
-                    component, platform, str(source), "--git", git], env=environment, check=True)
-
-    stage_runtime(component, source)
+                    component, platform, str(source), "--git", git],
+                   env=dict(os.environ, GIT_TERMINAL_PROMPT="0"), check=True)
+    # The host's libvirtualhid files overlay the official checkout at the same paths.
+    copy_sources(component, source, git)
     if component == "moonlight":
-        enet = subprocess.check_output([git, "-C", str(common / "enet"), "rev-parse", "HEAD"],
-                                       encoding="ascii", env=environment).strip()
-        client_sources.append(f"ENet revision: {enet}")
-    submodules = subprocess.check_output([git, "-C", str(source), "submodule", "status", "--recursive"],
-                                         encoding="utf-8", env=environment)
-    checked_out = [line for line in submodules.splitlines() if line.startswith(" ")]
+        copy_sources("common", source / COMPONENTS["common"], git)
+    stage_runtime(component, source)
+    dependencies = [f"{path}: {pin['revision']}" for path, pin in metadata["dependencies"].items()
+                    if (source / path / ".git").exists()]
     (source / "AURORA-SOURCE.txt").write_text("\n".join([
-        f"Repository: {repository}",
-        f"Revision: {revision}",
-        *client_sources,
+        *(f"{key}: {value}" for key, value in fields.items()),
         f"Upstream repository: {metadata['upstreamRepository']}",
         f"Upstream release: {metadata['upstreamRelease']}",
         f"Upstream revision: {metadata['upstreamRevision']}",
-        "",
-        "Submodules:",
-        *checked_out,
-        "",
+        "", "Dependencies:", *dependencies, "",
     ]), encoding="utf-8")
 
 
@@ -149,17 +134,12 @@ def publish_index(index, source):
 
 
 def verify_manifest(component, manifest, git):
-    _, repository, revision = engine_submodule(component, git)
     lines = manifest.read_text(encoding="utf-8").splitlines()
-    fields = {"Repository: ": repository, "Revision: ": revision}
-    if component == "moonlight":
-        _, url, commit = engine_submodule("moonlight-common-c", git)
-        fields.update({"Common C repository: ": url, "Common C revision: ": commit})
-    for key, expected in fields.items():
-        values = [line[len(key):] for line in lines if line.startswith(key)]
-        if values != [expected]:
-            raise RuntimeError(f"{manifest}: expected exactly one {key}{expected} from the Aurora submodule")
-    print(f"{component}: verified {revision}")
+    fields = source_fields(component, git)
+    for key, value in fields.items():
+        if [line for line in lines if line.startswith(key + ": ")] != [f"{key}: {value}"]:
+            raise RuntimeError(f"{manifest}: expected exactly one {key}: {value}")
+    print(f"{component}: verified {fields['Revision']}")
 
 
 def main():
@@ -170,19 +150,17 @@ def main():
     prepare.add_argument("platform", choices=("windows", "macos"))
     prepare.add_argument("source", type=Path)
     prepare.add_argument("--git", default="git")
-    prepare.add_argument("--origin", type=Path, help="Checkout containing the exact locked revision")
     index = actions.add_parser("index")
     index.add_argument("index", type=Path)
     index.add_argument("source", type=Path)
-    verify = actions.add_parser("verify", help="Verify a deployed engine's source manifest against the Git submodule")
+    verify = actions.add_parser("verify", help="Verify a deployed engine's source manifest against the source tree")
     verify.add_argument("component", choices=("moonlight", "sunshine"))
     verify.add_argument("manifest", type=Path)
     verify.add_argument("--git", default="git")
     args = parser.parse_args()
 
     if args.action == "checkout":
-        checkout(args.component, args.platform, args.source.resolve(), args.git,
-                 args.origin.resolve(strict=True) if args.origin else None)
+        checkout(args.component, args.platform, args.source.resolve(), args.git)
     elif args.action == "index":
         publish_index(args.index.resolve(), args.source.resolve(strict=True))
     else:

@@ -14,14 +14,7 @@
 
 ## 检出源码
 
-请基于最新的主分支开发。克隆主仓后，初始化两个媒体引擎子模块。
-
-```sh
-git submodule update --init -- engine/moonlight-aurora engine/sunshine-aurora
-git submodule update --init --recursive -- shared/moonlight-common-c
-```
-
-发布构建从主仓索引读取锁定的子模块提交，并按平台拉取嵌套依赖。源码副本位置与排错方式见[子模块与构建副本](engine/README.md)。
+请基于最新的主分支开发。克隆 Aurora 即包含两个桌面引擎、四端共用的 Common C 和 ENet，直接在主仓修改和提交。桌面构建按平台获取外部依赖，并在构建副本中应用 libvirtualhid 的本地修改，详见[源码归属与构建副本](engine/README.md)。
 
 ## 本地构建
 
@@ -88,7 +81,7 @@ GitHub Actions 在 `main` 上读取同名仓库变量，并通过 `AURORA_MAC_SI
 | [desktop/runtime/stream/session-control](desktop/runtime/stream/session-control) | Windows 与 macOS 共用的 `SessionControlCore` 会话控制状态机 |
 | [desktop/runtime](desktop/runtime) | `AuroraStream` / `AuroraHost` 第一方入口与 Windows UIAccess 隐私遮罩 |
 | [desktop/packaging](desktop/packaging) | Windows / macOS 构建、打包、安装器与校验脚本 |
-| [engine](engine) | `moonlight-aurora`、`sunshine-aurora` 子模块与构建源码准备 |
+| [engine](engine) | `moonlight-aurora`、`sunshine-aurora` 源码、依赖清单与构建脚本 |
 | [desktop/CMakeLists.txt](desktop/CMakeLists.txt) | 桌面主程序统一 CMake 入口 |
 | [tests/qt-ui](tests/qt-ui) | Qt Quick 页面与交互回归测试 |
 
@@ -124,6 +117,6 @@ python ./tests/Check-NativeDesktopPackage.py ./dist/Aurora-0.8-source-integrated
 - 打包后冒烟探针：运行 `Aurora --check-native` 验证 QML 加载、进程内请求和退出路径
 
 提交 PR 前请确认：
-- **子模块更新顺序正确**：改了嵌套依赖或引擎 fork 时，先提交并推送最深层依赖，再推引擎 fork，最后更新主仓子模块指针，并核对随包许可证与 `EngineSources.json`。
+- **依赖与许可**：更新外部引擎依赖时，同步修改 [EngineSources.json](engine/EngineSources.json) 中对应的仓库和提交，核对第三方声明及随包许可证。
 - **关键链路实测通过**：涉及建连、选路、切屏、画质热调或隐私屏保的改动，在两台真机上走完首次配对、重连、局域网/Tailscale 选路和重启恢复。
 - **改动聚焦**：保持 PR 范围清晰，附带简短的测试记录或截图说明。

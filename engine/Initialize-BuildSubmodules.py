@@ -1,81 +1,62 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Check out only the Git submodules used by Aurora's runtime builds."""
+"""Prepare pinned external dependencies in a disposable desktop build tree."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
 import subprocess
 
-
-SUNSHINE_COMMON = "third-party/moonlight-common-c"
-LIZARDBYTE_COMMON = "third-party/lizardbyte-common"
-VIRTUAL_HID = "third-party/libvirtualhid"
-
-MOONLIGHT = (
-    "app/SDL_GameControllerDB",
-    "h264bitstream/h264bitstream",
-    "libs",
-    "soundio/libsoundio",
-)
-
-SUNSHINE = (
-    "third-party/Simple-Web-Server",
-    "third-party/build-deps",
-    "third-party/libdisplaydevice",
-    VIRTUAL_HID,
-    LIZARDBYTE_COMMON,
-    SUNSHINE_COMMON,
-)
-
-SUNSHINE_PLATFORM = {
-    "windows": ("third-party/ViGEmClient", "third-party/nvapi"),
-    "macos": ("third-party/TPCircularBuffer",),
+HERE = Path(__file__).resolve().parent
+PLATFORMS = {
+    "third-party/ViGEmClient": "windows",
+    "third-party/nvapi": "windows",
+    "third-party/TPCircularBuffer": "macos",
 }
 
 
-def initialize(git, source, paths):
-    command = [
-        git, "-C", str(source), "-c", "core.longpaths=true",
-        "-c", "credential.helper=", "-c", "submodule.recurse=false",
-    ]
-    subprocess.run(
-        [*command, "submodule", "update", "--init", "--checkout", "--depth", "1",
-         "--jobs", "8", "--", *paths],
-        check=True,
-    )
-    status = subprocess.check_output(
-        [*command, "submodule", "status", "--", *paths], encoding="utf-8"
-    ).splitlines()
-    if len(status) != len(paths) or any(not entry.startswith(" ") for entry in status):
-        raise RuntimeError(f"Submodules do not match the pinned commits in {source}")
-
-
-def pinned_revision(git, source, submodule):
-    return subprocess.check_output(
-        [git, "-C", str(source), "rev-parse", "--verify", f"HEAD:{submodule}"],
-        encoding="utf-8",
-    ).strip()
+def initialize(git, source, component, relative, pin):
+    target = source / relative
+    revision = pin["revision"]
+    cache = HERE.parent / ".local/cache/engine" / component / (target.name + ".git")
+    command = [git, "-c", "core.longpaths=true", "-c", "core.autocrlf=false",
+               "-c", "credential.helper=", "-c", "submodule.recurse=false"]
+    local = [*command, "-C", str(target)]
+    origin = "origin"
+    if cache.is_dir() and subprocess.run(
+            [git, "-C", str(cache), "cat-file", "-e", revision + "^{commit}"],
+            capture_output=True).returncode == 0:
+        origin = str(cache)
+    subprocess.run([*command, "init", "--quiet", str(target)], check=True)
+    subprocess.run([*local, "remote", "add", "origin", pin["repository"]], check=True)
+    subprocess.run([*local, "fetch", "--quiet", "--no-tags", "--depth=1",
+                    origin, revision], check=True)
+    subprocess.run([*local, "checkout", "--quiet", "--detach", revision], check=True)
+    if subprocess.check_output([*local, "rev-parse", "HEAD"], text=True).strip() != revision:
+        raise RuntimeError(f"Unexpected revision for {relative}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("component", choices=("moonlight", "sunshine"))
-    parser.add_argument("platform", choices=SUNSHINE_PLATFORM)
+    parser.add_argument("platform", choices=("windows", "macos"))
     parser.add_argument("source", type=Path)
-    parser.add_argument("--git", default="git", help="Git executable used by the build")
+    parser.add_argument("--git", default="git")
     args = parser.parse_args()
-
-    if args.component == "moonlight":
-        initialize(args.git, args.source, MOONLIGHT)
-        initialize(args.git, args.source / "shared/moonlight-common-c", ("enet",))
-    else:
-        initialize(args.git, args.source, SUNSHINE + SUNSHINE_PLATFORM[args.platform])
-        initialize(args.git, args.source / SUNSHINE_COMMON, ("enet", "nanors"))
-        if args.platform == "windows":
-            host_revision = pinned_revision(args.git, args.source, LIZARDBYTE_COMMON)
-            hid_revision = pinned_revision(args.git, args.source / VIRTUAL_HID, LIZARDBYTE_COMMON)
-            if host_revision != hid_revision:
-                raise RuntimeError("Sunshine and libvirtualhid pin different lizardbyte-common revisions")
+    pins = json.loads((HERE / "EngineSources.json").read_text(encoding="utf-8"))[args.component]["dependencies"]
+    # Sunshine's Common C must exist before its ENet and nanors checkouts.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        jobs = {}
+        for relative, pin in sorted(pins.items()):
+            if PLATFORMS.get(relative, args.platform) != args.platform:
+                continue
+            parent = relative.rpartition("/")[0]
+            if parent in jobs:
+                jobs[parent].result()
+            jobs[relative] = pool.submit(initialize, args.git, args.source, args.component, relative, pin)
+        for job in jobs.values():
+            job.result()
 
 
 if __name__ == "__main__":

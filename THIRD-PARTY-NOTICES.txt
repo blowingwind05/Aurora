@@ -113,11 +113,27 @@ Tailscale logo (nine-dot SVG from the Aurora Visual Design prototype)
 https://tailscale.com/press
 
 
-Sunshine host integration (source-built Windows and macOS component)
+Streaming sources maintained in the Aurora repository
+Moonlight Qt v6.0.0 (engine/moonlight-aurora/LICENSE, GNU GPL v3)
+https://github.com/moonlight-stream/moonlight-qt/tree/v6.0.0
+Moonlight Common C (shared/moonlight-common-c/LICENSE.txt, GNU GPL v3)
+ENet (shared/moonlight-common-c/enet/LICENSE, MIT)
+Sunshine v2026.914.233613 (engine/sunshine-aurora/LICENSE, GNU GPL v3)
 https://github.com/SunshineStream/Sunshine/tree/v2026.914.233613
-Sunshine and its dependencies retain their upstream licenses. The build records the
-upstream revision, bundled license files and Aurora's patches in Components/Host/licenses
-on Windows and AuroraHost.app/Contents/Resources/licenses on macOS.
+
+libvirtualhid (https://github.com/LizardByte/libvirtualhid, revision 53e1a949)
+Aurora tracks only 10 modified files and LICENSES/ under
+engine/sunshine-aurora/third-party/libvirtualhid/. The build fetches the
+upstream baseline and overlays those files in the build copy.
+See LICENSES/license-map.md in that directory for the MIT License and
+LizardByte Source-Available License 1.0 assignments by path and artifact.
+
+These sources and external dependencies retain their respective licenses
+and copyright notices. engine/EngineSources.json records upstream baselines
+and pins external engine dependencies. Each desktop engine's SOURCE.txt
+identifies its source tree (Revision) and the Aurora commit.
+Sunshine license files are in Components/Host/licenses on Windows and
+AuroraHost.app/Contents/Resources/licenses on macOS.
 
 Tailscale tsnet networking integration (source-built Windows and macOS component)
 https://github.com/tailscale/tailscale/tree/v1.104.7

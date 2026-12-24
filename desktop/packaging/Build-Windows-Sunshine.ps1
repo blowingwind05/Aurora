@@ -2,7 +2,6 @@
 
 param(
     [string] $Msys2Root = 'C:\msys64',
-    [string] $SourceDirectory,
     [string] $WorkDirectory
 )
 
@@ -45,11 +44,8 @@ $stage = Join-Path $work 'stage'
 $deploy = Join-Path $work 'Sunshine'
 $null = New-Item -ItemType Directory -Force -Path $work
 
-
 $engine = (Get-Content -LiteralPath (Join-Path (Split-Path -Parent $desktop) 'engine/EngineSources.json') -Raw | ConvertFrom-Json).sunshine
 $sourceTool = Join-Path (Split-Path -Parent $desktop) 'engine/Prepare-EngineSource.py'
-$sourceArgs = @('checkout', 'sunshine', 'windows', $source, '--git', $git)
-if ($SourceDirectory) { $sourceArgs += @('--origin', $SourceDirectory) }
 $virtualHid = Join-Path $source 'third-party/libvirtualhid'
 $environment = @{
     PATH = "$ucrtBin;$(Join-Path $Msys2Root 'usr/bin');$env:PATH"
@@ -65,11 +61,13 @@ foreach ($name in $environment.Keys) {
     [Environment]::SetEnvironmentVariable($name, $environment[$name])
 }
 try {
-    & python $sourceTool @sourceArgs
-    if ($LASTEXITCODE -ne 0) { throw 'Preparing the Sunshine fork failed.' }
-    $sourceRevision = & $git -C $source rev-parse HEAD
-    if ($LASTEXITCODE -ne 0 -or -not $sourceRevision) { throw 'Reading the Sunshine source revision failed.' }
-    $env:COMMIT = $sourceRevision.Trim()
+    & python $sourceTool checkout sunshine windows $source --git $git
+    if ($LASTEXITCODE -ne 0) { throw 'Preparing the Sunshine sources failed.' }
+    $manifest = Get-Content -LiteralPath (Join-Path $source 'AURORA-SOURCE.txt') -Raw
+    if ($manifest -cnotmatch '(?m)^Aurora commit: ([0-9a-f]{40})\r?$') {
+        throw 'Missing or invalid Aurora commit in the Sunshine source manifest.'
+    }
+    $env:COMMIT = $Matches[1]
     $entrySources = Get-ChildItem -LiteralPath (Join-Path $desktop 'runtime/host') -File -Filter 'AuroraHost*'
     Copy-Item -LiteralPath @($entrySources.FullName) -Destination (Join-Path $source 'src')
     Copy-Item -LiteralPath (Join-Path $desktop 'Assets/Aurora.ico') -Destination (Join-Path $source 'sunshine.ico') -Force

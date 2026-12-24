@@ -4,15 +4,15 @@
 
 Windows 和 macOS 共用 [AuroraHost 入口](../runtime/README.md)，由它读取启动凭据和监听停止信号，再调用 Sunshine 的托管运行接口。
 
-可从[上游源码阅读入口](../../engine/README.md)查看各平台的完整源码和固定提交。两个平台共用 [AuroraHostShared.cmake](../runtime/host/AuroraHostShared.cmake) 引入身份、码率、显示器和会话控制的[协议实现](../../shared/README.md)。宿主的[码率状态机](../runtime/host/VideoBitrateControl.h)在 Aurora 仓库内维护，由构建送入 Sunshine 源码树。
+从[主仓 Sunshine 源码](../../engine/sunshine-aurora)准备[构建副本](../../engine/README.md)，在副本中将本地修改覆盖到 libvirtualhid 官方基线 `53e1a949`。两个平台共用 [AuroraHostShared.cmake](../runtime/host/AuroraHostShared.cmake) 引入身份、码率、显示器和会话控制的[协议实现](../../shared/README.md)。宿主的[码率状态机](../runtime/host/VideoBitrateControl.h)在 Aurora 仓库内维护，由构建送入 Sunshine 源码树。
 
 ## 版本口径
 
-下文的 Windows 打包命令以主仓 `ede08495` 为可重放基线。它固定 Sunshine `1d1e55d` 和 Moonlight `f89e322`。是否已经发布，以发行渠道的记录、包内 `SOURCE.txt` 和校验值为准。本次可读资料未确认最新已发布 Windows 制品的版本或提交。当前 Windows 本地 VDD 候选仍待完整安装器验收。 [引擎固定提交与源码记录](../../engine/README.md)
+核对 Windows 制品时，以发行记录、包内 `SOURCE.txt` 和校验值为准。当前 Windows 本地 VDD 候选仍待完整安装器验收。
 
 ## Windows
 
-Windows 宿主从 [Sunshine v2026.914.233613](https://github.com/SunshineStream/Sunshine/tree/v2026.914.233613) 的 Aurora fork 锁定提交编译。极光复用 Sunshine 的采集、编码、输入及配对实现。托管入口由极光指定用户配置目录和退出事件，并将 HTTPS 管理端口限制在本机回环地址。
+Windows 宿主的上游基线为 [Sunshine v2026.914.233613](https://github.com/SunshineStream/Sunshine/tree/v2026.914.233613)。极光复用 Sunshine 的采集、编码、输入及配对实现。托管入口由极光指定用户配置目录和退出事件，并将 HTTPS 管理端口限制在本机回环地址。
 
 Windows x64 构建使用 [Sunshine 上游的 MSYS2 UCRT64 依赖](https://github.com/SunshineStream/Sunshine/blob/v2026.914.233613/.github/workflows/ci-windows.yml)、Git 和 PowerShell 7。宿主编译和打包只包含采集所需的资源与极光调用的本机管理接口；托盘和设置界面由极光提供。
 
