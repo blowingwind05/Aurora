@@ -100,7 +100,7 @@ class Mirror:
         self.token = token
 
     def api(self, path, data=None, method=None):
-        req = Request(self.base + path, method=method, headers={"Content-Type": "application/json"},
+        req = Request(self.base + path, method=method, headers={"Content-Type": "application/json", "Accept": "application/json"},
                       data=json.dumps(data).encode() if data is not None else None)
         req.add_unredirected_header("Authorization", "Bearer " + self.token)
         with urlopen(req, timeout=90) as response:
@@ -162,6 +162,9 @@ class Mirror:
                                    "draft": True, "make_latest": "false"})
         check(target["tag_name"] == tag and not target["prerelease"], "Unexpected CNB release")
         rid = "/" + str(target["id"])
+        notes = {"name": source["name"] or tag, "body": source["body"] or ""}
+        if any((target.get(k) or "") != v for k, v in notes.items()):
+            self.api(rid, notes, "PATCH")
         existing = {a["name"]: a for a in target.get("assets") or []}
         if "latest.json" not in files:
             for key in ("latest.json", "macos-arm64.xml", "macos-x64.xml"):

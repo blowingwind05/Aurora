@@ -2,7 +2,7 @@ name: Sync CNB release
 
 on:
   release:
-    types: [published]
+    types: [published, edited]
   push:
     branches: [main]
     paths: ['updates/latest.json', 'updates/macos-*.xml']
@@ -25,7 +25,7 @@ jobs:
     if: >-
       (vars.CNB_REPO != '' || inputs.dry_run) &&
       (github.ref == 'refs/heads/main' ||
-       (github.event_name == 'release' && !github.event.release.prerelease))
+       (github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

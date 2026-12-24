@@ -53,6 +53,11 @@ class SyncTests(unittest.TestCase):
         self.sync(target, dict(target, assets=[self.asset, dict(self.asset, name=feed.name)]), self.source)
         self.mirror.upload.assert_called_once_with("/42", feed)
 
+    def test_edited_notes(self):
+        self.sync(dict(self.target, draft=False, assets=[self.asset], body="old"), None, self.source)
+        self.assertEqual(self.mirror.api.call_args_list[1].args, ("/42", {"name": "test", "body": ""}, "PATCH"))
+        self.mirror.upload.assert_not_called()
+
     def test_conflict(self):
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             self.sync(dict(self.target, assets=[dict(self.asset, hash_value="bad")]))
