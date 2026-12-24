@@ -14,6 +14,7 @@
 #include <QScopeGuard>
 #elif defined(Q_OS_MACOS)
 #import <AppKit/NSPasteboard.h>
+#import <AppKit/NSPasteboardItem.h>
 #endif
 
 namespace Aurora::Session {

@@ -13,6 +13,7 @@ import (
 
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
+	"tailscale.com/tstime/mono"
 )
 
 type pathClient interface {
@@ -27,7 +28,7 @@ type pathTarget struct {
 }
 
 // A diagnostics read must never refresh the authorization snapshot or retire leases.
-func (t pathTarget) activePeer(s *ipnstate.Status) *ipnstate.PeerStatus {
+func (t pathTarget) activePeer(s *ipnstate.Status, now mono.Time) *ipnstate.PeerStatus {
 	if s == nil || t.Self == "" || t.PeerID == "" || !t.Address.IsValid() {
 		return nil
 	}
@@ -41,7 +42,9 @@ func (t pathTarget) activePeer(s *ipnstate.Status) *ipnstate.PeerStatus {
 			continue
 		}
 		// Active can remain true for two minutes after traffic stops.
-		age := time.Since(p.LastWrite)
+		// Embedded magicsock exports lastSendExt.WallTime(). Its process-local
+		// clock can lag system time after Android suspend or a clock change.
+		age := now.WallTime().Sub(p.LastWrite)
 		if found != nil || !p.Active || age < -time.Second || age >= 8*time.Second || !slices.Contains(p.TailscaleIPs, t.Address) {
 			return nil
 		}
@@ -114,7 +117,7 @@ func (target pathTarget) observe(parent context.Context, client pathClient) stri
 	if err != nil {
 		return "unknown"
 	}
-	p := target.activePeer(status)
+	p := target.activePeer(status, mono.Now())
 	if p == nil {
 		return "unknown"
 	}
@@ -131,7 +134,7 @@ func (target pathTarget) observe(parent context.Context, client pathClient) stri
 	if err != nil || ctx.Err() != nil {
 		return "unknown"
 	}
-	p = target.activePeer(status)
+	p = target.activePeer(status, mono.Now())
 	if p == nil {
 		return "unknown"
 	}

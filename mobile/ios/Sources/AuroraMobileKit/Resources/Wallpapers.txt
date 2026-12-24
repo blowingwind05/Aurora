@@ -1,0 +1,57 @@
+Aurora 内置壁纸 / Bundled wallpapers
+====================================
+照片来自 Wikimedia Commons。程序内的壁纸和文档中的截图均按显示比例取景。
+原图经裁切、缩放和 WebP 转码，部分预览叠加界面和文字。
+照片及其改编版本沿用各自列出的许可。
+
+Photos via Wikimedia Commons. Aurora crops and scales the photographs,
+encodes them as WebP and shows them with interface elements in screenshots.
+Each photograph and its adaptations retain the license listed below.
+
+1. 教会山极光 (mountain-valley.webp)
+   Aurora Borealis activity on top of the Kirkjufell mountain in September 2018.jpg
+   vaidyanathan
+   https://commons.wikimedia.org/wiki/File:Aurora_Borealis_activity_on_top_of_the_Kirkjufell_mountain_in_September_2018.jpg
+   CC BY-SA 4.0  https://creativecommons.org/licenses/by-sa/4.0/
+
+2. 祇园夜巷 (forest-path.webp)
+   Streets of Gion, Kyoto - Gion7708.jpg
+   lumoplank
+   https://commons.wikimedia.org/wiki/File:Streets_of_Gion,_Kyoto_-_Gion7708.jpg
+   CC0 1.0  https://creativecommons.org/publicdomain/zero/1.0/
+
+3. 五渔村海港 (blossom-grove.webp)
+   Vernazza Town Cinque Terre.jpg
+   Federica Cidale
+   https://commons.wikimedia.org/wiki/File:Vernazza_Town_Cinque_Terre.jpg
+   CC BY-SA 4.0  https://creativecommons.org/licenses/by-sa/4.0/
+
+4. 丽江灯火 (ginkgo-lakeside.webp)
+   1 lijiang old town night.jpg
+   chensiyuan
+   https://commons.wikimedia.org/wiki/File:1_lijiang_old_town_night.jpg
+   CC BY-SA 4.0  https://creativecommons.org/licenses/by-sa/4.0/
+
+5. 富士山下 (baikal-piano.webp)
+   Street towards Fuji in Shimoyoshida 3 in Fujiyoshida, Yamanashi, Japan, 2024 May - 3.jpg
+   Simo Räsänen (Ximonic)
+   https://commons.wikimedia.org/wiki/File:Street_towards_Fuji_in_Shimoyoshida_3_in_Fujiyoshida,_Yamanashi,_Japan,_2024_May_-_3.jpg
+   CC BY-SA 4.0  https://creativecommons.org/licenses/by-sa/4.0/
+
+6. 新天鹅堡 (baikal-accordion.webp)
+   Castillo de Neuschwanstein common.jpg
+   Fjpuentes
+   https://commons.wikimedia.org/wiki/File:Castillo_de_Neuschwanstein_common.jpg
+   CC0 1.0  https://creativecommons.org/publicdomain/zero/1.0/
+
+7. 巴黎街头 (sunflower-field.webp)
+   Paris Street scene (42791982090).jpg
+   Ali Sabbagh
+   https://commons.wikimedia.org/wiki/File:Paris_Street_scene_(42791982090).jpg
+   CC0 1.0  https://creativecommons.org/publicdomain/zero/1.0/
+
+8. 圆光寺庭院 (sunset-sky.webp)
+   Enkō-ji in Kyoto Japan04-r.jpg
+   Oilstreet
+   https://commons.wikimedia.org/wiki/File:Enk%C5%8D-ji_in_Kyoto_Japan04-r.jpg
+   CC BY-SA 4.0  https://creativecommons.org/licenses/by-sa/4.0/

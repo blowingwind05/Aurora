@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.protocol
 
+import io.github.blowingwind05.aurora.diagnostics.TraceLog
 import java.net.URI
 import java.net.Proxy
 import java.io.IOException
@@ -49,6 +50,7 @@ internal class SessionSafetyTransport(
                 .callTimeout(2500, TimeUnit.MILLISECONDS)
                 .addNetworkInterceptor { chain ->
                     if (!current() || !started.compareAndSet(false, true)) throw IOException("Inactive security request")
+                    TraceLog.event("safety", "sas_post")
                     chain.proceed(chain.request())
                 }.build()
             val empty = object : RequestBody() {
@@ -68,13 +70,15 @@ internal class SessionSafetyTransport(
                             response.header("Content-Type")?.substringBefore(';')?.trim().equals("text/plain", true) &&
                             body.contentLength() <= 64 && !body.source().request(65))
                             body.bytes().toString(Charsets.US_ASCII) else null
+                        TraceLog.event("safety", "sas_response", "status" to response.code)
                         SasResult.parse(response.code, text)
                     }
                 })
             }
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            TraceLog.fault("safety", "sas_failed", error)
             SasResult.Unknown
         }
     }

@@ -77,6 +77,18 @@ jobs:
           yes | sdkmanager --licenses >/dev/null
           sdkmanager "platform-tools" "platforms;android-36" "platforms;android-37.0" "build-tools;36.0.0" "cmake;3.31.6" "ndk;27.3.13750724"
 
+      # AndroidFFmpeg.cmake prepares each ABI on demand. Keep the signed
+      # release archive and installed files, excluding sources and objects.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .local/cache/android-ffmpeg/ffmpeg-*.tar.xz
+            .local/cache/android-ffmpeg/*/*/public
+            .local/cache/android-ffmpeg/*/*/libavcodec/libavcodec.a
+            .local/cache/android-ffmpeg/*/*/libavutil/libavutil.a
+            .local/cache/android-ffmpeg/*/*/complete
+          key: android-ffmpeg-${{ runner.os }}-ndk27.3.13750724-${{ hashFiles('mobile/android/app/src/main/cpp/AndroidFFmpeg.cmake', 'mobile/android/app/src/main/cpp/build-ffmpeg.sh') }}
+
       - name: Build AuroraTailnet Android Libraries
         run: |
           pwsh -NoProfile -File ./mobile/tailnet/Build-MobileTailnet.ps1 -Runtime host-test -RunTests
@@ -156,7 +168,33 @@ jobs:
           echo "$bin" >> "$GITHUB_PATH"
 
       - name: Build & Test Aurora iOS
+        env:
+          AURORA_IOS_UNSIGNED_DEVICE: "1"
         run: bash ./mobile/ios/Build-iOS.sh
+
+      - name: Verify and package unsigned iOS device test build
+        run: |
+          set -euo pipefail
+          app="mobile/ios/DerivedData/Build/Products/Release-iphoneos/Aurora.app"
+          test -x "$app/Aurora"
+          lipo "$app/Aurora" -verify_arch arm64
+          test "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$app/Info.plist")" = "iPhoneOS"
+          for file in mobile/ios/Sources/AuroraMobileKit/Resources/*.webp mobile/ios/Sources/AuroraMobileKit/Resources/Wallpapers.txt; do
+            target="$(find "$app" -name "$(basename "$file")" -type f -print -quit)"
+            cmp "$file" "$target"
+          done
+          echo "Verified iPhone wallpaper assets and credits"
+          stage="$(mktemp -d)"
+          mkdir -p "$stage/Payload"
+          ditto "$app" "$stage/Payload/Aurora.app"
+          ditto -c -k --keepParent "$stage/Payload" Aurora-iOS-arm64-test-unsigned.ipa
+          unzip -tq Aurora-iOS-arm64-test-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-iOS-arm64-test-unsigned
+          path: Aurora-iOS-arm64-test-unsigned.ipa
+          if-no-files-found: error
 
       - name: Package the ARM64 simulator application
         run: |

@@ -11,7 +11,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # SwiftPM compiles the repository common-c translation units. Verify the
 # linked image too, including Xcode's separate Debug dylib when enabled.
 verify_stream_core() {
-  local app="$SCRIPT_DIR/DerivedData/Build/Products/Debug-$1/Aurora.app"
+  local app="$SCRIPT_DIR/DerivedData/Build/Products/${2:-Debug}-$1/Aurora.app"
   local image
   for image in "$app/Aurora" "$app/Aurora.debug.dylib"; do
     if [[ -f "$image" ]] && LC_ALL=C grep -aFq 'x-ss-video[0].chromaSamplingType' "$image"; then
@@ -56,6 +56,14 @@ if command -v xcodegen >/dev/null 2>&1; then
     CODE_SIGNING_ALLOWED=NO \
     build
   verify_stream_core iphonesimulator
+
+  if [[ "${AURORA_IOS_UNSIGNED_DEVICE:-0}" == 1 ]]; then
+    xcodebuild -project "${SCRIPT_DIR}/AuroraMobile.xcodeproj" \
+      -scheme AuroraApp -sdk iphoneos -destination 'generic/platform=iOS' \
+      -derivedDataPath "${SCRIPT_DIR}/DerivedData" -configuration Release \
+      ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
+    verify_stream_core iphoneos Release
+  fi
 
   # A device build is opt-in. Use the signing identity already configured in Xcode.
   if [[ -n "${AURORA_IOS_TEAM_ID:-}" ]]; then

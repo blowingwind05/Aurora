@@ -19,6 +19,23 @@ final class StreamSystemInputTests: XCTestCase {
     }
 
     #if os(iOS)
+    @MainActor func testDetachBeforeDeferredFocusCannotRearmInput() async {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 640, height: 320))
+        let input = StreamIMETextView(frame: .zero, textContainer: nil)
+        var blurs = 0
+        input.blur = { blurs += 1 }
+        input.send = { _ in XCTFail("Detached input forwarded text") }
+        window.addSubview(input)
+        input.removeFromSuperview()
+        XCTAssertTrue(input.finished)
+        XCTAssertNil(input.send)
+        XCTAssertEqual(blurs, 1)
+        window.addSubview(input)
+        await Task.yield()
+        XCTAssertFalse(input.isFirstResponder)
+        XCTAssertEqual(blurs, 1)
+    }
+
     @MainActor func testCandidateDeletionCommitAndFocusLoss() async throws {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState == .foregroundActive }) else {

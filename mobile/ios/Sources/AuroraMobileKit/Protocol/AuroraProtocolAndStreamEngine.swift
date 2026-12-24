@@ -442,13 +442,13 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
 
     @MainActor private func refreshGamepad() {
         guard let epoch = focusedEpoch, !watchOnly, connected(to: epoch),
-              padWindow?.focused == true else { releaseGamepad(); return }
+              padWindow?.hasStreamFocus == true else { releaseGamepad(); return }
         guard epoch != padEpoch else { return }
         releaseGamepad()
         padEpoch = epoch
         controller = StreamController { [weak self] state in
             guard let self, self.padEpoch == epoch else { return }
-            guard self.padWindow?.focused == true else { self.releaseGamepad(); return }
+            guard self.padWindow?.hasStreamFocus == true else { self.releaseGamepad(); return }
             self.hardware = state
             self.flushGamepad()
         }
@@ -486,7 +486,7 @@ public final class AuroraAppleStreamEngine: AuroraMoonlightSessionDelegate, @unc
     ) {
         guard !watchOnly else { return }
         #if os(iOS)
-        guard let current = padEpoch, epoch == nil || current == epoch, padWindow?.focused == true else { return }
+        guard let current = padEpoch, epoch == nil || current == epoch, padWindow?.hasStreamFocus == true else { return }
         touch = StreamPad(flags: buttonFlags, lt: leftTrigger, rt: rightTrigger, lx: lx, ly: ly, rx: rx, ry: ry)
         flushGamepad()
         #else

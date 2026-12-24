@@ -58,7 +58,7 @@ enum ClipboardImages {
             return count
         }, releaseConsumer: nil)
         return withExtendedLifetime(output) {
-            guard let consumer = CGDataConsumer(info: Unmanaged.passUnretained(output).toOpaque(), callbacks: &callbacks),
+            guard let consumer = CGDataConsumer(info: Unmanaged.passUnretained(output).toOpaque(), cbks: &callbacks),
                   let destination = CGImageDestinationCreateWithDataConsumer(consumer, UTType.png.identifier as CFString, 1, nil)
             else { return nil }
             CGImageDestinationAddImage(destination, image, nil)

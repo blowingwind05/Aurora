@@ -38,6 +38,7 @@ class DisplaySessionTest {
         val armed = mutableListOf<List<Long>>()
         val finished = mutableListOf<Boolean>()
         val modes = mutableListOf<HostResolutionMode>()
+        var localFailure = false
         var supported = true
         var supports444 = true
         var rendered = true
@@ -58,6 +59,7 @@ class DisplaySessionTest {
             armResize = { gen, frame, w, h, fps -> armed += listOf(gen.toLong(), frame, w.toLong(), h.toLong(), fps.toLong()) },
             finishResize = { finished += it; it && rendered }, saveResolution = { modes += it },
             localFormats = { _, _, _ -> DecoderFormats(formats, confirmedFormats ?: formats) },
+            formatFailed = { localFailure },
             prepareFormat = { _, _, _, bit -> preparedFormats += bit; supported },
             saveFormat = { format, _ -> savedFormats += format.bit },
             supports444 = { _, _, _ -> supports444 }, saveChroma = { sampling += it }, initialChroma = initial)
@@ -90,6 +92,30 @@ class DisplaySessionTest {
         f.controller.chroma(f.state, 444)
         assertEquals(listOf(16384), f.preparedFormats)
         return f
+    }
+
+    @Test fun localFailureRestoresOriginalAndReportsTheFailedSampling() = runTest {
+        val f = Fixture(backgroundScope)
+        val host = av1.copy(videoFormats = 4096 or 1024)
+        f.formats = host.videoFormats
+        f.controller.start()
+        advanceTimeBy(801)
+        f.reply("operation=list", host)
+        runCurrent()
+        f.controller.chroma(f.state, 444)
+        f.localFailure = true
+        f.reply(change444 + 1024, host.copy(settled = false, pendingId = "7", generation = 5, firstFrame = 50L))
+        runCurrent()
+        f.localFailure = false
+        f.reply(rollback420, host.copy(settled = false, pendingId = "7", generation = 6, firstFrame = 60L))
+        advanceTimeBy(351)
+        f.reply("operation=list", host)
+        runCurrent()
+        assertEquals(listOf(1024, 4096), f.preparedFormats)
+        assertEquals(420, f.state.videoChroma)
+        assertTrue(f.savedFormats.isEmpty())
+        assertTrue(f.notices.single().contains("4:4:4"))
+        f.controller.close()
     }
 
     @Test fun savedUnknown444IsTriedOnlyOnceAfterTheFirstVisibleFrame() = runTest {

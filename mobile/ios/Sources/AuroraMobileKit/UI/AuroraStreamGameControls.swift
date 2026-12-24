@@ -260,17 +260,20 @@ private struct ScrollStrip: View {
     let diameter: CGFloat
     let scroll: (CGFloat) -> Void
     @State private var lastY: CGFloat = 0
+    @GestureState private var tracking = false
 
     var body: some View {
         Text(label).font(.system(size: 11, weight: .bold)).foregroundColor(AuroraPalette.white)
             .frame(width: diameter, height: diameter)
             .background(AuroraPalette.gameGlass, in: Circle())
             .gesture(DragGesture(minimumDistance: 0)
+                .updating($tracking) { _, active, _ in active = true }
                 .onChanged { value in
                     scroll(value.translation.height - lastY)
                     lastY = value.translation.height
                 }
                 .onEnded { _ in lastY = 0 })
+            .onChange(of: tracking) { if !$0 { lastY = 0 } }
             .accessibilityAdjustableAction { scroll($0 == .increment ? -32 : 32) }
     }
 }

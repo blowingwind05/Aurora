@@ -31,14 +31,14 @@ FocusScope {
 
     readonly property var presets: [
         { id: "aurora-gradient", name: qsTr("极光蓝") },
-        { id: "mountain-valley", name: qsTr("晴空山谷") },
-        { id: "forest-path", name: qsTr("林间小径") },
-        { id: "blossom-grove", name: qsTr("花树下") },
-        { id: "ginkgo-lakeside", name: qsTr("银杏湖畔") },
-        { id: "baikal-piano", name: qsTr("冰湖钢琴") },
-        { id: "baikal-accordion", name: qsTr("冰湖手风琴") },
-        { id: "sunflower-field", name: qsTr("向日葵花田") },
-        { id: "sunset-sky", name: qsTr("逆光云海") }
+        { id: "mountain-valley", name: qsTr("教会山极光") },
+        { id: "forest-path", name: qsTr("祇园夜巷") },
+        { id: "blossom-grove", name: qsTr("五渔村海港") },
+        { id: "ginkgo-lakeside", name: qsTr("丽江灯火") },
+        { id: "baikal-piano", name: qsTr("富士山下") },
+        { id: "baikal-accordion", name: qsTr("新天鹅堡") },
+        { id: "sunflower-field", name: qsTr("巴黎街头") },
+        { id: "sunset-sky", name: qsTr("圆光寺庭院") }
     ]
 
     signal importRequested(int requestId)

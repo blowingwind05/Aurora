@@ -8,6 +8,9 @@ import java.net.Proxy
 import java.net.URL
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.*
 
@@ -44,7 +47,10 @@ class LaunchTls internal constructor(
             .build().newCall(request)
         val start = TraceLog.now()
         return suspendCancellableCoroutine { continuation ->
-            continuation.invokeOnCancellation { call.cancel() }
+            continuation.invokeOnCancellation {
+                // Cancellation can run on the UI thread and close a live socket.
+                Dispatchers.IO.dispatch(continuation.context, Runnable { call.cancel() })
+            }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
                 override fun onResponse(call: Call, response: Response) {
@@ -63,5 +69,9 @@ class LaunchTls internal constructor(
         }
     }
 
-    internal fun close() = pool.evictAll()
+    // Closing idle TLS sockets can write close_notify. Both launch and
+    // cancellation clean up here, including when the caller is on Main.
+    internal suspend fun close() = withContext(NonCancellable + Dispatchers.IO) {
+        pool.evictAll()
+    }
 }

@@ -28,6 +28,7 @@
 #include <qt_windows.h>
 #elif defined(Q_OS_MACOS)
 #import <AppKit/NSPasteboard.h>
+#import <AppKit/NSPasteboardItem.h>
 #endif
 
 namespace Aurora {

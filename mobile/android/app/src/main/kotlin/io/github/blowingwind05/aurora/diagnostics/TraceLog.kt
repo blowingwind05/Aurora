@@ -89,7 +89,7 @@ internal object TraceLog {
         val reason = TraceFields.reason(area, step, fields)
         val failure = reason != null
         if (!BuildConfig.DIAGNOSTICS && !failure && (area == "ui" || area == "http" || (area == "https" && step != "response") ||
-            (area == "video" && step !in listOf("firstRendered", "configure", "negotiated")) ||
+            (area == "video" && step !in listOf("firstRendered", "configure", "negotiated", "decoderFailed")) ||
             (area == "discovery" && step !in listOf("publish", "refresh", "meshReply", "probe", "invalid_reply", "lan_ready", "lan_start")))) return
         val op = fields.firstOrNull { it.first == "op" }?.second as? String
         val poll = when {
@@ -153,10 +153,10 @@ internal object TraceLog {
                 synchronized(queue) { history.drain(::enqueue) }
                 flush()
                 snapshot.outputStream().use {
-                    it.write(("Aurora ${BuildConfig.VERSION_NAME}\n导出时间：${java.time.OffsetDateTime.now()}\n" +
+                    val header = ("Aurora ${BuildConfig.VERSION_NAME}\n导出时间：${java.time.OffsetDateTime.now()}\n" +
                         "设备：${Build.MANUFACTURER} ${Build.MODEL}\n系统：Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
-                        "架构：${Build.SUPPORTED_ABIS.firstOrNull() ?: "未知"}\n\n").toByteArray())
-                    archive.writeTo(it)
+                        "架构：${Build.SUPPORTED_ABIS.firstOrNull() ?: "未知"}\n\n").toByteArray(Charsets.UTF_8)
+                    archive.writeTo(it, header)
                 }
             }.get()
             check(snapshot.length() > 0)

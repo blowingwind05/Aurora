@@ -58,6 +58,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # Qt 6.6 links the AGL framework, which is absent in the macOS 26 SDK.
+      - name: Select the macOS 15 SDK for Qt 6.6
+        run: |
+          if [[ -d /Applications/Xcode_16.4.app/Contents/Developer ]]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
+
       - name: Identify native build inputs
         id: native-inputs
         run: |
@@ -197,12 +204,15 @@ jobs:
           go-version: ${{ env.AURORA_GO_VERSION }}
           cache: false
 
+      # Go module sources are architecture independent. Compiled objects below are not.
       - name: Cache Go modules
         if: steps.components.outputs.tailnet != 'true'
         uses: actions/cache@v4
         with:
           path: desktop/obj/aurora-tsnet/modules
-          key: aurora-go-modules-macos-${{ matrix.architecture }}-${{ hashFiles('shared/tailnet/Source.ps1', 'desktop/packaging/Build-Tailnet.ps1') }}
+          key: aurora-go-modules-macos-${{ hashFiles('shared/tailnet/Source.ps1', 'desktop/packaging/Build-Tailnet.ps1') }}
+          restore-keys: |
+            aurora-go-modules-macos-
 
       - name: Cache Go build results
         if: steps.components.outputs.tailnet != 'true'
@@ -215,7 +225,7 @@ jobs:
 
       - name: Restore native compiler cache
         id: compiler-cache
-        if: steps.components.outputs.streamer != 'true' || steps.components.outputs.host != 'true'
+        if: matrix.architecture != 'x64' && (steps.components.outputs.streamer != 'true' || steps.components.outputs.host != 'true')
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -252,6 +262,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            desktop/packaging/dmg/requirements.txt
+            desktop/packaging/mac-host-requirements.txt
 
       - name: Install DMG layout dependencies
         run: |
@@ -259,19 +273,42 @@ jobs:
           "$RUNNER_TEMP/aurora-dmg-python/bin/python" -m pip install --disable-pip-version-check -r desktop/packaging/dmg/requirements.txt
           echo "AURORA_DMG_PYTHON=$RUNNER_TEMP/aurora-dmg-python/bin/python" >> "$GITHUB_ENV"
 
+      # Share downloads only. Homebrew verifies each requested bottle before installing it.
+      - name: Cache native dependency downloads
+        if: steps.components.outputs.host != 'true' || steps.components.outputs.streamer != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Homebrew/downloads
+          key: aurora-brew-v1-${{ matrix.architecture }}-${{ steps.native-inputs.outputs.image }}-${{ steps.components.outputs.host }}
+          restore-keys: |
+            aurora-brew-v1-${{ matrix.architecture }}-
+
       - name: Install native build dependencies
         if: steps.components.outputs.streamer != 'true' || steps.components.outputs.host != 'true'
         id: native-dependencies
         run: |
-          packages=(cmake ccache)
+          packages=(cmake)
+          if [[ "$AURORA_ARCHITECTURE" != x64 ]]; then packages+=(ccache); fi
           if [[ "${{ steps.components.outputs.host }}" != true ]]; then
             packages+=(pkgconf icu4c@78 openssl@3 opus)
             python -m venv "$RUNNER_TEMP/aurora-host-python"
-            "$RUNNER_TEMP/aurora-host-python/bin/python" -m pip install 'Jinja2==3.1.6'
+            "$RUNNER_TEMP/aurora-host-python/bin/python" -m pip install -r desktop/packaging/mac-host-requirements.txt
             echo "$RUNNER_TEMP/aurora-host-python/bin" >> "$GITHUB_PATH"
           fi
-          brew install "${packages[@]}"
-          ccache --zero-stats
+          missing=()
+          for package in "${packages[@]}"; do
+            if ! brew list --versions "$package" >/dev/null 2>&1; then missing+=("$package"); fi
+          done
+          if (( ${#missing[@]} )); then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 brew install "${missing[@]}"
+          fi
+          if [[ -n '${{ steps.compiler-cache.outputs.cache-primary-key }}' ]] && command -v ccache >/dev/null; then
+            ccache --zero-stats
+            echo "AURORA_MACOS_QMAKE_CCACHE=1" >> "$GITHUB_ENV"
+            for lang in C CXX OBJC OBJCXX; do
+              echo "CMAKE_${lang}_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+            done
+          fi
 
       - name: Verify Qt session chrome
         env:
@@ -305,11 +342,6 @@ jobs:
           BUILD_STREAMER: ${{ steps.components.outputs.streamer != 'true' }}
           BUILD_HOST: ${{ steps.components.outputs.host != 'true' }}
           AURORA_VERIFY_COCOA_TOOLBAR: '1'
-          AURORA_MACOS_QMAKE_CCACHE: '1'
-          CMAKE_C_COMPILER_LAUNCHER: ccache
-          CMAKE_CXX_COMPILER_LAUNCHER: ccache
-          CMAKE_OBJC_COMPILER_LAUNCHER: ccache
-          CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
         run: |
           set -euo pipefail
           jobs="$(sysctl -n hw.logicalcpu)"
@@ -372,11 +404,11 @@ jobs:
           key: ${{ steps.host-cache.outputs.cache-primary-key }}
 
       - name: Report native compiler cache statistics
-        if: ${{ always() && steps.native-dependencies.outcome == 'success' }}
+        if: ${{ always() && steps.native-dependencies.outcome == 'success' && env.AURORA_MACOS_QMAKE_CCACHE == '1' }}
         run: ccache --show-stats
 
       - name: Save native compiler cache
-        if: ${{ !cancelled() && steps.native-dependencies.outcome == 'success' && steps.compiler-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && env.AURORA_MACOS_QMAKE_CCACHE == '1' && steps.native-dependencies.outcome == 'success' && steps.compiler-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -454,6 +486,11 @@ jobs:
           app="$check/Aurora.app"
           codesign --verify --deep --strict "$app"
           python3 tests/Check-NativeDesktopPackage.py "$app"
+          for file in desktop/Assets/Wallpapers/*.webp desktop/app/qml/stream/PrivacyScreensaverEditor.qml; do
+            cmp "$file" "$app/Contents/Resources/ui/$file"
+          done
+          cmp THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"
+          echo "Verified desktop wallpaper assets and credits"
           clean_env=(/usr/bin/env -i "HOME=$HOME" "TMPDIR=${TMPDIR:-/tmp}" PATH=/usr/bin:/bin QT_QPA_PLATFORM=cocoa)
           launcher="$app/Contents/MacOS/Aurora"
           test -x "$launcher"

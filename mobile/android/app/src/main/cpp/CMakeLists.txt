@@ -20,13 +20,18 @@ if(NOT ANDROID)
 endif()
 add_subdirectory("${AURORA_CORE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/aurora_core_build")
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/AndroidFFmpeg.cmake")
 add_library(auroracore_jni SHARED
     aurora_jni.cpp
+    software444.cpp
     video_protocol_jni.cpp
 )
 
 target_link_libraries(auroracore_jni PRIVATE
     auroracore
+    AuroraAndroidFFmpeg
+    EGL
+    GLESv3
     android
     dl
     log

@@ -1,0 +1,15 @@
+FFmpeg 8.1.4
+Copyright (c) the FFmpeg developers
+https://ffmpeg.org/
+
+Aurora for Android uses the HEVC decoder and parser from libavcodec and
+libavutil. These libraries are statically linked into libauroracore_jni.so.
+The build uses unmodified FFmpeg sources under the GNU Lesser General Public
+License version 2.1 or later. See COPYING.LGPLv2.1 in this directory.
+
+Source archive: https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz
+SHA-256: 8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
+
+The corresponding Aurora source includes the build configuration and
+relinking instructions in mobile/android/FFmpeg.md and the scripts under
+mobile/android/app/src/main/cpp/.

@@ -28,8 +28,26 @@ internal class ResizeBarrier {
     private var latest: Int? = null
     private var sent = false
     private var failed = false
+    private val failedDecoders = mutableSetOf<String>()
+    private var failedAdaptive: String? = null
     var switched = false
         private set
+
+    fun remaining(names: List<String>) = names.filterNot { it in failedDecoders }
+        .sortedBy { it == failedAdaptive }
+
+    // An adaptive switch can fail even when the same component works from
+    // a clean start. Try that component last, once, from a clean start.
+    fun decoderFailed(name: String, inPlace: Boolean, names: List<String>) {
+        if (inPlace) failedAdaptive = name else failedDecoders.add(name)
+        if (remaining(names).isEmpty()) restartFailed() else decoderLost()
+    }
+
+    fun startFailed(name: String) {
+        failedDecoders.add(name)
+    }
+
+    fun failedNames(): Set<String> = failedDecoders.toSet()
 
     fun prepare(size: VideoSize, nextFormat: VideoFormat? = null): Boolean {
         if (target != null || !size.valid()) return false
@@ -67,12 +85,10 @@ internal class ResizeBarrier {
 
     // An adaptive codec may consume the new SPS without producing a frame.
     // Bound each attempt by incoming video, not a sleep on the control path.
-    fun stalled(number: Int, inPlace: Boolean): Boolean {
+    fun stalled(number: Int): Boolean {
         val start = firstIdr ?: return false
         val size = target ?: return false
-        if (format == null || sent || number - start < size.fps) return false
-        if (inPlace) decoderLost() else restartFailed()
-        return true
+        return format != null && !sent && number - start >= size.fps
     }
 
     fun decoderLost() {
@@ -105,6 +121,8 @@ internal class ResizeBarrier {
         switched = false
         sent = false
         failed = false
+        failedDecoders.clear()
+        failedAdaptive = null
         return confirmed
     }
 }

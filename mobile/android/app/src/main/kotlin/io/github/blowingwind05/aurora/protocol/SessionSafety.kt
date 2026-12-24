@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.protocol
 
+import io.github.blowingwind05.aurora.diagnostics.TraceLog
 import java.security.MessageDigest
 import io.github.blowingwind05.aurora.core.AuroraNative
 import java.security.SecureRandom
@@ -279,6 +280,8 @@ internal class SessionSafetyController(
 
     // A momentary user action has no desired state, persistence, polling or replay.
     fun requestSas(current: () -> Boolean, notice: (String) -> Unit) {
+        TraceLog.event("safety", "sas_check", "retired" to retired, "busy" to (sasJob?.isActive == true),
+            "supported" to !state.unsupported, "ready" to (state.snapshot != null))
         if (retired || !current()) return
         if (sasJob?.isActive == true) {
             notice("正在提交请求，请勿重复操作")
@@ -290,15 +293,20 @@ internal class SessionSafetyController(
         }
         sasJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             val live = { !retired && current() }
+            val started = TraceLog.now()
             val result = try {
                 postSas(session.id, live)
             } catch (cancel: CancellationException) {
+                TraceLog.event("safety", "sas_cancelled", "ms" to (TraceLog.now() - started))
                 throw cancel
             } catch (_: java.io.IOException) {
                 SasResult.Unknown
             }
             currentCoroutineContext().ensureActive()
-            if (live()) result.message?.let(notice)
+            val active = live()
+            TraceLog.event("safety", "sas_result", "result" to result.name, "active" to active,
+                "ms" to (TraceLog.now() - started))
+            if (active) result.message?.let(notice)
         }
     }
 

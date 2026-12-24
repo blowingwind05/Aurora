@@ -1731,9 +1731,25 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         renewStreamGrant(session, identity, owner, ::currentStream)
         if (session.metrics.routeKind == RouteKindLabel.TailnetRelay) activeRelayLease?.let { lease ->
             pathJob = viewModelScope.launch {
+                var previousPath: String? = null
+                var changedAt = SystemClock.elapsedRealtime()
                 sampleStreamPath(lease, current = { activeRelayLease == lease && currentStream() != null },
                     query = tailnetClient::streamPath, clock = SystemClock::elapsedRealtime,
-                    observe = { raw, start, now -> AuroraNative.pathLabel(raw, start, now) })
+                    observe = { raw, start, now ->
+                        AuroraNative.pathLabel(raw, start, now)
+                        val path = when (raw) {
+                            "direct", "derp", "peer-relay" -> raw
+                            else -> "unknown"
+                        }
+                        if (path != previousPath) {
+                            TraceLog.event("path", "media", "kind" to path,
+                                "previous" to previousPath,
+                                "previousMs" to previousPath?.let { now - changedAt },
+                                "probeMs" to (now - start))
+                            previousPath = path
+                            changedAt = now
+                        }
+                    })
             }
         }
         if (safety != null) {
@@ -2607,11 +2623,15 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun sendCtrlAltDel(epoch: Long, hardware: Boolean = false) {
+        TraceLog.event("safety", "sas_dispatch", "hardware" to hardware)
         val bound = _uiState.value.activeSession ?: return
         if (bound.watchOnly || bound.streamEpoch != epoch || epoch != streamEpoch || !bound.windowsHost ||
             !resumed || !streamWindowFocused) return
         val controller = safetyController
-        fun notice(message: String) = showToast(message, 1800L)
+        fun notice(message: String) {
+            TraceLog.event("safety", "sas_notice", "bound" to (controller != null))
+            showToast(message, 1800L)
+        }
         if (controller == null) {
             notice("当前串流未绑定安全控制会话")
             return

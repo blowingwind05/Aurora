@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.ui.screens
 
+import io.github.blowingwind05.aurora.diagnostics.TraceLog
 import android.app.Activity
 import android.os.Build
 import android.view.WindowManager
@@ -108,7 +109,14 @@ internal fun StreamKeyboard(
             KeyboardTab.Ime -> Unit
             KeyboardTab.Shortcuts -> CompositionLocalProvider(LocalKeyboardHost provides host) {
                 ShortcutPanel(mac = host == HostPlatform.Mac, windows = host == HostPlatform.Windows,
-                    onShortcut = { if (tab == KeyboardTab.Shortcuts) dispatch(DockKey.Shortcut(it)) },
+                    onShortcut = { codes ->
+                        if (host == HostPlatform.Windows && codes.size == 3 &&
+                            codes.containsAll(listOf("Ctrl", "Alt", "Del"))) {
+                            TraceLog.event("safety", "sas_tap", "enabled" to enabled,
+                                "focused" to view.hasWindowFocus(), "editing" to editing)
+                        }
+                        if (tab == KeyboardTab.Shortcuts) dispatch(DockKey.Shortcut(codes))
+                    },
                     onEditing = { editing = it })
             }
             KeyboardTab.Computer -> ComputerKeyboard(host, enabled, ::dispatch, onRelease)
