@@ -96,6 +96,7 @@ try {
 
     Invoke-Native python3 @assemble | Out-Host
     Invoke-Native /bin/bash (Join-Path $PSScriptRoot 'Install-Mac-Sparkle.sh') $stagedBundle $Architecture
+    Invoke-Native python3 (Join-Path $PSScriptRoot 'Verify-Mac-Sparkle.py') $stagedBundle
     Invoke-Native /bin/bash (Join-Path $PSScriptRoot 'Sign-Mac-App.sh') $stagedBundle
     Invoke-Native /usr/bin/ditto -c -k --sequesterRsrc --keepParent $stagedBundle $stagedZip
     & (Join-Path $PSScriptRoot 'Artifact-Checksums.ps1') -Path $stagedZip | Out-Null

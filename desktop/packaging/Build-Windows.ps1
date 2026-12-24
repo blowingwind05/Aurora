@@ -254,20 +254,21 @@ if ($Setup) {
     $overlay = Join-Path $overlayBin 'AuroraPrivacyOverlay.exe'
     $overlayHash = (Get-FileHash -LiteralPath $overlay -Algorithm SHA256).Hash
 
-    # Include non-staged system inputs. The service ZIP and portable Inno
-    # wrapper carry timestamps, so compare the actual staged service files.
-    $systemInputs = foreach ($path in @($overlay, "$PSScriptRoot/Install-PrivacyOverlay.ps1",
-        "$PSScriptRoot/Install-HostService.ps1", "$PSScriptRoot/PrivacyOverlaySetup.issinc",
-        "$PSScriptRoot/AuroraSetup.iss")) {
-        (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    # Track embedded inputs separately. The portable wrapper and ZIP include
+    # timestamps; compare service binaries and assets, not their containers.
+    function Get-InputDigest([string[]] $Paths) {
+        $hashes = foreach ($path in $Paths) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
+        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes(($hashes -join ''))))
     }
-    # The standalone service executable was removed from the stage after embedding.
-    if ($includeHostService) {
-        $systemInputs += (Get-FileHash -LiteralPath $serviceBinary -Algorithm SHA256).Hash
-    }
-    $systemHash = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes(($systemInputs -join '')))
-    [ordered]@{ version = $auroraVersion; system = [Convert]::ToHexString($systemHash) } |
-        ConvertTo-Json -Compress | Set-Content -LiteralPath "$output/AuroraWindows.json" -Encoding utf8
+    $privacyInputs = @($overlay, "$PSScriptRoot/Install-PrivacyOverlay.ps1", "$PSScriptRoot/PrivacyOverlaySetup.issinc")
+    $hostInputs = @("$PSScriptRoot/Install-HostService.ps1")
+    if ($includeHostService) { $hostInputs += $serviceBinary }
+    [ordered]@{
+        version = $auroraVersion
+        system = Get-InputDigest ($privacyInputs + $hostInputs + "$PSScriptRoot/AuroraSetup.iss")
+        privacy = Get-InputDigest $privacyInputs
+        host = Get-InputDigest $hostInputs
+    } | ConvertTo-Json -Compress | Set-Content -LiteralPath "$output/AuroraWindows.json" -Encoding utf8
     & $checksums -Path $output | Out-Null
 
     # Both Setup and Uninstall carry the same code. No installed script is executed.

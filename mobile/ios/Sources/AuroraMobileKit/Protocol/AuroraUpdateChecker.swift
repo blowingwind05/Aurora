@@ -4,13 +4,13 @@ import CoreFoundation
 import Foundation
 
 /// GitHub Releases update checker aligned with desktop's `AuroraMore.cpp`:
-/// - Queries `https://api.github.com/repos/blowingwind05/Aurora/releases/latest`
+/// - Queries `https://raw.githubusercontent.com/blowingwind05/Aurora/main/updates/latest.json`
 /// - Enforces 1 MiB response ceiling, 8 s total deadline, no automatic redirects, no cookies
 /// - Validates strict JSON schema (`draft == false`, `prerelease == false`, string `tag_name`)
 public enum AuroraUpdateChecker {
 
-    public static let latestReleaseURL = "https://api.github.com/repos/blowingwind05/Aurora/releases/latest"
-    public static let fallbackAppVersion = "0.8.1"
+    public static let latestReleaseURL = "https://raw.githubusercontent.com/blowingwind05/Aurora/main/updates/latest.json"
+    public static let fallbackAppVersion = "0.8.2"
     public static let responseLimit = 1024 * 1024
     public static let timeoutSeconds: TimeInterval = 8.0
 
@@ -135,8 +135,7 @@ public enum AuroraUpdateChecker {
         request.httpMethod = "GET"
         request.httpShouldHandleCookies = false
         request.setValue(current.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
 
         do {

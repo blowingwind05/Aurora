@@ -21,13 +21,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * GitHub Releases update checker aligned with desktop's `AuroraMore.cpp`:
- * - Queries `https://api.github.com/repos/blowingwind05/Aurora/releases/latest`
+ * - Read the published static release manifest.
  * - Enforces 1 MiB response ceiling, 8 s total deadline, no automatic redirects, no cookies
  * - Validates strict JSON schema (`draft == false`, `prerelease == false`, string `tag_name`)
  */
 object AuroraUpdateChecker {
 
-    const val LATEST_RELEASE_URL = "https://api.github.com/repos/blowingwind05/Aurora/releases/latest"
+    const val LATEST_RELEASE_URL = "https://raw.githubusercontent.com/blowingwind05/Aurora/main/updates/latest.json"
     const val RESPONSE_LIMIT = 1024 * 1024
     const val TIMEOUT_MS = 8000
 
@@ -138,7 +138,8 @@ object AuroraUpdateChecker {
             flag(obj.get("draft") as? JsonPrimitive), flag(obj.get("prerelease") as? JsonPrimitive),
         ) ?: return UpdateResult(NO_STABLE_RELEASE)
         val latest = AppVersion(result[0], result[1], result[2], result[3])
-        val message = when (Release.entries.getOrNull(result[4])) {
+        val status = Release.entries.getOrNull(result[4])
+        val message = when (status) {
             Release.INVALID_TAG -> UNRECOGNIZED_VERSION
             Release.AVAILABLE -> {
                 val version = latest.displayString()
@@ -185,8 +186,7 @@ object AuroraUpdateChecker {
                     instanceFollowRedirects = false
                     useCaches = false
                     setRequestProperty("User-Agent", current.userAgent())
-                    setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                    setRequestProperty("Accept", "application/json")
                     setRequestProperty("Accept-Encoding", "identity")
                 }
             } catch (_: Exception) {

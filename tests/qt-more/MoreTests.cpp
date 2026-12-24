@@ -522,10 +522,10 @@ private slots:
         QCOMPARE(checking.size(), 1);
         QVERIFY(more.checking());
         const auto request = network.reply->request();
-        QCOMPARE(request.url(), QUrl("https://api.github.com/repos/blowingwind05/Aurora/releases/latest"));
+        QCOMPARE(request.url(), QUrl("https://raw.githubusercontent.com/blowingwind05/Aurora/main/updates/latest.json"));
         QCOMPARE(request.rawHeader("User-Agent"), QByteArray("Aurora/0.8.0.0"));
-        QCOMPARE(request.rawHeader("Accept"), QByteArray("application/vnd.github+json"));
-        QCOMPARE(request.rawHeader("X-GitHub-Api-Version"), QByteArray("2022-11-28"));
+        QCOMPARE(request.rawHeader("Accept"), QByteArray("application/json"));
+        QVERIFY(!request.hasRawHeader("X-GitHub-Api-Version"));
         QCOMPARE(request.rawHeader("Accept-Encoding"), QByteArray("identity"));
         QCOMPARE(request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(), int(QNetworkRequest::ManualRedirectPolicy));
         QCOMPARE(request.attribute(QNetworkRequest::CookieLoadControlAttribute).toInt(), int(QNetworkRequest::Manual));
@@ -574,6 +574,7 @@ private slots:
         QTest::newRow("primitive-root") << QByteArray("true") << 200 << noStable;
         QTest::newRow("invalid-json") << QByteArray("{") << 200 << QStringLiteral("无法读取 GitHub 的版本信息。");
         QTest::newRow("not-found") << QByteArray() << 404 << QStringLiteral("GitHub 未返回可用的正式版本（HTTP 404）。");
+        QTest::newRow("denied") << QByteArray() << 403 << QStringLiteral("无法检查更新。GitHub 返回 HTTP 403。");
         QTest::newRow("rate-limited") << QByteArray() << 429 << QStringLiteral("无法检查更新。GitHub 返回 HTTP 429。");
         QTest::newRow("redirect") << release("99.9") << 302 << QStringLiteral("无法检查更新。GitHub 返回 HTTP 302。");
         QTest::newRow("2xx-other") << release("0.8") << 201 << latest;
@@ -783,6 +784,7 @@ private slots:
         QTRY_COMPARE(network.requests, 1);
         network.reply->push(release("v0.8.2"));
         network.reply->complete(200);
+        QCOMPARE(network.requests, 1);
         QVERIFY(!more.updateAvailable());
         QVERIFY(details.isEmpty());
     }

@@ -10,5 +10,7 @@
 // An empty version clears the badge. Failed probes leave it alone.
 bool startMacUpdater(std::function<bool()> busy = {}, std::function<void(QString, bool)> available = {});
 bool checkMacUpdatesInBackground();
+// Verify the strings selected by Foundation in the packaged application.
+bool verifyMacUpdateLanguage();
 // Opens or focuses Sparkle. A click during a probe is queued until it finishes.
 bool checkMacUpdates();

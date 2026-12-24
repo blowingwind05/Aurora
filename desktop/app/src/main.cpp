@@ -263,6 +263,10 @@ int main(int argc, char *argv[])
 #endif
 
     if (checkNative) {
+#ifdef Q_OS_MACOS
+        if (!verifyMacUpdateLanguage())
+            return 1;
+#endif
         if (!verifyNativeUi(*window, sessionWindow, bridge))
             return 1;
         QTimer::singleShot(0, &bridge, [&bridge] { bridge.send(QStringLiteral("window-close")); });

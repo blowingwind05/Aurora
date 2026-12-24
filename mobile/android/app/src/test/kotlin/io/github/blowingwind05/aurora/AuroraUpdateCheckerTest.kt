@@ -37,6 +37,7 @@ class AuroraUpdateCheckerTest {
         }
         server.start()
         try {
+            assertEquals("https://raw.githubusercontent.com/blowingwind05/Aurora/main/updates/latest.json", AuroraUpdateChecker.LATEST_RELEASE_URL)
             suspend fun query(json: String, current: String = "0.8.0"): AuroraUpdateChecker.UpdateResult {
                 response.set(json)
                 val before = requests.get()
@@ -185,8 +186,8 @@ class AuroraUpdateCheckerTest {
             val base = "http://127.0.0.1:${server.address.port}"
             assertEquals("发现新版本 0.9.0。", AuroraUpdateChecker.checkLatestRelease("0.8.0", "$base/latest"))
             assertEquals("Aurora/0.8.0.0", capturedUa.get())
-            assertEquals("application/vnd.github+json", capturedAccept.get())
-            assertEquals("2022-11-28", capturedApiVersion.get())
+            assertEquals("application/json", capturedAccept.get())
+            assertNull(capturedApiVersion.get())
             assertEquals("identity", capturedEncoding.get())
 
             assertEquals("无法检查更新。GitHub 返回 HTTP 302。", AuroraUpdateChecker.checkLatestRelease("0.8.0", "$base/redirect"))

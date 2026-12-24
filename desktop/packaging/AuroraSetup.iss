@@ -1,4 +1,13 @@
-﻿#define ViGEmBusInstaller "ViGEmBus_1.22.0_x64_x86_arm64.exe"
+﻿#ifdef AuroraPatchFrom
+#include AuroraPatchDir + "\AuroraPatchComponents.iss"
+#else
+#define AuroraPatchHost
+#define AuroraPatchPrivacy
+#define AuroraPatchDisplay
+#define AuroraPatchGamepad
+#endif
+
+#define ViGEmBusInstaller "ViGEmBus_1.22.0_x64_x86_arm64.exe"
 #define ViGEmBusSha256 "89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A"
 
 #ifdef AuroraPortableHostProvisioner
@@ -64,15 +73,19 @@ SolidCompression=yes
 [Files]
 #ifdef AuroraPatchFrom
 Source: "{#AuroraPatchDir}\AuroraBase.txt"; Flags: dontcopy
-#include AuroraPatchDir + "\AuroraDelta.iss"
-#else
+#endif
+#ifdef AuroraPatchPrivacy
 Source: "{#AuroraPrivacyOverlay}"; Flags: dontcopy
-#ifdef AuroraVirtualDisplay
+#endif
+#if defined(AuroraVirtualDisplay) && defined(AuroraPatchDisplay)
 Source: "{#AuroraSourceDir}\Install Virtual Display.exe"; Flags: dontcopy
 Source: "{#AuroraSourceDir}\Components\VirtualDisplay\MttVDD.inf"; Flags: dontcopy
 Source: "{#AuroraSourceDir}\Components\VirtualDisplay\MttVDD.cat"; Flags: dontcopy
 Source: "{#AuroraSourceDir}\Components\VirtualDisplay\MttVDD.dll"; Flags: dontcopy
 #endif
+#ifdef AuroraPatchFrom
+#include AuroraPatchDir + "\AuroraDelta.iss"
+#else
 Source: "{#AuroraSourceDir}\Components\ViGEmBus\{#ViGEmBusInstaller}"; DestDir: "{app}\Components\ViGEmBus"; Flags: ignoreversion
 Source: "{#AuroraSourceDir}\*"; DestDir: "{app}"; Excludes: "\Components\ViGEmBus\{#ViGEmBusInstaller},\Components\Host\portable-host-setup"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -95,7 +108,7 @@ Name: "{autoprograms}\Aurora"; Filename: "{app}\Aurora.exe"; WorkingDir: "{app}"
 #endif
 #endif
 
-#ifndef AuroraPatchFrom
+#ifdef AuroraPatchHost
 #ifdef AuroraHostServicePayload
 [Files]
 Source: "{#AuroraHostServicePayload}"; Flags: dontcopy
@@ -463,9 +476,9 @@ begin
     Log('Patch base mismatch. Full Setup required.');
     { Inno otherwise creates even a rejected /DIR during the empty run. }
     WizardForm.DirEdit.Text := ExpandConstant('{tmp}');
+    Exit;
   end;
-  Exit;
-#endif
+#else
   { A silent fallback must not convert a portable copy or move the
     registered install to a different copy of Aurora. }
   if WizardSilent and
@@ -493,16 +506,20 @@ begin
     Result := 'Choose an application folder outside the protected Aurora installer and privacy overlay directories.';
     Exit;
   end;
-#ifdef AuroraHostServicePayload
-  HostServiceDeferred := not VerifyHostSetupUser;
-  if HostServiceDeferred then Log('Could not verify the console user. Host setup deferred.');
-#endif
   RememberUninstaller;
   if not RunPrivacyProvisioning('Prepare', '') then
   begin
     Result := 'Choose a local installation folder protected against replacement by other users. See the setup log.';
     Exit;
   end;
+#endif
+#if defined(AuroraHostServicePayload) && defined(AuroraPatchHost)
+  HostServiceDeferred := not VerifyHostSetupUser;
+  if HostServiceDeferred then Log('Could not verify the console user. Host setup deferred.');
+#endif
+#ifndef AuroraPatchGamepad
+  Exit;
+#endif
   if not QueryGamepadDriver(Code) then
   begin
     Result := 'Could not check the ViGEmBus driver: ' + SysErrorMessage(Code);
@@ -596,29 +613,34 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
 #ifdef AuroraPatchFrom
-  if (CurStep = ssPostInstall) and VerifiedBase then
+  if not VerifiedBase then Exit;
+  if CurStep = ssPostInstall then
   begin
 #include AuroraPatchDir + "\AuroraRemoved.iss"
   end;
-  Exit;
-#endif
+#else
   if CurStep = ssDone then
     FinishUninstallerMigration;
+#endif
   if CurStep <> ssPostInstall then Exit;
-#ifdef AuroraVirtualDisplay
+#if defined(AuroraVirtualDisplay) && defined(AuroraPatchDisplay)
   InstallVirtualDisplay;
 #endif
+#ifdef AuroraPatchPrivacy
   if not InstallPrivacyOverlay then
   begin
     PrivacyWarning := 'Setup could not enable enhanced privacy. Standard privacy mode is available.';
     Log(PrivacyWarning);
   end;
-#ifdef AuroraHostServicePayload
+#endif
+#if defined(AuroraHostServicePayload) && defined(AuroraPatchHost)
   { Never import a user's pairing keys implicitly during a new service install. }
   if not HostServiceDeferred then
     begin
       HostServiceError := not RunHostSetup('Install', False);
+#ifndef AuroraPatchFrom
       if not WizardSilent then OfferServiceSas;
+#endif
     end;
 #endif
 end;
@@ -704,8 +726,11 @@ function GetCustomSetupExitCode: Integer;
 begin
   Result := 0;
 #ifdef AuroraPatchFrom
-  if not VerifiedBase then Result := 42;
-  Exit;
+  if not VerifiedBase then
+  begin
+    Result := 42;
+    Exit;
+  end;
 #endif
   if GamepadRestartPending then
     Result := RestartRequired;

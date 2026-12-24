@@ -376,12 +376,11 @@ void AuroraMore::checkUpdates(bool manual)
     if (!version)
         return finish(QStringLiteral("无法读取当前版本。"));
 
-    QNetworkRequest request(QUrl(QStringLiteral("https://api.github.com/repos/blowingwind05/Aurora/releases/latest")));
+    QNetworkRequest request(QUrl(QStringLiteral("https://raw.githubusercontent.com/blowingwind05/Aurora/main/updates/latest.json")));
     const auto userAgent = QStringLiteral("Aurora/%1.%2.%3.%4")
         .arg((*version)[0]).arg((*version)[1]).arg((*version)[2]).arg((*version)[3]);
     request.setRawHeader("User-Agent", userAgent.toLatin1());
-    request.setRawHeader("Accept", "application/vnd.github+json");
-    request.setRawHeader("X-GitHub-Api-Version", "2022-11-28");
+    request.setRawHeader("Accept", "application/json");
     request.setRawHeader("Accept-Encoding", "identity");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
@@ -412,6 +411,13 @@ void AuroraMore::replyFinished()
     const int status = activeReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (!readResponse() || status == 0)
         return finish(networkError);
+    if (status == 403 || status == 429) {
+        qWarning("Update HTTP %d host=%s remaining=%s reset=%s retry-after=%s",
+                 status, qPrintable(activeReply->url().host()),
+                 activeReply->rawHeader("X-RateLimit-Remaining").constData(),
+                 activeReply->rawHeader("X-RateLimit-Reset").constData(),
+                 activeReply->rawHeader("Retry-After").constData());
+    }
     if (status == 404)
         return finish(QStringLiteral("GitHub 未返回可用的正式版本（HTTP 404）。"));
     if (status < 200 || status >= 300)

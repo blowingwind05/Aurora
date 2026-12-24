@@ -161,6 +161,27 @@ bool startMacUpdater(std::function<bool()> busy, std::function<void(QString, boo
     }
 }
 
+bool verifyMacUpdateLanguage()
+{
+    @autoreleasepool {
+        NSBundle *app = NSBundle.mainBundle;
+        if (![app objectForInfoDictionaryKey:@"SUFeedURL"])
+            return true; // Development builds can run without Sparkle.
+        NSURL *url = [app.privateFrameworksURL URLByAppendingPathComponent:@"Sparkle.framework"];
+        NSBundle *sparkle = [NSBundle bundleWithURL:url];
+        // Use the same bundle lookup as the updater, without picking a language by hand.
+        for (NSString *key in @[@"Install Update", @"Remind Me Later", @"Skip This Version"]) {
+            NSString *label = [sparkle localizedStringForKey:key value:nil table:@"Sparkle"];
+            if (!label.length || [label isEqualToString:key]) {
+                NSLog(@"Sparkle localization missing for %@ (app %@, framework %@)",
+                      key, app.preferredLocalizations, sparkle.preferredLocalizations);
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
 bool checkMacUpdatesInBackground()
 {
     @autoreleasepool {
