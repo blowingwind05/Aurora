@@ -46,7 +46,7 @@ Aurora 是一款开源远程桌面应用，一个程序搞定全部功能，无�
 
 ## 下载与平台支持
 
-前往 [GitHub Releases](https://github.com/blowingwind05/Aurora/releases/latest) 下载对应平台版本：
+[GitHub Releases](https://github.com/blowingwind05/Aurora/releases/latest) · [中国大陆下载](https://cnb.cool/Aurora_CNB/Aurora/-/releases)
 
 | 平台 | 支持角色 | 系统要求 | 分发形式 |
 | --- | --- | --- | --- |
