@@ -18,21 +18,23 @@
 
 ## 演示头像
 
-[Tailscale 账户插画头像](demo/tailscale-avatar.webp)由图像生成工具创作，演示对象为虚构人物。
+[博丽灵梦头像](demo/reimu.png)来自 [Pixiv 作品 96859300](https://www.pixiv.net/artworks/96859300)，用于桌面端和移动端的 Tailscale 账户演示。
 
 ## 设备壁纸
 
-默认壁纸库使用用户上传的八张图。设备没有缓存预览时使用默认图，有缓存时优先显示远端壁纸。先选晴空山谷作为首张。它是 16∶9，画面主体在右侧，设备名和地址叠在左下角。原始 JPG 逐张保存在[原图目录](wallpapers/default/originals/)，显示用 WebP 沿用绘图内容和原有署名。
+「我的设备」优先显示远端壁纸，没有缓存时按顺序使用内置照片。隐私屏保也可选用这八张照片。主屏演示使用「教会山极光」，虚拟屏演示使用「富士山下」。
 
-| 顺序 | 本地显示素材 | 用户提供的原图 | 原型取景 |
+[卡片取景对比](../screenshots/components/device-default-wallpapers.png) · [随包署名与许可](../../../THIRD-PARTY-NOTICES.txt)
+
+| 顺序 | 壁纸 | 作者与原图 | 许可 |
 | --- | --- | --- | --- |
-| 1 | [晴空山谷](wallpapers/default/mountain-valley.webp) | `20261123-144500.jpg`（图七） | 首选默认图、书房主机和串流主屏 |
-| 2 | [林间小径](wallpapers/default/forest-path.webp) | `20261123-144526.jpg`（图三） | 工作室电脑。卡片取景略向下，保留林间人物和小路 |
-| 3 | [花树下](wallpapers/default/blossom-grove.webp) | `20261123-144514.jpg`（图五） | 随身笔电。显示素材取 `x=0, y=45, w=1024, h=634` |
-| 4 | [银杏湖畔](wallpapers/default/ginkgo-lakeside.webp) | `20261123-144454.jpg`（图六） | 客厅电脑。取景略向右下，保留长椅和人物 |
-| 5 | [冰湖钢琴](wallpapers/default/baikal-piano.webp) | `20261123-144508.jpg`（图四） | 串流虚拟屏示例 |
-| 6 | [冰湖手风琴](wallpapers/default/baikal-accordion.webp) | `20261123-144504.jpg`（图八） | 默认壁纸库 |
-| 7 | [向日葵花田](wallpapers/default/sunflower-field.webp) | `20261123-144531.jpg`（图一） | 默认壁纸库 |
-| 8 | [逆光云海](wallpapers/default/sunset-sky.webp) | `20261123-144523.jpg`（图二） | 默认壁纸库 |
+| 1 | [教会山极光](wallpapers/default/kirkjufell-aurora.webp) | [vaidyanathan](https://commons.wikimedia.org/wiki/File:Aurora_Borealis_activity_on_top_of_the_Kirkjufell_mountain_in_September_2018.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 2 | [祇园夜巷](wallpapers/default/gion-night.webp) | [lumoplank](https://commons.wikimedia.org/wiki/File:Streets_of_Gion,_Kyoto_-_Gion7708.jpg) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| 3 | [五渔村海港](wallpapers/default/vernazza-harbour.webp) | [Federica Cidale](https://commons.wikimedia.org/wiki/File:Vernazza_Town_Cinque_Terre.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 4 | [丽江灯火](wallpapers/default/lijiang-night.webp) | [chensiyuan](https://commons.wikimedia.org/wiki/File:1_lijiang_old_town_night.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 5 | [富士山下](wallpapers/default/mount-fuji.webp) | [Simo Räsänen (Ximonic)](https://commons.wikimedia.org/wiki/File:Street_towards_Fuji_in_Shimoyoshida_3_in_Fujiyoshida,_Yamanashi,_Japan,_2024_May_-_3.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 6 | [新天鹅堡](wallpapers/default/neuschwanstein.webp) | [Fjpuentes](https://commons.wikimedia.org/wiki/File:Castillo_de_Neuschwanstein_common.jpg) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| 7 | [巴黎街头](wallpapers/default/paris-street.webp) | [Ali Sabbagh](https://commons.wikimedia.org/wiki/File:Paris_Street_scene_%2842791982090%29.jpg) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| 8 | [圆光寺庭院](wallpapers/default/enkoji-garden.webp) | [Oilstreet](https://commons.wikimedia.org/wiki/File:Enk%C5%8D-ji_in_Kyoto_Japan04-r.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 
-图五的原图为 1024 × 724 px，上下黑边各 45 px。显示时先取中间 1024 × 634 px 画面，再按卡片比例铺满。其他七张显示素材保留完整画幅。桌面设备卡片从本地素材目录读取前四张，可以离线查看。[八张卡片取景对比](../screenshots/components/device-default-wallpapers.png)
+原图按 16∶9 裁切，缩放至 1920 × 1080 并转为 WebP。设备卡片按可用区域取景，截图中另有界面叠加。照片与改编图沿用各自的许可。客户端用原有资源 ID 读取已保存的选择，文件名与新名称的对应关系见随包声明。

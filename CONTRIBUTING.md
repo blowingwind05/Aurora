@@ -1,6 +1,6 @@
 # 贡献指南
 
-[项目首页](README.md) · [开发交接](docs/handoff.md) · [串流运行时](docs/streaming.md) · [视觉与交互规范](docs/visual-design/README.md)
+[项目首页](README.md) · [串流运行时](docs/streaming.md) · [视觉与交互规范](docs/visual-design/README.md)
 
 ## 开发环境
 
@@ -14,7 +14,7 @@
 
 ## 检出源码
 
-默认从最新主分支与[默认基线](docs/handoff.md#默认基线)开工。克隆主仓后，初始化两个媒体引擎子模块：
+请基于最新的主分支开发。克隆主仓后，初始化两个媒体引擎子模块。
 
 ```sh
 git submodule update --init -- desktop/upstream/moonlight-aurora desktop/upstream/sunshine-aurora

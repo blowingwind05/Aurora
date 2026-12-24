@@ -83,6 +83,19 @@ require(bootstrap in read(ANDROID / 'assets/licenses/icons.txt'), 'Android: miss
 require(any(bootstrap in read(p) for p in (KIT / 'Resources').glob('*.txt')),
         'iOS: missing bundled Bootstrap Icons license')
 
+# The persisted preset IDs also name the files in the three client bundles.
+wallpapers = ROOT / 'desktop/Assets/Wallpapers'
+credits = read(ANDROID / 'assets/licenses/wallpapers.txt').strip()
+require(credits and credits == read(KIT / 'Resources/Wallpapers.txt').strip()
+        and credits in read(ROOT / 'THIRD-PARTY-NOTICES.txt'), 'Wallpaper credits differ between platforms')
+for photo in wallpapers.glob('*.webp'):
+    if photo.stem == 'aurora-gradient':
+        continue
+    require(photo.name in credits, f'Missing wallpaper credit for {photo.name}')
+    for folder in (ANDROID / 'assets/wallpapers', KIT / 'Resources'):
+        require((folder / photo.name).read_bytes() == photo.read_bytes(),
+                f'{folder.relative_to(ROOT)}: {photo.name} differs from desktop')
+
 master = (ROOT / 'desktop/Assets/Aurora.png').read_bytes()
 res = ANDROID / 'res'
 for p in [KIT / 'Resources/aurora_logo.png', res / 'drawable-nodpi/aurora_logo.png']:

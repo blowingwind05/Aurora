@@ -253,11 +253,11 @@
   const statusText = find("[data-provider-status]");
   const modes = { builtIn:"内置 Tailscale", system:"系统 Tailscale" };
   const systemProfiles = {
-    personal:{ name:"林小满", email:"xiaoman.lin@example.com", network:"aurora-demo", address:"100.100.0.18", photo:true, status:"已连接" },
+    personal:{ name:"博丽灵梦", email:"reimu@github", network:"aurora-demo", address:"100.100.0.18", photo:true, status:"已连接" },
     work:{ name:"周小宁", email:"xiaoning@github", network:"aurora-work", address:"100.100.0.27", photo:false, status:"已连接" },
     studio:{ name:"徐知秋", email:"zhiqiu.xu@example.com", network:"aurora-studio", address:"100.100.0.34", photo:false, status:"未登录" }
   };
-  const builtInProfile = { name:"林小满", email:"xiaoman.lin@example.com", network:"aurora-demo", address:"100.100.0.18", photo:true, status:"已连接" };
+  const builtInProfile = { name:"博丽灵梦", email:"reimu@github", network:"aurora-demo", address:"100.100.0.18", photo:true, status:"已连接" };
   const provider = { active:fixedProvider ? "system" : "builtIn", profile:"personal", installed:!macBuiltInPreview, activeSession:false, busy:false, choice:null, retry:null };
   const liveProfile = () => provider.active === "system" ? systemProfiles[provider.profile] : builtInProfile;
   const demoAccount = liveProfile;

@@ -54,10 +54,10 @@ const qualities = {
 };
 const primaryDisplay = {
   id: 'primary', name: '显示器 1', type: '主显示器', resolution: '2560 × 1440', refresh: '60 Hz', scale: '125%',
-  poster: 'assets/wallpapers/default/mountain-valley.webp', alt: '主显示器串流示例，晴空山谷壁纸'
+  poster: 'assets/wallpapers/default/kirkjufell-aurora.webp', alt: '主显示器串流示例，教会山极光壁纸'
 };
 const virtualPoster = new Image();
-virtualPoster.src = 'assets/wallpapers/default/baikal-piano.webp';
+virtualPoster.src = 'assets/wallpapers/default/mount-fuji.webp';
 let displays = [primaryDisplay];
 let activeDisplay = primaryDisplay;
 let nextVirtualDisplay = 1;
@@ -379,7 +379,7 @@ addDisplay.addEventListener('click', () => {
   const newDisplay = {
     id: 'virtual-' + number, name: '虚拟显示器 ' + number, tabName: '虚拟屏 ' + number, type: '虚拟显示器',
     resolution: '1920 × 1080', refresh: '60 Hz', scale: '100%',
-    poster: virtualPoster.src, alt: '虚拟显示器串流示例，冰湖钢琴壁纸'
+    poster: virtualPoster.src, alt: '虚拟显示器串流示例，富士山下壁纸'
   };
   const request = setTimeout(async () => {
     try {

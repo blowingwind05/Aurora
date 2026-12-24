@@ -41,7 +41,7 @@ let dockPosition;
 const orbSize = 44;
 
 const profiles = [
-  { name: '林小满', login: 'xiaoman@github', network: 'aurora-demo', address: '100.100.0.18' },
+  { name: '博丽灵梦', photo: 'assets/demo/reimu.png', login: 'reimu@github', network: 'aurora-demo', address: '100.100.0.18' },
   { name: '周青', login: 'qing@example.com', network: 'lab-demo', address: '100.100.0.24' }
 ];
 const devices = {
@@ -63,10 +63,10 @@ const devices = {
 const wallpapers = [
   { id: 'aurora', title: '极光默认', auroraDefault: true, url: '' },
   ...([
-    ['mountain-valley', '晴空山谷'], ['forest-path', '林间小径'],
-    ['blossom-grove', '花树下'], ['ginkgo-lakeside', '银杏湖畔'],
-    ['baikal-piano', '冰湖钢琴'], ['baikal-accordion', '冰湖手风琴'],
-    ['sunflower-field', '向日葵花田'], ['sunset-sky', '逆光云海']
+    ['kirkjufell-aurora', '教会山极光'], ['gion-night', '祇园夜巷'],
+    ['vernazza-harbour', '五渔村海港'], ['lijiang-night', '丽江灯火'],
+    ['mount-fuji', '富士山下'], ['neuschwanstein', '新天鹅堡'],
+    ['paris-street', '巴黎街头'], ['enkoji-garden', '圆光寺庭院']
   ].map(([id, title]) => ({ id, title, url: 'assets/wallpapers/default/' + id + '.webp' })))
 ];
 const sheetTitles = {
@@ -87,8 +87,8 @@ let sheetCloseTimer;
 
 // Stream session state
 let streamDisplays = [
-  { id: 'main', name: '主显示器', virtual: false, photo: 'assets/wallpapers/default/mountain-valley.webp' },
-  { id: 'ext', name: '显示器 2', virtual: false, photo: 'assets/wallpapers/default/baikal-piano.webp' }
+  { id: 'main', name: '主显示器', virtual: false, photo: 'assets/wallpapers/default/kirkjufell-aurora.webp' },
+  { id: 'ext', name: '显示器 2', virtual: false, photo: 'assets/wallpapers/default/mount-fuji.webp' }
 ];
 let activeDisplayId = 'main';
 let virtualSeq = 0;
@@ -185,6 +185,17 @@ function message(text, duration = 1800) {
   toastTimer = setTimeout(() => { toast.hidden = true; }, duration);
 }
 
+function renderAvatar(container, profile) {
+  const initial = profile.name[0];
+  container.textContent = initial;
+  if (!profile.photo) return;
+  const photo = new Image();
+  photo.alt = '';
+  photo.onerror = () => { if (photo.parentNode === container) container.textContent = initial; };
+  photo.src = profile.photo;
+  container.replaceChildren(photo);
+}
+
 function renderAccount() {
   const hasDemoDevices = activeProfile === profiles[0];
   app.querySelector('[data-device-list]').hidden = !signedIn || !hasDemoDevices;
@@ -194,7 +205,7 @@ function renderAccount() {
   app.querySelector('[data-account-signin]').hidden = signedIn;
   app.querySelector('.tab-bar .avatar').hidden = !signedIn;
   app.querySelector('[data-signed-out-mark]').hidden = signedIn;
-  app.querySelectorAll('[data-account-initial]').forEach(label => { label.textContent = activeProfile.name[0]; });
+  app.querySelectorAll('[data-account-initial]').forEach(label => renderAvatar(label, activeProfile));
   for (const key of ['name', 'login', 'network', 'address']) {
     app.querySelector('[data-account-' + key + ']').textContent = activeProfile[key];
   }
@@ -208,7 +219,7 @@ function renderAccountList() {
     button.type = 'button';
     button.className = 'account-option';
     button.innerHTML = '<span class="avatar" aria-hidden="true"></span><span class="account-profile"><strong></strong><small></small></span><i class="icon check" aria-hidden="true" hidden></i>';
-    button.querySelector('.avatar').textContent = profile.name[0];
+    renderAvatar(button.querySelector('.avatar'), profile);
     button.querySelector('strong').textContent = profile.name;
     button.querySelector('small').textContent = profile.login + ' · ' + profile.network;
     if (profile === activeProfile) {
@@ -749,7 +760,7 @@ function syncDrawerPage() {
 if (previewHost.get('displays') === 'demo') {
   streamDisplays[0].name = 'Q24T09';
   streamDisplays[1].name = 'Dell UltraSharp 32 4K Thunderbolt Hub Monitor';
-  streamDisplays.push({ id: 'v1', name: 'Aurora Virtual Display 1', virtual: true, photo: 'assets/wallpapers/default/blossom-grove.webp' });
+  streamDisplays.push({ id: 'v1', name: 'Aurora Virtual Display 1', virtual: true, photo: 'assets/wallpapers/default/vernazza-harbour.webp' });
   virtualSeq = 1;
 }
 const displayNameObserver = new ResizeObserver(entries => {
@@ -764,7 +775,7 @@ function renderDisplayChips() {
   const locked = streamPrivacy === '关闭显示器';
   addBtn.disabled = locked || streamDisplays.filter(d => d.virtual).length >= 2;
   const list = locked
-    ? [{ id: 'privacy-v', name: 'Aurora Virtual Display', virtual: true, photo: 'assets/wallpapers/default/mountain-valley.webp' }]
+    ? [{ id: 'privacy-v', name: 'Aurora Virtual Display', virtual: true, photo: 'assets/wallpapers/default/kirkjufell-aurora.webp' }]
     : streamDisplays;
   displayChips.replaceChildren(...list.map(d => {
     const btn = document.createElement('button');
@@ -1074,7 +1085,7 @@ app.querySelector('[data-disconnect]').addEventListener('click', () => {
 app.querySelector('[data-add-virtual]').addEventListener('click', () => {
   virtualSeq++;
   const name = '虚拟显示器 ' + virtualSeq;
-  streamDisplays.push({ id: 'v' + virtualSeq, name, virtual: true, photo: 'assets/wallpapers/default/blossom-grove.webp' });
+  streamDisplays.push({ id: 'v' + virtualSeq, name, virtual: true, photo: 'assets/wallpapers/default/vernazza-harbour.webp' });
   renderDisplayChips();
   message('已新增' + name);
 });

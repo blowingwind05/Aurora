@@ -30,8 +30,9 @@ AuroraMainWindow {
     property bool demoHostBusy: false
     property string demoHostFeedback: ""
 
-    accountName: "林小满"
-    accountSubtitle: "Tailscale"
+    accountName: "博丽灵梦"
+    accountSubtitle: "GitHub"
+    accountAvatar: "../../../docs/visual-design/assets/demo/reimu.png"
     deviceModel: fixtures
 
     ListModel {

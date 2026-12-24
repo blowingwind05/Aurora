@@ -18,7 +18,7 @@ Item {
         Image {
             anchors.fill: parent
             visible: chrome.connected
-            source: "../../../docs/visual-design/assets/wallpapers/default/mountain-valley.webp"
+            source: "../../../docs/visual-design/assets/wallpapers/default/kirkjufell-aurora.webp"
             fillMode: Image.PreserveAspectFit
         }
     }

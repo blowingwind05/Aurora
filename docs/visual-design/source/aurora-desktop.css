@@ -22,10 +22,10 @@ a:is(:hover, :focus-visible) { text-decoration-line: underline; text-decoration-
     --nav-selected:#e2e7ef; --control-hover:#e8edf4; --control-hover-icon:#252a31; --selected:#eef2f7;
     --brand-x:12px; --title-height:52px; --logo-size:32px; --han-shift:0px;
     --shell-height:526px; --workspace-block-padding:20px; --workspace-edge-gap:3px;
-    --wallpaper-mountain-valley:url("../assets/wallpapers/default/mountain-valley.webp");
-    --wallpaper-forest-path:url("../assets/wallpapers/default/forest-path.webp");
-    --wallpaper-blossom-grove:url("../assets/wallpapers/default/blossom-grove.webp");
-    --wallpaper-ginkgo-lakeside:url("../assets/wallpapers/default/ginkgo-lakeside.webp");
+    --wallpaper-kirkjufell-aurora:url("../assets/wallpapers/default/kirkjufell-aurora.webp");
+    --wallpaper-gion-night:url("../assets/wallpapers/default/gion-night.webp");
+    --wallpaper-vernazza-harbour:url("../assets/wallpapers/default/vernazza-harbour.webp");
+    --wallpaper-lijiang-night:url("../assets/wallpapers/default/lijiang-night.webp");
     color-scheme:light; font:14px/1.45 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
     color:var(--ink); container:aurora / inline-size;
   }
@@ -85,6 +85,7 @@ a:is(:hover, :focus-visible) { text-decoration-line: underline; text-decoration-
   #aurora-unified .account-avatar-nav { width:24px; height:24px; margin-inline:-4px; font-size:12px; }
   #aurora-unified .account-avatar-panel { width:40px; height:40px; font-size:19px; }
   #aurora-unified .account-avatar img { display:block; width:100%; height:100%; object-fit:cover; }
+  #aurora-unified [data-account-photo] { transform:scale(1.55); transform-origin:70% 20%; }
   #aurora-unified .account-avatar-panel .tailscale-mark { width:28px; height:28px; }
   #aurora-unified .account-initial { font-weight:650; line-height:1; }
   #aurora-unified .account-nav-label, #aurora-unified .account-identity { min-width:0; }
@@ -128,14 +129,23 @@ a:is(:hover, :focus-visible) { text-decoration-line: underline; text-decoration-
   #aurora-unified [data-screen="devices"] { display:grid; grid-template-rows:auto auto minmax(0,1fr); block-size:calc(var(--shell-height) - 2 * var(--workspace-block-padding) - var(--workspace-edge-gap)); }
   #aurora-unified .device-feedback-slot { grid-row:2; }
   #aurora-unified .feedback.device-feedback { margin:0 0 8px; }
-  #aurora-unified .device-gallery { grid-row:3; min-block-size:0; margin-inline-end:calc(-1 * var(--workspace-inline-padding)); padding-inline-end:max(0px,calc(var(--workspace-inline-padding) - 8px)); overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; scrollbar-width:thin; scrollbar-color:#a1aec2 #f2f5f9; container:devices / inline-size; }
+  #aurora-unified .device-gallery {
+    grid-row:3; min-block-size:0;
+    /* As in DevicesPage.qml, the bottom inset scrolls with the last card. */
+    margin-block-end:calc(-1 * var(--workspace-block-padding));
+    padding-block-end:var(--workspace-block-padding);
+    margin-inline-end:calc(-1 * var(--workspace-inline-padding));
+    padding-inline-end:max(0px,calc(var(--workspace-inline-padding) - 8px));
+    overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable;
+    scrollbar-width:thin; scrollbar-color:#a1aec2 #f2f5f9; container:devices / inline-size;
+  }
   #aurora-unified .device-signin { display:grid; justify-items:center; gap:16px; max-width:438px; margin:24px auto 0; padding:26px 18px; text-align:center; }
   #aurora-unified .device-signin-copy { display:grid; justify-items:center; gap:12px; min-width:0; }
   #aurora-unified .device-signin-copy .tailscale-mark { width:28px; height:28px; }
   #aurora-unified :is(.device-signin-copy p,.signin-detail) { color:var(--muted); font-size:13px; }
   #aurora-unified .device-signin-copy p { margin-top:5px; }
   #aurora-unified .signin-detail { padding:4px 14px; }
-  #aurora-unified .device-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; padding-bottom:2px; }
+  #aurora-unified .device-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
   #aurora-unified .device-card { container:device-card / inline-size; min-width:0; overflow:hidden; border:1px solid var(--rule); border-radius:14px; background:var(--white); }
   #aurora-unified .device-card:has(.device-open:focus-visible) { border-color:var(--accent); }
   #aurora-unified .device-cover { position:relative; display:flex; align-items:flex-end; inline-size:100%; min-height:176px; aspect-ratio:1.88; padding:12px 14px; isolation:isolate; overflow:hidden; color:#fff; }
@@ -146,10 +156,10 @@ a:is(:hover, :focus-visible) { text-decoration-line: underline; text-decoration-
     #aurora-unified .device-cover:hover:has(> .device-open:enabled)::after { transform:scale(1.04); }
   }
   #aurora-unified .device-cover:has(> .device-status.offline)::after { background-image:linear-gradient(rgba(251,251,251,.3),rgba(251,251,251,.3)),var(--device-wallpaper-image); }
-  #aurora-unified .wallpaper-mountain-valley { --device-wallpaper-color:#446d66; --device-wallpaper-image:var(--wallpaper-mountain-valley); --device-wallpaper-position:57% 58%; }
-  #aurora-unified .wallpaper-forest-path { --device-wallpaper-color:#243b39; --device-wallpaper-image:var(--wallpaper-forest-path); --device-wallpaper-position:45% 76%; }
-  #aurora-unified .wallpaper-blossom-grove { --device-wallpaper-color:#475d71; --device-wallpaper-image:var(--wallpaper-blossom-grove); --device-wallpaper-position:65% 58%; }
-  #aurora-unified .wallpaper-ginkgo-lakeside { --device-wallpaper-color:#527b78; --device-wallpaper-image:var(--wallpaper-ginkgo-lakeside); --device-wallpaper-position:60% 63%; }
+  #aurora-unified .wallpaper-kirkjufell-aurora { --device-wallpaper-color:#0c4140; --device-wallpaper-image:var(--wallpaper-kirkjufell-aurora); --device-wallpaper-position:50% 50%; }
+  #aurora-unified .wallpaper-gion-night { --device-wallpaper-color:#332329; --device-wallpaper-image:var(--wallpaper-gion-night); --device-wallpaper-position:50% 50%; }
+  #aurora-unified .wallpaper-vernazza-harbour { --device-wallpaper-color:#8b6148; --device-wallpaper-image:var(--wallpaper-vernazza-harbour); --device-wallpaper-position:50% 50%; }
+  #aurora-unified .wallpaper-lijiang-night { --device-wallpaper-color:#30241d; --device-wallpaper-image:var(--wallpaper-lijiang-night); --device-wallpaper-position:50% 50%; }
   #aurora-unified .device-status { position:absolute; inset:11px auto auto 11px; display:inline-flex; align-items:center; gap:6px; padding:3px 8px; border-radius:6px; background:#f5f7fa; color:#5c6878; font-size:12px; font-weight:600; }
   #aurora-unified .device-status.ready { color:var(--indicator-accent); }
   #aurora-unified .device-status.unavailable .dot { color:#956522; background:transparent; border:1.5px solid currentColor; }

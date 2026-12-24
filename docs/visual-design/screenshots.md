@@ -23,6 +23,14 @@
 | 全部配置项 | [分类与搜索](screenshots/pages/05-advanced.png) | [分类与搜索](screenshots/macos/05-advanced.png) |
 | Tailscale 账户 | [已连接](screenshots/pages/11-account.png) · [未登录](screenshots/pages/13-account-signed-out.png) · [等待批准](screenshots/pages/21-account-approval.png) | [已连接](screenshots/macos/11-account.png) · [未登录](screenshots/macos/13-account-signed-out.png) |
 
+## 首次连接
+
+桌面端示例使用客户端 QML 和演示数据渲染。手机端示例来自交互原型。
+
+- 电脑登录：[前往登录](screenshots/getting-started/devices.png) · [登录 Tailscale](screenshots/getting-started/account.png)
+- 被控电脑：[允许本机被控](screenshots/getting-started/host.png) · [Mac 权限](screenshots/getting-started/mac-permissions.png)
+- 手机登录：[未登录](screenshots/mobile/devices-signed-out.png) · [已连接](screenshots/mobile/account.png) · [设备列表](screenshots/mobile/devices.png)
+
 ## 布局与状态
 
 - [设置滚动到底部](screenshots/pages/07-settings-scrolled.png)

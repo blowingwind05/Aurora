@@ -126,8 +126,8 @@ button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visib
 .device-list { display: grid; gap: 14px; }
 .device-card { border: 1px solid var(--line); border-radius: 14px; background: var(--white); overflow: hidden; }
 .device-cover { display: block; position: relative; width: 100%; aspect-ratio: 1.85; text-align: left; background-position: center; background-size: cover; isolation: isolate; color: var(--white); }
-.valley { background-image: url('../assets/wallpapers/default/mountain-valley.webp'); }
-.ginkgo { background-image: url('../assets/wallpapers/default/ginkgo-lakeside.webp'); }
+.valley { background-image: url('../assets/wallpapers/default/kirkjufell-aurora.webp'); }
+.ginkgo { background-image: url('../assets/wallpapers/default/lijiang-night.webp'); }
 .device-cover::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg,transparent 34%,var(--cover-shade)); }
 .offline-card .device-cover::before { content: ""; position: absolute; inset: 0; z-index: -2; background: var(--offline-mist); }
 .device-state { position: absolute; top: 10px; left: 10px; display: flex; align-items: center; gap: 5px; padding: 3px 7px; border-radius: 6px; background: var(--badge-bg); font-size: 12px; font-weight: 600; color: var(--muted); }
@@ -203,7 +203,8 @@ a.setting-row { color: inherit; text-decoration: none; }
 .account-name { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 7px; }
 .account-name strong { font-size: 18px; line-height: 1.25; }
 .account-profile small { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-.avatar { display: grid; place-items: center; width: 44px; height: 44px; background: var(--avatar-bg); color: var(--strong-blue); border-radius: 50%; flex: none; }
+.avatar { display: grid; place-items: center; width: 44px; height: 44px; background: var(--avatar-bg); color: var(--strong-blue); border-radius: 50%; flex: none; overflow: hidden; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; transform: scale(1.55); transform-origin: 70% 20%; }
 .connected-indicator { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--status-online); font-size: 11px; }
 .account-logout { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; min-height: 48px; margin-top: 18px; padding: 6px 12px; color: var(--danger); font-size: 14px; font-weight: 600; }
 .account-logout .icon { width: 17px; height: 17px; }
