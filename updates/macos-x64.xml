@@ -1,9 +1,18 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-  <channel>
-    <title>Aurora for macOS (Intel)</title>
-    <link>https://github.com/blowingwind05/Aurora/releases</link>
-    <description>Aurora stable updates for Intel.</description>
-    <sparkle:bundleIdentifier>org.aurora-remote.desktop</sparkle:bundleIdentifier>
-  </channel>
+<?xml version='1.0' encoding='utf-8'?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Aurora</title>
+        <item>
+            <title>0.8.1</title>
+            <pubDate>Thu, 24 Dec 2026 10:49:14 +0000</pubDate>
+            <sparkle:version>0.8.1</sparkle:version>
+            <sparkle:shortVersionString>0.8.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.1/Aurora-0.8.1-macOS-x64.dmg" length="113777355" type="application/octet-stream" sparkle:edSignature="OlkUgYOVIQFeWnMfaa0S36eGjUh+cdcdRRA9bbm0qOSQEUFMCbNbHUSDYSgC9JbRakUodA0YU77aAaCbT+5eCg==" />
+            <sparkle:deltas>
+                <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.1/Aurora-0.8.0-to-0.8.1-macOS-x64.delta" sparkle:deltaFrom="0.8.0" length="282118" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="979024" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Gut2Npmq/mk/gFNJyyC+YTcth9nDaGxjdTYZVUqqoL0T5uAziSdS23dy/ci7En96Bimx1GbCuDrknIB3fm9EBw==" />
+            </sparkle:deltas>
+        <description sparkle:format="plain-text">Windows、macOS 和 Android 支持应用内更新。首次发现新版本时显示更新详情，关闭后可从下载图标再次查看。
+远控期间推迟自动检查。下载完成后，如果仍在远控，Aurora 会等会话结束再重启。</description></item>
+    </channel>
 </rss>
