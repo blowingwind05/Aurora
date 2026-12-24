@@ -1,0 +1,215 @@
+"""Mirror the latest GitHub release and its static feeds, without rebuilding."""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urljoin, urlsplit
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[2]
+SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+
+
+def check(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def sha256(file):
+    with file.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def prepare(release, updates, folder, repo, local=None, mirror_repo="", allow_pending=False):
+    tag = release["tag_name"]
+    check(re.fullmatch(r"v\d+\.\d+\.\d+", tag) and not release["draft"]
+          and not release["prerelease"], "Expected a stable release")
+    github = f"https://github.com/{repo}/releases/download/{tag}/"
+    assets = {a["name"]: a for a in release["assets"]}
+    feeds = {p.name: p for p in (updates / "latest.json", updates / "macos-arm64.xml",
+                                 updates / "macos-x64.xml")}
+    check(assets and len(assets) == len(release["assets"]) and not assets.keys() & feeds.keys(),
+          "Empty release or duplicate names")
+    manifest = json.loads(feeds["latest.json"].read_bytes())
+    if allow_pending and (manifest["tag_name"] != tag or any(
+            ET.parse(p).findtext("./channel/item/" + SPARKLE + "version") != tag[1:]
+            for p in feeds.values() if p.suffix == ".xml")):
+        print("Feeds pending; mirror packages now and append feeds on main push")
+        feeds.clear()
+        manifest = {"assets": []}
+    else:
+        check(manifest["tag_name"] == tag and manifest["assets"], "Update manifest out of date")
+    for item in manifest["assets"]:
+        name = item["name"]
+        check(all(assets[name][k] == item[k] for k in ("size", "digest", "browser_download_url")),
+              f"Update manifest mismatch: {name}")
+    for name, path in feeds.items():
+        if name.endswith(".xml"):
+            item = ET.parse(path).find("./channel/item")
+            check(item is not None and item.findtext(SPARKLE + "version") == tag[1:]
+                  and item.find("enclosure") is not None, f"Stale feed: {name}")
+            for entry in item.iter("enclosure"):
+                url = entry.get("url", "")
+                pkg = assets[url.split("/")[-1]]
+                check(url == pkg["browser_download_url"] and int(entry.get("length")) == pkg["size"]
+                      and entry.get(SPARKLE + "edSignature"), f"Invalid enclosure: {name}")
+
+    if mirror_repo:
+        base = f"https://cnb.cool/{mirror_repo}/-/releases/download/{tag}/"
+        for name, path in feeds.items():
+            # Keep Sparkle signatures and hashes. Only change the asset origin.
+            copy = folder / name
+            if name.endswith(".xml"):
+                copy.write_bytes(path.read_bytes().replace(('url="' + github).encode(),
+                                                           ('url="' + base).encode()))
+            else:
+                for asset in manifest["assets"]:
+                    asset["browser_download_url"] = base + asset["name"]
+                copy.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+                                encoding="utf-8")
+            feeds[name] = copy
+    files = {}
+    for name, asset in assets.items():
+        check(re.fullmatch(r"Aurora[-.a-zA-Z0-9_]+", name) and asset["state"] == "uploaded"
+              and asset["browser_download_url"] == github + name, f"Invalid asset: {name}")
+        path = (local or folder) / name
+        if not local:
+            with urlopen(github + name, timeout=120) as response, path.open("wb") as out:
+                shutil.copyfileobj(response, out, 1024 * 1024)
+        digest = sha256(path)
+        check(path.stat().st_size == asset["size"] and "sha256:" + digest == asset["digest"],
+              f"GitHub digest mismatch: {name}")
+        files[name] = (path, digest)
+        print("Verified", name, flush=True)
+    files.update({name: (path, sha256(path)) for name, path in feeds.items()})
+    return files
+
+
+class Mirror:
+    def __init__(self, repo, token):
+        check(re.fullmatch(r"[\w.-]+(?:/[\w.-]+)+", repo, re.ASCII)
+              and not {".", ".."}.intersection(repo.split("/")) and token, "Set CNB_REPO and CNB_TOKEN")
+        self.public = f"https://cnb.cool/{repo}/-/releases/download/"
+        self.base = f"https://api.cnb.cool/{repo}/-/releases"
+        self.token = token
+
+    def api(self, path, data=None, method=None):
+        req = Request(self.base + path, method=method, headers={"Content-Type": "application/json"},
+                      data=json.dumps(data).encode() if data is not None else None)
+        req.add_unredirected_header("Authorization", "Bearer " + self.token)
+        with urlopen(req, timeout=90) as response:
+            body = response.read()
+            return json.loads(body) if body and body.lstrip().startswith(b"{") else None
+
+    def upload(self, rid, file):
+        ticket = self.api(rid + "/asset-upload-url", {
+            "asset_name": file.name, "size": file.stat().st_size, "overwrite": False, "ttl": 0})
+        confirm = urljoin(self.base + "/", ticket["verify_url"])
+        check(confirm.startswith(self.base + rid + "/asset-upload-confirmation/")
+              and urlsplit(ticket["upload_url"]).scheme == "https", "Unexpected upload ticket")
+        with file.open("rb") as stream:
+            req = Request(ticket["upload_url"], data=stream, method="PUT",
+                          headers={"Content-Length": str(file.stat().st_size),
+                                   "Content-Type": "application/octet-stream"})
+            with urlopen(req, timeout=300):
+                pass
+        self.api(confirm[len(self.base):], method="POST")
+
+    def verify(self, tag, asset, path, digest):
+        check(asset["size"] == path.stat().st_size, f"CNB size mismatch: {path.name}")
+        if (asset.get("hash_algo") or "").lower().replace("-", "") == "sha256":
+            actual = asset["hash_value"].lower()
+        else:
+            req = Request(f"{self.base}/download/{tag}/{path.name}")
+            req.add_unredirected_header("Authorization", "Bearer " + self.token)
+            with urlopen(req, timeout=120) as response:
+                actual = hashlib.file_digest(response, "sha256").hexdigest()
+        check(actual == digest, f"CNB digest mismatch: {path.name}")
+
+    def check_public(self, tag, files):
+        for name, (path, digest) in files.items():
+            req = Request(self.public + tag + "/" + name, headers={"Accept-Encoding": "identity"})
+            if path.suffix not in (".json", ".xml"):
+                req.add_header("Range", "bytes=0-4095")
+            with urlopen(req, timeout=60) as response, path.open("rb") as original:
+                check(urlsplit(response.url).scheme == "https", "Insecure download redirect")
+                if req.has_header("Range"):
+                    count = min(4096, path.stat().st_size)
+                    check(response.read(count) == original.read(count), f"Public download mismatch: {name}")
+                    if response.status != 206 or response.getheader("Content-Range") != (
+                            f"bytes 0-{count - 1}/{path.stat().st_size}"):
+                        print("No verified Range support:", name)
+                else:
+                    check(response.read(path.stat().st_size + 1) == original.read(),
+                          f"Public feed mismatch: {name}")
+            print("Public download OK", name)
+
+    def sync(self, source, files):
+        tag = source["tag_name"]
+        try:
+            target = self.api("/tags/" + tag)
+        except HTTPError as exc:
+            if exc.code != 404:
+                raise
+            target = self.api("", {"tag_name": tag, "target_commitish": "main",
+                                   "name": source["name"] or tag, "body": source["body"] or "",
+                                   "draft": True, "make_latest": "false"})
+        check(target["tag_name"] == tag and not target["prerelease"], "Unexpected CNB release")
+        rid = "/" + str(target["id"])
+        existing = {a["name"]: a for a in target.get("assets") or []}
+        if "latest.json" not in files:
+            for key in ("latest.json", "macos-arm64.xml", "macos-x64.xml"):
+                existing.pop(key, None)
+        check(existing.keys() <= files.keys(), "Unexpected files on CNB")
+        for name, asset in existing.items():
+            self.verify(tag, asset, *files[name])
+        if not target["draft"]:
+            missing = files.keys() - existing.keys()
+            check(missing <= {"latest.json", "macos-arm64.xml", "macos-x64.xml"},
+                  "Published CNB release differs")
+            for name in sorted(missing):
+                self.upload(rid, files[name][0])
+            if missing:
+                uploaded = {a["name"]: a for a in self.api(rid)["assets"]}
+                for name in missing:
+                    self.verify(tag, uploaded[name], *files[name])
+            check(self.api("/latest")["tag_name"] == tag, "Check CNB latest release")
+            print("Mirror up to date", tag)
+            return
+        for name, (path, digest) in files.items():
+            if name not in existing:
+                print("Uploading", name, flush=True)
+                self.upload(rid, path)
+        current = self.api(rid)
+        uploaded = {a["name"]: a for a in current["assets"]}
+        check(current["draft"] and uploaded.keys() == files.keys(), "Incomplete CNB draft")
+        for name in uploaded.keys() - existing.keys():
+            self.verify(tag, uploaded[name], *files[name])
+        self.api(rid, {"draft": False, "make_latest": "true"}, "PATCH")
+        check(self.api("/latest")["tag_name"] == tag, "Check CNB latest release")
+        print("Published", tag)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("metadata", type=Path)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--local", type=Path, help="Use existing downloads for offline validation")
+    parser.add_argument("--allow-pending-feeds", action="store_true")
+    args = parser.parse_args()
+    release = json.loads(args.metadata.read_text(encoding="utf-8-sig"))
+    repo = os.getenv("CNB_REPO", "")
+    mirror = None if args.dry_run else Mirror(repo, os.getenv("CNB_TOKEN", ""))
+    with tempfile.TemporaryDirectory() as tmp:
+        files = prepare(release, ROOT / "updates", Path(tmp),
+                        os.getenv("GITHUB_REPOSITORY", "blowingwind05/Aurora"), args.local, repo, args.allow_pending_feeds)
+        print(f"Ready: {len(files)} files")
+        if mirror:
+            mirror.sync(release, files)
+            mirror.check_public(release["tag_name"], files)

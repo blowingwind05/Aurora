@@ -1,0 +1,58 @@
+name: Sync CNB release
+
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths: ['updates/latest.json', 'updates/macos-*.xml']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "仅下载和校验，不写入 CNB"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-cnb
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: >-
+      (vars.CNB_REPO != '' || inputs.dry_run) &&
+      (github.ref == 'refs/heads/main' ||
+       (github.event_name == 'release' && !github.event.release.prerelease))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Check mirror logic
+        run: python3 -B .github/scripts/test_sync_cnb.py
+      - name: Read latest stable GitHub release
+        env:
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        id: source
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/release.json"
+          if [[ -z "$EVENT_TAG" || "$(jq -r .tag_name "$RUNNER_TEMP/release.json")" == "$EVENT_TAG" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify and mirror
+        if: steps.source.outputs.ready == 'true'
+        env:
+          CNB_REPO: ${{ vars.CNB_REPO }}
+          CNB_TOKEN: ${{ !inputs.dry_run && secrets.CNB_TOKEN || '' }}
+          DRY_RUN: ${{ inputs.dry_run && 'yes' || 'no' }}
+        run: |
+          args=()
+          if [[ "$DRY_RUN" == yes ]]; then args+=(--dry-run); fi
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then args+=(--allow-pending-feeds); fi
+          python3 .github/scripts/sync_cnb.py "$RUNNER_TEMP/release.json" "${args[@]}"
