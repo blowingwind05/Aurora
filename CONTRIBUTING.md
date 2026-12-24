@@ -1,6 +1,6 @@
 # 贡献指南
 
-[项目首页](README.md) · [串流运行时](docs/streaming.md) · [视觉与交互规范](docs/visual-design/README.md)
+[项目首页](README.md) · [串流运行时](docs/protocol-design/runtime.md) · [视觉与交互规范](docs/visual-design/README.md)
 
 ## 开发环境
 

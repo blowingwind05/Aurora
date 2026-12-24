@@ -9,6 +9,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MobilePreferencesTest {
+    @Test fun screensaverUploadKeepsUhdPresetsAndLimitsImports() {
+        val initial = AuroraUiState()
+        assertEquals(WallpaperChoice.Screensavers.first(), initial.draftWallpaper)
+        assertEquals(initial.draftWallpaper, initial.savedWallpaper)
+        WallpaperChoice.Screensavers.forEach {
+            assertEquals(3840, it.privacyMaxEdge)
+            assertEquals(2560, it.copy(customUri = "content://photos/example").privacyMaxEdge)
+        }
+    }
+
     @Test fun controlCenterFiltersByHostAndKeepsPrivacyUnderSafety() {
         val session = ActiveStreamSession(AuroraDevice("pc", "PC", online = true), HostStreamProfile("pc"), "host", 48984)
         assertTrue(session.nativeTouchEnabled(true))
@@ -160,7 +170,7 @@ class MobilePreferencesTest {
         assertEquals(TouchInputMode.DirectTouch, TouchInputMode.fromLabel("触屏直连"))
         assertEquals(TouchInputMode.Touchpad, TouchInputMode.fromLabel("触控指针"))
         assertEquals(8, WallpaperChoice.BuiltInPresets.distinctBy { it.id }.size)
-        assertFalse(WallpaperChoice.Default in WallpaperChoice.BuiltInPresets)
+        assertEquals("aurora-gradient", WallpaperChoice.Screensavers.first().id)
         assertEquals(listOf("aurora-gradient", "aurora-black", "aurora-gradient-icon", "aurora-black-icon", "aurora-gradient-caps", "aurora-black-caps", "aurora-paper", "aurora-blue"), WallpaperChoice.Screensavers.map { it.id })
         assertFalse(WallpaperChoice.Screensavers.any { cover -> WallpaperChoice.BuiltInPresets.any { it.id == cover.id } })
     }

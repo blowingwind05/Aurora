@@ -2,13 +2,11 @@
 package io.github.blowingwind05.aurora.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -51,7 +49,6 @@ import io.github.blowingwind05.aurora.ui.components.AuroraPrimaryButton
 import io.github.blowingwind05.aurora.ui.components.AuroraSecondaryButton
 import io.github.blowingwind05.aurora.ui.components.AuroraSettingRow
 import io.github.blowingwind05.aurora.ui.components.AuroraSwitch
-import io.github.blowingwind05.aurora.ui.components.AuroraWallpaperImage
 import io.github.blowingwind05.aurora.ui.icons.AuroraIcon
 import io.github.blowingwind05.aurora.ui.icons.AuroraIconKind
 import io.github.blowingwind05.aurora.ui.theme.AuroraColors
@@ -68,8 +65,8 @@ fun AuroraSheetHost(
     onRequestPower: (PowerActionKind) -> Unit,
     onConfirmPower: () -> Unit,
     onSelectDraftWallpaper: (WallpaperChoice) -> Unit,
-    onImportWallpaperClick: () -> Unit,
-    onRestoreWallpaper: () -> Unit,
+    onImportWallpaper: (List<android.net.Uri>) -> Unit,
+    onRemovePicture: (WallpaperChoice) -> Unit,
     onSaveWallpaper: () -> Unit,
     onConfirmDisconnect: () -> Unit,
     onConfirmAddAccount: () -> Unit,
@@ -106,6 +103,7 @@ fun AuroraSheetHost(
         onBack = if (showAddresses) ({ addressesOpen = false }) else null,
         message = state.toastMessage,
         secureContent = activeSheet == SheetKind.UnlockPassword,
+        scrollContent = activeSheet != SheetKind.Screensaver,
         passwordLayout = activeSheet == SheetKind.UnlockPassword,
     ) {
         when (activeSheet) {
@@ -272,45 +270,8 @@ fun AuroraSheetHost(
                     SheetNote("设备当前不可用。")
                     return@AuroraModalSheet
                 }
-                val canSync = targetDevice.supportsCustomScreensaver && !targetDevice.certSha256Hex.isNullOrBlank()
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                ) {
-                    AuroraWallpaperImage(
-                        wallpaperIdOrAsset = state.draftWallpaper.assetPath ?: state.draftWallpaper.id,
-                        customUri = state.draftWallpaper.customUri,
-                        contentDescription = state.draftWallpaper.title,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
-                            .clip(RoundedCornerShape(10.dp)),
-                    )
-                    WallpaperChoice.Screensavers.chunked(4).forEach { choices ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            choices.forEach { choice ->
-                                val selected = choice.id == state.draftWallpaper.id
-                                AuroraWallpaperImage(
-                                    choice.assetPath ?: choice.id, contentDescription = choice.title,
-                                    modifier = Modifier.weight(1f).aspectRatio(1.4f).clip(RoundedCornerShape(6.dp))
-                                        .border(if (selected) 2.dp else 1.dp, if (selected) AuroraColors.Blue else AuroraColors.Line, RoundedCornerShape(6.dp))
-                                        .clickable(enabled = !state.savingWallpaper, role = Role.Button) { onSelectDraftWallpaper(choice) },
-                                )
-                            }
-                        }
-                    }
-                    if (!canSync) SheetNote("请先配对，并确认被控端支持自定义屏保。")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        AuroraSecondaryButton(text = "恢复默认", onClick = onRestoreWallpaper, modifier = Modifier.weight(1f), enabled = !state.savingWallpaper)
-                        AuroraSecondaryButton(text = "从相册选择", onClick = onImportWallpaperClick, modifier = Modifier.weight(1f), enabled = !state.savingWallpaper)
-                    }
-                    AuroraPrimaryButton(
-                        text = if (state.savingWallpaper) "正在同步…" else "保存并同步到电脑",
-                        enabled = canSync && !state.savingWallpaper,
-                        onClick = onSaveWallpaper,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                StreamWallpaperEditor(targetDevice, state, onSelectDraftWallpaper, onImportWallpaper,
+                    onRemovePicture, onSaveWallpaper)
             }
 
             SheetKind.Feedback -> {

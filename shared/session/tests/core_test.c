@@ -857,6 +857,30 @@ static void test_session_wire(void) {
         int n = snprintf(line, sizeof(line), "action=%s", aurora_privacy_action(mode));
         assert(aurora_privacy_request(line, n) == mode);
     }
+    char style[AURORA_PRIVACY_STYLE_QUERY_SIZE];
+    for (int i = 1; i <= AURORA_PRIVACY_PRESET_COUNT; ++i) {
+        assert(aurora_privacy_preset_number(aurora_privacy_preset_name(i)) == i);
+        int n = aurora_privacy_style_query(i, NULL, style, sizeof(style));
+        assert(n == 18 && aurora_privacy_preset_id(style, n) == i);
+        assert(!aurora_privacy_cache_query(style, n));
+        assert(!aurora_privacy_preset_id(style, n - 1));
+    }
+    assert(!aurora_privacy_style_query(9, NULL, style, sizeof(style)));
+    assert(!aurora_privacy_style_query(1, NULL, style, 8));
+    assert(!aurora_privacy_preset_number("mountain-valley"));
+    const char *hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    int length = aurora_privacy_style_query(0, hash, style, sizeof(style));
+    assert(length > 64 && aurora_privacy_cache_query(style, length));
+    assert(!aurora_privacy_cache_query(style, length - 1));
+    style[length-1] = '&';
+    assert(!aurora_privacy_cache_query(style, length));
+    int rect[4];
+    assert(aurora_privacy_crop(3840, 2160, 1, 0, 0, rect));
+    assert(!rect[0] && !rect[1] && rect[2] == 3840 && rect[3] == 2160);
+    assert(aurora_privacy_crop(1600, 1200, 1, 0, 0, rect));
+    assert(!rect[0] && rect[1] == 150 && rect[2] == 1600 && rect[3] == 900);
+    assert(aurora_privacy_crop(1600, 900, 2, .5, -.5, rect));
+    assert(rect[0] == 0 && rect[1] == 450 && rect[2] == 800 && rect[3] == 450);
     assert(aurora_privacy_request("action=save", 11) == AURORA_PRIVACY_WRITE_IMAGE);
     assert(aurora_privacy_request("action=reset", 12) == AURORA_PRIVACY_RESET_IMAGE);
     assert(aurora_privacy_request("action=on&action=off", 20) == AURORA_PRIVACY_INVALID);

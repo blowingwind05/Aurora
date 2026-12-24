@@ -93,6 +93,7 @@ struct CommandResult
     CommandError error;
 };
 
+Command macStartupCommand(const QString &program, const QString &deviceName);
 CommandResult makeCommand(const QString &program, const Request &request,
     RuntimePlatform platform = currentPlatform(),
     const QProcessEnvironment &environment = QProcessEnvironment::systemEnvironment());

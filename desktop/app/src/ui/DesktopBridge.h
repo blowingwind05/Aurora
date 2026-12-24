@@ -31,7 +31,6 @@ public:
     Q_INVOKABLE void sendHostSettings(const QString &action, const QVariantMap &data);
     Q_INVOKABLE void saveAutoUnlock(const QString &deviceId, int epoch, bool enabled, const QString &password);
     Q_INVOKABLE void clearUnlockPassword(const QString &deviceId, int epoch);
-    Q_INVOKABLE QUrl choosePrivacyAppearanceImage();
 
 signals:
     void stateChanged();

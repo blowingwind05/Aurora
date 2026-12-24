@@ -36,8 +36,3 @@
 | 切换失败 | 能确认旧连接仍有效时保留旧选项与原账号，显示原因并提供「重试」。旧连接也失效或状态未确认时显示真实状态，设备保持锁定。 |
 
 切换和退出登录使用独立的确认框。只有退出当前账号才清除相应登录。底层切换系统账号会改变 Tailscale 客户端的活动账号，已保存账号一般无需重新认证，密钥过期时需要重新登录。 [Tailscale 账号切换说明](https://tailscale.com/docs/features/client/fast-user-switching)
-
-## 截图
-
-- [Windows 内置模式](screenshots/tailscale-runtime/windows-builtin.png) · [Windows 系统模式](screenshots/tailscale-runtime/windows-system.png)
-- [展开系统账号](screenshots/tailscale-runtime/account-menu.png) · [有会话时切换确认](screenshots/tailscale-runtime/switch-confirm.png) · [切换中](screenshots/tailscale-runtime/switch-loading.png) · [切换成功](screenshots/tailscale-runtime/switch-success.png) · [切换失败](screenshots/tailscale-runtime/switch-failure.png) · [窄窗](screenshots/tailscale-runtime/compact.png)

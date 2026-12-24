@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -19,7 +20,6 @@
 
 #ifdef _WIN32
   #include "AuroraHostPrivacyImage.h"
-  #include <mutex>
   #include <windows.h>
 #else
   #include <fcntl.h>
@@ -27,6 +27,10 @@
   #include <unistd.h>
 
   #include <cerrno>
+  #ifdef __APPLE__
+    #include <CoreFoundation/CoreFoundation.h>
+    #include <limits.h>
+  #endif
 #endif
 
 namespace aurora::privacy_appearance {
@@ -35,6 +39,8 @@ namespace aurora::privacy_appearance {
     using namespace std::literals;
 
     constexpr auto image_name = "privacy-screensaver.png";  ///< The only image property exposed over HTTPS.
+    constexpr auto cache_name = "privacy-screensaver-custom.png";  ///< Never served directly by GET.
+    std::mutex artwork_mutex;  ///< Serialize cache changes, active file replacements and Windows decoder pins.
     constexpr auto png_signature = "\x89PNG\r\n\x1a\n"sv;  ///< Fixed PNG signature.
 
     /** @brief Read a big-endian PNG word from four bytes already checked by the caller. */
@@ -132,6 +138,31 @@ namespace aurora::privacy_appearance {
         ? ".aurora-privacy-" + hex(random.data(), random.size()) + ".tmp" : std::string {};
     }
 
+    /** @brief Resolve artwork relative to the host binary or the macOS helper bundle, never the working directory. */
+    fs::path assets_directory() {
+#ifdef _WIN32
+      std::wstring executable(32768, L'\0');
+      const auto length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+      if (!length || length >= executable.size()) return {};
+      executable.resize(length);
+      const auto path = fs::path(executable).parent_path() / L"assets";
+      if (GetDriveTypeW(path.root_path().c_str()) == DRIVE_REMOTE) return {};
+      return path;
+#elif defined(__APPLE__)
+      const auto bundle = CFBundleGetMainBundle();
+      if (!bundle) return {};
+      const auto resources = CFBundleCopyResourcesDirectoryURL(bundle);
+      if (!resources) return {};
+      std::array<UInt8, PATH_MAX> path {};
+      const bool ok = CFURLGetFileSystemRepresentation(resources, true, path.data(), path.size());
+      CFRelease(resources);
+      if (ok) return fs::path(reinterpret_cast<const char *>(path.data())) / "assets";
+      return {};
+#else
+      return {};
+#endif
+    }
+
     /** @brief Require an absolute profile without aliases such as traversal or NTFS alternate data streams. */
     bool safe_profile(const fs::path &profile) {
       if (!profile.is_absolute() || profile.relative_path().empty()) return false;
@@ -150,8 +181,6 @@ namespace aurora::privacy_appearance {
     }
 
 #ifdef _WIN32
-    std::mutex curtain_file_mutex;  ///< Serialize decoder file pins with managed replacements and resets.
-
     /** @brief Close a validated Win32 handle at scope exit. */
     struct close_handle {
       void operator()(void *handle) const { CloseHandle(handle); }
@@ -187,10 +216,16 @@ namespace aurora::privacy_appearance {
 
       /** @brief Keep the checked file in place while the Windows decoder opens it by name. */
       bool load_curtain_image(std::optional<host::PrivacyScreensaverImage> &current) const {
-        const auto image = open_image(GENERIC_READ, FILE_SHARE_READ);
+        const auto image = open_image(GENERIC_READ, image_name, FILE_SHARE_READ);
         if (image.missing) {
-          current.reset();
-          return true;
+          // Only first display uses the bundle. Missing artwork during refresh keeps the last frame.
+          if (current) return false;
+          const profile_directory assets {assets_directory()};
+          if (!assets) return false;
+          const auto bundled = assets.open_image(GENERIC_READ, "1.png", FILE_SHARE_READ);
+          if (!bundled.file) return false;
+          current = host::PrivacyScreensaverImage::load(assets.path, L"1.png");
+          return current.has_value();
         }
         if (!image.file) return false;
         auto decoded = host::PrivacyScreensaverImage::load(path);
@@ -200,8 +235,8 @@ namespace aurora::privacy_appearance {
       }
 
       /** @brief Read only bounded bytes from the opened non-reparse image. */
-      result read() const {
-        auto image = open_image(GENERIC_READ);
+      result read(const char *name = image_name) const {
+        auto image = open_image(GENERIC_READ, name);
         if (image.missing) return {status::default_image, {}, {}};
         if (!image.file || !image.size || image.size > max_png_bytes) return {};
         std::string png(static_cast<std::size_t>(image.size), '\0');
@@ -211,11 +246,19 @@ namespace aurora::privacy_appearance {
         return {status::custom, std::move(png), {}};
       }
 
+      /** @brief Reject locked or unsafe active files before changing the private cache. */
+      bool can_change_active() const {
+        const auto image = open_image(DELETE, image_name);
+        return image.file || image.missing;
+      }
+
       /** @brief Flush an exclusive sibling and atomically rename the opened file over the fixed destination. */
-      bool replace(std::string_view bytes, const std::string &temporary) const {
-        const auto target = path / image_name;
+      bool replace(std::string_view bytes, const char *destination_name = image_name) const {
+        const auto temporary = temporary_name();
+        if (temporary.empty()) return false;
+        const auto target = path / destination_name;
         {
-          const auto existing = open_image(FILE_READ_ATTRIBUTES);
+          const auto existing = open_image(FILE_READ_ATTRIBUTES, destination_name);
           if (!existing.file && !existing.missing) return false;
         }
         const auto name = (path / temporary).native();
@@ -241,8 +284,8 @@ namespace aurora::privacy_appearance {
       }
 
       /** @brief Remove only a validated regular image, or accept an already default profile. */
-      bool remove() const {
-        auto image = open_image(DELETE);
+      bool remove(const char *name = image_name) const {
+        auto image = open_image(DELETE, name);
         return image.missing || (image.file && discard(image.file.get()));
       }
 
@@ -266,8 +309,8 @@ namespace aurora::privacy_appearance {
       }
 
       /** @brief Open the fixed filename as a single-link regular disk file. */
-      opened_image open_image(DWORD access, DWORD sharing = FILE_SHARE_READ | FILE_SHARE_DELETE) const {
-        auto file = owned(CreateFileW((path / image_name).c_str(), access | FILE_READ_ATTRIBUTES,
+      opened_image open_image(DWORD access, const char *name, DWORD sharing = FILE_SHARE_READ | FILE_SHARE_DELETE) const {
+        auto file = owned(CreateFileW((path / name).c_str(), access | FILE_READ_ATTRIBUTES,
           sharing, nullptr, OPEN_EXISTING,
           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
         if (!file) return {nullptr, 0, GetLastError() == ERROR_FILE_NOT_FOUND};
@@ -308,8 +351,8 @@ namespace aurora::privacy_appearance {
       explicit operator bool() const { return directory.value >= 0; }
 
       /** @brief Read only a regular file reached through the pinned profile directory. */
-      result read() const {
-        fd_t file {openat(directory.value, image_name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)};
+      result read(const char *name = image_name) const {
+        fd_t file {openat(directory.value, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)};
         if (file.value < 0) return errno == ENOENT ? result {status::default_image, {}, {}} : result {};
         struct stat info {};
         if (fstat(file.value, &info) != 0 || !S_ISREG(info.st_mode) || info.st_nlink != 1 ||
@@ -324,9 +367,16 @@ namespace aurora::privacy_appearance {
         return {status::custom, std::move(png), {}};
       }
 
+      /** @brief Reject unsafe active files before changing the private cache. */
+      bool can_change_active() const {
+        return image_state(image_name).has_value();
+      }
+
       /** @brief Write and sync an exclusive sibling before publishing it with renameat. */
-      bool replace(std::string_view bytes, const std::string &temporary) const {
-        if (!image_state().has_value()) return false;
+      bool replace(std::string_view bytes, const char *destination_name = image_name) const {
+        const auto temporary = temporary_name();
+        if (temporary.empty()) return false;
+        if (!image_state(destination_name).has_value()) return false;
         fd_t file {openat(directory.value, temporary.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600)};
         if (file.value < 0) return false;
         while (!bytes.empty()) {
@@ -336,7 +386,8 @@ namespace aurora::privacy_appearance {
           bytes.remove_prefix(static_cast<std::size_t>(size));
         }
         if (!bytes.empty() || fsync(file.value) != 0 ||
-            !image_state().has_value() || renameat(directory.value, temporary.c_str(), directory.value, image_name) != 0) {
+            !image_state(destination_name).has_value() ||
+            renameat(directory.value, temporary.c_str(), directory.value, destination_name) != 0) {
           unlinkat(directory.value, temporary.c_str(), 0);
           return false;
         }
@@ -344,16 +395,16 @@ namespace aurora::privacy_appearance {
       }
 
       /** @brief Unlink a regular file without following its path, and accept a clean absence. */
-      bool remove() const {
-        const auto exists = image_state();
-        return exists && (!*exists || unlinkat(directory.value, image_name, 0) == 0);
+      bool remove(const char *name = image_name) const {
+        const auto exists = image_state(name);
+        return exists && (!*exists || unlinkat(directory.value, name, 0) == 0);
       }
 
     private:
       /** @brief Distinguish a valid existing regular image, an absent image, and an unsafe path. */
-      std::optional<bool> image_state() const {
+      std::optional<bool> image_state(const char *name) const {
         struct stat info {};
-        if (fstatat(directory.value, image_name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (fstatat(directory.value, name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
           return errno == ENOENT ? std::optional {false} : std::nullopt;
         }
         return S_ISREG(info.st_mode) && info.st_nlink == 1 ? std::optional {true} : std::nullopt;
@@ -403,13 +454,14 @@ namespace aurora::privacy_appearance {
 
 #ifdef _WIN32
   bool load_curtain_image(const fs::path &profile, std::optional<host::PrivacyScreensaverImage> &image) {
-    const std::lock_guard lock {curtain_file_mutex};
+    const std::lock_guard lock {artwork_mutex};
     const profile_directory directory {profile};
     return directory && directory.load_curtain_image(image);
   }
 #endif
 
   result read(const fs::path &profile) {
+    const std::lock_guard lock {artwork_mutex};
     const profile_directory directory {profile};
     if (!directory) return {};
     auto image = directory.read();
@@ -421,25 +473,67 @@ namespace aurora::privacy_appearance {
     return image;
   }
 
-  result save(const fs::path &profile, std::string_view png) {
+  result save(const fs::path &profile, std::string_view png, std::optional<std::string_view> expected_digest) {
     if (!valid_png(png)) return {status::invalid_image, {}, {}};
-#ifdef _WIN32
-    const std::lock_guard lock {curtain_file_mutex};
-#endif
-    const profile_directory directory {profile};
-    if (!directory) return {};
-    const auto temporary = temporary_name();
     auto digest = sha256(png);
-    if (temporary.empty() || digest.empty() || !directory.replace(png, temporary)) return {};
+    if (digest.empty()) return {};
+    if (expected_digest && *expected_digest != digest) return {status::digest_mismatch, {}, {}};
+
+    const std::lock_guard lock {artwork_mutex};
+    const profile_directory directory {profile};
+    if (!directory || !directory.can_change_active()) return {};
+    // Publish the active file last. A failed save must not evict the previous custom image.
+    const auto previous = directory.read(cache_name);
+    const bool changed = previous.png != png;
+    if (changed && !directory.replace(png, cache_name)) return {};
+    if (!directory.replace(png)) {
+      if (changed) {
+        if (previous.state == status::custom) directory.replace(previous.png, cache_name);
+        else directory.remove(cache_name);
+      }
+      return {};
+    }
     return {status::custom, {}, std::move(digest)};
   }
 
-  result reset(const fs::path &profile) {
-#ifdef _WIN32
-    const std::lock_guard lock {curtain_file_mutex};
-#endif
+  result preset(const fs::path &profile, int id) {
+    if (id < 1 || id > 8) return {status::invalid_image, {}, {}};
+    const profile_directory assets {assets_directory()};
+    if (!assets) return {};
+    const auto name = std::to_string(id) + ".png";
+    auto image = assets.read(name.c_str());
+    if (image.state != status::custom || !valid_png(image.png)) return {};
+    auto digest = sha256(image.png);
+    if (digest.empty()) return {};
+
+    const std::lock_guard lock {artwork_mutex};
     const profile_directory directory {profile};
-    if (!directory || !directory.remove()) return {};
+    if (!directory || !directory.replace(image.png)) return {};
+    return {status::custom, {}, std::move(digest)};
+  }
+
+  result cached(const fs::path &profile, std::string_view digest) {
+    const std::lock_guard lock {artwork_mutex};
+    const profile_directory directory {profile};
+    if (!directory) return {};
+    auto image = directory.read(cache_name);
+    if (image.state != status::custom || digest.size() != 64 || sha256(image.png) != digest || !valid_png(image.png)) {
+      return {status::cache_miss, {}, {}};
+    }
+    if (!directory.replace(image.png)) return {};
+    return {status::custom, {}, std::string(digest)};
+  }
+
+  result reset(const fs::path &profile) {
+    const std::lock_guard lock {artwork_mutex};
+    const profile_directory directory {profile};
+    if (!directory || !directory.can_change_active()) return {};
+    const auto previous = directory.read(cache_name);
+    if (!directory.remove(cache_name)) return {};
+    if (!directory.remove()) {
+      if (previous.state == status::custom) directory.replace(previous.png, cache_name);
+      return {};
+    }
     return {status::default_image, {}, {}};
   }
 }

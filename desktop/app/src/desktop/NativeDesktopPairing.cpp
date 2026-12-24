@@ -315,7 +315,7 @@ bool NativeDesktop::beginTailscaleExchange(const QHostAddress &peerAddress, Requ
         sessionSupervisor->phase() == Aurora::Session::SessionSupervisor::Phase::Streaming;
     pairingAttempt.emplace(PairingAttempt{generation, kind, exchange, {}, renewal});
     if (!renewal)
-        sessionWindow.showProgress(tr("正在验证设备…"));
+        showConnectionProgress(tr("正在验证设备…"));
     return true;
 }
 

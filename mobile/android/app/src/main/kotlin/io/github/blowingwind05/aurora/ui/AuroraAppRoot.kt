@@ -9,7 +9,6 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -88,15 +87,6 @@ fun AuroraAppRoot(
     val maxScreenPx = with(density) { maxOf(configuration.screenWidthDp, configuration.screenHeightDp).dp.roundToPx() }
     val minScreenPx = with(density) { minOf(configuration.screenWidthDp, configuration.screenHeightDp).dp.roundToPx() }
 
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri: Uri? ->
-        if (uri != null) {
-            val fileName = queryDisplayName(context, uri) ?: "自定义壁纸"
-            vm.importCustomWallpaper(uri, fileName)
-        }
-    }
-
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
     ) { uri: Uri? ->
@@ -163,8 +153,8 @@ fun AuroraAppRoot(
                     vm.updateSessionSafety(activeSession.streamEpoch, activeSession.safetySessionId, option, value)
                 },
                 onSelectWallpaper = vm::selectDraftWallpaper,
-                onImportWallpaper = vm::importCustomWallpaper,
-                onRestoreWallpaper = vm::restoreDefaultWallpaper,
+                onImportWallpaper = vm::importCustomWallpapers,
+                onRemovePicture = vm::removePicture,
                 onSaveWallpaper = vm::savePrivacyWallpaper,
                 onUpdateHostInputMode = vm::updateHostInputMode,
                 onUpdateHostPhoneAudio = vm::updateHostPhoneAudio,
@@ -401,10 +391,8 @@ fun AuroraAppRoot(
             onRequestPower = vm::requestPowerConfirmation,
             onConfirmPower = vm::confirmPowerAction,
             onSelectDraftWallpaper = vm::selectDraftWallpaper,
-            onImportWallpaperClick = {
-                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            },
-            onRestoreWallpaper = vm::restoreDefaultWallpaper,
+            onImportWallpaper = vm::importCustomWallpapers,
+            onRemovePicture = vm::removePicture,
             onSaveWallpaper = vm::savePrivacyWallpaper,
             onConfirmDisconnect = vm::disconnectStream,
             onConfirmAddAccount = vm::confirmAddAccount,

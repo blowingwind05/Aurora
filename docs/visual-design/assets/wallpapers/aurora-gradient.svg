@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="3840" height="2160" viewBox="0 0 1920 1080" role="img" aria-labelledby="title">
+  <title id="title">Aurora · 极光蓝</title>
+  <defs>
+    <linearGradient id="blue" color-interpolation="sRGB">
+      <stop stop-color="#08172D"/>
+      <stop offset="1" stop-color="#205E74"/>
+    </linearGradient>
+    <path id="r" d="M0 76V22H17V32Q22 18 35 22V37C24 32 17 39 17 50V76Z"/>
+  </defs>
+  <rect id="background" width="100%" height="100%" fill="url(#blue)"/>
+  <g transform="translate(787 501)" fill="white" fill-rule="evenodd">
+    <path id="initial" d="M1 76 28 0H48L75 76H56L51 59H24L19 76ZM28 46H47L39 19 37.5 13 36 19Z"/>
+    <path d="M82 22H99V53Q99 64 108 64C114 64 118 59 118 52V22H134V76H118V68Q112 77 101 77C88 77 82 69 82 55Z"/>
+    <use xlink:href="#r" x="148"/>
+    <path d="M217 21C235 21 246 31 246 49S235 77 217 77 188 67 188 49 199 21 217 21ZM217 34C209 34 205 40 205 49S209 64 217 64 229 58 229 49 225 34 217 34Z"/>
+    <use xlink:href="#r" x="257"/>
+    <path d="M301 25Q311 21 322 21C338 21 345 28 345 44V76H329V68Q323 77 313 77C302 77 296 70 296 60Q296 44 315 43L329 41Q329 32 319 32Q309 32 301 38ZM329 51 319 52Q311 53 311 59Q311 65 318 65C325 65 329 60 329 54Z"/>
+  </g>
+</svg>

@@ -109,7 +109,7 @@ namespace {
     const auto first = fixture();
     const auto saved = appearance::save(profile, first);
     ASSERT_EQ(saved.state, status::custom);
-    EXPECT_EQ(saved.digest.size(), 64);
+    EXPECT_EQ(saved.digest.size(), 64u);
     EXPECT_EQ(appearance::read(profile).png, first);
     EXPECT_EQ(appearance::read(profile).digest, saved.digest);
     EXPECT_EQ(appearance::save(profile, "garbage").state, status::invalid_image);
@@ -122,6 +122,54 @@ namespace {
     EXPECT_EQ(appearance::reset(profile).state, status::default_image);
     EXPECT_EQ(appearance::read(profile).state, status::default_image);
     EXPECT_TRUE(fs::is_empty(profile));
+  }
+
+  TEST_F(AppearanceProfile, OptionalDigestIsCheckedBeforeChangingEitherFile) {
+    const auto original = fixture();
+    const auto saved = appearance::save(profile, original);
+    ASSERT_EQ(saved.state, status::custom);
+    const auto other = fixture("\0\x30\x20\x10"sv);
+    EXPECT_EQ(appearance::save(profile, other, saved.digest).state, status::digest_mismatch);
+    EXPECT_EQ(appearance::save(profile, original, ""sv).state, status::digest_mismatch);
+    EXPECT_EQ(appearance::save(profile, original, std::string(64, 'A')).state, status::digest_mismatch);
+    EXPECT_EQ(appearance::read(profile).png, original);
+    ASSERT_EQ(appearance::cached(profile, saved.digest).state, status::custom);
+    EXPECT_EQ(appearance::save(profile, original, saved.digest).state, status::custom);
+    const auto next = appearance::save(profile, other);
+    ASSERT_EQ(next.state, status::custom);
+    EXPECT_EQ(appearance::cached(profile, saved.digest).state, status::cache_miss);
+    EXPECT_EQ(appearance::read(profile).png, other);
+    ASSERT_EQ(appearance::reset(profile).state, status::default_image);
+    EXPECT_EQ(appearance::cached(profile, next.digest).state, status::cache_miss);
+    EXPECT_TRUE(fs::is_empty(profile));
+  }
+
+  TEST_F(AppearanceProfile, MissingOrCorruptCacheNeverChangesActiveImage) {
+    const auto saved = appearance::save(profile, fixture());
+    ASSERT_EQ(saved.state, status::custom);
+    const auto cache = profile / "privacy-screensaver-custom.png";
+    ASSERT_TRUE(fs::remove(cache));
+    EXPECT_EQ(appearance::cached(profile, saved.digest).state, status::cache_miss);
+    std::ofstream {cache, std::ios::binary} << "invalid";
+    EXPECT_EQ(appearance::cached(profile, saved.digest).state, status::cache_miss);
+    EXPECT_EQ(appearance::preset(profile, 0).state, status::invalid_image);
+    EXPECT_EQ(appearance::preset(profile, 9).state, status::invalid_image);
+    EXPECT_EQ(appearance::read(profile).digest, saved.digest);
+    ASSERT_EQ(appearance::save(profile, fixture(), saved.digest).state, status::custom);
+    EXPECT_EQ(appearance::cached(profile, saved.digest).state, status::custom);
+  }
+
+  TEST_F(AppearanceProfile, RejectsHardLinkedCacheEvenWithMatchingDigest) {
+    const auto saved = appearance::save(profile, fixture());
+    ASSERT_EQ(saved.state, status::custom);
+    const auto cache = profile / "privacy-screensaver-custom.png";
+    const auto outside = root / "outside.png";
+    fs::create_hard_link(cache, outside);
+    EXPECT_EQ(appearance::cached(profile, saved.digest).state, status::cache_miss);
+    EXPECT_EQ(appearance::save(profile, fixture("\0\x30\x20\x10"sv)).state, status::storage_error);
+    EXPECT_EQ(appearance::reset(profile).state, status::storage_error);
+    EXPECT_EQ(appearance::read(profile).digest, saved.digest);
+    EXPECT_TRUE(fs::equivalent(cache, outside));
   }
 
   TEST_F(AppearanceProfile, RejectsTraversalAndNonregularFile) {
@@ -162,7 +210,73 @@ namespace {
   }
 
 #ifdef _WIN32
-  TEST_F(AppearanceProfile, CurtainReloadKeepsLastGoodImageAndHonorsReset) {
+  TEST_F(AppearanceProfile, NumberedAssetsPreserveLastCustomImage) {
+    std::wstring executable(32768, L'\0');
+    const auto length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+    ASSERT_GT(length, 0u);
+    ASSERT_LT(length, executable.size());
+    executable.resize(length);
+    const auto assets = fs::path(executable).parent_path() / "assets";
+    const auto saved = appearance::save(profile, fixture());
+    ASSERT_EQ(saved.state, status::custom);
+    auto active = saved.digest;
+    for (int id = 1; id <= 8; ++id) {
+      const auto path = assets / (std::to_string(id) + ".png");
+      const auto selected = appearance::preset(profile, id);
+      if (!fs::exists(path)) {
+        EXPECT_EQ(selected.state, status::storage_error);
+        EXPECT_EQ(appearance::read(profile).digest, active);
+        continue;
+      }
+      ASSERT_EQ(selected.state, status::custom) << id;
+      std::ifstream file {path, std::ios::binary};
+      const std::string bytes {std::istreambuf_iterator<char> {file}, {}};
+      EXPECT_TRUE(appearance::read(profile).png == bytes);
+      active = selected.digest;
+      ASSERT_NE(active, saved.digest);
+      EXPECT_EQ(appearance::cached(profile, active).state, status::cache_miss);
+    }
+    ASSERT_EQ(appearance::cached(profile, saved.digest).state, status::custom);
+    EXPECT_EQ(appearance::read(profile).png, fixture());
+  }
+
+  TEST_F(AppearanceProfile, CurtainUsesBundled4KOnlyUntilSavedArtworkIsAvailable) {
+    std::wstring executable(32768, L'\0');
+    const auto length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+    ASSERT_GT(length, 0u);
+    ASSERT_LT(length, executable.size());
+    executable.resize(length);
+    const auto bundled = fs::path(executable).parent_path() / "assets" / "1.png";
+    std::optional<aurora::host::PrivacyScreensaverImage> snapshot;
+    const auto check_shared_size = [&](DWORD width, DWORD height) {
+      ASSERT_TRUE(snapshot);
+      const auto mapping = snapshot->share(L"Local\\Aurora.Test." + root.filename().wstring());
+      ASSERT_TRUE(mapping);
+      const auto header = static_cast<const DWORD *>(MapViewOfFile(mapping.get(), FILE_MAP_READ, 0, 0, 16));
+      ASSERT_NE(header, nullptr);
+      EXPECT_EQ(header[2], width);
+      EXPECT_EQ(header[3], height);
+      UnmapViewOfFile(header);
+    };
+    if (fs::is_regular_file(bundled)) {
+      ASSERT_TRUE(appearance::load_curtain_image(profile, snapshot));
+      check_shared_size(3840, 2160);
+      EXPECT_FALSE(appearance::load_curtain_image(profile, snapshot));
+      ASSERT_TRUE(snapshot);
+    } else {
+      EXPECT_FALSE(appearance::load_curtain_image(profile, snapshot));
+      EXPECT_FALSE(snapshot);
+    }
+    EXPECT_FALSE(fs::exists(image));
+    ASSERT_EQ(appearance::save(profile, fixture()).state, status::custom);
+    ASSERT_TRUE(appearance::load_curtain_image(profile, snapshot));
+    check_shared_size(1, 1);
+    snapshot.reset();
+    ASSERT_TRUE(appearance::load_curtain_image(profile, snapshot));
+    check_shared_size(1, 1);
+  }
+
+  TEST_F(AppearanceProfile, CurtainReloadKeepsLastGoodImageWhenInvalidOrMissing) {
     std::optional<aurora::host::PrivacyScreensaverImage> snapshot;
     ASSERT_EQ(appearance::save(profile, fixture()).state, status::custom);
     ASSERT_TRUE(appearance::load_curtain_image(profile, snapshot));
@@ -176,8 +290,8 @@ namespace {
     EXPECT_FALSE(appearance::load_curtain_image(profile, snapshot));
     EXPECT_TRUE(snapshot);
     ASSERT_EQ(appearance::reset(profile).state, status::default_image);
-    EXPECT_TRUE(appearance::load_curtain_image(profile, snapshot));
-    EXPECT_FALSE(snapshot);
+    EXPECT_FALSE(appearance::load_curtain_image(profile, snapshot));
+    EXPECT_TRUE(snapshot);
   }
 
   TEST_F(AppearanceProfile, FailedReplacementPreservesOldImage) {
@@ -185,10 +299,13 @@ namespace {
     ASSERT_EQ(appearance::save(profile, first).state, status::custom);
     const auto handle = CreateFileW(image.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     ASSERT_NE(handle, INVALID_HANDLE_VALUE);
-    const std::unique_ptr<void, decltype(&CloseHandle)> locked {handle, CloseHandle};
+    std::unique_ptr<void, decltype(&CloseHandle)> locked {handle, CloseHandle};
     EXPECT_EQ(appearance::save(profile, fixture("\0\x30\x20\x10"sv)).state, status::storage_error);
     EXPECT_EQ(appearance::read(profile).png, first);
-    EXPECT_EQ(std::distance(fs::directory_iterator(profile), fs::directory_iterator()), 1);
+    locked.reset();
+    const auto digest = appearance::read(profile).digest;
+    EXPECT_EQ(appearance::cached(profile, digest).state, status::custom);
+    EXPECT_EQ(std::distance(fs::directory_iterator(profile), fs::directory_iterator()), 2);
   }
 #endif
 }

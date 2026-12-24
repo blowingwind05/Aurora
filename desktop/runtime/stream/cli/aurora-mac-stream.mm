@@ -1,4 +1,12 @@
 #include "aurora-stream.h"
+#include "commandlineparser.h"
+#include "settings/streamingpreferences.h"
+#include "../AuroraStreamStartup.h"
+#include "../AuroraStreamEntry.h"
+#include <QEventLoop>
+#include <QSocketNotifier>
+#include <cerrno>
+#include <unistd.h>
 #include "../AuroraStreamSessionProtocol.h"
 #include "streaming/aurora-connection-details.h"
 #include "startstream.h"
@@ -127,6 +135,7 @@ static int runConnectionAttempt(QGuiApplication& app, const QString& host, const
                 }
             });
             QObject::connect(session, &Session::readyForDeletion, &launcher, [&]() {
+                cancelled = cancelled || session->auroraConnectionCancelled();
                 const bool transportLost = session->transportLost();
                 const bool routeSwitched = session->routeSwitched();
                 session->deleteLater();
@@ -169,7 +178,52 @@ static int runConnectionAttempt(QGuiApplication& app, const QString& host, const
     }
 }
 
-int runAuroraMacStream(QGuiApplication& app, const QString& host, const QString& appName,
+// The player owns the same NSWindow before and after route authorization.
+// Stop reading here before SDL takes over stdin for session controls.
+static int awaitLaunch(AuroraConnectWindow* window, QStringList& arguments)
+{
+    QEventLoop loop;
+    QSocketNotifier input(STDIN_FILENO, QSocketNotifier::Read);
+    QByteArray pending;
+    window->dismiss = [&]() {
+        input.setEnabled(false);
+        loop.exit(0);
+    };
+    QObject::connect(&input, &QSocketNotifier::activated, &loop, [&]() {
+        if (!input.isEnabled()) return;
+        char bytes[4096];
+        const auto count = ::read(STDIN_FILENO, bytes, sizeof bytes);
+        if (count < 0 && (errno == EINTR || errno == EAGAIN)) return;
+        if (count <= 0) return loop.exit(count == 0 ? 0 : 2);
+        pending.append(bytes, int(count));
+        int end;
+        while ((end = pending.indexOf('\n')) >= 0) {
+            const auto record = QJsonDocument::fromJson(pending.left(end)).object();
+            pending.remove(0, end + 1);
+            if (record.value("progress").isString()) {
+                [window showTitle:nativeText(record.value("progress").toString())
+                            detail:@"" progress:YES failure:NO offerQuit:NO];
+                continue;
+            }
+            input.setEnabled(false);
+            if (!Aurora::Stream::applyStartupLaunch(record, arguments)) return loop.exit(2);
+            const int relay = auroraGameStreamRelayBase();
+            if (relay < 0 || (relay && qEnvironmentVariableIsEmpty("AURORA_GAMESTREAM_HOST_UUID")))
+                return loop.exit(2);
+            std::puts(Aurora::StreamSession::LaunchAccepted);
+            std::fflush(stdout);
+            return loop.exit(1);
+        }
+        if (pending.size() > 256 * 1024) loop.exit(2);
+    });
+    [window showTitle:@"正在选择线路…" detail:@"" progress:YES failure:NO offerQuit:NO];
+    [NSApp activateIgnoringOtherApps:YES];
+    const int result = loop.exec();
+    window->dismiss = {};
+    return result;
+}
+
+int runAuroraMacStream(QGuiApplication& app, QStringList arguments,
                        StreamingPreferences* preferences)
 {
     @autoreleasepool {
@@ -182,10 +236,18 @@ int runAuroraMacStream(QGuiApplication& app, const QString& host, const QString&
             preferred.isEmpty() ? @"远程设备" : nativeText(preferred)];
         if (!window) return 1;
 
-        int result;
-        do {
-            result = runConnectionAttempt(app, host, appName, preferences, window);
-        } while (result == RetryConnection);
+        int result = 1;
+        if (arguments.size() == 3 && arguments.at(2) == QLatin1String(Aurora::Stream::AwaitLaunch))
+            result = awaitLaunch(window, arguments);
+        if (result == 1) {
+            StreamCommandLineParser parser;
+            parser.parse(arguments, preferences);
+            preferences->connectionWarnings = false;
+            preferences->audioConfig = StreamingPreferences::AC_STEREO;
+            do {
+                result = runConnectionAttempt(app, parser.getHost(), parser.getAppName(), preferences, window);
+            } while (result == RetryConnection);
+        }
 
         [window finish];
         [window release];

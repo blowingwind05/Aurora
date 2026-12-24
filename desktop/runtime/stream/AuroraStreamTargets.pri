@@ -8,6 +8,7 @@ CONFIG(debug, debug|release) {
 
 INCLUDEPATH += $$PWD/../shared/moonlight-common-c/src
 aurora_stream_engine {
+    macx: HEADERS += $$PWD/qt-session/AuroraPrivacyEditor.h
     INCLUDEPATH += $$PWD/shared/protocol $$PWD/shared/session
     # Keep the source list explicit so an incremental build notices new units.
     SOURCES += $$PWD/shared/protocol/aurora_bitrate.c \

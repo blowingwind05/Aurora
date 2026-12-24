@@ -2,6 +2,16 @@
 package io.github.blowingwind05.aurora
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import io.github.blowingwind05.aurora.model.WallpaperChoice
+import io.github.blowingwind05.aurora.viewmodel.encodeFrame
+import io.github.blowingwind05.aurora.model.WallpaperCrop
+import io.github.blowingwind05.aurora.ui.screens.StreamWallpaperEditor
+import io.github.blowingwind05.aurora.viewmodel.PrivacyPictures
+import io.github.blowingwind05.aurora.protocol.PrivacyStyle
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import java.util.UUID
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.blowingwind05.aurora.model.ActiveStreamSession
 import io.github.blowingwind05.aurora.model.HostStreamProfile
@@ -49,6 +59,95 @@ class AuroraMainPagesTest {
         supportsFiles = true, supportsClipboard = true, supportsTerminal = true,
         lanAddress = "192.168.1.10", tailscaleAddress = "100.64.0.10",
     )
+
+    @Test
+    fun screensaverKeepsUhdPreviewsAndSendsOnlyOpaqueCustomFrames() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        for (preset in WallpaperChoice.Screensavers) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.assets.open(requireNotNull(preset.assetPath)).use { BitmapFactory.decodeStream(it, null, bounds) }
+            assertEquals(preset.id, 3840, bounds.outWidth)
+            assertEquals(preset.id, 2160, bounds.outHeight)
+        }
+        val bitmap = android.graphics.Bitmap.createBitmap(640, 480, android.graphics.Bitmap.Config.ARGB_8888)
+        val bytes = encodeFrame(bitmap, WallpaperCrop(2f), 2560).png
+        assertEquals(2, bytes[25].toInt())
+        val frame = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        assertEquals(320, frame.width)
+        assertEquals(180, frame.height)
+        assertEquals(android.graphics.Color.BLACK, frame.getPixel(0, 0))
+    }
+
+    @Test
+    fun screensaverScrollAndRemovalAreIndependentOfSaving() {
+        val photo = WallpaperChoice("custom-test", "测试图", customUri = "file:///missing.png")
+        var state by mutableStateOf(AuroraUiState(pictures = listOf(photo)))
+        val paired = host.copy(certSha256Hex = "ab".repeat(32), supportsCustomScreensaver = true)
+        var removed = 0
+        ui.setContent {
+            Box(Modifier.height(272.dp)) {
+                StreamWallpaperEditor(paired, state, { state = state.copy(draftWallpaper = it) },
+                    {}, { removed++ }, { state = state.copy(savingWallpaper = true) })
+            }
+        }
+        val save = ui.onNodeWithText("保存并应用").assertIsDisplayed().assertIsNotEnabled()
+        val before = save.fetchSemanticsNode().boundsInRoot
+        ui.onNodeWithText("蓝屏蓝").performScrollTo().performClick()
+        save.assertIsEnabled()
+        assertEquals(before, save.fetchSemanticsNode().boundsInRoot)
+        ui.onNodeWithContentDescription("移除 测试图").assertDoesNotExist()
+        ui.onNodeWithText("管理").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("测试图").performScrollTo().performClick()
+        ui.onNodeWithText("还原取景").assertExists()
+        assertEquals(0, removed)
+        ui.onNodeWithContentDescription("移除 测试图").performScrollTo().performClick()
+        assertEquals(1, removed)
+        ui.onNodeWithText("完成").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("移除 测试图").assertDoesNotExist()
+        save.performClick()
+        ui.onNodeWithText("保存中…").assertIsDisplayed()
+        ui.runOnIdle { state = state.copy(savingWallpaper = false, wallpaperApplied = false) }
+        ui.onNodeWithText("重试").assertIsDisplayed()
+        ui.runOnIdle { state = state.copy(wallpaperApplied = true) }
+        ui.onNodeWithText("已应用").assertIsDisplayed()
+    }
+
+    @Test
+    fun privateFramesAreScopedToDeviceAndCacheHintsToCertificate() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val id = "custom-" + UUID.randomUUID()
+        val prefs = context.getSharedPreferences(id, Context.MODE_PRIVATE)
+        val library = PrivacyPictures(context, prefs)
+        val file = java.io.File(context.filesDir, "privacy-pictures/$id.png")
+        try {
+            file.parentFile!!.mkdirs()
+            val bmp = android.graphics.Bitmap.createBitmap(320, 180, android.graphics.Bitmap.Config.ARGB_8888)
+            file.outputStream().use { check(bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
+            prefs.edit().putString("picture_ids", id).putInt("$id.w", 320).putInt("$id.h", 180).apply()
+            val picture = library.list().single().copy(crop = WallpaperCrop(2f, .2f, -.3f))
+            val image = library.prepare(picture) as PrivacyStyle.Image
+            val first = WallpaperChoice.Screensavers.first()
+            assertEquals(first, library.selection("pc", library.list()))
+            library.applied("pc", "AA", picture, image)
+            val reopened = PrivacyPictures(context, prefs)
+            assertEquals(picture, reopened.selection("pc", reopened.list()))
+            assertEquals(first, reopened.selection("other", reopened.list()))
+            assertNull(reopened.digest("other", "aa"))
+            assertNull(reopened.digest("pc", "bb"))
+            assertEquals(image.digest, reopened.digest("pc", "aa"))
+            reopened.applied("pc", "AA", first, reopened.prepare(first))
+            assertEquals(image.digest, reopened.digest("pc", "aa"))
+            assertEquals(picture, reopened.framed("pc", reopened.list().single()))
+            // A valid local hit needs no source decode.
+            file.delete()
+            assertEquals(image.digest, (reopened.prepare(picture) as PrivacyStyle.Image).digest)
+            reopened.remove(id)
+            assertEquals(0, reopened.list().size)
+        } finally {
+            library.remove(id)
+            context.deleteSharedPreferences(id)
+        }
+    }
 
     @Test
     fun deviceActionsUseTargetAndAvailability() {
@@ -462,7 +561,7 @@ class AuroraMainPagesTest {
                 onNavigateTool = { _, _ -> }, onCopyAddress = onCopy,
                 onRequestPower = { state = state.copy(activeSheet = SheetKind.DevicePower, pendingPowerAction = it) },
                 onConfirmPower = {}, onSelectDraftWallpaper = {},
-                onImportWallpaperClick = {}, onRestoreWallpaper = {}, onSaveWallpaper = {},
+                onImportWallpaper = {}, onRemovePicture = {}, onSaveWallpaper = {},
                 onConfirmDisconnect = {}, onConfirmAddAccount = {}, onConfirmLogout = {}, onOpenExternalUrl = {},
             )
         }

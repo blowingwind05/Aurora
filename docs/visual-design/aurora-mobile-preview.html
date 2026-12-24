@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Aurora 手机端原型</title>
   <link rel="stylesheet" href="source/aurora-mobile.css">
+  <script src="source/aurora-privacy-button.js" defer></script>
   <script src="source/aurora-mobile-keyboard.js" defer></script>
   <script src="source/aurora-mobile.js" defer></script>
   <script src="source/aurora-video-preview.js" defer></script>
@@ -310,7 +311,7 @@
             <dl class="stream-metrics">
               <div><dt>连接路径</dt><dd>Tailscale · P2P</dd></div>
               <div><dt>接收码率</dt><dd><span data-stat-rate></span> Mbps</dd></div>
-              <div><dt>网络丢帧</dt><dd>0.0%</dd></div>
+              <div><dt>网络丢帧</dt><dd>0.00%</dd></div>
               <div><dt>画面分辨率</dt><dd data-stat-size></dd></div>
               <div><dt>接收帧率</dt><dd><span data-stat-fps></span> FPS</dd></div>
               <div><dt>视频编码</dt><dd><span data-video-result>AV1 · 4:2:0</span></dd></div>
@@ -460,21 +461,30 @@
           <!-- Sub-page: Screensaver Editor (2-column wide drawer, zero clipping at 375px height) -->
           <div class="drawer-screensaver" data-drawer-page="screensaver" hidden>
             <div class="ss-left">
-              <div class="ss-preview-frame" data-screensaver-stage>
-                <img class="screensaver-preview" data-screensaver-preview src="assets/wallpapers/screensavers/aurora-gradient.webp" alt="隐私屏保本地预览">
+              <div class="ss-content">
+                <div class="ss-preview-frame" data-screensaver-stage>
+                  <img class="screensaver-preview" data-screensaver-preview draggable="false" src="assets/wallpapers/screensavers/aurora-gradient.webp" alt="隐私屏保本地预览">
+                </div>
+                <div class="ss-crop" hidden>
+                  <span>缩放</span>
+                  <input class="drawer-range" data-zoom type="range" min="100" max="300" value="100" aria-label="取景缩放">
+                  <button type="button" data-reset-crop><i class="icon refresh" aria-hidden="true"></i>还原取景</button>
+                </div>
+                <div class="ss-heading">
+                  <h3>我的图片</h3>
+                  <button type="button" data-manage-pictures hidden>管理</button>
+                </div>
+                <div class="ss-strip" role="group" aria-label="我的图片">
+                  <button type="button" data-import aria-label="导入图片"><i class="icon plus" aria-hidden="true"></i></button>
+                  <input type="file" data-picture-file accept="image/*" multiple hidden>
+                </div>
               </div>
-              <p class="ss-caption" data-screensaver-caption>书房主机 · 极光蓝 · A</p>
               <div class="ss-actions">
-                <button class="quiet-text" type="button" data-restore>恢复默认</button>
-                <button class="primary compact-btn" type="button" data-save disabled>保存样式</button>
+                <button class="primary compact-btn" type="button" data-save disabled>保存并应用</button>
               </div>
             </div>
             <div class="ss-right">
-              <div class="preset-heading">
-                <h3>预设样式</h3>
-                <button class="quiet-text" type="button" data-import><i class="icon plus" aria-hidden="true"></i><span>导入图片</span></button>
-                <input type="file" data-picture-file accept="image/*" hidden>
-              </div>
+              <h3>预设样式</h3>
               <div class="preset-grid" data-presets></div>
             </div>
           </div>

@@ -6,12 +6,11 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
 #ifdef _WIN32
-  #include <optional>
-
 namespace aurora::host {
   class PrivacyScreensaverImage;
 }
@@ -23,7 +22,7 @@ namespace aurora::privacy_appearance {
   inline constexpr unsigned max_png_pixels = 8 * 1024 * 1024;  ///< Maximum decoded pixel count.
 
   /** @brief Result of inspecting or changing the managed image. */
-  enum class status { custom, default_image, invalid_image, storage_error };
+  enum class status { custom, default_image, invalid_image, digest_mismatch, cache_miss, storage_error };
 
   /** @brief Storage result, with bytes for GET and a lower-case SHA-256 for custom images. */
   struct result {
@@ -42,15 +41,22 @@ namespace aurora::privacy_appearance {
   /**
    * @brief Load local curtain artwork while the profile and image are pinned against redirection.
    * @param profile Managed host profile directory.
-   * @param image Current snapshot. A missing file clears it, and a failed load preserves it.
-   * @return Whether the snapshot reflects a successful load or a clean absence.
+   * @param image Current snapshot. Only an empty snapshot may use bundled artwork if the saved file is absent.
+   * @return True when a decoded image replaced the snapshot.
    */
   bool load_curtain_image(const std::filesystem::path &profile, std::optional<host::PrivacyScreensaverImage> &image);
 #endif
 
   /** @brief Validate a PNG and atomically save it in the authorized host profile. */
-  result save(const std::filesystem::path &profile, std::string_view png);
+  result save(const std::filesystem::path &profile, std::string_view png,
+              std::optional<std::string_view> expected_digest = std::nullopt);
 
-  /** @brief Remove the fixed custom PNG in the authorized host profile. */
+  /** @brief Activate a bundled image by its one-based ID without replacing the custom cache. */
+  result preset(const std::filesystem::path &profile, int id);
+
+  /** @brief Activate the last custom PNG only if its bytes match the requested digest. */
+  result cached(const std::filesystem::path &profile, std::string_view digest);
+
+  /** @brief Remove the active PNG and private custom cache in the authorized host profile. */
   result reset(const std::filesystem::path &profile);
 }

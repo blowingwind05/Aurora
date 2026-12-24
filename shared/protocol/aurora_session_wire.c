@@ -2,6 +2,7 @@
 #include "aurora_session.h"
 #include "aurora_bitrate.h"
 #include <stdio.h>
+#include <math.h>
 #include <string.h>
 
 const char *aurora_privacy_action(int mode) {
@@ -20,6 +21,73 @@ const char *aurora_privacy_appearance_action(bool reset) {
 
 static bool wire_exact(const char *bytes, size_t length, const char *token) {
     return bytes && length == strlen(token) && !memcmp(bytes, token, length);
+}
+
+static const char *const privacy_presets[AURORA_PRIVACY_PRESET_COUNT] = {
+    "aurora-gradient", "aurora-black", "aurora-gradient-icon", "aurora-black-icon",
+    "aurora-gradient-caps", "aurora-black-caps", "aurora-paper", "aurora-blue"
+};
+
+const char *aurora_privacy_preset_name(int preset) {
+    return preset >= 1 && preset <= AURORA_PRIVACY_PRESET_COUNT ? privacy_presets[preset - 1] : NULL;
+}
+
+int aurora_privacy_preset_number(const char *name) {
+    if (name) for (int i = 0; i < AURORA_PRIVACY_PRESET_COUNT; ++i)
+        if (!strcmp(name, privacy_presets[i])) return i + 1;
+    return 0;
+}
+
+static const char preset_query[] = "action=preset&id=";
+static const char cached_query[] = "action=cached&sha256=";
+
+int aurora_privacy_preset_id(const char *query, size_t length) {
+    if (!query || length != sizeof(preset_query) || memcmp(query, preset_query, length - 1)) return 0;
+    const int id = query[length - 1] - '0';
+    return aurora_privacy_preset_name(id) ? id : 0;
+}
+
+static bool valid_image_digest(const char *digest) {
+    for (size_t i = 0; i < 64; ++i) {
+        const char c = digest[i];
+        if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) return false;
+    }
+    return true;
+}
+
+bool aurora_privacy_cache_query(const char *query, size_t length) {
+    const size_t prefix = sizeof(cached_query) - 1;
+    return query && length == prefix + 64 && !memcmp(query, cached_query, prefix) &&
+           valid_image_digest(query + prefix);
+}
+
+int aurora_privacy_style_query(int preset, const char *digest, char *out, size_t capacity) {
+    if (!out || !capacity) return 0;
+    int n;
+    if (aurora_privacy_preset_name(preset) && !digest)
+        n = snprintf(out, capacity, "%s%d", preset_query, preset);
+    else if (!preset && digest && strlen(digest) == 64 && valid_image_digest(digest))
+        n = snprintf(out, capacity, "%s%s", cached_query, digest);
+    else return 0;
+    return n > 0 && (size_t)n < capacity ? n : 0;
+}
+
+static int crop_origin(double offset, int extent, int frame) {
+    double origin = (extent - frame) * 0.5 - offset * frame;
+    if (origin <= 0) return 0;
+    if (origin >= extent - frame) return extent - frame;
+    return (int)(origin + 0.5);
+}
+
+bool aurora_privacy_crop(int width, int height, double scale, double x, double y, int rect[4]) {
+    if (!rect || width < 1 || height < 1 || !(scale >= 1 && scale <= 3) ||
+        !isfinite(x) || !isfinite(y)) return false;
+    double unit = (width / 16.0 < height / 9.0 ? width / 16.0 : height / 9.0) / scale;
+    rect[2] = unit * 16 < 1 ? 1 : (int)(unit * 16 + 0.5);
+    rect[3] = unit * 9 < 1 ? 1 : (int)(unit * 9 + 0.5);
+    rect[0] = crop_origin(x, width, rect[2]);
+    rect[1] = crop_origin(y, height, rect[3]);
+    return true;
 }
 
 int aurora_privacy_request(const char *query, size_t length) {

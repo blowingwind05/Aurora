@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "StreamCommand.h"
 #include "../../../runtime/stream/AuroraStreamSessionProtocol.h"
-#include "../../../runtime/stream/AuroraStreamOptions.h"
+#include "../../../runtime/stream/AuroraStreamStartup.h"
 #include "aurora_session.h"
 #include "../../../runtime/stream/session-control/SessionControlCodec.h"
 #include "ClientProof.h"
@@ -163,10 +163,13 @@ QStringList operationArguments(const Request &request, const QString &endpoint)
         return {QStringLiteral("privacy-appearance"), endpoint, id, QStringLiteral("read")};
     case Operation::AppearanceReset:
         return {QStringLiteral("privacy-appearance"), endpoint, id, QString::fromLatin1(aurora_privacy_appearance_action(true))};
-    case Operation::AppearanceSave:
-        if (!absoluteFilesystemPath(request.appearanceFile) || !QFileInfo(request.appearanceFile).isFile())
+    case Operation::AppearanceSave: {
+        static const QRegularExpression preset(QStringLiteral(R"(\Aaurora-preset:[1-8]\z)"));
+        if (!preset.match(request.appearanceFile).hasMatch() &&
+            (!absoluteFilesystemPath(request.appearanceFile) || !QFileInfo(request.appearanceFile).isFile()))
             return {};
         return {QStringLiteral("privacy-appearance"), endpoint, id, QString::fromLatin1(aurora_privacy_appearance_action(false)), request.appearanceFile};
+    }
     case Operation::DisplayControl: {
         const auto display = Control::displayArguments(request.display);
         if (!display) return {};
@@ -288,6 +291,19 @@ QString findStreamRuntime(const QString &applicationDirectory, const RuntimeSear
             return program;
     }
     return {};
+}
+
+Command macStartupCommand(const QString &program, const QString &deviceName)
+{
+    auto cmd = baseCommand(program, QProcessEnvironment::systemEnvironment());
+    cmd.environment.remove(StreamSession::SwitchChannel);
+    cmd.environment.remove(StreamSession::DisplayChannel);
+    if (!cmd.environment.contains("AURORA_QT_SESSION"))
+        cmd.environment.insert("AURORA_QT_SESSION", "1");
+    cmd.environment.insert(deviceNameKey, deviceName);
+    cmd.environment.insert(detailsKey, "1");
+    cmd.arguments = QStringList{runtimeFlag, QStringLiteral("stream"), QString::fromLatin1(AwaitLaunch)};
+    return cmd;
 }
 
 CommandResult makeCommand(const QString &program, const Request &request, RuntimePlatform platform,

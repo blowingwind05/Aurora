@@ -23,6 +23,15 @@ enum { AURORA_PRIVACY_UNCONFIRMED, AURORA_PRIVACY_SAVED, AURORA_PRIVACY_SAVED_LI
 int aurora_privacy_save_result(int status, const char *line, size_t length);
 enum { AURORA_PRIVACY_READ_IMAGE = 6, AURORA_PRIVACY_WRITE_IMAGE, AURORA_PRIVACY_RESET_IMAGE };
 int aurora_privacy_request(const char *query, size_t length);
+// Stable wire IDs, independent of labels and presentation order. Zero is not a preset.
+enum { AURORA_PRIVACY_PRESET_COUNT = 8, AURORA_PRIVACY_STYLE_QUERY_SIZE = 96 };
+int aurora_privacy_preset_number(const char *name);
+const char *aurora_privacy_preset_name(int preset);
+int aurora_privacy_preset_id(const char *query, size_t length);
+bool aurora_privacy_cache_query(const char *query, size_t length);
+int aurora_privacy_style_query(int preset, const char *digest, char *out, size_t capacity);
+// x/y are displacements of the image centre measured in viewport units.
+bool aurora_privacy_crop(int width, int height, double scale, double x, double y, int rect[4]);
 enum { AURORA_PRIVACY_IMAGE_READY = 3, AURORA_PRIVACY_IMAGE_UNSUPPORTED, AURORA_PRIVACY_IMAGE_FAILED };
 int aurora_privacy_http_mode(int status, const char *body, size_t length, bool query);
 int aurora_privacy_http_save(int status, size_t length, const char *apply, size_t apply_length);

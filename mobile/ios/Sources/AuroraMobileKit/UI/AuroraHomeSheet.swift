@@ -91,16 +91,14 @@ struct HomeSheet: View {
                 PrimaryModalButton(title: "前往登录", disabled: store.accountRefreshing, login: true, action: addAccount)
             }
         case .screensaver:
-            ChoiceModalRow(title: "恢复默认", selected: store.draftWallpaper == .auroraDefault) {
-                store.draftWallpaper = .auroraDefault
-            }
             ForEach(WallpaperChoice.screensavers) { wallpaper in
                 ChoiceModalRow(title: wallpaper.title, selected: store.draftWallpaper.id == wallpaper.id) {
                     store.draftWallpaper = wallpaper
+                    store.clearWallpaperFeedback()
                 }
             }
             actions {
-                PrimaryModalButton(title: "保存", disabled: store.savingWallpaper,
+                PrimaryModalButton(title: store.wallpaperButtonTitle, disabled: store.savingWallpaper || store.activeSession == nil,
                                    action: store.savePrivacyScreensaver)
             }
         case .disconnect:

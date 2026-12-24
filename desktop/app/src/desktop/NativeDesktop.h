@@ -217,6 +217,7 @@ private:
     void cancelConnection(const QString &reason = {});
     void failRoute(const QString &reason, bool tryNext);
     bool ownsConnection() const;
+    void showConnectionProgress(const QString &message);
     void reportConnection(const QString &message, bool failed);
 
     struct Connection

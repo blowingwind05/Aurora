@@ -235,16 +235,32 @@ data class AuroraDevice(
 
 }
 
+data class WallpaperCrop(val scale: Float = 1f, val x: Float = 0f, val y: Float = 0f) {
+    fun bounded(aspect: Float): WallpaperCrop {
+        val zoom = scale.coerceIn(1f, 3f)
+        val ratio = aspect * 9 / 16
+        fun limit(offset: Float, extent: Float): Float {
+            val edge = (maxOf(1f, extent) * zoom - 1) / 2
+            return offset.coerceIn(-edge, edge)
+        }
+        return WallpaperCrop(zoom, limit(x, ratio), limit(y, 1 / ratio))
+    }
+}
+
 data class WallpaperChoice(
     val id: String,
     val title: String,
     val assetPath: String? = null,
     val customUri: String? = null,
+    val crop: WallpaperCrop = WallpaperCrop(),
+    val aspect: Float = 16f / 9,
+    val sample: Int = 1,
 ) {
+    val previewChoice: WallpaperChoice get() = if (assetPath == null && customUri == null) Screensavers.first() else this
     val isCustom: Boolean get() = customUri != null
+    internal val privacyMaxEdge: Int get() = if (isCustom) 2560 else 3840
 
     companion object {
-        val Default = WallpaperChoice("aurora-default", "Aurora 默认", "wallpapers/aurora-gradient.webp")
         val BuiltInPresets: List<WallpaperChoice> = listOf(
             WallpaperChoice("mountain-valley", "教会山极光", "wallpapers/mountain-valley.webp"),
             WallpaperChoice("forest-path", "祇园夜巷", "wallpapers/forest-path.webp"),
@@ -480,9 +496,12 @@ data class AuroraUiState(
     val unlockEnableAfterSave: Boolean = false,
     val selectedDeviceId: String = "",
     val pendingPowerAction: PowerActionKind? = null,
-    val savedWallpaper: WallpaperChoice = WallpaperChoice.Default,
-    val draftWallpaper: WallpaperChoice = WallpaperChoice.Default,
+    val savedWallpaper: WallpaperChoice = WallpaperChoice.Screensavers.first(),
+    val draftWallpaper: WallpaperChoice = WallpaperChoice.Screensavers.first(),
     val savingWallpaper: Boolean = false,
+    val pictures: List<WallpaperChoice> = emptyList(),
+    val importingPictures: Boolean = false,
+    val wallpaperApplied: Boolean? = null,
     val activeSession: ActiveStreamSession? = null,
     val toastMessage: String? = null,
     val toastId: Long = 0L,

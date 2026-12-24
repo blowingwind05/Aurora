@@ -1,12 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import QtQuick 2.15
 
-PrivacyScreensaverEditor {
-    importHint: qsTr("JPG、PNG 或 WebP")
-
-    function finishMacSave(requestId, result, message) {
-        const outcome = result === "saved" ? PrivacyScreensaverEditor.Succeeded
-            : result === "unconfirmed" ? PrivacyScreensaverEditor.Unconfirmed : PrivacyScreensaverEditor.Failed
-        completeSave(requestId, outcome, message)
-    }
-}
+PrivacyScreensaverEditor {}

@@ -31,13 +31,11 @@ codesign --verify --deep --strict --verbose=2 Aurora.app
 
 Windows 正式安装器自动部署高级隐私屏保，使用本机代码签名证书。安装器经管理员授权为固定的遮罩组件签名，将公钥证书加入本机信任，并删除签名私钥。证书有效期为两年。升级时若组件更新或证书接近到期，安装器会自动重签。卸载时移除 Aurora 安装的该项信任。下载包的发布者验证仍通过上面的摘要和来源证明进行。 [微软 UIAccess 要求](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-securityoverview)
 
-正式的 Authenticode 可申请免费的 SignPath Foundation 开源签名。它要求项目已有可验证的发布和一定信誉，并对修改后的上游二进制有单独条件。申请通过后再接入签名流水线，签过的包重新生成最终摘要和来源证明。Microsoft Store 的 MSIX 路线可由商店免费签名，适合评估主控版。系统驱动的部署需单独设计。[SignPath 条件](https://signpath.org/terms) · [微软签名选项](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options) · [MSIX 打包限制](https://learn.microsoft.com/en-us/windows/msix/desktop/desktop-to-uwp-prepare)
-
 ### macOS
 
 主仓库的 main 分支使用项目长期自签证书签署 Aurora.app 及其 DMG，构建时校验签名；未配置证书的本地测试构建使用 ad-hoc 应用签名。打开 DMG 并将 Aurora 拖入「应用程序」，安装前退出正在运行的旧版本。直接公开分发时，要获得 Apple 的发布者信任需 Developer ID 和公证。Apple Developer Program 通常是每年 99 美元。符合条件的学校可以作为机构申请免年费，个人学生身份本身不属于免年费范围。[Apple Developer ID](https://developer.apple.com/help/account/certificates/create-developer-id-certificates) · [Apple 年费减免](https://developer.apple.com/help/account/membership/fee-waivers)
 
-Mac 客户端通过 Sparkle 检查更新。Apple Silicon 和 Intel 分别使用 `docs/updates/macos-arm64.xml` 和 `docs/updates/macos-x64.xml`。在首个正式版本发布前，这两个索引保持为空；后台检查和手动检查均不提供安装包。
+Mac 客户端通过 Sparkle 检查更新。Apple Silicon 和 Intel 分别使用 `updates/macos-arm64.xml` 和 `updates/macos-x64.xml`。索引为空时，后台检查和手动检查都不会提供更新。
 
 ## 桌面端增量更新
 
@@ -55,12 +53,14 @@ Mac 客户端通过 Sparkle 检查更新。Apple Silicon 和 Intel 分别使用 
 
 1. 同步递增 `desktop/packaging/Info.plist` 中两个版本号。继续使用与上一版相同的签名身份，Sparkle 的私钥放在 `AURORA_SPARKLE_PRIVATE_KEY`，需与应用内公钥匹配。
 2. 在 main 手动运行 Build Aurora for macOS 时填入以斜杠结尾的 `sparkle_prefix`。它指向即将发布的 HTTPS 下载目录。可用 `{arch}` 区分 arm64 和 x64。用 `sparkle_notes` 输入更新说明，`previous_mac_release` 指定已有完整签名 ZIP 的上一版标签。留空上一版只生成完整包索引。
-3. 从 Actions 的 `Aurora-macOS-<架构>-sparkle` 产物取出索引、ZIP 和可能生成的 .delta。先托管文件并确认索引中下载地址均可访问，再更新 `docs/updates/macos-arm64.xml` 或 `docs/updates/macos-x64.xml`。仅保存构建产物不会发布更新。Sparkle 未生成差分时保留完整 ZIP。
+3. 从 Actions 的 `Aurora-macOS-<架构>-sparkle` 产物取出索引、ZIP 和可能生成的 .delta。先托管文件并确认索引中下载地址均可访问，再更新 `updates/macos-arm64.xml` 或 `updates/macos-x64.xml`。仅保存构建产物不会发布更新。Sparkle 未生成差分时保留完整 ZIP。
 
+## 移动端
 
-## 未来的移动端
+[移动端构建工作流](../.github/workflows/build-mobile.yml) 使用 GitHub Actions 密钥 `AURORA_ANDROID_DEBUG_STORE_BASE64` 还原 Android 测试签名。缺少密钥时使用临时签名。发布前用以下命令核对新旧 APK 的签名证书 SHA-256 指纹，确保可以覆盖安装。
 
-- **Android**。给发布版 APK 使用自己的长期签名密钥，备份密钥和密码，并把签名证书的 SHA-256 指纹与 APK 一起公布。构建时使用 `apksigner verify --print-certs` 核验签名。签 APK 本身免费。小范围分发可用 Android Developer Console 的免费限量账户，最多 20 台授权设备。广泛分发再按目标地区和渠道确认开发者验证规则。Google Play Console 注册费目前是一次性 25 美元。[APK 签名工具](https://developer.android.com/tools/apksigner) · [免费限量分发](https://developer.android.com/developer-verification/guides/limited-distribution) · [Play Console 费用](https://support.google.com/googleplay/android-developer/answer/6112435)
-- **iOS**。自己的设备先用免费 Apple 账号和 Xcode Personal Team 测试，配置文件通常 7 天到期，需要重新安装。TestFlight 和 App Store 分发使用 Apple Developer Program。同一份会员可用于 iOS 分发与 macOS Developer ID。[Personal Team](https://developer.apple.com/help/account/basics/about-your-developer-account) · [Apple 开发者计划](https://developer.apple.com/help/account/membership/programs-overview/)
+```sh
+apksigner verify --print-certs Aurora.apk
+```
 
-签名私钥、密码和配置文件放在仓库外。Android 的正式签名密钥在首次对外发布时创建并备份，后续版本沿用。iOS 和 Android 的构建流程等客户端源码落地后接入。
+iOS 真机构建产出未签名的 `Aurora-iOS-arm64-test-unsigned.ipa`，安装前需要自行签名。模拟器构建仅供模拟器使用。

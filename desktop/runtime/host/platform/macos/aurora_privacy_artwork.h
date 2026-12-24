@@ -13,7 +13,7 @@ namespace aurora_privacy {
    * @param profile Absolute managed host profile.
    * @return Retained image for the caller to release, or null to keep the black curtain.
    */
-  CGImageRef load_artwork(const std::filesystem::path &profile);
+  CGImageRef load_artwork(const std::filesystem::path &profile, bool bundled = false);
 
   /**
    * @brief Create an opaque, center-cropped artwork subview on the AppKit thread.

@@ -753,6 +753,31 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_privacyMode(JNIEnv *env, j
 }
 
 extern "C" JNIEXPORT jstring JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_privacyStyleQuery(
+    JNIEnv *env, jobject, jstring name, jstring digest) {
+    if (!!name == !!digest) return nullptr;
+    jstring value = name ? name : digest;
+    const char *text = env->GetStringUTFChars(value, nullptr);
+    if (!text) return nullptr;
+    char query[96];
+    const int preset = name ? aurora_privacy_preset_number(text) : 0;
+    const int length = aurora_privacy_style_query(preset, digest ? text : nullptr, query, sizeof(query));
+    env->ReleaseStringUTFChars(value, text);
+    return length ? env->NewStringUTF(query) : nullptr;
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_privacyCrop(
+    JNIEnv *env, jobject, jint width, jint height, jdouble scale, jdouble x, jdouble y) {
+    int rect[4];
+    if (!aurora_privacy_crop(width, height, scale, x, y, rect)) return nullptr;
+    const jint values[] = {rect[0], rect[1], rect[2], rect[3]};
+    jintArray result = env->NewIntArray(4);
+    if (result) env->SetIntArrayRegion(result, 0, 4, values);
+    return result;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
 Java_io_github_blowingwind05_aurora_core_AuroraNative_privacyAppearanceAction(JNIEnv *env, jobject, jboolean reset) {
     return env->NewStringUTF(aurora_privacy_appearance_action(reset));
 }

@@ -35,7 +35,7 @@ foreach(name aurora-mac-window.h aurora-mac-window.mm)
     configure_file("${desktop}/runtime/stream/cli/${name}" "${engine}/cli/${name}" COPYONLY)
 endforeach()
 foreach(name AuroraNativePalette.h AuroraConnectionView.h AuroraMacConnectionDrag.h AuroraMacTitleBarView.h AuroraMacControlsView.h AuroraMacPrivacyAppearanceView.h
-             AuroraPrivacyArtwork.h AuroraDisplayControls.h)
+             AuroraPrivacyArtwork.h AuroraPrivacyLibrary.h AuroraPrivacyEditor.h AuroraDisplayControls.h)
     configure_file("${desktop}/runtime/stream/qt-session/${name}" "${engine}/qt-session/${name}" COPYONLY)
 endforeach()
 configure_file("${desktop}/runtime/stream/backend/aurora-paired-control.h" "${engine}/backend/aurora-paired-control.h" COPYONLY)
@@ -62,7 +62,8 @@ add_executable(AuroraMacStreamToolbar MACOSX_BUNDLE main.mm
     "${engine}/qt-session/AuroraConnectionView.h"
     "${engine}/qt-session/AuroraMacTitleBarView.h"
     "${engine}/qt-session/AuroraMacControlsView.h"
-    "${engine}/qt-session/AuroraMacPrivacyAppearanceView.h")
+    "${engine}/qt-session/AuroraMacPrivacyAppearanceView.h"
+    "${engine}/qt-session/AuroraPrivacyEditor.h")
 target_include_directories(AuroraMacStreamToolbar PRIVATE "${engine}" "${frameworks}/SDL2.framework/Versions/A/Headers")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../shared/AuroraShared.cmake")
 target_link_libraries(AuroraMacStreamToolbar PRIVATE Aurora::Shared Qt${QT_VERSION_MAJOR}::Quick

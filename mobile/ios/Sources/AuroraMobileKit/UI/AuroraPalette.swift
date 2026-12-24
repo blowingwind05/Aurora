@@ -5,6 +5,10 @@ import UIKit
 #endif
 
 public enum AuroraPalette {
+    public static let removeImage = Color(red: 1, green: 0x3B / 255.0, blue: 0x30 / 255.0).opacity(0.85)
+    public static let presetScrollThumb = Color(red: 0xCB / 255.0, green: 0xD5 / 255.0, blue: 0xE1 / 255.0)
+    public static let screensaverBackground = Color(red: 0x0B / 255.0, green: 0x16 / 255.0, blue: 0x2A / 255.0)
+    public static let screensaverMatte = Color.black
     public static let frame = Color(red: 0xED / 255.0, green: 0xF1 / 255.0, blue: 0xF8 / 255.0)
     public static let paper = Color(red: 0xF9 / 255.0, green: 0xFA / 255.0, blue: 0xFC / 255.0)
     public static let white = Color.white

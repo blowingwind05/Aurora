@@ -8,6 +8,7 @@ Window {
 
     property var session
     property var desktopControls
+    property var appearanceController
     readonly property var companion: desktopControls ? desktopControls.companionState : ({})
     property string deviceName
     property bool finished: false
@@ -146,102 +147,28 @@ Window {
         flags: Qt.Dialog | Qt.FramelessWindowHint
         color: Aurora.AuroraTheme.clear
         title: qsTr("设置隐私屏保")
-        width: Math.min(686, window.width - 24)
+        width: Math.min(editor.implicitWidth, window.width - 24)
         height: Math.min(editor.implicitHeight, window.height - 24)
         x: window.x + (window.width - width) / 2
         y: window.y + (window.height - height) / 2
 
-        property int pendingSave: 0
-        property var submittedStyle: null
-        property bool ready: false
-        property string reason
-        readonly property var defaultStyle: ({id: "default", kind: "default"})
-
         function openEditor() {
-            ready = false
-            reason = qsTr("读取被控设备的已保存样式…")
-            editor.beginEdit(window.deviceName, defaultStyle, defaultStyle)
+            if (!window.appearanceController) return
+            window.appearanceController.begin(editor, window.deviceName)
             show()
-            if (!window.session.requestPrivacyAppearance("read"))
-                reason = qsTr("当前无法读取被控设备的屏保设置。")
             editor.focusEditor()
         }
 
         onClosing: {
-            pendingSave = 0
-            submittedStyle = null
-            editor.endEdit()
+            if (window.appearanceController) window.appearanceController.end()
             Qt.callLater(window.restoreSafetyEntry, "privacyAppearance")
-        }
-
-        Connections {
-            target: window.session
-            function onPrivacyAppearanceChanged() {
-                if (!artwork.visible)
-                    return
-                const reply = window.session.privacyAppearance
-                if (reply.state === "ready") {
-                    artwork.ready = true
-                    artwork.reason = ""
-                    const confirmed = reply.image ? {id: "remote", kind: "custom",
-                        previewUrl: reply.image, name: qsTr("已保存样式")} : artwork.defaultStyle
-                    if (artwork.pendingSave && editor.saveState === PrivacyScreensaverEditor.Unconfirmed) {
-                        editor.reconcileSaved(artwork.pendingSave, confirmed)
-                        artwork.pendingSave = 0
-                        artwork.submittedStyle = null
-                    } else {
-                        editor.beginEdit(window.deviceName, confirmed, artwork.defaultStyle)
-                        editor.focusEditor()
-                    }
-                } else if (reply.state === "saved" && artwork.pendingSave) {
-                    editor.completeSave(artwork.pendingSave, PrivacyScreensaverEditor.Succeeded,
-                        reply.message, artwork.submittedStyle)
-                    artwork.pendingSave = 0
-                    artwork.submittedStyle = null
-                } else if (reply.state === "unconfirmed" && artwork.pendingSave) {
-                    editor.completeSave(artwork.pendingSave, PrivacyScreensaverEditor.Unconfirmed, reply.message)
-                } else if (reply.state === "failed" || reply.state === "unsupported" || reply.state === "unconfirmed") {
-                    if (artwork.pendingSave) {
-                        editor.completeSave(artwork.pendingSave, PrivacyScreensaverEditor.Failed, reply.message)
-                        artwork.pendingSave = 0
-                        artwork.submittedStyle = null
-                    } else if (!artwork.ready && reply.message) {
-                        artwork.reason = reply.message
-                    }
-                }
-            }
         }
 
         PrivacyScreensaverEditor {
             id: editor
             anchors.fill: parent
-            available: artwork.ready
-            disabledReason: artwork.reason
-            screensaverActive: !!chrome.privacyScreen && chrome.privacyScreen.mode === "screensaver"
-            importHint: qsTr("JPG 或 PNG")
             reduceMotion: chrome.reduceMotion
             onCloseRequested: artwork.close()
-            onImportRequested: function(id) {
-                const source = auroraBridge.choosePrivacyAppearanceImage()
-                const path = String(source)
-                if (!path) {
-                    editor.finishImport(id, "")
-                    return
-                }
-                editor.provideImport(id, {id: "local-" + id, kind: "custom",
-                    name: decodeURIComponent(path.slice(path.lastIndexOf("/") + 1)), previewUrl: path})
-            }
-            onSaveRequested: function(id, style) {
-                artwork.pendingSave = id
-                artwork.submittedStyle = style
-                const accepted = style.kind === "default" ? window.session.requestPrivacyAppearance("reset")
-                    : window.session.requestPrivacyAppearance("save", style.previewUrl)
-                if (!accepted) {
-                    editor.completeSave(id, PrivacyScreensaverEditor.Failed, qsTr("当前无法同步屏保样式。"))
-                    artwork.pendingSave = 0
-                    artwork.submittedStyle = null
-                }
-            }
         }
     }
 

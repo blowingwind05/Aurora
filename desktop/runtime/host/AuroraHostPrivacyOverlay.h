@@ -3,6 +3,7 @@
 
 #ifdef _WIN32
 #include "AuroraHostPrivacyImage.h"
+#include "aurora_privacy_appearance.h"
 
 #include <windows.h>
 #include <shlobj.h>
@@ -10,6 +11,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 
 namespace aurora::host {
 
@@ -43,6 +45,75 @@ inline bool privacy_uiaccess_requested(const std::filesystem::path &profile)
 {
     return !privacy_uiaccess_executable(profile).empty();
 }
+
+// Keep one immutable APIM snapshot in flight. The helper closes its
+// read-only view before acknowledging, so the next snapshot can change size.
+class PrivacyArtworkPublisher {
+public:
+    void prepare(const std::wstring &prefix)
+    {
+        changed_ = event(prefix + L".image-changed");
+        consumed_ = event(prefix + L".image-consumed");
+    }
+
+    ~PrivacyArtworkPublisher()
+    {
+        if (worker_.joinable()) {
+            SetEvent(cancel_.get());
+            worker_.join();
+        }
+    }
+
+    void start(const std::filesystem::path &profile, const std::wstring &prefix,
+               std::optional<PrivacyScreensaverImage> initial)
+    {
+        // Only new helpers acknowledge the startup snapshot before .ready.
+        if (!changed_ || !consumed_ || WaitForSingleObject(consumed_.get(), 0) != WAIT_OBJECT_0) return;
+        requested_.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+        cancel_.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        if (!cancel_ || !requested_) return;
+        try {
+            worker_ = std::thread([this, profile, name = prefix + L".image",
+                                   image = std::move(initial)]() mutable {
+                while (wait(requested_.get())) {
+                    try {
+                        if (!privacy_appearance::load_curtain_image(profile, image) || !image) continue;
+                        const auto mapping = image->share(name);
+                        if (!mapping || !SetEvent(changed_.get())) continue;
+                        if (!wait(consumed_.get())) break;
+                    } catch (const std::exception &) {
+                        // Keep coverage and allow later updates after a failed load.
+                    }
+                }
+            });
+        } catch (const std::exception &) {
+            // Live updates are optional. Keep the already verified curtain.
+        }
+    }
+
+    bool request() const noexcept
+    {
+        return worker_.joinable() && SetEvent(requested_.get());
+    }
+
+private:
+    static PrivacyImageMapping event(const std::wstring &name)
+    {
+        SetLastError(ERROR_SUCCESS);
+        PrivacyImageMapping handle(CreateEventW(nullptr, FALSE, FALSE, name.c_str()));
+        if (GetLastError() == ERROR_ALREADY_EXISTS) return {};
+        return handle;
+    }
+
+    bool wait(HANDLE signal) const noexcept
+    {
+        const HANDLE handles[]{cancel_.get(), signal};
+        return WaitForMultipleObjects(2, handles, FALSE, INFINITE) == WAIT_OBJECT_0 + 1;
+    }
+
+    PrivacyImageMapping changed_, consumed_, requested_, cancel_;
+    std::thread worker_;
+};
 
 class PrivacyTestOverlay {
     struct CloseHandleOnExit {
@@ -88,8 +159,11 @@ public:
             return {};
         }
 
-        if (const auto image = PrivacyScreensaverImage::load(profile)) {
-            overlay->image_ = image->share(prefix + L".image");
+        overlay->publisher_.prepare(prefix);
+        std::optional<PrivacyScreensaverImage> image;
+        PrivacyImageMapping startup;
+        if (privacy_appearance::load_curtain_image(profile, image) && image) {
+            startup = image->share(prefix + L".image");
         }
 
         const auto installDirectory = executable.parent_path();
@@ -120,6 +194,8 @@ public:
             || !overlay->active()) {
             return {};
         }
+        startup.reset();
+        overlay->publisher_.start(profile, prefix, std::move(image));
         return overlay;
     }
 
@@ -127,6 +203,11 @@ public:
     {
         return process_ && WaitForSingleObject(process_.get(), 0) == WAIT_TIMEOUT
             && WaitForSingleObject(lost_.get(), 0) == WAIT_TIMEOUT;
+    }
+
+    bool refreshArtwork() const
+    {
+        return active() && publisher_.request();
     }
 
     bool hotkeyUnavailable() const
@@ -161,7 +242,7 @@ private:
             && !elevation.TokenIsElevated;
     }
 
-    PrivacyImageMapping image_;
+    PrivacyArtworkPublisher publisher_;
     Handle ready_;
     Handle stop_;
     Handle lost_;

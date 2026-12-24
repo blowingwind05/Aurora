@@ -4,6 +4,7 @@
 #include "SessionControlText.h"
 
 #include <QDebug>
+#include <QRegularExpression>
 #include <utility>
 #include <chrono>
 
@@ -194,8 +195,14 @@ bool PrivacySessionController::requestAppearance(const QString &action, const QU
         return startPrivacy(Operation::AppearanceRead);
     if (action == QLatin1String("reset"))
         return startPrivacy(Operation::AppearanceReset);
-    if (action == QLatin1String("save") && image.isLocalFile())
-        return startPrivacy(Operation::AppearanceSave, image.toLocalFile());
+    if (action == QLatin1String("save") && image.isValid()) {
+        if (image.isLocalFile() && !image.toLocalFile().startsWith(QLatin1String("aurora-preset:")))
+            return startPrivacy(Operation::AppearanceSave, image.toLocalFile());
+        static const QRegularExpression preset(QStringLiteral(R"(\Aaurora-preset:[1-8]\z)"));
+        const auto token = image.toString(QUrl::FullyEncoded);
+        if (preset.match(token).hasMatch())
+            return startPrivacy(Operation::AppearanceSave, token);
+    }
     return false;
 }
 

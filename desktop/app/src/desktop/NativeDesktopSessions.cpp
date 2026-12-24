@@ -79,6 +79,10 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
 {
     const auto runtime = Aurora::Stream::findStreamRuntime(applicationDirectory);
     sessionSupervisor = std::make_unique<SessionSupervisor>(runtime, tailnet.get());
+    connect(sessionSupervisor.get(), &SessionSupervisor::macStartupClosed, this, [this](bool failed) {
+        if (connection)
+            cancelConnection(failed ? tr("无法启动串流窗口。") : QString());
+    });
     connect(&sessionWindow, &StreamSessionWindow::cancelStartup, this, [this] {
         if (connection && !connection->launched)
             cancelConnection();
@@ -86,11 +90,7 @@ void NativeDesktop::initializeStreamSessions(const QString &applicationDirectory
     connect(sessionSupervisor.get(), &SessionSupervisor::phaseChanged, this, [this] {
         const auto phase = sessionSupervisor->phase();
         if (phase == SessionSupervisor::Phase::Connecting)
-            sessionWindow.showProgress(tr("正在接收画面…"));
-#ifdef Q_OS_MACOS
-        if (phase == SessionSupervisor::Phase::Standalone)
-            sessionWindow.close({});
-#endif
+            showConnectionProgress(tr("正在接收画面…"));
         diagnostics.stream(QMetaEnum::fromType<SessionSupervisor::Phase>().valueToKey(int(phase)), "entered");
     });
     connect(sessionSupervisor.get(), &SessionSupervisor::connectionChanged, this, [this] {
@@ -202,14 +202,21 @@ bool NativeDesktop::handleConnectAction(const QString &action, const QJsonObject
     refreshDeviceWallpapers();
     localPresence->setSessionActive(true);
     diagnostics.stream("CheckAccount", "started");
+#ifdef Q_OS_MACOS
+    if (!sessionSupervisor->openMacWindow(connection->name)) {
+        if (connection) cancelConnection(tr("无法启动串流窗口。"));
+        return true;
+    }
+#else
     SessionView pending;
     const auto error = sessionWindow.prepare({}, connection->name, *sessionSupervisor, pending);
     if (!error.isEmpty()) {
         cancelConnection(error);
         return true;
     }
-    sessionWindow.showProgress(tr("正在选择线路…"));
     sessionWindow.show();
+#endif
+    showConnectionProgress(tr("正在选择线路…"));
     reportConnection({}, false);
     connectionStatusRetry.start();
     requestConnectionStatus();
@@ -390,7 +397,7 @@ void NativeDesktop::receivePrepared(const PreparedSession &session)
         return;
     }
     connection->prepared = session;
-    sessionWindow.showProgress(tr("正在验证设备…"));
+    showConnectionProgress(tr("正在验证设备…"));
     if (connection->selected->publicIpv6) {
         if (!session.verifiesHostIdentity ||
             connection->certificateSha256.size() != Aurora::Pairing::HostCertificateSha256Size ||
@@ -571,7 +578,7 @@ void NativeDesktop::launchPreparedSession()
     auto selection = defaults.withHostOverrides(deviceStreamPreferences().read().overrides);
     selection.overrides.insert(QStringLiteral("display-mode"), QStringLiteral("windowed"));
     connection->playbackPreferences = std::move(selection);
-    sessionWindow.showProgress(tr("正在启动远程桌面…"));
+    showConnectionProgress(tr("正在启动远程桌面…"));
     unlockSaveError_.clear();
     refreshCompanionPreferences();
     auto initial = playbackSettings(connection->playbackPreferences);
@@ -602,7 +609,9 @@ void NativeDesktop::launchPreparedSession()
     }
     connection->launched = true;
     attachCompanion();
+#ifdef Q_OS_WIN
     sessionWindow.show();
+#endif
     reportConnection({}, false);
 }
 
@@ -765,6 +774,7 @@ void NativeDesktop::sessionFinished(const QUuid &attempt, quint64, const Session
 
 void NativeDesktop::cancelConnection(const QString &reason)
 {
+    if (sessionSupervisor) sessionSupervisor->closeMacStartup();
     if (pairingAttempt && pairingAttempt->exchange) {
         if (!pairingAttempt->cancellation)
             pairingAttempt->cancellation = reason;
@@ -807,12 +817,21 @@ void NativeDesktop::failRoute(const QString &reason, bool tryNext)
         cancelConnection(reason);
 }
 
+void NativeDesktop::showConnectionProgress(const QString &message)
+{
+#ifdef Q_OS_MACOS
+    sessionSupervisor->showMacProgress(message);
+#else
+    sessionWindow.showProgress(message);
+#endif
+}
+
 void NativeDesktop::reportConnection(const QString &message, bool failed)
 {
     snapshot.insert(QStringLiteral("connectionPending"), bool(connection));
     const bool progress = connection && !connection->launched && !failed && !message.isEmpty();
     if (progress)
-        sessionWindow.showProgress(message);
+        showConnectionProgress(message);
     snapshot.insert(QStringLiteral("refreshFeedback"), progress ? QString() : message);
     snapshot.insert(QStringLiteral("refreshFailed"), failed);
     snapshot.insert(QStringLiteral("deviceRefreshResult"), false);

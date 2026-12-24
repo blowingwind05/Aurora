@@ -7,7 +7,7 @@
 - [透明矢量原稿](brand/Aurora-transparent.svg) 和 [透明 512 px PNG](brand/Aurora-transparent-512.png) 可用于窗口与界面展示。
 - [白底展示稿](brand/Aurora-white.svg) 用于品牌素材展示。
 - Windows 使用[多尺寸 ICO](brand/Aurora-Windows.ico)，任务栏通知区域复用其中的小尺寸帧。附[对应矢量稿](brand/Aurora-Windows.svg)和[任务栏尺寸预览](brand/Windows-taskbar-size-preview.png)。
-- macOS 程序坞采用 648 × 648 px 的 A 可见轮廓，约占现有 840 px 白底宽度的 77%。沿用青蓝定稿的等比轮廓。使用 [ICNS](brand/Aurora-mac-Dock-77.icns)作为白底图标，或将 1024 px 画布的[透明前景 PNG](brand/Aurora-mac-foreground-648.png)和独立白底导入 Icon Composer。[等比矢量源稿](brand/Aurora-mac-foreground-648.svg) · [三版尺寸对比](../screenshots/components/macos-dock-icon-spacing-77.png) · [对角留白对比](../screenshots/components/macos-dock-diagonal-comparison.png) · [Apple 图标分层指南](https://developer.apple.com/design/human-interface-guidelines/app-icons/)
+- macOS 程序坞采用 648 × 648 px 的 A 可见轮廓，约占现有 840 px 白底宽度的 77%。沿用青蓝定稿的等比轮廓。使用 [ICNS](brand/Aurora-mac-Dock-77.icns)作为白底图标，或将 1024 px 画布的[透明前景 PNG](brand/Aurora-mac-foreground-648.png)和独立白底导入 Icon Composer。[等比矢量源稿](brand/Aurora-mac-foreground-648.svg) · [Apple 图标分层指南](https://developer.apple.com/design/human-interface-guidelines/app-icons/)
 - macOS 菜单栏使用 [AuroraMenuBarTemplate.imageset](brand/macOS-MenuBar/AuroraMenuBarTemplate.imageset/Contents.json)。把整个 imageset 加入 Assets.xcassets。附[矢量源稿](brand/macOS-MenuBar/AuroraMenuBarTemplate.svg)和[明暗背景预览](brand/macOS-MenuBar/preview.png)。
 
 ## 界面图标
@@ -18,17 +18,17 @@
 
 ## 演示头像
 
-[博丽灵梦头像](demo/reimu.png)来自 [Pixiv 作品 96859300](https://www.pixiv.net/artworks/96859300)，用于桌面端和移动端的 Tailscale 账户演示。
+[博丽灵梦头像](demo/reimu.png)由 AI 生成，用于桌面端和移动端的 Tailscale 账户演示。
 
 ## 隐私屏保
 
-[八款原创样式](wallpapers/screensavers/)由[生成脚本](wallpapers/render-screensavers.cjs)使用[深色字标](wallpapers/aurora-gradient.svg)和[浅灰横幅](wallpapers/aurora-paper.svg)生成。
+[八款 4K 原创样式](wallpapers/screensavers/)由[生成脚本](wallpapers/render-screensavers.cjs)使用[深色字标](wallpapers/aurora-gradient.svg)和[浅灰横幅](wallpapers/aurora-paper.svg)生成。
 
 ## 设备壁纸
 
 「我的设备」优先显示远端壁纸，没有缓存时按顺序使用内置照片。主屏演示使用「教会山极光」，虚拟屏演示使用「富士山下」。
 
-[卡片取景对比](../screenshots/components/device-default-wallpapers.png) · [随包署名与许可](../../../THIRD-PARTY-NOTICES.txt)
+[随包署名与许可](../../../THIRD-PARTY-NOTICES.txt)
 
 | 顺序 | 壁纸 | 作者与原图 | 许可 |
 | --- | --- | --- | --- |

@@ -201,6 +201,8 @@ private slots:
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     void routeHandoff_data();
     void routeHandoff();
+    void macStartupWindow();
+    void macStartupDismissed();
     void macFloatingBallPreference();
     void macPlaybackReconfiguration_data();
     void macPlaybackReconfiguration();
@@ -535,6 +537,41 @@ void SupervisorTests::routeHandoff()
         : SessionEnd::Cancelled;
     QCOMPARE(outcome(finished).reason, expected);
     QCOMPARE(outcome(finished).forced, mode == "ignore-stop");
+}
+
+void SupervisorTests::macStartupWindow()
+{
+    Fixture fixture;
+    QVERIFY(fixture.install("mac-startup"));
+    SessionSupervisor session(fixture.program, nullptr, nullptr, Aurora::Stream::RuntimePlatform::MacOS);
+    QSignalSpy prepared(&session, &SessionSupervisor::prepared);
+    QSignalSpy closed(&session, &SessionSupervisor::macStartupClosed);
+    QSignalSpy finished(&session, &SessionSupervisor::finished);
+    QVERIFY(session.openMacWindow("Synthetic session"));
+    session.showMacProgress("route");
+    const auto attempt = session.prepare(directCandidate());
+    QTRY_COMPARE_WITH_TIMEOUT(prepared.size(), 1, 3000);
+    session.showMacProgress("verify");
+    QTRY_COMPARE_WITH_TIMEOUT(Fixture::records(fixture.videoLog).size(), 3, 3000);
+    QVERIFY(!QFile::exists(fixture.launched));
+    QVERIFY(session.start({attempt, generation, {}, QByteArray(32, 'f'), false, QString(32, 'a')}));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+    QCOMPARE(Fixture::records(fixture.videoLog), QList<QByteArray>({"window", "route", "verify", "play"}));
+    QCOMPARE(closed.size(), 0);
+    QVERIFY(!QFile::exists(fixture.launched));
+}
+
+void SupervisorTests::macStartupDismissed()
+{
+    Fixture fixture;
+    QVERIFY(fixture.install("mac-early-close"));
+    SessionSupervisor session(fixture.program, nullptr, nullptr, Aurora::Stream::RuntimePlatform::MacOS);
+    QSignalSpy closed(&session, &SessionSupervisor::macStartupClosed);
+    QVERIFY(session.openMacWindow("Synthetic session"));
+    QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 3000);
+    QVERIFY(!closed.first().first().toBool());
+    QCOMPARE(session.phase(), SessionSupervisor::Phase::Idle);
+    QVERIFY(!QFile::exists(fixture.launched));
 }
 
 void SupervisorTests::macFloatingBallPreference()

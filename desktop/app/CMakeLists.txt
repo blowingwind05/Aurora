@@ -7,6 +7,7 @@ target_sources(Aurora PRIVATE
     src/ui/aurora-brand.qrc
     src/ui/DesktopBridge.cpp src/ui/DesktopBridge.h
     src/ui/StreamSessionWindow.cpp src/ui/StreamSessionWindow.h
+    ../runtime/stream/qt-session/AuroraPrivacyEditor.h
     src/desktop/DesktopLog.cpp src/desktop/DesktopLog.h
     src/desktop/HostNetworkInfo.cpp src/desktop/HostNetworkInfo.h
     src/desktop/NativeDesktop.cpp src/desktop/NativeDesktop.h
@@ -91,6 +92,17 @@ target_link_libraries(Aurora PRIVATE Aurora::Shared Qt${QT_VERSION_MAJOR}::Quick
     aurora_native_stream AuroraNativeTailscale AuroraAvatarLoader aurora_native_wallpaper_client)
 
 if(AURORA_BUILD_DESKTOP_TESTS AND BUILD_TESTING)
+    add_executable(AuroraPrivacyLibraryTests ../../tests/privacy-library/main.cpp)
+    target_link_libraries(AuroraPrivacyLibraryTests PRIVATE Aurora::Shared Qt${QT_VERSION_MAJOR}::Gui)
+    add_test(NAME AuroraPrivacyLibraryTests COMMAND AuroraPrivacyLibraryTests)
+    add_executable(AuroraPrivacyEditorTests ../../tests/privacy-library/editor.cpp
+        ../runtime/stream/qt-session/AuroraPrivacyEditor.h)
+    set_target_properties(AuroraPrivacyEditorTests PROPERTIES AUTOMOC ON)
+    target_link_libraries(AuroraPrivacyEditorTests PRIVATE Aurora::Shared Qt${QT_VERSION_MAJOR}::Quick Qt${QT_VERSION_MAJOR}::QuickControls2)
+    add_test(NAME AuroraPrivacyEditorTests COMMAND AuroraPrivacyEditorTests)
+    set_tests_properties(AuroraPrivacyEditorTests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Fusion"
+        DEPENDS AuroraPrivacyLibraryTests)
     add_executable(AuroraDevicePresenceFixtures src/desktop/NativeDevicePresenceFixtures.cpp
         src/desktop/NativeDevicePresence.cpp src/desktop/NativeDevicePresence.h src/desktop/DesktopLog.cpp)
     set_target_properties(AuroraDevicePresenceFixtures PROPERTIES AUTOMOC ON)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import XCTest
+import ImageIO
 import AuroraCoreC
 @testable import AuroraMobileKit
 
@@ -671,14 +672,21 @@ final class StreamPreferenceTests: XCTestCase {
         XCTAssertEqual(copy, profile)
     }
 
-    func testWallpaperResourcesAndResetAreDistinct() {
+    func testWallpaperAndScreensaverResourcesAreDistinct() async throws {
         let presets = WallpaperChoice.builtInPresets
         XCTAssertEqual(Set(presets.map(\.id)).count, 8)
-        XCTAssertFalse(presets.contains(.auroraDefault))
+        XCTAssertEqual(WallpaperChoice.screensavers.first?.id, "aurora-gradient")
         XCTAssertEqual(WallpaperChoice.screensavers.map(\.id), ["aurora-gradient", "aurora-black", "aurora-gradient-icon", "aurora-black-icon", "aurora-gradient-caps", "aurora-black-caps", "aurora-paper", "aurora-blue"])
         XCTAssertTrue(Set(presets.map(\.id)).isDisjoint(with: WallpaperChoice.screensavers.map(\.id)))
         for item in presets + WallpaperChoice.screensavers {
-            XCTAssertNotNil(item.privacyPNG(), item.id)
+            let thumbnail = await ScreensaverLibrary.shared.image(item, edge: 240)
+            XCTAssertNotNil(thumbnail, item.id)
+        }
+        for item in WallpaperChoice.screensavers {
+            let decoded = await ScreensaverLibrary.shared.image(item, edge: 3840)
+            let image = try XCTUnwrap(decoded)
+            XCTAssertEqual(image.width, 3840)
+            XCTAssertEqual(image.height, 2160)
         }
     }
 

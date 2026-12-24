@@ -29,7 +29,7 @@ def inspect_archive(archive, directory, arch, certificate, key):
     binary = app / "Contents/MacOS/Aurora"
     native = subprocess.check_output(["/usr/bin/lipo", "-archs", binary], text=True).strip()
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-    feed = f"https://raw.githubusercontent.com/blowingwind05/Aurora/main/docs/updates/macos-{arch}.xml"
+    feed = f"https://raw.githubusercontent.com/blowingwind05/Aurora/main/updates/macos-{arch}.xml"
     if (native != {"arm64": "arm64", "x64": "x86_64"}[arch] or
             info["SUPublicEDKey"] != key or info["SUFeedURL"] != feed or
             info["CFBundleIdentifier"] != ID or not info["SUVerifyUpdateBeforeExtraction"]):

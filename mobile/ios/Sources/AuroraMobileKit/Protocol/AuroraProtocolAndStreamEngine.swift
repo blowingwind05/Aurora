@@ -1028,20 +1028,12 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         return data
     }
 
-    static func privacyRequest(host: String, certificate: String, action: Int32,
-                               png: Data? = nil) async -> Int32 {
-        let save = action == Int32(AURORA_PRIVACY_WRITE_IMAGE)
-        let name: String
-        if save {
-            name = String(cString: aurora_privacy_appearance_action(png == nil))
-        } else {
-            guard let wire = aurora_privacy_action(action) else { return Int32(AURORA_PRIVACY_INVALID) }
-            name = String(cString: wire)
-        }
+    static func privacyRequest(host: String, certificate: String, action: Int32) async -> Int32 {
+        guard let wire = aurora_privacy_action(action) else { return Int32(AURORA_PRIVACY_INVALID) }
         let reply = await pinnedHTTP(host: host, httpsPort: 48984, certSha256Hex: certificate,
-            path: save ? "aurora-privacy-appearance" : "aurora-session-privacy", query: "action=\(name)",
-            method: "POST", body: png, contentType: png == nil ? nil : "image/png",
-            timeoutSeconds: save ? 10 : 6, includeUniqueId: false, responseLimit: 32)
+            path: "aurora-session-privacy", query: "action=\(String(cString: wire))",
+            method: "POST", body: nil, contentType: nil,
+            timeoutSeconds: 6, includeUniqueId: false, responseLimit: 32)
         return privacyReply(action: action, status: reply?.status ?? -1, data: reply?.data ?? Data(),
                             apply: reply?.apply)
     }
@@ -1116,11 +1108,19 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         return .parse(status: response.status, body: response.data)
     }
 
+    static func postAppearance(host: String, certificate: String, request: AppearanceRequest) async -> AppearanceReply? {
+        await pinnedHTTP(host: host, httpsPort: 48984, certSha256Hex: certificate,
+            path: "aurora-privacy-appearance", query: request.query, method: "POST",
+            body: request.png, contentType: request.png == nil ? nil : "image/png",
+            timeoutSeconds: 10, includeUniqueId: false, responseLimit: 32, privacyDigest: request.digest)
+    }
+
     private static func pinnedHTTP(
         host: String, httpsPort: Int, certSha256Hex: String, path: String, query: String,
         method: String, body: Data?, contentType: String?, timeoutSeconds: TimeInterval,
         includeUniqueId: Bool, responseLimit: Int? = nil, client: AuroraClientIdentity? = nil,
-        startup: StartupConnection? = nil, manualRequest: WindowsSecurityRequest? = nil
+        startup: StartupConnection? = nil, manualRequest: WindowsSecurityRequest? = nil,
+        privacyDigest: String? = nil
     ) async -> (status: Int, data: Data, apply: String?)? {
         guard !Task.isCancelled, let pin = AuroraHostPin(certSha256Hex),
               let port = UInt16(exactly: httpsPort), port > 0 else { return nil }
@@ -1172,6 +1172,9 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
         req.httpMethod = method
         req.timeoutInterval = timeoutSeconds
         req.httpBody = body
+        if let privacyDigest {
+            req.setValue(privacyDigest, forHTTPHeaderField: "X-Aurora-Privacy-Sha256")
+        }
         if let contentType {
             req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
@@ -1193,6 +1196,7 @@ public final class AuroraProtocolService: NSObject, URLSessionTaskDelegate, @unc
                 if path == "aurora-session-privacy" || path == "aurora-privacy-appearance" {
                     // A pinned missing endpoint needs no body. Never accept a nonempty 204.
                     if code == 404 { return (code, Data(), nil) }
+                    if code == 409 && path == "aurora-privacy-appearance" { return (code, Data(), nil) }
                     if code == 204, let length = http.value(forHTTPHeaderField: "Content-Length"),
                        Int(length) != 0 { return nil }
                 }

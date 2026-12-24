@@ -602,7 +602,10 @@ public struct WallpaperChoice: Identifiable, Equatable, Sendable {
     public let title: String
     public let customImageData: Data?
 
-    public var isCustom: Bool { customImageData != nil }
+    var framing = ScreensaverCrop()
+    public var isCustom: Bool { customImageData != nil || libraryID != nil }
+
+    var libraryID: UUID? { UUID(uuidString: id) }
 
     public init(id: String, title: String, customImageData: Data? = nil) {
         self.id = id
@@ -610,7 +613,6 @@ public struct WallpaperChoice: Identifiable, Equatable, Sendable {
         self.customImageData = customImageData
     }
 
-    public static let auroraDefault = WallpaperChoice(id: "aurora-default", title: "Aurora 默认")
     public static let builtInPresets: [WallpaperChoice] = [
         WallpaperChoice(id: "mountain-valley", title: "教会山极光"),
         WallpaperChoice(id: "forest-path", title: "祇园夜巷"),

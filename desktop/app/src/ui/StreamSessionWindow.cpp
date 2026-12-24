@@ -4,6 +4,8 @@
 
 #ifdef Q_OS_WIN
 #include "platform/WindowsWindowFrame.h"
+#include "../../../runtime/stream/qt-session/AuroraPrivacyEditor.h"
+#include <QFileDialog>
 #endif
 
 #include <QCoreApplication>
@@ -54,6 +56,19 @@ QString StreamSessionWindow::prepare(const QUuid &attempt, const QString &device
         return QCoreApplication::translate("NativeDesktop", "无法创建串流窗口。");
 
 #ifdef Q_OS_WIN
+    auto *art = new AuroraPrivacyEditor(window);
+    art->host = [&session] { return session.activeRoute().hostId; };
+    art->send = [&session](const QUrl &source) {
+        return session.requestPrivacyAppearance(QStringLiteral("save"), source);
+    };
+    art->pick = [guard = QPointer<AuroraPrivacyEditor>(art)](int request) {
+        const auto files = QFileDialog::getOpenFileNames(nullptr, tr("选择隐私屏保图片"), {},
+            tr("图片 (*.png *.jpg *.jpeg *.webp)"));
+        if (guard) guard->importFiles(request, files);
+    };
+    connect(&session, &Aurora::Session::SessionSupervisor::privacyAppearanceChanged, art,
+            [art, &session] { art->result(session.privacyAppearance()); });
+    window->setProperty("appearanceController", QVariant::fromValue(static_cast<QObject *>(art)));
     if (nativeFrame && !installWindowsWindowFrame(*window, Aurora::WindowsPalette::streamSurface, true)) {
         qWarning("Aurora could not install the native Windows stream frame.");
         window->setProperty("nativeWindowsFrame", false);

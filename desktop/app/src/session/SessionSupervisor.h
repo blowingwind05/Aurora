@@ -142,6 +142,9 @@ public:
 
     // A null token means an attempt is already owned by this supervisor.
     QUuid prepare(SessionCandidate candidate);
+    bool openMacWindow(const QString &deviceName);
+    void showMacProgress(const QString &message);
+    void closeMacStartup();
     // A grant is accepted once, and only for the current prepared attempt.
     bool start(const SessionAuthorization &authorization, SessionView view = {});
     bool cancel(const QUuid &attempt);
@@ -198,6 +201,7 @@ public:
     Q_INVOKABLE void refreshVideoBitrate();
 
 signals:
+    void macStartupClosed(bool failed);
     void controlResult(const Aurora::Stream::Control::Diagnostic &result);
     void prepared(const Aurora::Session::PreparedSession &session);
     void finished(const QUuid &attempt, quint64 generation, const Aurora::Session::SessionResult &result);
@@ -294,6 +298,8 @@ private:
     StreamSurface surface_{this};
     QTimer startupDeadline_{this};
     QTimer stopDeadline_{this};
+    // Probes still use worker_ while the window waits for the authorized launch.
+    Stream::StreamProcess *macStartup_ = nullptr;
     Stream::StreamProcess *worker_ = nullptr;
     bool quitAfterPlayback_ = false;
     QQueue<Stream::Probe> probes_;

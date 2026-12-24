@@ -51,11 +51,11 @@ namespace {
 @end
 
 namespace aurora_privacy {
-  CGImageRef load_artwork(const std::filesystem::path &profile) {
+  CGImageRef load_artwork(const std::filesystem::path &profile, bool bundled) {
     if (!profile.is_absolute()) {
       return nullptr;
     }
-    const auto path = profile / "privacy-screensaver.png";
+    const auto path = profile / (bundled ? "1.png" : "privacy-screensaver.png");
     std::error_code error;
     if (!std::filesystem::is_regular_file(path, error)) {
       return nullptr;

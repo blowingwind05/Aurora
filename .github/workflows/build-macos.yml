@@ -501,7 +501,7 @@ jobs:
           test -x "$app/Contents/Frameworks/Sparkle.framework/Autoupdate"
           test -f "$app/Contents/Resources/ThirdParty/Sparkle/LICENSE"
           /usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$app/Contents/Info.plist" >/dev/null
-          test "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$app/Contents/Info.plist")" = "https://raw.githubusercontent.com/blowingwind05/Aurora/main/docs/updates/macos-$AURORA_ARCHITECTURE.xml"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$app/Contents/Info.plist")" = "https://raw.githubusercontent.com/blowingwind05/Aurora/main/updates/macos-$AURORA_ARCHITECTURE.xml"
           test -f "$app/Contents/Resources/ui/desktop/app/qml/Main.qml"
           test -f "$app/Contents/PlugIns/imageformats/libqwebp.dylib"
           "${clean_env[@]}" "$launcher" --check-native

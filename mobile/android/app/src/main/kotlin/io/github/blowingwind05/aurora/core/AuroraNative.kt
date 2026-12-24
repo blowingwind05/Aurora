@@ -755,6 +755,8 @@ object AuroraNative {
     external fun privacyHttpMode(status: Int, data: ByteArray?, query: Boolean): Int
     external fun privacyHttpSave(status: Int, length: Int, apply: ByteArray?): Int
     external fun privacyMode(reply: ByteArray): Int
+    external fun privacyStyleQuery(presetName: String?, digest: String?): String?
+    external fun privacyCrop(width: Int, height: Int, scale: Double, x: Double, y: Double): IntArray?
     external fun privacyAppearanceAction(reset: Boolean): String
     external fun privacySaved(status: Int, length: Int): Boolean
 

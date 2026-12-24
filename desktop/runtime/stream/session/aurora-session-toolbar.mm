@@ -9,12 +9,7 @@
 #include "../qt-session/AuroraMacPrivacyAppearanceView.h"
 #include "../qt-session/AuroraPrivacyArtwork.h"
 #include "../qt-session/AuroraMacTitleBarView.h"
-#include <QFile>
 #include <QJsonDocument>
-#include <QCryptographicHash>
-#include <QFileInfo>
-#include <QRegularExpression>
-#include <QTemporaryDir>
 #include <bitset>
 
 #import <AppKit/AppKit.h>
@@ -22,7 +17,6 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import <objc/runtime.h>
 #include <SDL_syswm.h>
-#include <QThreadPool>
 #include <QUuid>
 #include <algorithm>
 #include <cmath>
@@ -64,20 +58,6 @@ namespace {
         char record[AURORA_SETTING_LINE_MAX + 1];
         const auto size = aurora_reconfigure_write(record, sizeof(record), key.constData(), value.constData());
         return QByteArray(record, int(size));
-    }
-
-    // Shared by the Cocoa owner and in-flight workers. The directory survives
-    // until a canceled decoder or helper has finished with its files.
-    struct AppearanceEdit {
-        QTemporaryDir files;
-        std::atomic<bool> live{true};
-    };
-
-    bool writeAppearanceImage(const QString& path, const QByteArray& png)
-    {
-        QFile file(path);
-        return !png.isEmpty() && file.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
-               file.write(png) == png.size() && file.flush();
     }
 
     NSRect cocoaAnchor(NSView* view, const QRectF& rect)
@@ -800,9 +780,7 @@ void centerAuroraStreamWindowButtons(NSWindow* window, double centerY)
     AuroraMacControlsView* _qtControls;
     AuroraMacPrivacyAppearanceView* _appearanceEditor;
     NSOpenPanel* _appearancePicker;
-    std::shared_ptr<AppearanceEdit> _appearanceEdit;
     std::bitset<256> _appearanceMouseButtons;
-    int _appearanceSaveRequest;
     std::unique_ptr<Aurora::MacSessionControlTransport> _transport;
     NSButton* _fullscreenButton;
     NSHashTable* _originalFullscreenTarget;
@@ -883,8 +861,6 @@ void centerAuroraStreamWindowButtons(NSWindow* window, double centerY)
 - (void)openPrivacyAppearance:(id)sender;
 - (void)endPrivacyAppearance;
 - (void)pickPrivacyAppearance:(int)request;
-- (void)submitPrivacyAppearance:(int)request style:(const QVariantMap&)style;
-- (void)requestAppearance:(const QString&)action request:(int)request file:(const QString&)file;
 - (void)updatePrivacyAppearance;
 - (BOOL)routePrivacyEditorMouseButton:(const SDL_MouseButtonEvent&)button;
 - (void)prepareQtTitleBar;
@@ -2209,7 +2185,7 @@ static void installSessionToolbar(NSWindow* native, AuroraSessionToolbarControll
         const NSRect playback = [_window convertRectToScreen:[content convertRect:content.bounds toView:nil]];
         NSScreen* screen = _window.screen ?: NSScreen.mainScreen;
         const NSRect usable = NSIntersectionRect(playback, _nativeFullscreen ? screen.frame : screen.visibleFrame);
-        const CGFloat width = std::clamp(NSWidth(usable) - 24, CGFloat(1), CGFloat(686));
+        const CGFloat width = std::clamp(NSWidth(usable) - 24, CGFloat(1), CGFloat(778));
         const CGFloat height = std::clamp(NSHeight(usable) - 24, CGFloat(1), CGFloat(630));
         [_controlCenter setContentSize:NSMakeSize(width, height)];
         [_controlCenter setFrameOrigin:NSMakePoint(NSMidX(usable) - width / 2, NSMidY(usable) - height / 2)];
@@ -2382,15 +2358,17 @@ static void installSessionToolbar(NSWindow* native, AuroraSessionToolbarControll
     NSView* view = reinterpret_cast<NSView*>(editor->winId());
     if (!view) return;
 
-    _appearanceEdit = std::make_shared<AppearanceEdit>();
     _appearanceEditor = editor.release();
     _appearanceEditor->onClose = [self] {
         [self endPrivacyAppearance];
         if (![self renderControlCenter]) [self closeControlsAndRestoreFocus];
     };
-    _appearanceEditor->onImport = [self](int request) { [self pickPrivacyAppearance:request]; };
-    _appearanceEditor->onSave = [self](int request, const QVariantMap& style) {
-        [self submitPrivacyAppearance:request style:style];
+    auto &controller = _appearanceEditor->controller;
+    controller.host = [self] { return self->privacy ? self->privacy->target.uuid : QString(); };
+    controller.pick = [self](int request) { [self pickPrivacyAppearance:request]; };
+    controller.send = [self](const QUrl &url) {
+        return self->_transport && self->privacy && self->privacy->live &&
+            self->_transport->core.privacy().requestAppearance(QStringLiteral("save"), url);
     };
 
     sendAction(streamWindowId, AuroraToolbarAction::ReleaseMouse);
@@ -2409,22 +2387,13 @@ static void installSessionToolbar(NSWindow* native, AuroraSessionToolbarControll
     qtAppearanceVisible = true;
     [_controlCenter makeFirstResponder:view];
 
-    const bool storage = _appearanceEdit->files.isValid();
-    _appearanceEditor->capability(false, storage ? QStringLiteral("读取被控设备的已保存样式…")
-                                                : QStringLiteral("无法创建本地屏保预览。"));
-    _appearanceEditor->begin(QString::fromNSString(_device.stringValue), AuroraMacPrivacyAppearanceView::defaultStyle());
-    _appearanceEditor->rootObject()->setProperty("screensaverActive", privacy->state == AuroraPrivacyState::On);
-    if (storage) {
-        _transport->appearanceStorage = _appearanceEdit;
-        [self requestAppearance:QStringLiteral("read") request:0 file:QString()];
-    }
+    controller.begin(_appearanceEditor->rootObject(), QString::fromNSString(_device.stringValue));
 }
 
 - (void)endPrivacyAppearance
 {
     if (!_appearanceEditor) return;
-    const auto edit = std::move(_appearanceEdit);
-    edit->live = false;
+    _appearanceEditor->controller.end();
     qtAppearanceVisible = false;
     if (_appearancePicker) {
         NSOpenPanel* picker = _appearancePicker;
@@ -2435,12 +2404,9 @@ static void installSessionToolbar(NSWindow* native, AuroraSessionToolbarControll
     }
     auto* editor = _appearanceEditor;
     _appearanceEditor = nullptr;
-    _appearanceSaveRequest = 0;
     _transport->core.privacy().cancelAppearance();
-    _transport->appearanceStorage.reset();
     [_controlCenter makeFirstResponder:nil];
     QObject::disconnect(editor->rootObject(), nullptr, editor, nullptr);
-    editor->end();
     editor->hide();
     auto* view = reinterpret_cast<NSView*>(editor->winId());
     [view removeFromSuperview];
@@ -2454,120 +2420,27 @@ static void installSessionToolbar(NSWindow* native, AuroraSessionToolbarControll
     _appearancePicker = [[NSOpenPanel openPanel] retain];
     _appearancePicker.canChooseDirectories = NO;
     _appearancePicker.canChooseFiles = YES;
-    _appearancePicker.allowsMultipleSelection = NO;
+    _appearancePicker.allowsMultipleSelection = YES;
     _appearancePicker.allowedFileTypes = @[@"jpg", @"jpeg", @"png", @"webp"];
-
-    const auto edit = _appearanceEdit;
-    const std::weak_ptr<AuroraSessionPrivacy> identity(privacy);
-    const auto windowId = streamWindowId;
-    [_appearancePicker beginSheetModalForWindow:_controlCenter completionHandler:^(NSModalResponse response) {
-        if (!edit->live) return;
-        const auto session = identity.lock();
-        auto* toolbar = auroraToolbar(nativeWindow(SDL_GetWindowFromID(windowId)));
-        if (!session || !session->live || !toolbar || toolbar->privacy != session ||
-            toolbar->_appearanceEdit != edit) return;
-
-        auto* picker = toolbar->_appearancePicker;
-        toolbar->_appearancePicker = nil;
-        NSURL* selected = response == NSModalResponseOK ? picker.URL : nil;
-        const bool local = selected.isFileURL;
-        const auto input = local ? QString::fromNSString(selected.path) : QString();
-        const auto name = local ? QString::fromNSString(selected.lastPathComponent) : QString();
+    const QPointer<AuroraMacPrivacyAppearanceView> target(_appearanceEditor);
+    NSOpenPanel *picker = _appearancePicker;
+    [picker beginSheetModalForWindow:_controlCenter completionHandler:^(NSModalResponse response) {
+        if (!target || self->_appearanceEditor != target.data() || self->_appearancePicker != picker) return;
+        self->_appearancePicker = nil;
+        QStringList paths;
+        if (response == NSModalResponseOK) {
+            for (NSURL *url in picker.URLs)
+                if (url.isFileURL) paths.append(QString::fromNSString(url.path));
+        }
         [picker release];
-        if (input.isEmpty()) {
-            toolbar->_appearanceEditor->finishImport(request, response == NSModalResponseOK
-                ? QStringLiteral("无法读取所选图片，请重新选择。") : QString());
-            return;
-        }
-
-        const auto id = QStringLiteral("mac-import-%1").arg(request);
-        const auto file = edit->files.filePath(id + QStringLiteral(".png"));
-        QThreadPool::globalInstance()->start([edit, identity, windowId, request, input, name, id, file] {
-            const auto session = identity.lock();
-            if (!session || !session->live || !edit->live) return;
-            const QFileInfo source(input);
-            const auto png = source.isFile() ? AuroraPrivacyArtwork::prepare(input) : QByteArray();
-            const bool prepared = edit->live && writeAppearanceImage(file, png);
-            onCocoaMainThread([edit, identity, windowId, request, name, id, file, prepared] {
-                const auto current = identity.lock();
-                if (!current || !current->live || !edit->live) return;
-                auto* owner = auroraToolbar(nativeWindow(SDL_GetWindowFromID(windowId)));
-                if (!owner || owner->privacy != current || owner->_appearanceEdit != edit) return;
-                if (prepared) {
-                    owner->_appearanceEditor->imported(request, AuroraMacPrivacyAppearanceView::customStyle(id, name, file));
-                } else {
-                    owner->_appearanceEditor->finishImport(request, QStringLiteral("无法预览这张图片，请重新选择。"));
-                }
-            });
-        });
+        target->controller.importFiles(request, paths);
     }];
-}
-
-- (void)submitPrivacyAppearance:(int)request style:(const QVariantMap&)style
-{
-    if (!_appearanceEditor || !privacy || !privacy->live) return;
-    const auto kind = style.value(QStringLiteral("kind")).toString();
-    const auto id = style.value(QStringLiteral("id")).toString();
-    if (kind == QStringLiteral("default") && id == QStringLiteral("default")) {
-        [self requestAppearance:QStringLiteral("reset") request:request file:QString()];
-        return;
-    }
-    QString file;
-    if (kind == QStringLiteral("preset")) {
-        file = _appearanceEditor->presetFile(id);
-    } else if (kind == QStringLiteral("custom")) {
-        static const QRegularExpression imported(QStringLiteral(R"(\Amac-import-[1-9][0-9]{0,9}\z)"));
-        if (imported.match(id).hasMatch()) {
-            const auto candidate = _appearanceEdit->files.filePath(id + QStringLiteral(".png"));
-            if (style.value(QStringLiteral("previewUrl")).toUrl() == QUrl::fromLocalFile(candidate))
-                file = candidate;
-        }
-    }
-    if (file.isEmpty() || !QFileInfo(file).isFile()) {
-        _appearanceEditor->finishSave(request, QStringLiteral("failed"), QStringLiteral("找不到所选图片，请重新选择。"));
-        return;
-    }
-    [self requestAppearance:QStringLiteral("save") request:request file:file];
-}
-
-- (void)requestAppearance:(const QString&)action request:(int)request file:(const QString&)file
-{
-    _appearanceSaveRequest = request;
-    const auto image = file.isEmpty() ? QUrl() : QUrl::fromLocalFile(file);
-    if (_transport->core.privacy().requestAppearance(action, image)) return;
-    _appearanceSaveRequest = 0;
-    const auto message = QStringLiteral("当前无法读取或保存屏保样式，请重试。");
-    if (request)
-        _appearanceEditor->finishSave(request, QStringLiteral("failed"), message);
-    else
-        _appearanceEditor->capability(false, message);
 }
 
 - (void)updatePrivacyAppearance
 {
-    if (!_appearanceEditor) return;
-    const auto appearance = _transport->core.privacy().appearance();
-    const auto state = appearance.value(QStringLiteral("state")).toString();
-    if (state.isEmpty() || state == QLatin1String("loading") || state == QLatin1String("saving")) return;
-    const auto message = appearance.value(QStringLiteral("message")).toString();
-    if (const int request = std::exchange(_appearanceSaveRequest, 0)) {
-        _appearanceEditor->finishSave(request, state == QLatin1String("unsupported") ? QStringLiteral("failed") : state, message);
-        if (state == QLatin1String("unsupported")) _appearanceEditor->capability(false, message);
-    } else if (state == QLatin1String("ready")) {
-        auto style = AuroraMacPrivacyAppearanceView::defaultStyle();
-        const auto image = appearance.value(QStringLiteral("image")).toString();
-        if (!image.isEmpty()) {
-            const auto digest = QCryptographicHash::hash(image.toLatin1(), QCryptographicHash::Sha256).toHex();
-            style = {{QStringLiteral("id"), QStringLiteral("remote-") + QString::fromLatin1(digest)},
-                     {QStringLiteral("name"), QStringLiteral("已保存样式")},
-                     {QStringLiteral("kind"), QStringLiteral("custom")},
-                     {QStringLiteral("previewUrl"), image}};
-        }
-        _appearanceEditor->begin(QString::fromNSString(_device.stringValue), style);
-        _appearanceEditor->capability(true, {});
-    } else {
-        _appearanceEditor->capability(false, message);
-    }
+    if (_appearanceEditor && _transport)
+        _appearanceEditor->controller.result(_transport->core.privacy().appearance());
 }
 
 - (void)saveControlValue:(NSString*)value forKey:(NSString*)key

@@ -111,6 +111,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $stage 'sunshine.exe') -Destination $executable
     Copy-Item -LiteralPath (Join-Path $stage 'zlib1.dll'), (Join-Path $stage 'assets') -Destination $deploy -Recurse
 
+    foreach ($preset in 1..8) {
+        Copy-Item -LiteralPath (Join-Path $desktop "runtime/host/assets/$preset.png") -Destination (Join-Path $deploy 'assets') -ErrorAction Stop
+    }
     $serviceBuild = Join-Path $work 'aurora-host-service'
     $serviceSource = Join-Path $desktop 'runtime/host/windows-service'
     Invoke-BuildTool $cmake @('-S', $serviceSource, '-B', $serviceBuild, '-G', 'Ninja',

@@ -6,7 +6,7 @@ Windows 全屏支持可拖动的悬浮球，控制中心与连接详情跟随球
 
 ## 托盘右键菜单
 
-[打开 Windows 托盘原型](aurora-windows-tray-preview.html) · [浅色截图](screenshots/components/windows-tray-menu.png) · [深色截图](screenshots/components/windows-tray-menu-dark.png) · [macOS 对应设计](macos.md#菜单栏右键菜单)
+[打开 Windows 托盘原型](aurora-windows-tray-preview.html) · [macOS 对应设计](macos.md#菜单栏右键菜单)
 
 入口是任务栏通知区域里的彩色 Aurora A，复用 [Windows 定稿 ICO](assets/brand/Aurora-Windows.ico) 的小尺寸帧。图标由 Windows 管理，可能显示在通知区域或折叠区。右键后，菜单从图标附近向任务栏外侧展开。任务栏在屏幕底部时，菜单向上弹出。正式界面的定位、边缘避让和显示缩放交给系统。[Microsoft 通知区域文档](https://learn.microsoft.com/en-us/windows/win32/shell/notification-area)
 
@@ -28,6 +28,6 @@ Windows 全屏支持可拖动的悬浮球，控制中心与连接详情跟随球
 
 ## 远控显示
 
-「本机被控」在常用设置下方用独立的「远控显示」子面板放两个下拉框。「远控画面来源」默认按原有显示设置，也可选择受信任的虚拟显示器。「远控时的本地显示器」默认保留本地显示器。选择虚拟显示器后可将其改为「关闭所有本地显示器」，断开后恢复原来的显示布局。[远控显示截图](screenshots/pages/23-host-display.png)
+「本机被控」在常用设置下方用独立的「远控显示」子面板放两个下拉框。「远控画面来源」默认按原有显示设置，也可选择受信任的虚拟显示器。「远控时的本地显示器」默认保留本地显示器。选择虚拟显示器后可将其改为「关闭所有本地显示器」，断开后恢复原来的显示布局。
 
 先前选中的虚拟屏不可用时，「远控画面来源」显示「已选虚拟显示器不可用」，用户可重新选择。关屏或目标输出校验失败时，连接反馈显示失败原因并终止本次连接，以免隐私会话落到本地屏幕上。

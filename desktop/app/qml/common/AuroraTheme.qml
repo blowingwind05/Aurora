@@ -74,6 +74,9 @@ QtObject {
     readonly property color permissionDropLine: "#B9C7DC"
 
     // Wallpaper and privacy previews.
+    readonly property color privacyRemove: Qt.rgba(1, 59 / 255, 48 / 255, 0.85)
+    readonly property color privacyFrame: "#1219283F"
+    readonly property color privacySelectedText: "#173D83"
     readonly property color wallpaperSelection: "#EDF4FD"
     readonly property color wallpaperPlaceholder: "#446D66"
     readonly property color wallpaperOfflineVeil: Qt.rgba(251 / 255, 251 / 255, 251 / 255, 0.3)

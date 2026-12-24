@@ -488,7 +488,7 @@ internal fun PrivacySettings(
         session.watchOnly -> StreamHint("仅观看模式无法更改隐私设置。")
         !supported -> StreamHint("当前连接不支持隐私保护。")
         session.privacyRestoring -> StreamHint("正在恢复显示器并启动隐私屏保…")
-        state.savingWallpaper -> StreamHint("正在保存样式…")
+
         !session.device.supportsCustomScreensaver -> StreamHint("被控端不支持自定义屏保。")
     }
 }

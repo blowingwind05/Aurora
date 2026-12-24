@@ -34,8 +34,11 @@ bundled native Moonlight window on macOS.
    `setFullScreen()` and Cancel and Disconnect to `requestStop()`. The
    worker's full-screen event toggles the same owner and restores its
    previous normal or maximized state afterward.
-5. On macOS, omit the owner window. `Phase::Standalone` means the native
-   worker started. Its own UI owns video readiness and window controls.
+5. On macOS, call `openMacWindow` before probing. AuroraStream owns the SDL
+   window throughout route selection, verification, and playback. Progress
+   arrives on stdin until the authorized launch record. The same process
+   then uses stdin for session controls. `Phase::Standalone` means the
+   launch was accepted, while video readiness requires a presented frame.
    Pass `launchOptions` and `sessionPreferences` from the same snapshot
    in `SessionView`. Handle `preferenceChangeRequested` in the
    preference layer, which validates values and persists them.

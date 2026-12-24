@@ -54,6 +54,7 @@ fun AuroraModalSheet(
     message: String? = null,
     secureContent: Boolean = false,
     passwordLayout: Boolean = false,
+    scrollContent: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // A separate dialog window isolates accessibility and keyboard focus from the page.
@@ -181,8 +182,8 @@ fun AuroraModalSheet(
                             }
                             Column(
                                 Modifier.fillMaxWidth().weight(1f, fill = false)
-                                    .then(if (scroll.value == 0) drag else Modifier)
-                                    .verticalScroll(scroll)
+                                    .then(if (scrollContent) Modifier.then(if (scroll.value == 0) drag else Modifier)
+                                        .verticalScroll(scroll) else Modifier)
                                     .padding(start = 8.dp, end = 8.dp, bottom = 10.dp),
                                 content = content,
                             )

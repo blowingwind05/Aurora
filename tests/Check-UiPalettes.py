@@ -89,17 +89,27 @@ credits = read(ANDROID / 'assets/licenses/wallpapers.txt').strip()
 require(credits and credits == read(KIT / 'Resources/Wallpapers.txt').strip()
         and credits in read(ROOT / 'THIRD-PARTY-NOTICES.txt'), 'Wallpaper credits differ between platforms')
 screensavers = {"aurora-gradient", "aurora-black", "aurora-gradient-icon", "aurora-black-icon", "aurora-gradient-caps", "aurora-black-caps", "aurora-paper", "aurora-blue"}
-mac_presets = read(SESSION / 'AuroraMacPrivacyAppearanceView.h').split('QStringList presets{', 1)[1].split('};', 1)[0]
-require(set(re.findall(r'QStringLiteral\("([^"]+)"\)', mac_presets)) == screensavers,
-        'macOS screensaver file lookup differs from the gallery')
+wire = read(ROOT / 'shared/protocol/aurora_session_wire.c')
+wire_ids = re.findall(r'"(aurora-[a-z-]+)"', wire.split('privacy_presets[', 1)[1].split('};', 1)[0])
+require(len(wire_ids) == 8 and set(wire_ids) == screensavers and wire_ids[0] == 'aurora-gradient',
+        'Invalid shared screensaver catalog')
 for folder in (wallpapers, ANDROID / 'assets/wallpapers', KIT / 'Resources',
                ROOT / 'docs/visual-design/assets/wallpapers/screensavers'):
     require({p.stem for p in folder.glob('aurora-*.webp')} == screensavers,
             f'{folder.relative_to(ROOT)}: unexpected screensaver set')
+for number, name in enumerate(wire_ids, 1):
+    curtain = (ROOT / f'desktop/runtime/host/assets/{number}.png').read_bytes()
+    require(len(curtain) <= 8388608 and curtain[:8] == b'\x89PNG\r\n\x1a\n' and
+            curtain[16:26] == bytes.fromhex('00000f00000008700802'), f'{name}: invalid 4K host PNG')
 for photo in wallpapers.glob('*.webp'):
     if photo.stem.startswith('aurora-'):
         source = ROOT / 'docs/visual-design/assets/wallpapers/screensavers' / photo.name
-        require(photo.read_bytes() == source.read_bytes(), f'{photo.name}: preview differs from desktop')
+        data = photo.read_bytes()
+        require(data == source.read_bytes(), f'{photo.name}: preview differs from desktop')
+        # The generator writes lossless VP8L. The two dimensions occupy 14 bits each.
+        dimensions = int.from_bytes(data[21:25], 'little')
+        require(data[12:16] == b'VP8L' and ((dimensions & 0x3fff) + 1, ((dimensions >> 14) & 0x3fff) + 1) == (3840, 2160),
+                f'{photo.name}: expected a 3840x2160 lossless screensaver')
     else:
         require(photo.name in credits, f'Missing wallpaper credit for {photo.name}')
     for folder in (ANDROID / 'assets/wallpapers', KIT / 'Resources'):

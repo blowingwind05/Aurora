@@ -5,6 +5,7 @@
 #include "LocalSecretStore.h"
 #include "ControlAdapter.h"
 #include "StreamProcess.h"
+#include "../../../runtime/stream/AuroraStreamStartup.h"
 
 #include <QCloseEvent>
 #include <QJsonDocument>
@@ -133,6 +134,7 @@ SessionSupervisor::SessionSupervisor(QString bundledExecutable, aurora::tailscal
 
 SessionSupervisor::~SessionSupervisor()
 {
+    closeMacStartup();
     for (auto &adapter : controlAdapters_)
         adapter.reset();
     disconnect(&surface_, nullptr, this, nullptr);
@@ -412,6 +414,47 @@ bool SessionSupervisor::sendUnlockInput(const QByteArray &passwordUtf8, UnlockIn
     return sent;
 }
 
+bool SessionSupervisor::openMacWindow(const QString &deviceName)
+{
+    if (platform_ != Stream::RuntimePlatform::MacOS || macStartup_ || phase_ != Phase::Idle
+        || !Stream::isBundledStreamRuntime(executable_) || !QFileInfo(executable_).isExecutable())
+        return false;
+    auto *child = new Stream::StreamProcess(this);
+    macStartup_ = child;
+    child->setInputChannelMode(QProcess::ManagedInputChannel);
+    const auto closed = [this, child](bool failed) {
+        if (child != macStartup_) return;
+        macStartup_ = nullptr;
+        child->deleteLater();
+        emit macStartupClosed(failed);
+    };
+    connect(child, &QProcess::errorOccurred, this, [closed](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) closed(true);
+    });
+    connect(child, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [closed](int code, QProcess::ExitStatus status) { closed(code != 0 || status != QProcess::NormalExit); });
+    if (!child->launch(Stream::macStartupCommand(executable_, deviceName))) {
+        closeMacStartup();
+        return false;
+    }
+    return child == macStartup_;
+}
+
+void SessionSupervisor::showMacProgress(const QString &message)
+{
+    if (macStartup_)
+        macStartup_->write(QJsonDocument(QJsonObject{{"progress", message}}).toJson(QJsonDocument::Compact) + '\n');
+}
+
+void SessionSupervisor::closeMacStartup()
+{
+    if (auto *child = std::exchange(macStartup_, nullptr)) {
+        disconnect(child, nullptr, this, nullptr);
+        child->cancel();
+        child->deleteLater();
+    }
+}
+
 void SessionSupervisor::launchWorker(const Stream::Command &command, bool probing, bool bindSurface)
 {
     probing_ = probing;
@@ -429,8 +472,11 @@ void SessionSupervisor::launchWorker(const Stream::Command &command, bool probin
     switchState_ = SwitchState::Unavailable;
     output_.clear();
     discardLine_ = false;
-    auto *child = new Stream::StreamProcess(this);
-    if (!probing && (command.environment.contains(StreamSession::SwitchChannel) ||
+    const bool reuseWindow = !probing && macStartup_;
+    auto *child = reuseWindow ? std::exchange(macStartup_, nullptr) : new Stream::StreamProcess(this);
+    if (reuseWindow)
+        disconnect(child, nullptr, this, nullptr);
+    else if (!probing && (command.environment.contains(StreamSession::SwitchChannel) ||
                      command.environment.contains(StreamSession::DisplayChannel)))
         child->setInputChannelMode(QProcess::ManagedInputChannel);
     worker_ = child;
@@ -438,8 +484,8 @@ void SessionSupervisor::launchWorker(const Stream::Command &command, bool probin
         return playbackFailed({SessionEnd::AttachmentFailed});
 
     connect(child, &QProcess::readyReadStandardOutput, this, &SessionSupervisor::drainOutput);
-    connect(child, &QProcess::started, this, [this] {
-        if (probing_ || phase_ != Phase::Starting)
+    connect(child, &QProcess::started, this, [this, reuseWindow] {
+        if (reuseWindow || probing_ || phase_ != Phase::Starting)
             return;
         startupDeadline_.stop();
         if (videoChange_)
@@ -451,7 +497,9 @@ void SessionSupervisor::launchWorker(const Stream::Command &command, bool probin
         else if (phase_ == Phase::Connecting)
             refreshSessionSafety();
     });
-    connect(child, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+    connect(child, &QProcess::errorOccurred, this, [this, reuseWindow](QProcess::ProcessError error) {
+        if (reuseWindow && error == QProcess::WriteError && phase_ == Phase::Starting)
+            return playbackFailed({SessionEnd::WorkerStartFailed});
         if (error != QProcess::FailedToStart)
             return;
         if (phase_ == Phase::Stopping || probing_)
@@ -462,6 +510,14 @@ void SessionSupervisor::launchWorker(const Stream::Command &command, bool probin
     connect(child, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this, &SessionSupervisor::workerFinished);
 
     startupDeadline_.start(runtimeDeadlineMs);
+    if (reuseWindow) {
+        const auto launch = Stream::startupLaunch(command.arguments.value(2), command.environment);
+        if (child->state() == QProcess::NotRunning || child->write(launch) != launch.size()) {
+            child->cancel();
+            return playbackFailed({SessionEnd::WorkerStartFailed});
+        }
+        return;
+    }
     if (!child->launch(command)) {
         if (probing_)
             finish({SessionEnd::RuntimeProbeFailed});
@@ -595,6 +651,12 @@ void SessionSupervisor::handleLine(QByteArray line)
     if (line.size() > maxLineBytes)
         return;
 
+    if (platform_ == Stream::RuntimePlatform::MacOS && phase_ == Phase::Starting &&
+        (line == StreamSession::LaunchAccepted || line == StreamSession::PlaybackReady || line == StreamSession::SwitchReady)) {
+        startupDeadline_.stop();
+        setPhase(Phase::Standalone);
+        if (line == StreamSession::LaunchAccepted) return;
+    }
     if (platform_ == Stream::RuntimePlatform::MacOS &&
         line == StreamSession::SwitchDenied && switchState_ == SwitchState::Requested) {
         switchState_ = SwitchState::Ready;

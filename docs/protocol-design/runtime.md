@@ -23,6 +23,14 @@ Windows 的 `SessionSupervisor` 和 macOS 播放进程内的工具栏共用 [Ses
 
 - **Windows 进程生命周期绑定**：Windows 侧将子进程在创建瞬间即纳入带 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 的 Job Object，主进程崩溃时自动清理子进程，不留孤儿播放进程。
 
+## 画面与输入
+
+「跟随被控端」采用宿主上报的采集尺寸。固定分辨率档位以目标高度和远端显示器的宽高比计算视频宽度，协商时对齐到编码器支持的偶数尺寸。单独调整帧率时保留当前画幅。
+
+启动或恢复串流时，双方通过已配对的 HTTPS 请求协商指针渲染方式。采集端确认画面不含系统指针时，主控在视频区域内绘制指针。其他情况下使用视频中的指针，避免显示两个光标。
+
+切屏或热切视频格式期间，播放端暂停输入捕获。切屏后的新画面呈现时，主控通过有序控制通道向宿主发送带切换代号和帧号的 `AURORA_DISPLAY_BARRIER`。恢复本地输入时，[显示控制器](../../desktop/runtime/stream/session-control/DisplaySessionController.cpp) 向播放端发送 `DisplayRelease`，按 `DisplayReleased` 或 `DisplayReleaseDenied` 处理结果。回执超时走失败处理。
+
 ## 活动播放控制通道
 
 Windows 播放进程声明 `aurora-control/1,ready` 后，主程序通过父子进程管道提交码率、显示器、隐私、安全与采集音量请求。以下各字段用制表符分隔，每条消息以换行结束。

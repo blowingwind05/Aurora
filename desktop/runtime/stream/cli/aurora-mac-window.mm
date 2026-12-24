@@ -73,6 +73,7 @@ NSColor* rgb(unsigned color)
 @implementation AuroraConnectWindow {
     AuroraConnectionView* _qtView;
     id _qtDragMonitor;
+    id _startupKeyMonitor;
     NSView* _nativeStage;
     BOOL _stageAttached;
     NSSize _initialFrameSize;
@@ -185,6 +186,21 @@ NSColor* rgb(unsigned color)
     _closeAction = close.action;
     close.target = self;
     close.action = @selector(dismissWindow:);
+    // SDL's playback event loop is not running while the parent selects a route.
+    _startupKeyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+        handler:^NSEvent*(NSEvent* event) {
+            if (event.window != window || !self->dismiss) return event;
+            const auto modifiers = event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
+                NSEventModifierFlagOption | NSEventModifierFlagShift);
+            if ((modifiers == NSEventModifierFlagCommand && (event.keyCode == 13 || event.keyCode == 12)) ||
+                (modifiers == 0 && event.keyCode == 53)) {
+                [self dismissWindow:nil];
+                return nil;
+            }
+            return event;
+        }];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(dismissWindow:)
+        name:NSWindowWillCloseNotification object:window];
 
     if (_qtView) {
         window.styleMask |= NSWindowStyleMaskFullSizeContentView;
@@ -357,6 +373,11 @@ NSColor* rgb(unsigned color)
 {
     if (!_stageAttached) return;
     _stageAttached = NO;
+    if (_startupKeyMonitor) {
+        [NSEvent removeMonitor:_startupKeyMonitor];
+        _startupKeyMonitor = nil;
+    }
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowWillCloseNotification object:self.window];
     [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResizeNotification object:self.window];
     [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidBecomeKeyNotification object:self.window];
     const auto frame = self.window.frame;

@@ -11,7 +11,8 @@ namespace AuroraPrivacyArtwork {
 constexpr int MaxEncodedBytes = 8 * 1024 * 1024;
 constexpr qint64 MaxImportBytes = 64LL * 1024 * 1024;
 constexpr qint64 MaxSourcePixels = 32LL * 1024 * 1024;
-constexpr int MaxImageEdge = 2880;
+constexpr int MaxImageEdge = 3840;
+constexpr qint64 MaxOutputPixels = 8LL * 1024 * 1024;
 
 inline QByteArray prepare(const QString& path)
 {
@@ -29,14 +30,16 @@ inline QByteArray prepare(const QString& path)
     const auto size = reader.size();
     if (!size.isValid() || size.isEmpty() || qint64(size.width()) * size.height() > MaxSourcePixels)
         return {};
-    if (qMax(size.width(), size.height()) > MaxImageEdge)
-        reader.setScaledSize(size.scaled(MaxImageEdge, MaxImageEdge, Qt::KeepAspectRatio));
+    // Respect both the host pixel budget and its PNG byte limit. UHD fits either orientation.
+    const int edge = qint64(size.width()) * size.height() <= MaxOutputPixels ? MaxImageEdge : 2880;
+    if (qMax(size.width(), size.height()) > edge)
+        reader.setScaledSize(size.scaled(edge, edge, Qt::KeepAspectRatio));
 
     auto image = reader.read();
     if (image.isNull() || qint64(image.width()) * image.height() > MaxSourcePixels)
         return {};
-    if (qMax(image.width(), image.height()) > MaxImageEdge) {
-        image = image.scaled(MaxImageEdge, MaxImageEdge, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    if (qMax(image.width(), image.height()) > edge) {
+        image = image.scaled(edge, edge, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
 
     QImage opaque(image.size(), QImage::Format_RGB32);

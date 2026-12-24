@@ -98,8 +98,6 @@ public:
                     !session_->manualSafety->admit(request.token))) return false;
         const auto pending = std::make_shared<Pending>();
         pending->token = request.token;
-        if (request.operation == Operation::AppearanceSave)
-            pending->appearanceStorage = appearanceStorage;
         slot = pending;
         if (channel == Channel::Bitrate)
             session_->bitrateBusy = true;
@@ -178,7 +176,6 @@ private:
     struct Pending {
         QUuid token;
         std::atomic<bool> live{true};
-        std::shared_ptr<void> appearanceStorage;
     };
 
     static std::size_t index(Channel channel) { return static_cast<std::size_t>(channel); }
@@ -315,7 +312,6 @@ private:
 public:
     bool videoFormatPending = false;
     bool reconnecting = false;
-    std::shared_ptr<void> appearanceStorage;
     SessionControl::SessionControlCore core;
 };
 

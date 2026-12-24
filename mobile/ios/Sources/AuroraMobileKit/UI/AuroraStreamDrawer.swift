@@ -34,7 +34,11 @@ struct StreamDrawer: View {
                 header
                 if page == .editor {
                     StreamScreensaverEditor(store: store, session: session)
-                        .id(session.device.id)
+                        .id(session.displayEpoch)
+                        .background(GeometryReader { editor in
+                            AuroraPalette.clear.preference(key: StreamSliderBounds.self,
+                                value: [editor.frame(in: .named("streamStage"))])
+                        })
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: compact ? 9 : 14) {

@@ -38,8 +38,8 @@ namespace aurora_privacy {
   /** @brief Wait until AppKit has ordered out and closed the curtain. */
   bool wait_released(const session_ptr &session, std::chrono::milliseconds timeout);
   /**
-   * @brief Queue the saved image or default artwork for the active curtain.
-   * @param reset Whether to clear the custom artwork.
+   * @brief Reload saved artwork, keeping the displayed image if unavailable.
+   * @param reset Legacy reset flag. Removing a file does not clear the active curtain.
    * @return True when an update was queued for an active curtain.
    */
   bool refresh_artwork(bool reset);

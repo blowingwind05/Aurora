@@ -88,9 +88,31 @@ public final class AuroraMobileStore: ObservableObject {
     @Published public var selectedDeviceId: String = ""
     @Published public var pendingPowerAction: PowerActionKind? = nil
 
-    @Published public var savedWallpaper: WallpaperChoice = .auroraDefault
-    @Published public var draftWallpaper: WallpaperChoice = .auroraDefault
+    @Published public var savedWallpaper: WallpaperChoice = WallpaperChoice.screensavers[0]
+    @Published public var draftWallpaper: WallpaperChoice = WallpaperChoice.screensavers[0]
     @Published public var savingWallpaper: Bool = false
+    @Published private(set) var wallpaperFeedback: Bool?
+    private var feedbackTask: Task<Void, Never>?
+
+    var wallpaperButtonTitle: String {
+        if savingWallpaper { return "保存中…" }
+        guard let wallpaperFeedback else { return "保存并应用" }
+        return wallpaperFeedback ? "已应用" : "重试"
+    }
+
+    func clearWallpaperFeedback() {
+        feedbackTask?.cancel()
+        wallpaperFeedback = nil
+    }
+
+    private func finishWallpaperSave(_ success: Bool) {
+        clearWallpaperFeedback()
+        wallpaperFeedback = success
+        feedbackTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+            self?.wallpaperFeedback = nil
+        }
+    }
 
     @Published public var activeSession: ActiveStreamSession? = nil {
         didSet {
@@ -1484,7 +1506,8 @@ public final class AuroraMobileStore: ObservableObject {
         privacyTask?.cancel()
         aurora_privacy_revoke(&privacy)
         let hp = profile(for: device)
-        savedWallpaper = wallpaperForHost(hp.hostKey)
+        clearWallpaperFeedback()
+        savedWallpaper = ScreensaverPreferences(host: hp.hostKey).selection
         draftWallpaper = savedWallpaper
         savingWallpaper = false
         let targetApp = app.flatMap { $0.id > 0 ? $0 : nil } ?? AuroraDevice.defaultApps[0]
@@ -2419,41 +2442,33 @@ public final class AuroraMobileStore: ObservableObject {
         }
     }
 
-    private func wallpaperForHost(_ key: String) -> WallpaperChoice {
-        guard let id = UserDefaults.standard.string(forKey: "aurora.wallpaper.\(key)") else { return .auroraDefault }
-        return WallpaperChoice.screensavers.first { $0.id == id } ?? .auroraDefault
-    }
-
     public func savePrivacyScreensaver() {
         let epoch = streamEpoch
         let account = companionEpoch
-        guard !savingWallpaper, let session = activeSession, session.displayEpoch == epoch else { return }
+        guard !savingWallpaper, let session = activeSession, session.displayEpoch == epoch,
+              let certificate = session.device.certSha256Hex else { return }
         let device = session.device
         let ticket = aurora_privacy_begin(&privacy, Int32(AURORA_PRIVACY_WRITE_IMAGE),
             device.supportsPrivacy && !session.watchOnly, session.privacyDisplayOff)
-        guard ticket != 0 else { return }
+        guard ticket != 0 else { finishWallpaperSave(false); return }
         let choice = draftWallpaper
-        let hostKey = profile(for: device).hostKey
+        let preferences = ScreensaverPreferences(host: profile(for: device).hostKey)
+        clearWallpaperFeedback()
         savingWallpaper = true
         privacyTask = Task {
-            let reply = await AuroraProtocolService.saveAppearance(choice, for: session.controlDevice)
+            let reply = await AuroraProtocolService.saveAppearance(choice, for: session.controlDevice,
+                lastDigest: preferences.lastDigest(certificate))
             guard !Task.isCancelled, epoch == streamEpoch, account == companionEpoch,
                   activeSession?.displayEpoch == epoch else { return }
-            let result = aurora_privacy_finish(&privacy, ticket, reply, Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000))
-            guard result.accepted else { return }
+            let result = aurora_privacy_finish(&privacy, ticket, reply.receipt,
+                Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000))
             savingWallpaper = false
+            guard result.accepted else { finishWallpaperSave(false); return }
             log.screensaverReceipt(result.receipt)
-            switch result.receipt {
-            case Int32(AURORA_PRIVACY_SAVED), Int32(AURORA_PRIVACY_SAVED_LIVE): break
-            case Int32(AURORA_PRIVACY_IMAGE_UNSUPPORTED): showToast("被控端暂不支持自定义屏保"); return
-            case Int32(AURORA_PRIVACY_UNCONFIRMED): showToast("暂未收到保存结果，已保留所选图片"); return
-            default: showToast("保存失败，已保留所选图片"); return
-            }
-            savedWallpaper = choice
-            UserDefaults.standard.set(choice.isCustom ? nil : choice.id, forKey: "aurora.wallpaper.\(hostKey)")
-            if activeSheet == .screensaver { closeSheet() }
-            showToast(result.receipt == Int32(AURORA_PRIVACY_SAVED_LIVE)
-                ? "样式已保存，正在更新当前屏保" : "样式已保存，下次开启隐私屏保时生效")
+            let success = preferences.commit(choice, receipt: result.receipt,
+                certificate: certificate, uploaded: reply.uploaded)
+            if success { savedWallpaper = choice }
+            finishWallpaperSave(success)
         }
     }
 

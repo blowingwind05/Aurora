@@ -217,10 +217,12 @@ AuroraPrivacyAppearanceReply runAuroraPrivacyAppearance(const AuroraPrivacyTarge
     case AuroraPrivacyAppearanceAction::Reset:
         args << QStringLiteral("reset");
         break;
-    case AuroraPrivacyAppearanceAction::Save:
-        if (file.isEmpty() || !QFileInfo(file).isAbsolute()) return {};
+    case AuroraPrivacyAppearanceAction::Save: {
+        static const QRegularExpression preset(QStringLiteral(R"(\Aaurora-preset:[1-8]\z)"));
+        if (!preset.match(file).hasMatch() && (file.isEmpty() || !QFileInfo(file).isAbsolute())) return {};
         args << QStringLiteral("save") << file;
         break;
+    }
     }
 
     constexpr int maxImageReply = 4 + AuroraPrivacyArtwork::MaxEncodedBytes;

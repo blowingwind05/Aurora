@@ -90,9 +90,11 @@ fun AuroraWallpaperImage(
     contentScale: ContentScale = ContentScale.Crop,
     modifier: Modifier = Modifier,
     desktopCoverKey: String? = null,
+    sampleSize: Int = 1,
 ) {
     val context = LocalContext.current
-    val cacheKey = desktopCoverKey?.let { "desktop:$it" } ?: customUri ?: wallpaperIdOrAsset
+    val sourceKey = desktopCoverKey?.let { "desktop:$it" } ?: customUri ?: wallpaperIdOrAsset
+    val cacheKey = if (sampleSize == 1) sourceKey else "sample:$sampleSize:$sourceKey"
     var bitmap by remember(cacheKey) { mutableStateOf(bitmapCache.get(cacheKey)) }
 
     LaunchedEffect(cacheKey) {
@@ -118,7 +120,8 @@ fun AuroraWallpaperImage(
                     }
                     context.assets.open(path)
                 }
-                stream?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
+                val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                stream?.use { BitmapFactory.decodeStream(it, null, options)?.asImageBitmap() }
             }.getOrNull()
         }
         if (loaded != null) {

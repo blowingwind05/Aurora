@@ -73,6 +73,8 @@ public:
         }
     }
 
+    explicit operator bool() const noexcept { return !pixels_.empty(); }
+
     bool paint(HDC dc, const RECT &bounds) const noexcept
     {
         const int width = bounds.right - bounds.left;
@@ -108,6 +110,32 @@ private:
     int width_ = 0;
     int height_ = 0;
     std::vector<BYTE> pixels_;
+};
+
+// Optional extension of the existing lease. Neither an old host nor a
+// failed image read may prevent startup or signal loss of coverage.
+class ArtworkUpdates {
+public:
+    explicit ArtworkUpdates(const std::wstring &prefix) : prefix_(prefix)
+    {
+        changed_.reset(OpenEventW(SYNCHRONIZE, FALSE, (prefix + L".image-changed").c_str()));
+        consumed_.reset(OpenEventW(EVENT_MODIFY_STATE, FALSE, (prefix + L".image-consumed").c_str()));
+        if (!changed_ || !consumed_ || !SetEvent(consumed_.get())) changed_.reset();
+    }
+
+    HANDLE signal() const noexcept { return changed_.get(); }
+
+    Artwork receive() const
+    {
+        auto candidate = Artwork::read(prefix_);
+        // The private copy no longer depends on the mapping, even on failure.
+        SetEvent(consumed_.get());
+        return candidate;
+    }
+
+private:
+    std::wstring prefix_;
+    Handle changed_, consumed_;
 };
 
 } // namespace aurora::privacy

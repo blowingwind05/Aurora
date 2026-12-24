@@ -62,13 +62,19 @@ POST /aurora-session-safety?session=<32位小写hex>&action=<action>
 
 主控通过已配对的 HTTPS 通道发送空体 `POST /aurora-session-privacy?action=<action>`。操作为 `status`、`on`、`off` 或 `display-off`。响应 `on` 对应界面模式 `screensaver`，`off` 表示关闭保护，`display-off` 表示关闭显示器。`unavailable` 表示暂不可用。经固定证书验证的查询返回 404 时，主控将该能力标为 `unsupported`。
 
-| 屏保素材请求 | 正文与确认 |
-| --- | --- |
-| `GET /aurora-privacy-appearance` | HTTP 200 返回 `image/png`。204 空响应表示默认样式。 |
-| `POST /aurora-privacy-appearance?action=save` | 正文为非空 PNG，最多 8 MiB。 |
-| `POST /aurora-privacy-appearance?action=reset` | 空正文，恢复默认样式。 |
+主控本地保存图库、原图副本和每台被控设备的已应用样式。打开编辑器直接读取本地选择，未设定时使用「极光蓝 · A」。取景数据以 16∶9 画框为基准，缩放倍数为 1 至 3，水平和垂直偏移分别以画框宽高为单位。保存时才生成待传输的图片，文件名和本机路径不发往被控端。
 
-写入成功返回 HTTP 204，`X-Aurora-Privacy-Apply` 为 `live-update` 或 `next-activation`，分别表示已实时更新或下次启用时生效。保存素材不切换隐私模式。预览只修改本地草稿，结果未确认时重新读取宿主状态。
+屏保使用当前会话已配对的 HTTPS 接口 `POST /aurora-privacy-appearance`。请求仍需通过客户端证书和会话归属校验。
+
+| 查询参数 | 正文和行为 |
+|---|---|
+| `action=preset&id=N` | 空正文。被控端选用随包的 4K 图片。 |
+| `action=save` | 正文为 8 位不透明 RGB PNG，最多 8 MiB，长边不超过 4096，像素总数不超过 8,388,608。`X-Aurora-Privacy-Sha256` 为最终 PNG 字节的 SHA-256 小写十六进制值。摘要不符返回 422，保留原图。 |
+| `action=cached&sha256=…` | 空正文。被控端比对最近一次自定义图片，命中后原地应用，缺失或不一致返回 409，主控补传 PNG。 |
+
+编号 1–8 依次对应极光蓝 A、纯黑 A、极光蓝 B、纯黑 B、极光蓝 C、纯黑 C、极光浅灰、蓝屏蓝。编号和请求编码由[共享协议](../../shared/protocol/aurora_session_wire.c)定义。首次上传直接发送图片，主控按设备和证书记住已上传的摘要。切换至内置样式保留被控端最近一张自定义图。
+
+成功返回 HTTP 204。`X-Aurora-Privacy-Apply` 为 `live-update` 表示已触发刷新，`next-activation` 表示下次开启时生效。应用样式不改变当前隐私模式。旧客户端仍可通过 GET 读取活动图或通过 `action=reset` 清除活动图。
 
 隐私屏保尽力维护本机遮罩。开启屏保时可以增删和切换虚拟屏，也可以换路或重连应用画质。重连后按会话偏好恢复屏保，中间可能短暂看到本机桌面。「关闭显示器」模式独占显示器拓扑，保持与增删和切屏互斥。
 

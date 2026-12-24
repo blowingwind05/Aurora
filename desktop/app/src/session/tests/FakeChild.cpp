@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "AuroraStreamEntry.h"
-#include "AuroraStreamOptions.h"
+#include "AuroraStreamStartup.h"
 #include "AuroraStreamSessionProtocol.h"
 
 #include <QCoreApplication>
@@ -511,6 +511,36 @@ int main(int argc, char **argv)
         if (argc >= 5 && std::strcmp(argv[1], "display-control") == 0)
             return fakeVideoFormat(argc, argv);
 #endif
+        if (argc == 3 && !std::strcmp(argv[2], Aurora::Stream::AwaitLaunch)) {
+            if (qEnvironmentVariableIsSet("AURORA_GAMESTREAM_HOST_CERTIFICATE_SHA256")) return 81;
+            if (qgetenv("AURORA_TEST_STREAM_MODE") == "mac-early-close") return 0;
+            QFile trace(qEnvironmentVariable("AURORA_TEST_VIDEO_LOG"));
+            if (!trace.open(QIODevice::WriteOnly)) return 82;
+            auto record = [&](const QByteArray &value) {
+                trace.write(value + '\n');
+                trace.flush();
+            };
+            record("window");
+            char line[65536];
+            while (std::fgets(line, sizeof line, stdin)) {
+                const auto data = QJsonDocument::fromJson(line).object();
+                if (data.contains("progress")) {
+                    record(data.value("progress").toString().toUtf8());
+                    continue;
+                }
+                QStringList args{QStringLiteral("AuroraStream")};
+                if (!Aurora::Stream::applyStartupLaunch(data, args) ||
+                    args.value(2).toUtf8() != qgetenv("AURORA_TEST_STREAM_ENDPOINT") ||
+                    args.value(3) != "Desktop" ||
+                    qgetenv("AURORA_GAMESTREAM_HOST_CERTIFICATE_SHA256") != QByteArray(32, 'f').toHex() ||
+                    qgetenv("AURORA_STREAM_ROUTE_SWITCH") != "1") return 83;
+                report(Aurora::StreamSession::LaunchAccepted);
+                record("play");
+                report(Aurora::StreamSession::SwitchReady);
+                return 0;
+            }
+            return 84;
+        }
         if (argc < 4 || std::strcmp(argv[1], "stream") || std::strcmp(argv[3], "Desktop")
             || QByteArray(argv[2]) != qgetenv("AURORA_TEST_STREAM_ENDPOINT")) {
             return 17;

@@ -95,12 +95,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
+import io.github.blowingwind05.aurora.protocol.PrivacyStyle
 import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.min
 
 internal fun decodeCover(bytes: ByteArray): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -114,6 +113,7 @@ internal fun decodeCover(bytes: ByteArray): Bitmap? {
 class AuroraMobileViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.getSharedPreferences("aurora_mobile_v2_prefs", Context.MODE_PRIVATE)
+    private val library = PrivacyPictures(application, prefs)
     private val identityStore = AuroraIdentityStore(File(application.filesDir, "identity"))
     val protocolClient = AuroraProtocolClient(identityStore)
     private val agentClient = AuroraAgentClient(identityStore)
@@ -138,6 +138,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     private var streamEpoch = 0L
     private val privacy = PrivacySession()
     private var privacyJob: Job? = null
+    private var wallpaperFeedback: Job? = null
 
     private fun revokePrivacy() {
         privacyJob?.cancel()
@@ -180,6 +181,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     private val firstPeerList = io.github.blowingwind05.aurora.model.FirstPeerList()
     private var settleUntil = 0L
     private val _uiState = MutableStateFlow(loadInitialState(application).copy(
+        pictures = library.list(),
         startup = StartupDisplay(HomePhase.Checking, HomePreview.read(homePrefs.getString("home", null)))
     ))
 
@@ -520,11 +522,18 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         settingsRevision++
         _uiState.update { state ->
             val targetDevice = deviceId ?: state.selectedDeviceId
+            val saved = if (kind == SheetKind.Screensaver) {
+                (state.activeSession?.device ?: state.devices.find { it.id == targetDevice })?.let {
+                    library.selection(hostProfileKey(it), state.pictures)
+                }
+            } else null
             state.copy(
                 selectedDeviceId = targetDevice,
                 activeSheet = kind,
                 unlockEnableAfterSave = false,
-                draftWallpaper = if (kind == SheetKind.Screensaver) state.savedWallpaper else state.draftWallpaper,
+                savedWallpaper = saved ?: state.savedWallpaper,
+                draftWallpaper = saved?.previewChoice ?: state.draftWallpaper,
+                wallpaperApplied = null,
             )
         }
     }
@@ -1542,8 +1551,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         )
         val profileKey = hostProfileKey(enrichedDevice)
         val hostProfile = withUnlockProfile(loadHostProfile(profileKey), enrichedDevice)
-        val savedId = prefs.getString("hp_${profileKey}_wallpaper", null)
-        val wallpaper = WallpaperChoice.Screensavers.firstOrNull { it.id == savedId } ?: WallpaperChoice.Default
+        val wallpaper = library.selection(profileKey, _uiState.value.pictures)
+
         cancelRoutes()
         displaySession?.close()
         displaySession = null
@@ -1621,7 +1630,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                     (enrichedDevice.id to unlockPreferences(enrichedDevice, st.activeAccount)),
                 selectedDeviceId = enrichedDevice.id,
                 savedWallpaper = wallpaper,
-                draftWallpaper = wallpaper,
+                wallpaperApplied = null,
+                draftWallpaper = wallpaper.previewChoice,
                 savingWallpaper = false,
                 activeSession = initialSession,
                 currentView = MobileView.Stream,
@@ -2385,22 +2395,53 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun selectDraftWallpaper(choice: WallpaperChoice) {
-        _uiState.update { it.copy(draftWallpaper = choice) }
+        val state = _uiState.value
+        if (state.savingWallpaper || state.importingPictures) return
+        val device = state.activeSession?.device ?: state.selectedDevice ?: return
+        val next = if (choice.isCustom && choice.id != state.draftWallpaper.id)
+            library.framed(hostProfileKey(device), choice) else choice
+        _uiState.update { it.copy(draftWallpaper = next, wallpaperApplied = null) }
     }
 
-    fun importCustomWallpaper(uri: Uri, label: String) {
-        val custom = WallpaperChoice(id = "custom-${System.currentTimeMillis()}", title = label, customUri = uri.toString())
-        _uiState.update { it.copy(draftWallpaper = custom) }
+    fun importCustomWallpapers(uris: List<Uri>) {
+        val state = _uiState.value
+        if (uris.isEmpty() || state.importingPictures || state.savingWallpaper) return
+        val epoch = streamEpoch
+        _uiState.update { it.copy(importingPictures = true, wallpaperApplied = null) }
+        viewModelScope.launch {
+            val batch = withContext(Dispatchers.IO) { library.importBatch(uris) }
+            _uiState.update {
+                val same = epoch == streamEpoch && it.selectedDeviceId == state.selectedDeviceId
+                it.copy(pictures = batch + it.pictures, importingPictures = false,
+                    draftWallpaper = if (same) batch.firstOrNull() ?: it.draftWallpaper else it.draftWallpaper)
+            }
+            if (batch.size != uris.size) showToast("部分图片无法导入")
+        }
     }
 
-    fun restoreDefaultWallpaper() {
-        _uiState.update { it.copy(draftWallpaper = WallpaperChoice.Default) }
+    fun removePicture(choice: WallpaperChoice) {
+        val state = _uiState.value
+        val index = state.pictures.indexOfFirst { it.id == choice.id }
+        if (index < 0 || state.importingPictures || state.savingWallpaper) return
+        _uiState.update { it.copy(importingPictures = true, wallpaperApplied = null) }
+        viewModelScope.launch {
+            val pictures = withContext(Dispatchers.IO) {
+                library.remove(choice.id)
+                library.list()
+            }
+            _uiState.update {
+                val saved = if (it.savedWallpaper.id == choice.id) WallpaperChoice(choice.id, "自定义图片") else it.savedWallpaper
+                val next = pictures.getOrNull(index) ?: pictures.lastOrNull() ?: saved.previewChoice
+                it.copy(pictures = pictures, importingPictures = false, savedWallpaper = saved,
+                    draftWallpaper = if (it.draftWallpaper.id == choice.id) next else it.draftWallpaper)
+            }
+        }
     }
 
     fun savePrivacyWallpaper() {
         if (handingOff) return
         settingsRevision++
-        if (_uiState.value.savingWallpaper) return
+        if (_uiState.value.savingWallpaper || _uiState.value.importingPictures) return
         val choice = _uiState.value.draftWallpaper
         val session = _uiState.value.activeSession
         val targetDev = session?.device ?: _uiState.value.selectedDevice ?: return
@@ -2416,55 +2457,36 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         fun current() = epoch == streamEpoch && account == _uiState.value.activeAccount?.id &&
             (if (session == null) _uiState.value.selectedDevice?.id == targetDev.id
              else streamEngine.sessionRunning && _uiState.value.activeSession?.streamEpoch == epoch)
-        _uiState.update { it.copy(savingWallpaper = true) }
+        val profile = hostProfileKey(targetDev)
+        wallpaperFeedback?.cancel()
+        _uiState.update { it.copy(savingWallpaper = true, wallpaperApplied = null) }
         privacyJob = viewModelScope.launch {
-            val pngBytes = encodeWallpaperPngForHost(choice)
-            val valid = choice == WallpaperChoice.Default || (pngBytes != null && pngBytes.size in 1..8_388_608)
-            val response = if (valid && current())
-                protocolClient.saveAuroraPrivacyAppearance(host, session?.controlPort ?: targetDev.httpsPort, cert, pngBytes)
-            else 0
+            var style: PrivacyStyle? = null
+            val response = try {
+                val prepared = withContext(Dispatchers.IO) { library.prepare(choice) }
+                style = prepared
+                if (current()) protocolClient.saveAuroraPrivacyAppearance(host,
+                    session?.controlPort ?: targetDev.httpsPort, cert, prepared, library.digest(profile, cert))
+                else 0
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                0
+            }
             if (epoch != streamEpoch) return@launch
             if (ticket != null && !privacy.finish(ticket, response, android.os.SystemClock.elapsedRealtime())) return@launch
             _uiState.update { it.copy(savingWallpaper = false) }
             if (!current()) return@launch
             val receipt = if (ticket == null) response else privacy.receipt
-            if (receipt != PrivacySession.SAVED && receipt != PrivacySession.SAVED_LIVE) {
-                showToast(when {
-                    !valid -> "图片读取失败或过大"
-                    receipt == PrivacySession.IMAGE_UNSUPPORTED -> "被控端暂不支持自定义屏保"
-                    receipt == 0 -> "暂未收到保存结果，已保留所选图片"
-                    else -> "屏保保存失败，已保留所选图片"
-                })
-                return@launch
+            val success = receipt == PrivacySession.SAVED || receipt == PrivacySession.SAVED_LIVE
+            if (success && style != null) library.applied(profile, cert, choice, style)
+            _uiState.update { it.copy(savedWallpaper = if (success) choice else it.savedWallpaper,
+                wallpaperApplied = success) }
+            wallpaperFeedback = viewModelScope.launch {
+                delay(1500)
+                _uiState.update { it.copy(wallpaperApplied = null) }
             }
-            prefs.edit().putString("hp_${hostProfileKey(targetDev)}_wallpaper", choice.id.takeUnless { choice.isCustom }).apply()
-            _uiState.update { it.copy(savedWallpaper = choice, savingWallpaper = false,
-                activeSheet = it.activeSheet.takeUnless { sheet -> sheet == SheetKind.Screensaver }) }
-            showToast(if (receipt == PrivacySession.SAVED_LIVE) "样式已保存，正在更新当前屏保"
-                else "样式已保存，下次开启隐私屏保时生效")
         }
-    }
-
-    private suspend fun encodeWallpaperPngForHost(choice: WallpaperChoice): ByteArray? = withContext(Dispatchers.IO) {
-        if (choice == WallpaperChoice.Default) return@withContext null
-        runCatching {
-            val app = getApplication<Application>()
-            val rawStream = when {
-                choice.customUri != null -> app.contentResolver.openInputStream(Uri.parse(choice.customUri))
-                choice.assetPath != null -> app.assets.open(choice.assetPath)
-                else -> null
-            } ?: return@runCatching null
-            val src = rawStream.use { BitmapFactory.decodeStream(it) } ?: return@runCatching null
-            val maxEdge = 2560
-            val scale = min(1f, maxEdge.toFloat() / maxOf(src.width, src.height).toFloat())
-            val scaled = Bitmap.createScaledBitmap(
-                src,
-                (src.width * scale).toInt().coerceAtLeast(1),
-                (src.height * scale).toInt().coerceAtLeast(1),
-                true,
-            )
-            ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.PNG, 95, it) }.toByteArray()
-        }.getOrNull()
     }
 
     // =========================================================================

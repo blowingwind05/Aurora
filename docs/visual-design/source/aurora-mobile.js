@@ -588,7 +588,7 @@ function closeDrawer(immediate = false) {
 
 /* Swipe right on drawer to dismiss (mirrors native drawer gesture) */
 drawer.addEventListener('pointerdown', event => {
-  if (!event.isPrimary || event.button !== 0 || event.target.closest('input[type="range"]')) return;
+  if (!event.isPrimary || event.button !== 0 || event.target.closest('input[type="range"], .ss-strip, .ss-preview-frame.is-custom')) return;
   drawerDrag = { id: event.pointerId, ...streamPoint(event), start: performance.now(), dx: 0, locked: false };
 });
 drawer.addEventListener('pointermove', event => {
@@ -750,7 +750,11 @@ function syncDrawerPage() {
   drawer.setAttribute('aria-label', isMenu ? '远控菜单' : drawerTitle.textContent);
   drawerPages.forEach(p => { p.hidden = p.dataset.drawerPage !== drawerPage; });
   updateMenuSummaries();
-  if (drawerPage === 'screensaver') selectWallpaper(savedWallpaper);
+  if (drawerPage === 'screensaver') {
+    if (savedWallpaper.custom) Object.assign(savedWallpaper, savedCrop);
+    setPictureManagement(false);
+    selectWallpaper(savedWallpaper);
+  }
   drawer.querySelector('[data-drawer-page]:not([hidden])')?.scrollTo(0, 0);
 }
 
@@ -833,7 +837,7 @@ function updatePerfText() {
   const sizes = { '跟随主机':'2560 × 1440', '720p':'1280 × 720', '1080p':'1920 × 1080', '2K':'2560 × 1440' };
   drawer.querySelector('[data-stat-size]').textContent = sizes[streamRes];
   drawer.querySelector('[data-stat-fps]').textContent = (streamFps * .999).toFixed(1);
-  drawer.querySelector('[data-stat-rate]').textContent = (streamBitrate * .768).toFixed(1);
+  drawer.querySelector('[data-stat-rate]').textContent = (streamBitrate * .768).toFixed(2);
 }
 
 function setStreamInputMode(mode) {
@@ -874,18 +878,67 @@ function toggleKeyboardDock(force, tab = 'ime') {
 }
 
 /* =====================================================================
-   PRIVACY SCREENSAVER PRESETS (Aurora Default + 8 Built-in Wallpapers)
-   ===================================================================== */
+   PRIVACY SCREENSAVER
+   ============================================================ */
+const strip = app.querySelector('.ss-strip');
+const frame = app.querySelector('[data-screensaver-stage]');
+const preview = frame.querySelector('img');
+const zoom = app.querySelector('[data-zoom]');
+const managePictures = app.querySelector('[data-manage-pictures]');
+function setPictureManagement(active) {
+  strip.toggleAttribute('data-managing', active);
+  managePictures.textContent = active ? '完成' : '管理';
+}
+managePictures.onclick = () => setPictureManagement(!strip.hasAttribute('data-managing'));
+const saveStyle = app.querySelector('[data-save]');
+const saveFeedback = privacyButtonFeedback(saveStyle);
+const pictures = [];
+const initialCrop = { scale: 1, x: 0, y: 0 };
+let savedCrop = { ...initialCrop };
+let cropDrag;
+
+function renderCrop() {
+  saveFeedback.clear();
+  const { scale, x, y } = draftWallpaper;
+  // Store offsets in frame units so resizing preserves the composition.
+  const ratio = draftWallpaper.aspect / (16 / 9);
+  const w = Math.max(1, ratio) * scale;
+  const h = Math.max(1, 1 / ratio) * scale;
+  const limit = (value, size) => Math.min((size - 1) / 2, Math.max((1 - size) / 2, value));
+  draftWallpaper.x = limit(x, w);
+  draftWallpaper.y = limit(y, h);
+  preview.style.width = w * 100 + '%';
+  preview.style.height = h * 100 + '%';
+  preview.style.left = (0.5 + draftWallpaper.x) * 100 + '%';
+  preview.style.top = (0.5 + draftWallpaper.y) * 100 + '%';
+  preview.style.transform = 'translate(-50%, -50%)';
+  zoom.value = Math.round(scale * 100);
+  zoom.style.setProperty('--fill', (zoom.value - 100) / 2 + '%');
+  saveStyle.disabled = draftWallpaper === savedWallpaper &&
+    Object.keys(initialCrop).every(key => draftWallpaper[key] === savedCrop[key]);
+}
+
 function selectWallpaper(choice) {
-  const previous = draftWallpaper;
+  saveFeedback.clear();
+  cropDrag = null;
   draftWallpaper = choice;
-  if (previous.custom && previous !== savedWallpaper && previous !== choice) URL.revokeObjectURL(previous.url);
-  app.querySelector('[data-screensaver-preview]').src = choice.url;
-  app.querySelector('[data-screensaver-caption]').textContent = '书房主机 · ' + choice.title;
-  [...app.querySelector('[data-presets]').children].forEach((button, index) => {
+  preview.src = choice.url;
+  frame.classList.toggle('is-custom', !!choice.custom);
+  app.querySelector('.ss-crop').hidden = !choice.custom;
+  managePictures.hidden = pictures.length === 0;
+  if (!pictures.length) setPictureManagement(false);
+  [...presetGrid.children].forEach((button, index) => {
     button.setAttribute('aria-pressed', String(wallpapers[index] === choice));
   });
-  app.querySelector('[data-save]').disabled = choice === savedWallpaper;
+  for (const picture of pictures) picture.button.setAttribute('aria-pressed', String(picture === choice));
+  saveStyle.disabled = choice === savedWallpaper;
+  if (choice.custom) {
+    renderCrop();
+    const left = choice.tile.offsetLeft - strip.offsetLeft;
+    if (left < strip.scrollLeft) strip.scrollLeft = left;
+    else if (left + choice.button.offsetWidth > strip.scrollLeft + strip.clientWidth)
+      strip.scrollLeft = left + choice.button.offsetWidth - strip.clientWidth;
+  } else preview.removeAttribute('style');
 }
 
 const presetGrid = app.querySelector('[data-presets]');
@@ -899,6 +952,21 @@ for (const wallpaper of wallpapers) {
   option.addEventListener('click', () => selectWallpaper(wallpaper));
   presetGrid.append(option);
 }
+
+// Keep a position cue even when the phone hides native scrollbars.
+function updatePresetScroll() {
+  const {clientHeight, scrollHeight, scrollTop} = presetGrid;
+  const range = scrollHeight - clientHeight;
+  const height = range > 0 ? Math.max(20, clientHeight * clientHeight / scrollHeight) : 0;
+  const progress = range > 0 ? Math.max(0, Math.min(1, scrollTop / range)) : 0;
+  const style = presetGrid.parentElement.style;
+  style.setProperty('--thumb-height', height + 'px');
+  style.setProperty('--thumb-offset', (height - clientHeight) * (1 - progress) + 'px');
+}
+presetGrid.addEventListener('scroll', updatePresetScroll, {passive:true});
+const presetResize = new ResizeObserver(updatePresetScroll);
+presetResize.observe(presetGrid);
+presetResize.observe(presetGrid.firstElementChild);
 
 /* =====================================================================
    WIRE UP EVENTS
@@ -1142,21 +1210,94 @@ unlockOnce.addEventListener('click', () => {
 const upload = app.querySelector('[data-picture-file]');
 app.querySelector('[data-import]').addEventListener('click', () => upload.click());
 upload.addEventListener('change', async () => {
-  const file = upload.files[0]; upload.value = '';
-  if (!file) return;
-  const url = URL.createObjectURL(file);
-  const sample = new Image(); sample.src = url;
-  try { await sample.decode(); selectWallpaper({ url, title: file.name, custom: true }); }
-  catch { message('无法预览这张图片'); URL.revokeObjectURL(url); }
+  const files = [...upload.files];
+  upload.value = '';
+  const batch = [];
+  for (const file of files) {
+    const image = new Image();
+    image.src = URL.createObjectURL(file);
+    try { await image.decode(); }
+    catch {
+      URL.revokeObjectURL(image.src);
+      message('无法预览这张图片');
+      continue;
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    image.alt = file.name;
+    image.draggable = false;
+    button.append(image);
+    const tile = document.createElement('div');
+    tile.className = 'ss-picture';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'ss-remove';
+    remove.setAttribute('aria-label', '移除 ' + file.name);
+    const cross = new Image();
+    cross.src = 'assets/icons/lucide/x.svg';
+    cross.alt = '';
+    remove.append(cross);
+    tile.append(button, remove);
+    const picture = { tile, button, custom: true, title: file.name, url: image.src,
+      aspect: image.naturalWidth / image.naturalHeight, ...initialCrop };
+    button.addEventListener('click', () => selectWallpaper(picture));
+    remove.onclick = () => removePicture(picture);
+    batch.push(picture);
+  }
+  if (!batch.length) return;
+  pictures.unshift(...batch);
+  setPictureManagement(false);
+  upload.after(...batch.map(picture => picture.tile));
+  strip.scrollLeft = 0;
+  selectWallpaper(batch[0]);
 });
-app.querySelector('[data-restore]').addEventListener('click', () => selectWallpaper(wallpapers[0]));
-app.querySelector('[data-save]').addEventListener('click', () => {
-  const previous = savedWallpaper;
+
+function removePicture(item) {
+  const index = pictures.indexOf(item);
+  if (index < 0) return;
+  pictures.splice(index, 1);
+  item.tile.remove();
+  if (item !== savedWallpaper) URL.revokeObjectURL(item.url);
+  if (item === draftWallpaper)
+    selectWallpaper(pictures[index] || pictures.at(-1) || (item === savedWallpaper ? wallpapers[0] : savedWallpaper));
+  if (!pictures.length) {
+    managePictures.hidden = true;
+    setPictureManagement(false);
+  }
+}
+
+zoom.addEventListener('input', () => {
+  draftWallpaper.scale = zoom.value / 100;
+  renderCrop();
+});
+app.querySelector('[data-reset-crop]').addEventListener('click', () => {
+  Object.assign(draftWallpaper, initialCrop);
+  renderCrop();
+});
+frame.addEventListener('pointerdown', event => {
+  if (!draftWallpaper.custom || !event.isPrimary || event.button !== 0) return;
+  frame.setPointerCapture(event.pointerId);
+  cropDrag = { id: event.pointerId, start: streamPoint(event, frame), x: draftWallpaper.x, y: draftWallpaper.y };
+});
+frame.addEventListener('pointermove', event => {
+  if (cropDrag?.id !== event.pointerId) return;
+  const point = streamPoint(event, frame);
+  draftWallpaper.x = cropDrag.x + (point.x - cropDrag.start.x) / frame.clientWidth;
+  draftWallpaper.y = cropDrag.y + (point.y - cropDrag.start.y) / frame.clientHeight;
+  renderCrop();
+});
+frame.addEventListener('lostpointercapture', () => { cropDrag = null; });
+
+saveStyle.addEventListener('click', () => {
+  setPictureManagement(false);
+  if (savedWallpaper.custom && !pictures.includes(savedWallpaper) && draftWallpaper !== savedWallpaper)
+    URL.revokeObjectURL(savedWallpaper.url);
   savedWallpaper = draftWallpaper;
-  if (previous.custom && previous !== savedWallpaper) URL.revokeObjectURL(previous.url);
+  const { scale, x, y } = savedWallpaper;
+  savedCrop = { scale, x, y };
   app.querySelector('[data-screensaver-summary]').textContent = savedWallpaper.title;
-  selectWallpaper(savedWallpaper);
-  message('样式已保存到书房主机');
+  saveStyle.disabled = true;
+  saveFeedback.show(true);
 });
 
 // Initialize

@@ -41,6 +41,10 @@ object AuroraColors {
     val InputBorder = Color(0xFFCDD7E6)
 
     val DestructiveRowText = Color(0xFFA43B47)
+    val PictureMatte = Color(0xFF000000)
+    val RemovePicture = Color(0xFFFF3B30).copy(alpha = .85f)
+    val PictureOutline = Color(0xFFC6D1E0)
+    val PresetScrollThumb = Color(0xFFCBD5E1)
     val DangerFill = Color(0xFFFBE7E7)
     val DangerText = Color(0xFF9C2B2B)
 

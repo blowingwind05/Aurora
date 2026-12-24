@@ -37,6 +37,7 @@ if (text === master || colors.length !== 2 || caps.includes('id="background"') |
 
 async function render(theme, svg, suffix = '') {
   const {data, info: {width, height}} = await sharp(Buffer.from(svg)).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  if (width !== 3840 || height !== 2160) throw Error('Expected a 4K SVG');
   const solid = {black: [0,0,0], blue: [0,120,215]}[theme];
   const [start,end] = colors;
   for (let y = 0; y < height; y++) {
@@ -51,7 +52,8 @@ async function render(theme, svg, suffix = '') {
       data[offset + 3] = 255;
     }
   }
-  const image = await sharp(data, {raw:{width,height,channels:4}}).removeAlpha().webp({lossless:true,effort:6}).toBuffer();
+  const rgb = sharp(data, {raw:{width,height,channels:4}}).removeAlpha();
+  const image = await rgb.webp({lossless:true,effort:6}).toBuffer();
   save('aurora-' + theme + suffix + '.webp', image);
 }
 
@@ -65,4 +67,16 @@ async function render(theme, svg, suffix = '') {
   const light = await sharp(Buffer.from(paper))
     .removeAlpha().webp({lossless: true, effort: 6}).toBuffer();
   save('aurora-paper.webp', light);
+  // The host has WIC/ImageIO, not Qt. Ship the exact same pixels indexed by wire ID.
+  const wire = fs.readFileSync(path.join(root, 'shared/protocol/aurora_session_wire.c'), 'utf8');
+  const ids = wire.match(/privacy_presets\[[^\]]+\] = \{([^}]+)\}/)[1].match(/aurora-[a-z-]+/g);
+  if (new Set(ids).size !== 8) throw Error('Invalid privacy preset mapping');
+  const assets = path.join(root, 'desktop/runtime/host/assets');
+  fs.mkdirSync(assets, {recursive:true});
+  for (const [i, id] of ids.entries()) {
+    const png = await sharp(path.join(__dirname, 'screensavers', id + '.webp'))
+      .removeAlpha().png({compressionLevel:9, adaptiveFiltering:true}).toBuffer();
+    if (png.length > 8 * 1024 * 1024) throw Error(id + ' exceeds the host PNG limit');
+    fs.writeFileSync(path.join(assets, (i+1)+'.png'),png);
+  }
 })().catch(error => { console.error(error); process.exitCode = 1; });

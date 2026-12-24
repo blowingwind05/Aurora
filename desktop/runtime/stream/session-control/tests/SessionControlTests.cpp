@@ -1591,6 +1591,17 @@ void SessionControlTests::privacyAppearanceAndCancellation()
     prepareDisplay(transport);
     auto &privacy = transport.core.privacy();
     QVERIFY(!privacy.requestAppearance("save", QUrl("https://example.invalid/image.png")));
+    for (const auto *invalid : {"aurora-preset:0", "aurora-preset:9", "aurora-preset:01",
+                                "aurora-preset:1&id=2", "aurora-preset:1?x", "aurora-preset:1#x",
+                                "file:aurora-preset:1"})
+        QVERIFY(!privacy.requestAppearance("save", QUrl(invalid)));
+    for (int id = 1; id <= 8; ++id) {
+        const auto token = QStringLiteral("aurora-preset:%1").arg(id);
+        QVERIFY(privacy.requestAppearance("save", QUrl(token)));
+        QCOMPARE(transport.request(Channel::Privacy).operation, Operation::AppearanceSave);
+        QCOMPARE(transport.request(Channel::Privacy).appearanceFile, token);
+        transport.reply(Channel::Privacy, {Status::Accepted});
+    }
     QVERIFY(privacy.canEditAppearance());
     QVERIFY(privacy.requestAppearance("read", {}));
     QVERIFY(privacy.needsService());

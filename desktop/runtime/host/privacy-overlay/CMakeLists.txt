@@ -30,6 +30,18 @@ target_link_libraries(AuroraPrivacyOverlay PRIVATE advapi32 dwmapi gdi32 msimg32
 
 include(CTest)
 if(BUILD_TESTING)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_executable(AuroraArtworkTests ArtworkTests.cpp)
+    target_compile_features(AuroraArtworkTests PRIVATE cxx_std_17)
+    target_compile_definitions(AuroraArtworkTests PRIVATE
+        UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+    target_link_libraries(AuroraArtworkTests PRIVATE
+        windowscodecs ole32 advapi32 dwmapi gdi32 shell32 user32)
+    add_test(NAME PrivacyArtworkRefresh COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../../../tests/windows-privacy-image/replay.py"
+        "$<TARGET_FILE:AuroraArtworkTests>" "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
+    set_tests_properties(PrivacyArtworkRefresh PROPERTIES TIMEOUT 30)
+
     add_executable(AuroraPrivacyCoverageTests CoverageGraceTests.cpp)
     target_compile_features(AuroraPrivacyCoverageTests PRIVATE cxx_std_17)
     add_test(NAME PrivacyCoverageHeals COMMAND AuroraPrivacyCoverageTests heal)

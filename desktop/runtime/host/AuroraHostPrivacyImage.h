@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -28,11 +29,13 @@ using PrivacyImageMapping = std::unique_ptr<void, ClosePrivacyHandle>;
 class PrivacyScreensaverImage {
 public:
     /**
-     * @brief Read the fixed local PNG from the active host profile.
-     * @param profile The trusted Aurora host profile directory.
+     * @brief Read the active profile PNG or the first bundled image.
+     * @param profile The trusted Aurora host profile or assets directory.
+     * @param filename Only the two fixed local filenames are allowed.
      * @return An opaque snapshot, or no image for missing, invalid, or unreadable artwork.
      */
-    static std::optional<PrivacyScreensaverImage> load(const std::filesystem::path &profile) noexcept
+    static std::optional<PrivacyScreensaverImage> load(
+        const std::filesystem::path &profile, std::wstring_view filename = L"privacy-screensaver.png") noexcept
     {
         try {
             if (!profile.is_absolute() || profile.root_name().native().size() != 2 ||
@@ -41,7 +44,8 @@ public:
                 return {};
             }
 
-            const auto path = profile / L"privacy-screensaver.png";
+            if (filename != L"privacy-screensaver.png" && filename != L"1.png") return {};
+            const auto path = profile / filename;
             const HANDLE opened = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
                 nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
             if (opened == INVALID_HANDLE_VALUE) return {};
@@ -108,7 +112,7 @@ public:
     /**
      * @brief Publish validated pixels alongside one existing UIAccess overlay lease.
      * @param name The newly generated, session-local lease name with the .image suffix.
-     * @return The mapping handle, which the host keeps open for the lease lifetime.
+     * @return The mapping handle, kept open until the helper has copied this snapshot.
      */
     PrivacyImageMapping share(const std::wstring &name) const noexcept
     {

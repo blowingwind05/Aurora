@@ -621,30 +621,40 @@ class AuroraProtocolClient(
         AuroraNative.privacyHttpMode(status, data, action == PrivacySession.STATUS)
     }
 
-    suspend fun saveAuroraPrivacyAppearance(
+    internal suspend fun saveAuroraPrivacyAppearance(
         host: String,
         httpsPort: Int,
         expectedCertSha256Hex: String,
-        pngBytes: ByteArray?,
+        style: PrivacyStyle,
+        lastDigest: String?,
     ): Int = withContext(Dispatchers.IO) {
-        var receipt = 0
-        val action = AuroraNative.privacyAppearanceAction(pngBytes == null)
-        httpsPinnedRequest(
-            host = host,
-            httpsPort = httpsPort,
-            expectedCertSha256Hex = expectedCertSha256Hex,
-            method = "POST",
-            path = "aurora-privacy-appearance", uniqueId = "",
-            query = "action=$action",
-            body = pngBytes,
-            contentType = if (pngBytes != null) "image/png" else null,
-            timeoutMs = 10_000,
-            includeUniqueId = false,
-            privacyResponse = { code, length, apply ->
-                receipt = AuroraNative.privacyHttpSave(code, length, apply?.toByteArray())
-            },
-        )
-        receipt
+        suspend fun post(query: String, image: PrivacyStyle.Image? = null): Pair<Int, Int> {
+            ensureActive()
+            var status = 0
+            var receipt = 0
+            httpsPinnedRequest(
+                host = host, httpsPort = httpsPort, expectedCertSha256Hex = expectedCertSha256Hex,
+                method = "POST", path = "aurora-privacy-appearance", uniqueId = "",
+                query = query, includeUniqueId = false, timeoutMs = 10_000,
+                body = image?.png, privacyDigest = image?.digest,
+                contentType = if (image != null) "image/png" else null,
+                privacyResponse = { code, length, apply ->
+                    status = code
+                    receipt = AuroraNative.privacyHttpSave(code, length, apply?.toByteArray())
+                },
+            )
+            return status to receipt
+        }
+        when (style) {
+            is PrivacyStyle.Preset -> post(requireNotNull(AuroraNative.privacyStyleQuery(style.name, null))).second
+            is PrivacyStyle.Image -> {
+                if (lastDigest == style.digest) {
+                    val cached = post(requireNotNull(AuroraNative.privacyStyleQuery(null, style.digest)))
+                    if (cached.first != 409) return@withContext cached.second
+                }
+                post("action=" + AuroraNative.privacyAppearanceAction(false), style).second
+            }
+        }
     }
 
     internal suspend fun postBitrate(
@@ -808,6 +818,7 @@ class AuroraProtocolClient(
         uniqueId: String = clientUniqueIdHex(),
         includeUniqueId: Boolean = true,
         privacyResponse: ((Int, Int, String?) -> Unit)? = null,
+        privacyDigest: String? = null,
         boundIdentity: AuroraIdentityStore.ClientIdentity? = null,
         responseLimit: Int? = null,
         onPinMismatch: (() -> Unit)? = null,
@@ -848,6 +859,7 @@ class AuroraProtocolClient(
             connectTimeout = minOf(timeoutMs, 5000)
             readTimeout = timeoutMs
             requestMethod = method
+            if (privacyDigest != null) setRequestProperty("X-Aurora-Privacy-Sha256", privacyDigest)
             if (contentType != null) {
                 setRequestProperty("Content-Type", contentType)
             }

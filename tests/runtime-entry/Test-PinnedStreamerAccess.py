@@ -11,8 +11,11 @@ import os
 from pathlib import Path
 import socket
 import ssl
+import struct
 import subprocess
+import sys
 import tempfile
+import zlib
 from threading import Thread
 from urllib.parse import urlsplit
 
@@ -75,7 +78,15 @@ class GameStreamFixture(BaseHTTPRequestHandler):
     def do_POST(self):
         url = urlsplit(self.path)
         self.server.posts.append((url.path, url.query, self.peer_certificate()))
-        if url.path == "/aurora-session-privacy" and self.server.client_allowed:
+        if url.path == "/aurora-privacy-appearance" and self.server.client_allowed:
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            digest = self.headers.get("X-Aurora-Privacy-Sha256")
+            self.server.styles.append((url.query, body, digest, self.headers.get_content_type()))
+            status = self.server.style_status.pop(0)
+            if url.query == "action=save" and digest != hashlib.sha256(body).hexdigest():
+                status = 422
+            self.respond(status, "text/plain", b"")
+        elif url.path == "/aurora-session-privacy" and self.server.client_allowed:
             if not self.server.privacy_available:
                 self.respond(404, "text/html", b"<html><body>Not found</body></html>")
             elif url.query == "action=status":
@@ -295,6 +306,60 @@ def check_privacy_appearance(run, secure, pin, client_der):
     ], secure.received
     refused = run("0" * 64, command="privacy-appearance", action="read", binary_appearance=True)
     assert refused.returncode != 0 and not refused.stdout and len(secure.received) == 4, refused
+
+    def save(value, *statuses, fingerprint=pin):
+        secure.posts.clear()
+        secure.styles = []
+        secure.style_status = list(statuses)
+        result = run(fingerprint, command="privacy-appearance", action="save", extra_arguments=(str(value),))
+        assert not secure.style_status and len(secure.posts) == len(statuses), (result, secure.posts)
+        assert all(path == "/aurora-privacy-appearance" and cert == client_der for path, _, cert in secure.posts)
+        if statuses and statuses[-1] == 204:
+            assert result.returncode == 0 and result.stdout.strip() == b"saved", result
+        else:
+            assert result.returncode != 0 and not result.stdout, result
+        return secure.styles
+
+    empty = (b"", None, "application/x-www-form-urlencoded")
+    for number in range(1, 9):
+        assert save(f"aurora-preset:{number}", 204) == [(f"action=preset&id={number}", *empty)]
+    for suffix in ("0", "9", "01", "+1", "1&action=save", "1%26id=2", "1#x", "1\n"):
+        save("aurora-preset:" + suffix)
+    save("aurora-preset:1", fingerprint="0" * 64)
+    save("aurora-preset:2", 409)
+
+    # Use a unique, valid PNG with a distinctive compression level to detect re-encoding.
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    pixels = b"".join(b"\0" + os.urandom(16 * 3) for _ in range(9))
+    png = (APPEARANCE_PNG[:8] + chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 9, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(pixels, 0)) + chunk(b"IEND", b""))
+    digest = hashlib.sha256(png).hexdigest()
+    if os.name == "nt":
+        root = Path(os.environ["LOCALAPPDATA"])
+    elif sys.platform == "darwin":
+        root = Path.home() / "Library/Application Support"
+    else:
+        root = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+    file = root / "Aurora" / "PrivacyLibrary" / f"aurora-{digest}.png"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    upload = ("action=save", png, digest, "image/png")
+    cached = (f"action=cached&sha256={digest}", *empty)
+    with file.open("xb") as output:
+        output.write(png)
+    try:
+        assert save(file, 422) == [upload]
+        assert save(file, 204) == [upload]
+        assert save(file, 204) == [cached]
+        assert save(file, 403) == [cached]
+        assert save(file, 409, 204) == [cached, upload]
+        assert save(file, 409, 422) == [cached, upload]
+        assert save(file, 204) == [upload]
+        file.write_bytes(png + b"x")
+        save(file)
+    finally:
+        file.unlink()
 
 
 def check_capture_gain(run, secure, pin, client_der):

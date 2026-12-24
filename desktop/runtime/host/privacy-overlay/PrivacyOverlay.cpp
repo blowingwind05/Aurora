@@ -129,17 +129,12 @@ bool paintCover(HWND window, HDC dc, const Artwork &artwork, const wchar_t *hotk
 {
     RECT bounds{};
     if (!GetClientRect(window, &bounds) || IsRectEmpty(&bounds)) return false;
-    const int dpi = static_cast<int>(GetDpiForWindow(window));
-    if (!artwork.paint(dc, bounds)) {
-        SetDCBrushColor(dc, RGB(9, 23, 46));
-        if (!FillRect(dc, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)))) return false;
-        TRIVERTEX gradient[]{{bounds.left, bounds.top, 9 << 8, 23 << 8, 46 << 8, 0},
-                             {bounds.right, bounds.bottom, 32 << 8, 94 << 8, 117 << 8, 0}};
-        GRADIENT_RECT ends{0, 1};
-        GradientFill(dc, gradient, 2, &ends, 1, GRADIENT_FILL_RECT_H);
-        drawLabel(dc, bounds, L"Aurora", MulDiv(54, dpi, 96), FW_BOLD, DT_CENTER);
+    if (!artwork) {
+        return FillRect(dc, &bounds, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH))) != 0;
     }
 
+    if (!artwork.paint(dc, bounds)) return false;
+    const int dpi = static_cast<int>(GetDpiForWindow(window));
     const int margin = MulDiv(24, dpi, 96);
     const int hintWidth = MulDiv(168, dpi, 96);
     const int hintHeight = MulDiv(32, dpi, 96);
@@ -152,33 +147,52 @@ bool paintCover(HWND window, HDC dc, const Artwork &artwork, const wchar_t *hotk
     return true;
 }
 
+// Prepare all opaque surfaces before touching any visible layered window.
+struct CoverFrame {
+    HDC memory = CreateCompatibleDC(nullptr);
+    HBITMAP bitmap = nullptr;
+    HGDIOBJ previous = nullptr;
+    SIZE size{};
+
+    CoverFrame() = default;
+    CoverFrame(const CoverFrame &) = delete;
+    CoverFrame &operator=(const CoverFrame &) = delete;
+    ~CoverFrame()
+    {
+        if (previous && previous != HGDI_ERROR) SelectObject(memory, previous);
+        if (bitmap) DeleteObject(bitmap);
+        if (memory) DeleteDC(memory);
+    }
+
+    bool prepare(HWND window, const Artwork &artwork, const wchar_t *hotkey) noexcept
+    {
+        RECT bounds{};
+        if (!memory || !GetClientRect(window, &bounds) || IsRectEmpty(&bounds)) return false;
+        size = {bounds.right - bounds.left, bounds.bottom - bounds.top};
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof info.bmiHeader;
+        info.bmiHeader.biWidth = size.cx;
+        info.bmiHeader.biHeight = -size.cy;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        void *bits = nullptr;
+        bitmap = CreateDIBSection(memory, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+        previous = bitmap ? SelectObject(memory, bitmap) : nullptr;
+        return previous && previous != HGDI_ERROR && paintCover(window, memory, artwork, hotkey);
+    }
+
+    bool present(HWND window) noexcept
+    {
+        POINT origin{};
+        return UpdateLayeredWindow(window, nullptr, nullptr, &size, memory, &origin, 0, nullptr, ULW_OPAQUE);
+    }
+};
+
 bool composeCover(HWND window, const Artwork &artwork, const wchar_t *hotkey) noexcept
 {
-    RECT bounds{};
-    if (!GetClientRect(window, &bounds) || IsRectEmpty(&bounds)) return false;
-    SIZE size{bounds.right - bounds.left, bounds.bottom - bounds.top};
-    const HDC memory = CreateCompatibleDC(nullptr);
-    if (!memory) return false;
-
-    BITMAPINFO bitmapInfo{};
-    bitmapInfo.bmiHeader.biSize = sizeof bitmapInfo.bmiHeader;
-    bitmapInfo.bmiHeader.biWidth = size.cx;
-    bitmapInfo.bmiHeader.biHeight = -size.cy;
-    bitmapInfo.bmiHeader.biPlanes = 1;
-    bitmapInfo.bmiHeader.biBitCount = 32;
-    bitmapInfo.bmiHeader.biCompression = BI_RGB;
-    void *bits = nullptr;
-    const HBITMAP bitmap = CreateDIBSection(memory, &bitmapInfo, DIB_RGB_COLORS, &bits, nullptr, 0);
-    const HGDIOBJ previous = bitmap ? SelectObject(memory, bitmap) : nullptr;
-    POINT origin{};
-    // A layered UIAccess window may not receive a usable WM_PAINT on startup.
-    // Give DWM the completed opaque image before making the curtain visible.
-    const bool composed = previous && previous != HGDI_ERROR && paintCover(window, memory, artwork, hotkey) &&
-        UpdateLayeredWindow(window, nullptr, nullptr, &size, memory, &origin, 0, nullptr, ULW_OPAQUE);
-    if (previous && previous != HGDI_ERROR) SelectObject(memory, previous);
-    if (bitmap) DeleteObject(bitmap);
-    DeleteDC(memory);
-    return composed;
+    CoverFrame frame;
+    return frame.prepare(window, artwork, hotkey) && frame.present(window);
 }
 
 struct DestroyWindowOnExit {
@@ -372,8 +386,38 @@ int repairCovers(HINSTANCE instance, const Artwork &artwork, const std::vector<M
     return 0;
 }
 
+bool refreshCovers(std::list<Cover> &covers, Artwork &current, Artwork candidate, const wchar_t *hotkey)
+{
+    if (!candidate || covers.empty()) return false;
+    try {
+        std::vector<CoverFrame> frames(covers.size());
+        auto frame = frames.begin();
+        for (const auto &cover : covers) {
+            if (!cover.painted || cover.repaint || !captureExcluded(cover.window.get()) ||
+                !frame->prepare(cover.window.get(), candidate, hotkey)) return false;
+            ++frame;
+        }
+        frame = frames.begin();
+        for (auto it = covers.begin(); it != covers.end(); ++it, ++frame) {
+            if (!frame->present(it->window.get())) {
+                // Free staging surfaces before restoring monitors already updated in place.
+                frames.clear();
+                for (auto rollback = covers.begin(); rollback != it; ++rollback) {
+                    if (!composeCover(rollback->window.get(), current, hotkey)) rollback->repaint = true;
+                }
+                return false;
+            }
+        }
+        current = std::move(candidate);
+        return true;
+    } catch (const std::bad_alloc &) {
+        return false;
+    }
+}
+
 /** @brief Keep the curtain open until the host, lease, or local emergency shortcut stops it. */
-int runLoop(HINSTANCE instance, Lease &lease, const Artwork &artwork, std::list<Cover> &covers,
+int runLoop(HINSTANCE instance, Lease &lease, Artwork &artwork, ArtworkUpdates &updates,
+            std::list<Cover> &covers,
             CoverageGrace::Clock::time_point &displayChangeDue, const wchar_t *hotkey)
 {
     using Clock = CoverageGrace::Clock;
@@ -381,14 +425,20 @@ int runLoop(HINSTANCE instance, Lease &lease, const Artwork &artwork, std::list<
     CoverageGrace grace;
     auto nextPoll = Clock::now() + coveragePollInterval;
     const auto stop = lease.stopHandles();
+    const HANDLE handles[]{stop[0], stop[1], updates.signal()};
+    const DWORD count = updates.signal() ? 3 : 2;
     for (;;) {
         const auto now = Clock::now();
         const auto due = std::min({nextPoll, displayChangeDue, grace.deadline().value_or(Clock::time_point::max())});
         const auto wait = now < due ? std::chrono::ceil<std::chrono::milliseconds>(due - now).count() : 0;
-        const auto result = MsgWaitForMultipleObjectsEx(static_cast<DWORD>(stop.size()), stop.data(),
+        const auto result = MsgWaitForMultipleObjectsEx(count, handles,
             static_cast<DWORD>(wait), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (result == WAIT_OBJECT_0 || result == WAIT_OBJECT_0 + 1) return 0;
         if (result == WAIT_FAILED) return unavailable;
+
+        if (updates.signal() && result == WAIT_OBJECT_0 + 2) {
+            refreshCovers(covers, artwork, updates.receive(), hotkey);
+        }
 
         MSG message{};
         if (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -430,7 +480,8 @@ int runCurtain(HINSTANCE instance, Lease &lease, const std::wstring &prefix)
     }
     const auto monitors = desktopMonitors();
     if (monitors.empty()) return topologyChanged;
-    const auto artwork = Artwork::read(prefix);
+    auto artwork = Artwork::read(prefix);
+    ArtworkUpdates updates(prefix);
     if (!lease.running()) return unavailable;
 
     WNDCLASSW type{};
@@ -461,7 +512,7 @@ int runCurtain(HINSTANCE instance, Lease &lease, const std::wstring &prefix)
     if (FAILED(DwmFlush())) return compositionFailed;
     if (const int failure = coverageFailure(desktopMonitors(), covers)) return failure;
     if (!lease.reportReady()) return readySignalFailed;
-    const int result = runLoop(instance, lease, artwork, covers, displayChangeDue, hotkey);
+    const int result = runLoop(instance, lease, artwork, updates, covers, displayChangeDue, hotkey);
     covers.clear();
     lease.reportLost();
     return result;

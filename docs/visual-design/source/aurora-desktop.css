@@ -85,7 +85,6 @@ a:is(:hover, :focus-visible) { text-decoration-line: underline; text-decoration-
   #aurora-unified .account-avatar-nav { width:24px; height:24px; margin-inline:-4px; font-size:12px; }
   #aurora-unified .account-avatar-panel { width:40px; height:40px; font-size:19px; }
   #aurora-unified .account-avatar img { display:block; width:100%; height:100%; object-fit:cover; }
-  #aurora-unified [data-account-photo] { transform:scale(1.55); transform-origin:70% 20%; }
   #aurora-unified .account-avatar-panel .tailscale-mark { width:28px; height:28px; }
   #aurora-unified .account-initial { font-weight:650; line-height:1; }
   #aurora-unified .account-nav-label, #aurora-unified .account-identity { min-width:0; }

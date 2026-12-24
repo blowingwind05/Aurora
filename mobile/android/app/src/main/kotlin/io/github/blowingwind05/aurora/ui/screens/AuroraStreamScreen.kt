@@ -135,8 +135,8 @@ internal fun AuroraStreamScreen(
     onSendCtrlAltDel: (hardware: Boolean) -> Unit,
     onSetPrivacyMode: (PrivacyProtectionMode) -> Unit,
     onSelectWallpaper: (WallpaperChoice) -> Unit,
-    onImportWallpaper: (Uri, String) -> Unit,
-    onRestoreWallpaper: () -> Unit,
+    onImportWallpaper: (List<Uri>) -> Unit,
+    onRemovePicture: (WallpaperChoice) -> Unit,
     onSaveWallpaper: () -> Unit,
     onSendText: (String) -> Unit,
     onImeCommit: (String) -> Boolean,
@@ -581,13 +581,16 @@ internal fun AuroraStreamScreen(
                     onUpdateHostPhoneAudio,
                 )
                 StreamPage.Wallpaper -> StreamWallpaperEditor(
-                    session, state, onSelectWallpaper, onImportWallpaper, onRestoreWallpaper, onSaveWallpaper,
+                    session.device, state, onSelectWallpaper, onImportWallpaper, onRemovePicture, onSaveWallpaper,
                 )
                 StreamPage.Safety -> {
                     SafetySettings(
                         session, onSessionSafety, onAutoUnlock, onUnlockPassword, onManualUnlock,
                     )
-                    PrivacySettings(session, state, onSetPrivacyMode) { page = StreamPage.Wallpaper }
+                    PrivacySettings(session, state, onSetPrivacyMode) {
+                        onSelectWallpaper(state.savedWallpaper.previewChoice)
+                        page = StreamPage.Wallpaper
+                    }
                 }
                 StreamPage.SendText -> StreamTextEntry {
                     onSendText(it)

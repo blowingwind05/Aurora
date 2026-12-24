@@ -6,12 +6,19 @@ const openEditor = safety.querySelector('[data-privacy-open]');
 const presetList = editor.querySelector('[data-privacy-presets]');
 const upload = editor.querySelector('[data-privacy-file]');
 const chooseFile = editor.querySelector('[data-privacy-import]');
-const fileName = editor.querySelector('[data-privacy-file-name]');
-const restore = editor.querySelector('[data-privacy-reset]');
-const enlarge = editor.querySelector('[data-privacy-large]');
+const artBoard = editor.querySelector('[data-art-board]');
+const artStrip = editor.querySelector('[data-art-strip]');
+const artManage = editor.querySelector('[data-art-manage]');
+const artTools = editor.querySelector('[data-art-tools]');
+const artScale = editor.querySelector('[data-art-scale]');
+const localArt = [];
+const savedCrops = new Map();
+let activeDrag;
+let noticeTimer;
 const save = editor.querySelector('[data-privacy-save]');
 const closeEditor = editor.querySelector('[data-privacy-close]');
-const feedback = editor.querySelector('[data-privacy-feedback]');
+const feedback = editor.querySelector('[data-art-import-error]');
+const saveFeedback = privacyButtonFeedback(save);
 const choices = [
   ['aurora-gradient', '极光蓝 · A'], ['aurora-black', '纯黑 · A'],
   ['aurora-gradient-icon', '极光蓝 · B'], ['aurora-black-icon', '纯黑 · B'],
@@ -27,9 +34,7 @@ let draft = defaultChoice;
 let mode = 'off';
 let requestedMode = null;
 let switching = null;
-let saving = false;
 let modeFailed = false;
-let saveFailed = false;
 
 for (const choice of choices) {
   const button = document.createElement('button');
@@ -69,40 +74,37 @@ function renderSafety() {
 }
 
 function notice(message = '', error = false) {
+  clearTimeout(noticeTimer);
+  if (message) noticeTimer = setTimeout(() => notice(), 3600);
   feedback.hidden = !message;
   feedback.textContent = message;
   feedback.classList.toggle('is-error', error);
 }
 
 function renderEditor() {
-  editor.querySelector('[data-privacy-choice]').textContent = draft.title;
   const image = editor.querySelector('[data-privacy-image]');
-  image.src = draft.url;
-  editor.querySelector('[data-privacy-apply-rule]').textContent = mode === 'screensaver'
-    ? '被控端当前已遮挡。保存后会尝试更新当前屏保。'
-    : '保存样式后，下次开启隐私屏保时使用。';
-  fileName.hidden = !draft.custom;
-  fileName.textContent = draft.custom ? draft.title : '';
-  const locked = saving || session.hidden;
+  if (image.getAttribute('src') !== draft.url) image.src = draft.url;
+  editor.dataset.custom = String(!!draft.custom);
+  artTools.hidden = !draft.custom;
+  artManage.hidden = !localArt.length;
+  if (!localArt.length) manageArt(false);
+  for (const item of localArt) {
+    item.tile.setAttribute('aria-pressed', String(item === draft));
+  }
+  renderCrop();
+  const locked = session.hidden;
   [...presetList.children].forEach((button, index) => {
     button.disabled = locked;
     button.setAttribute('aria-pressed', String(choices[index] === draft));
   });
-  closeEditor.disabled = saving;
   chooseFile.disabled = locked;
-  restore.disabled = locked || draft === defaultChoice;
-  enlarge.disabled = locked;
-  save.disabled = locked || draft === saved;
-  save.setAttribute('aria-busy', String(saving));
-  save.querySelector('i').hidden = !saving;
-  save.querySelector('span').textContent = saving ? '正在保存…' : saveFailed ? '重试保存' : '保存样式';
+  save.disabled = locked || (draft === saved && !cropChanged());
 }
 
 function select(choice) {
-  const old = draft;
+  saveFeedback.clear();
   draft = choice;
-  saveFailed = false;
-  if (old.custom && old !== saved && old !== draft) URL.revokeObjectURL(old.url);
+  manageArt(false);
   notice();
   renderEditor();
 }
@@ -128,20 +130,13 @@ for (const button of modeButtons) {
 openEditor.addEventListener('click', () => {
   editorTrigger = openPopover?.trigger;
   closePopover();
-  editor.dataset.large = 'false';
-  enlarge.textContent = '大图预览';
   select(saved);
   editor.showModal();
 });
 
 closeEditor.addEventListener('click', () => editor.close());
-editor.addEventListener('cancel', event => {
-  if (saving || editor.dataset.large === 'true') {
-    event.preventDefault();
-    if (!saving) enlarge.click();
-  }
-});
 editor.addEventListener('close', () => {
+  if (saved.custom) saved.crop = JSON.parse(savedCrops.get(saved));
   select(saved);
   if (session.hidden) {
     reopen.querySelector('button').focus({ preventScroll: true });
@@ -150,54 +145,137 @@ editor.addEventListener('close', () => {
   }
 });
 
-enlarge.addEventListener('click', () => {
-  const large = editor.dataset.large !== 'true';
-  editor.dataset.large = String(large);
-  enlarge.textContent = large ? '返回设置' : '大图预览';
-});
-restore.addEventListener('click', () => select(defaultChoice));
-chooseFile.addEventListener('click', () => upload.click());
-upload.addEventListener('change', async () => {
-  const file = upload.files[0];
-  upload.value = '';
-  if (!file) return;
-  const url = URL.createObjectURL(file);
-  const image = new Image();
-  image.src = url;
-  try {
-    await image.decode();
-    if (editor.open && !saving && !session.hidden) {
-      select({ title: file.name, url, custom: true });
-      return;
-    }
-  } catch {
-    notice('无法预览这张图片，请重新选择。', true);
-  }
-  URL.revokeObjectURL(url);
-});
+function cropChanged() {
+  return draft.custom && JSON.stringify(draft.crop) !== savedCrops.get(draft);
+}
 
-save.addEventListener('click', () => {
-  saving = true;
-  saveFailed = false;
-  notice('正在同步到书房主机…');
-  renderEditor();
-  setTimeout(() => {
-    saving = false;
-    if (scenario.value === 'offline') {
-      hideWindow('书房主机已离线。重连后可核对已保存样式。');
-      notice('连接已断开，保存结果待确认。', true);
-    } else if (scenario.value === 'failed') {
-      saveFailed = true;
-      notice('书房主机未能保存样式，请重试。', true);
-    } else {
-      const previous = saved;
-      saved = draft;
-      if (previous.custom && previous !== saved) URL.revokeObjectURL(previous.url);
-      notice('已保存到书房主机');
-      renderSafety();
+function renderCrop() {
+  saveFeedback.clear();
+  const image = artBoard.querySelector('img');
+  if (!draft.custom) {
+    image.style.cssText = '';
+    return;
+  }
+  const {scale, x, y} = draft.crop;
+  const w = Math.max(1, draft.ratio * 9/16) * scale / 100;
+  const h = Math.max(1, 16/9 / draft.ratio) * scale / 100;
+  image.style.width = w * 100 + '%';
+  image.style.height = h * 100 + '%';
+  image.style.left = (1-w) * x * 100 + '%';
+  image.style.top = (1-h) * y * 100 + '%';
+  artScale.value = scale;
+  artScale.style.setProperty('--range-progress', ((scale - 100) / 2) + '%');
+  artTools.querySelector('output').textContent = scale + '%';
+  save.disabled = session.hidden || (draft === saved && !cropChanged());
+}
+function zoomArt(value) {
+  if (!draft.custom) return;
+  draft.crop.scale = Math.max(100, Math.min(300, value));
+  renderCrop();
+}
+artScale.addEventListener('input', () => zoomArt(+artScale.value));
+editor.querySelector('[data-art-minus]').onclick = () => zoomArt(+artScale.value-10);
+editor.querySelector('[data-art-plus]').onclick = () => zoomArt(+artScale.value+10);
+editor.querySelector('[data-art-center]').onclick = () => {
+  draft.crop = {scale:100, x:0.5, y:0.5};
+  renderCrop();
+};
+artBoard.onpointerdown = e => {
+  if (!draft.custom || e.button !== 0) return;
+  artBoard.setPointerCapture(e.pointerId);
+  activeDrag = {left:e.clientX, top:e.clientY, ...draft.crop};
+};
+artBoard.onpointermove = e => {
+  if (!activeDrag || !artBoard.hasPointerCapture(e.pointerId) || !draft.custom) return;
+  const image = artBoard.querySelector('img');
+  const dx = image.clientWidth - artBoard.clientWidth;
+  const dy = image.clientHeight - artBoard.clientHeight;
+  if (dx>0) draft.crop.x = Math.max(0,Math.min(1,activeDrag.x-(e.clientX-activeDrag.left)/dx));
+  if (dy>0) draft.crop.y = Math.max(0,Math.min(1,activeDrag.y-(e.clientY-activeDrag.top)/dy));
+  renderCrop();
+};
+artBoard.onlostpointercapture = () => { activeDrag = null; };
+function manageArt(on) {
+  artStrip.toggleAttribute('data-managing', on);
+  artManage.textContent = on ? '完成' : '管理';
+  for (const a of localArt) a.tile.setAttribute('aria-label', (on ? '移除 ' : '') + a.title);
+}
+artManage.onclick = () => manageArt(!artStrip.hasAttribute('data-managing'));
+function addArt(file, url, image) {
+  const tile = document.createElement('button');
+  const item = {custom:true, title:file.name, ratio:image.naturalWidth/image.naturalHeight,
+    url, tile, crop:{scale:100,x:0.5,y:0.5}};
+  tile.type='button';
+  image.alt='';
+  const remove = document.createElement('span');
+  remove.className = 'art-remove';
+  const icon = new Image();
+  icon.src = 'assets/icons/lucide/x.svg';
+  icon.alt = '';
+  remove.append(icon);
+  tile.append(image, remove);
+  tile.onclick = () => {
+    if (!artStrip.hasAttribute('data-managing')) return select(item);
+    localArt.splice(localArt.indexOf(item),1);
+    tile.remove();
+    if (draft === item) draft = item === saved ? defaultChoice : saved;
+    if (item !== saved) {
+      savedCrops.delete(item);
+      URL.revokeObjectURL(url);
     }
     renderEditor();
-  }, 800);
+  };
+  localArt.push(item);
+  artStrip.append(tile);
+  return item;
+}
+async function importArt(files) {
+  if (!files.length) return;
+  let first;
+  for (const file of files) {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.src = url;
+    try {
+      await image.decode();
+      if (editor.open && !session.hidden) {
+        const item = addArt(file, url, image);
+        if (!first) first = item;
+        continue;
+      }
+    } catch { /* Keep the previous selection on decode errors. */ }
+    URL.revokeObjectURL(url);
+  }
+  if (!first) return notice('无法读取图片，请重新选择。',true);
+  select(first);
+  first.tile.scrollIntoView({block:'nearest',inline:'nearest'});
+}
+chooseFile.onclick = () => upload.click();
+upload.onchange = () => {
+  const files = [...upload.files];
+  upload.value = '';
+  importArt(files);
+};
+editor.ondragover = e => {e.preventDefault(); editor.dataset.dropping='';};
+editor.ondragleave = e => {if (!editor.contains(e.relatedTarget)) delete editor.dataset.dropping;};
+editor.ondrop = e => {e.preventDefault();delete editor.dataset.dropping;importArt([...e.dataTransfer.files]);};
+
+save.addEventListener('click', () => {
+  if (scenario.value === 'offline') {
+    hideWindow();
+    return;
+  }
+  if (scenario.value === 'failed') return saveFeedback.show(false);
+  const previous = saved;
+  saved = draft;
+  if (saved.custom) savedCrops.set(saved, JSON.stringify(saved.crop));
+  if (previous.custom && previous !== saved && !localArt.includes(previous)) {
+    savedCrops.delete(previous);
+    URL.revokeObjectURL(previous.url);
+  }
+  renderEditor();
+  saveFeedback.show(true);
+  renderSafety();
 });
 
 scenario.addEventListener('change', () => {
@@ -216,5 +294,12 @@ session.addEventListener('preview-session-closed', () => {
   modeFailed = false;
   renderSafety();
 });
+if (startupPreview.get('editor') === 'privacy') {
+  window.addEventListener('load', () => {
+    controls.click();
+    menu.querySelector('[data-control-page="safety"]').click();
+    openEditor.click();
+  }, {once:true});
+}
 new MutationObserver(renderSafety).observe(session, { attributes: true, attributeFilter: ['hidden', 'data-phase'] });
 renderSafety();

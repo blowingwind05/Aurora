@@ -1,6 +1,6 @@
 # 宿主隐私屏保
 
-远控中的「控制中心 → 安全 → 隐私保护」展示被控端确认的模式和素材编辑能力。Windows 标准和高级遮罩以及 macOS 隐私屏保共用素材入口。画面设置、关屏和屏保能力各自以会话响应为准。 [串流运行时](../../../docs/streaming.md) · [隐私屏保交互](../../../docs/visual-design/stream-privacy-screen.md)
+远控中的「控制中心 → 安全 → 隐私保护」展示被控端确认的模式和素材编辑能力。Windows 标准和高级遮罩以及 macOS 隐私屏保共用素材入口。画面设置、关屏和屏保能力各自以会话响应为准。 [串流运行时](../../../docs/protocol-design/runtime.md) · [隐私屏保交互](../../../docs/visual-design/stream-privacy-screen.md)
 
 ## Windows 实现与本机开关
 
@@ -40,7 +40,7 @@ Get-AuthenticodeSignature -LiteralPath "$env:ProgramFiles\Aurora Developer\Auror
 
 ## 素材和降级
 
-宿主从 `platf::aurora_profile()/privacy-screensaver.png` 读取已保存素材。修改或恢复默认样式后，正在运行的 macOS 遮罩与 Windows 标准遮罩会原地刷新。未开启的遮罩及 Windows UIAccess 遮罩在下次开启时读取新的样式。主控编辑器和配对素材接口使用规范化的 8 位不透明 RGB PNG，上传和已存文件的接口上限为 8 MiB，单边 4096 像素，总计最多 8,388,608 像素。Windows 本地 WIC 解码器另设 64 MiB、单边 8192 像素和 16,777,216 总像素的防护上限，逐像素检查不透明度。macOS 用 ImageIO 后台解码无 Alpha 通道的单帧 PNG，再把图像安装到仍属本次会话的原遮罩窗口。三条路径都居中等比裁切铺满，素材缺失或解码失败时保留原遮罩。 [素材接口](aurora_privacy_appearance.h) · [Windows WIC 实现](AuroraHostPrivacyImage.h) · [Mac ImageIO 实现](platform/macos/aurora_privacy_artwork.mm)
+宿主从 `platf::aurora_profile()/privacy-screensaver.png` 读取已保存素材。未保存时，宿主从自身的 `assets/1.png` 加载「极光蓝 · A」。八款内置样式均以 3840 × 2160 渲染。修改样式后，正在运行的 macOS、Windows 标准和 UIAccess 遮罩均在原窗口刷新。Windows 高级屏保通过会话内的共享内存接收新像素。未开启时，下次开启加载已保存的样式。主控编辑器和配对素材接口使用规范化的 8 位不透明 RGB PNG，上传和已存文件的接口上限为 8 MiB，单边 4096 像素，总计最多 8,388,608 像素。Windows 本地 WIC 解码器另设 64 MiB、单边 8192 像素和 16,777,216 总像素的防护上限，逐像素检查不透明度。macOS 用 ImageIO 后台解码无 Alpha 通道的单帧 PNG，再把图像安装到仍属本次会话的原遮罩窗口。三条路径都居中等比裁切铺满，素材缺失或解码失败时保留原遮罩。 [素材接口](aurora_privacy_appearance.h) · [Windows WIC 实现](AuroraHostPrivacyImage.h) · [Mac ImageIO 实现](platform/macos/aurora_privacy_artwork.mm)
 
 Windows UIAccess 组件从同一会话的 `<lease-prefix>.image` 以只读方式取素材。头部四个小端 32 位整数依次为 `0x4D495041`（APIM）、版本 `1`、宽和高。其后为自上而下紧密排列的 B、G、R、255 数据。宿主持有映射直至组件退出。缺失或无效的映射使用默认遮罩。 [像素交接实现](AuroraHostPrivacyImage.h)
 
