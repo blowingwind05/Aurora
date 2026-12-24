@@ -3,17 +3,16 @@
     <channel>
         <title>Aurora</title>
         <item>
-            <title>0.8.1</title>
-            <pubDate>Thu, 24 Dec 2026 10:39:04 +0000</pubDate>
-            <sparkle:version>0.8.1</sparkle:version>
-            <sparkle:shortVersionString>0.8.1</sparkle:shortVersionString>
+            <title>0.8.2</title>
+            <pubDate>Thu, 24 Dec 2026 13:31:30 +0000</pubDate>
+            <sparkle:version>0.8.2</sparkle:version>
+            <sparkle:shortVersionString>0.8.2</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.1/Aurora-0.8.1-macOS-arm64.dmg" length="110133940" type="application/octet-stream" sparkle:edSignature="B53DPV0kJ/32uUeRWioKOETP46kR/qQQSwwAov9eI+PLQadpt4TvtaNuaLQcxs+g0+qhDfmbr0w8sJPe9gWvCw==" />
+            <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.2/Aurora-0.8.2-macOS-arm64.dmg" length="110133144" type="application/octet-stream" sparkle:edSignature="OtdMgQOIfkjcXummZwdxFGE7sgXwcerf9lOekuQkCheFO2pXenJsOmej84iVVqOew7cx/qOy3f8t1hQPuzUPBA==" />
             <sparkle:deltas>
-                <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.1/Aurora-0.8.0-to-0.8.1-macOS-arm64.delta" sparkle:deltaFrom="0.8.0" length="261746" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="979024" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="/O2Y4pCjqPdSkslPupaZS9qItzzFkb0DHVvNQrf22tsZew/rqp8MXAwgUmAjqsoDcVQNsJx07s1/0AWOrCylDA==" />
+                <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.2/Aurora-0.8.1-to-0.8.2-macOS-arm64.delta" sparkle:deltaFrom="0.8.1" length="253090" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="979024" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="aI9mdSOqNPR3CBQ+/Q+5GL23axpScPHxz79A/PxG/0WP7E1mNfklGJ0UGLNAvU2zuPCbihh12YKi92cQBMIqBQ==" />
             </sparkle:deltas>
-        <description sparkle:format="plain-text">Windows、macOS 和 Android 支持应用内更新。首次发现新版本时显示更新详情，关闭后可从下载图标再次查看。
-远控期间推迟自动检查。下载完成后，如果仍在远控，Aurora 会等会话结束再重启。</description></item>
+        <description sparkle:format="plain-text">修复了更新窗口的按钮显示为英文的问题。安装 0.8.2 后，下次检查更新时即可看到中文按钮。</description></item>
     </channel>
 </rss>
