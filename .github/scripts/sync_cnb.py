@@ -139,7 +139,8 @@ class Mirror:
     def publish_feeds(self, tag, files):
         if not all(name in files for name in FEEDS):
             return
-        check(self.api("/latest")["tag_name"] == tag, "Latest release changed")
+        release = self.api("/tags/" + tag)
+        check(release["tag_name"] == tag and not release["draft"], "Release not available")
         origin = f"https://cnb.cool/{self.repo}"
         auth = base64.b64encode(("cnb:" + self.token).encode()).decode()
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_COUNT="1",
@@ -195,7 +196,20 @@ class Mirror:
                           f"Public feed mismatch: {name}")
             print("Public download OK", name)
 
-    def sync(self, source, files):
+    def withdraw(self, tag):
+        check(re.fullmatch(r"v\d+\.\d+\.\d+", tag), "Unexpected version")
+        try:
+            release = self.api("/tags/" + tag)
+        except HTTPError as exc:
+            if exc.code == 404:
+                return
+            raise
+        check(release["tag_name"] == tag and not release["draft"] and not release["prerelease"],
+              "Expected published CNB mirror")
+        self.api("/" + str(release["id"]), method="DELETE")
+        print("Withdrawn", tag)
+
+    def sync(self, source, files, latest=True):
         tag = source["tag_name"]
         try:
             target = self.api("/tags/" + tag)
@@ -229,7 +243,8 @@ class Mirror:
                 uploaded = {a["name"]: a for a in self.api(rid)["assets"]}
                 for name in missing:
                     self.verify(tag, uploaded[name], *files[name])
-            check(self.api("/latest")["tag_name"] == tag, "Check CNB latest release")
+            if latest:
+                check(self.api("/latest")["tag_name"] == tag, "Check CNB latest release")
             print("Mirror up to date", tag)
             return
         for name, (path, digest) in files.items():
@@ -241,26 +256,36 @@ class Mirror:
         check(current["draft"] and uploaded.keys() == files.keys(), "Incomplete CNB draft")
         for name in uploaded.keys() - existing.keys():
             self.verify(tag, uploaded[name], *files[name])
-        self.api(rid, {"draft": False, "make_latest": "true"}, "PATCH")
-        check(self.api("/latest")["tag_name"] == tag, "Check CNB latest release")
+        self.api(rid, {"draft": False, "make_latest": "true" if latest else "false"}, "PATCH")
+        if latest:
+            check(self.api("/latest")["tag_name"] == tag, "Check CNB latest release")
         print("Published", tag)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("metadata", type=Path)
+    parser.add_argument("metadata", type=Path, nargs="?")
+    parser.add_argument("--withdraw")
+    parser.add_argument("--historical", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--local", type=Path, help="Use existing downloads for offline validation")
     parser.add_argument("--allow-pending-feeds", action="store_true")
     args = parser.parse_args()
-    release = json.loads(args.metadata.read_text(encoding="utf-8-sig"))
     repo = os.getenv("CNB_REPO", "")
     mirror = None if args.dry_run else Mirror(repo, os.getenv("CNB_TOKEN", ""))
+    if args.withdraw:
+        check(os.getenv("GITHUB_EVENT_NAME") == "release" and mirror, "Expected GitHub release event")
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+        check(event["action"] == "deleted" and event["release"]["tag_name"] == args.withdraw,
+              "Unexpected deletion event")
+        mirror.withdraw(args.withdraw)
+        raise SystemExit(0)
+    release = json.loads(args.metadata.read_text(encoding="utf-8-sig"))
     with tempfile.TemporaryDirectory() as tmp:
         files = prepare(release, ROOT / "updates", Path(tmp),
                         os.getenv("GITHUB_REPOSITORY", "blowingwind05/Aurora"), args.local, repo, args.allow_pending_feeds)
         print(f"Ready: {len(files)} files")
         if mirror:
-            mirror.sync(release, files)
+            mirror.sync(release, files, latest=not args.historical)
             mirror.check_public(release["tag_name"], {k: v for k, v in files.items() if k not in FEEDS})
             mirror.publish_feeds(release["tag_name"], files)

@@ -62,6 +62,22 @@ class SyncTests(unittest.TestCase):
         self.mirror.publish_feeds("v1.2.3", self.files)
         self.mirror.api.assert_not_called()
 
+    def test_withdraw_exact_release_only(self):
+        self.mirror.api.side_effect = [dict(self.target, draft=False), None]
+        self.mirror.withdraw("v1.2.3")
+        self.mirror.api.assert_called_with("/42", method="DELETE")
+
+    def test_withdraw_mismatch(self):
+        self.mirror.api.return_value = dict(self.target, draft=False)
+        with self.assertRaises(ValueError):
+            self.mirror.withdraw("v1.2.4")
+        self.mirror.api.assert_called_once()
+
+    def test_rollback_does_not_promote_release(self):
+        self.mirror.api.return_value = dict(self.target, draft=False, assets=[self.asset])
+        self.mirror.sync(self.source, self.files, latest=False)
+        self.mirror.api.assert_called_once_with("/tags/v1.2.3")
+
     def test_conflict(self):
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             self.sync(dict(self.target, assets=[dict(self.asset, hash_value="bad")]))
