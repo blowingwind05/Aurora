@@ -35,11 +35,13 @@ public:
     using Installer = std::function<bool(const QString &, const QByteArray &, const QByteArray &)>;
     AuroraMore(QNetworkAccessManager &network, OpenUrl openUrl);
     ~AuroraMore() override;
-    void setNativeUpdateCheck(NativeUpdateCheck check) { nativeUpdateCheck = check; }
+    void setNativeUpdateCheck(NativeUpdateCheck check, NativeUpdateCheck background = nullptr)
+    { nativeUpdateCheck = check; nativeBackgroundCheck = background; }
+    void setReminderContext(const QString &settingsFile, std::function<bool()> canPresent);
     void setLogExport(DesktopLog &log, SaveDialog chooseDestination);
     void setInstaller(Installer install) { installer = std::move(install); }
     void watchSessions(std::function<bool()> probe);
-    void nativeUpdateAvailable();
+    void nativeUpdateAvailable(const QString &version, bool presented = false);
     void startChecks(const QByteArray &retryFullDigest = {}, int initialDelayMs = 12000);
     void setApplicationVersion(const QString &version);
     QString versionLabel() const;
@@ -72,6 +74,10 @@ private:
     void replyFinished();
     void finish(const QString &message);
     void refreshBusy();
+    void showDetails();
+    void markPresented();
+    void scheduleReminder();
+    void tryReminder();
     void download(bool patch);
     bool consumeDownload();
     void failedDownload(const QString &message);
@@ -81,6 +87,10 @@ private:
     QNetworkAccessManager &network;
     const OpenUrl openUrl;
     NativeUpdateCheck nativeUpdateCheck = nullptr;
+    NativeUpdateCheck nativeBackgroundCheck = nullptr;
+    QString reminderSettings;
+    std::function<bool()> canPresent;
+    bool reminderPending = false;
     DesktopLog *desktopLog = nullptr;
     SaveDialog saveDialog;
     QNetworkReply *activeReply = nullptr;

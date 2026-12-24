@@ -45,6 +45,7 @@ private val folderSyncPath = svgPath(
 )
 
 private val fileDownPath = svgPath("M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z M14 2v5a1 1 0 0 0 1 1h5 M12 18v-6 M9 15l3 3 3-3")
+private val updateArrow = svgPath("M12 6.8v9.7m-4-4 4 4 4-4")
 private val refreshPath = svgPath(
     "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" +
         "M21 3v5h-5" +
@@ -64,7 +65,7 @@ private val keyboardChevronDownPath = svgPath("m6 9 6 6 6-6")
 enum class AuroraIconKind {
     Pencil, Trash, ChevronDown,
     Monitor,
-    Refresh, FileDown,
+    Refresh, FileDown, Update,
     Gear,
     AppsDiamond,
     KeyRound,
@@ -144,6 +145,10 @@ fun AuroraIcon(
             }
             AuroraIconKind.FileDown -> scale(w / 24f, h / 24f, pivot = Offset.Zero) {
                 drawPath(fileDownPath, tint, style = vectorStroke)
+            }
+            AuroraIconKind.Update -> scale(w / 24f, h / 24f, pivot = Offset.Zero) {
+                drawCircle(tint, 10f, Offset(12f, 12f))
+                drawPath(updateArrow, AuroraColors.OnPrimary, style = vectorStroke)
             }
             AuroraIconKind.Refresh -> scale(w / 24f, h / 24f, pivot = Offset.Zero) {
                 drawPath(refreshPath, tint, style = vectorStroke)

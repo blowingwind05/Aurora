@@ -11,6 +11,8 @@
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -21,6 +23,7 @@
         android:usesCleartextTraffic="true"
         android:windowSoftInputMode="adjustResize"
         android:theme="@style/Theme.Aurora">
+        <receiver android:name=".update.UpdateStatusReceiver" android:exported="false" />
         <provider
             android:name=".viewmodel.ClipboardImageProvider"
             android:authorities="${applicationId}.clipboard"

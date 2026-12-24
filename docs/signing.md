@@ -39,23 +39,38 @@ Mac 客户端通过 Sparkle 检查更新。Apple Silicon 和 Intel 分别使用 
 
 ## 桌面端增量更新
 
-自动发现版本时只显示标题栏图标。点击图标或手动检查后显示版本详情，确认后才下载。Windows 安装版使用 Inno Setup，便携版打开发布页。macOS 使用 Sparkle 原生更新详情。请先结束主控和被控会话再验收自动重启。检测到正在远控时，Windows 延后安装，Sparkle 延后重启。被控端媒体端口释放后保留 45 秒重连时间。
+空闲时每小时检查更新。首次发现新版本后，主窗口处于前台时显示详情。同一版本关闭后只保留下载图标，点击图标或手动检查可再次查看。确认后才下载。Windows 安装版使用 Inno Setup，便携版打开发布页。macOS 使用 Sparkle 原生更新详情。请先结束主控和被控会话再验收自动重启。检测到正在远控时，Windows 延后安装，Sparkle 延后重启。被控端媒体端口释放后保留 45 秒重连时间。
 
 ### Windows
 
 1. 递增 `desktop/CMakeLists.txt` 的项目版本。运行 Build Aurora for Windows，首次构建不填 `base_run_id`。后续可填上个已发布 Windows 版本对应的 Actions 运行编号。若旧产物已过期则留空生成完整包。
 2. Windows 构建从此前的便携目录获取基线并校验。没有 `AuroraWindows.json` 的老版本使用完整安装包。本地构建可给 `Build-Windows.ps1 -Setup` 传 `-PatchBaseDirectory` 指向原始解压目录。
-3. 发布正式 GitHub Release，版本标签使用三段数字，可加 v。以 0.9.0 为例，上传单独的 `Aurora-0.9.0-Setup.exe`，如有增量包，一起上传 `Aurora-0.8.0-to-0.9.0-Patch.exe`，保留原始文件名。更新说明来自 Release 正文。客户端启动 12 秒后检查，随后每 6 小时检查一次。
+3. 发布正式 GitHub Release，版本标签使用三段数字，可加 v。以 0.9.0 为例，上传单独的 `Aurora-0.9.0-Setup.exe`，如有增量包，一起上传 `Aurora-0.8.0-to-0.9.0-Patch.exe`，保留原始文件名。更新说明来自 Release 正文。客户端启动 12 秒后首次检查，串流期间推迟到会话结束。
 4. 安装版要求完整包可用，并核对 GitHub Releases API 返回的文件大小和 SHA-256。只有精确匹配的较小增量包才优先下载。校验基线失败时安装器以 42 退出，应用重启后核对之前确认的完整包摘要再回退。用户取消管理员授权不会触发自动重试。校验摘要依赖上游发布账号和 HTTPS，不能替代 Authenticode 签名。
 5. 安装期间只临时释放一个非管理员重启程序，负责等旧进程退出、校验安装文件、启动 Inno、按普通用户身份重启并回收缓存。服务、驱动及隐私组件变化走整包安装。不得把打包的 SHA256SUMS.txt 当成允许删除用户文件的列表。
 
 ### macOS
 
-1. 同步递增 `desktop/packaging/Info.plist` 中两个版本号。继续使用与上一版相同的签名身份，Sparkle 的私钥放在 `AURORA_SPARKLE_PRIVATE_KEY`，需与应用内公钥匹配。
-2. 在 main 手动运行 Build Aurora for macOS 时填入以斜杠结尾的 `sparkle_prefix`。它指向即将发布的 HTTPS 下载目录。可用 `{arch}` 区分 arm64 和 x64。用 `sparkle_notes` 输入更新说明，`previous_mac_release` 指定已有完整签名 ZIP 的上一版标签。留空上一版只生成完整包索引。
-3. 从 Actions 的 `Aurora-macOS-<架构>-sparkle` 产物取出索引、ZIP 和可能生成的 .delta。先托管文件并确认索引中下载地址均可访问，再更新 `updates/macos-arm64.xml` 或 `updates/macos-x64.xml`。仅保存构建产物不会发布更新。Sparkle 未生成差分时保留完整 ZIP。
+以 0.8.1 为例，先确认 `desktop/packaging/Info.plist` 的 `CFBundleVersion` 和 `CFBundleShortVersionString` 均为 `0.8.1`。沿用原有的 `AURORA_MAC_SIGNING_CERT_SHA1`、对应的签名证书和 `AURORA_SPARKLE_PRIVATE_KEY`。工作流会核对 DMG 和其中 Aurora.app 的证书指纹，并使用应用内既有的 `SUPublicEDKey` 验证每个下载文件的 EdDSA 签名。
+
+在主仓库 main 上手动运行一次 **Build Aurora for macOS**。工作流只保存 Actions 产物，不创建 Release，也不写入线上清单。
+
+| 参数 | 0.8.1 取值 |
+| --- | --- |
+| `architecture` | `both` |
+| `sparkle_prefix` | `https://github.com/blowingwind05/Aurora/releases/download/v0.8.1/` |
+| `sparkle_notes` | 可选的纯文本更新说明 |
+| `previous_mac_release` | 只准备完整包时留空。需要尝试差分时填 `v0.8.0` |
+
+两个架构共用同一目录，保留结尾斜杠，无需 `{arch}`。留空 `sparkle_prefix` 会跳过 Sparkle。指定上一版时按架构查找版本化 DMG、带 `-test` 后缀的旧 DMG（如 0.8.0 Intel）或历史 integrated ZIP。找不到基线或校验失败时停止，可清空上一版参数重新准备完整包。Sparkle 未生成差分时仍保留完整包。
+
+1. 解开 `Aurora-macOS-arm64-sparkle` 和 `Aurora-macOS-x64-sparkle` 两份 Actions 归档，核对 `macos-arm64.xml` 和 `macos-x64.xml` 分别指向 `Aurora-0.8.1-macOS-arm64.dmg` 和 `Aurora-0.8.1-macOS-x64.dmg`。两份 DMG 与本次构建相应的 integrated DMG 内容相同，可对照原始 SHA-256。
+2. 人工发布时，将这两份 DMG 同时用作手动安装包和 Sparkle 完整包，按原名上传到同一个 `v0.8.1` Release。清单引用的 `Aurora-0.8.0-to-0.8.1-macOS-<架构>.delta` 也一并上传。不要重新打包、重签或改名。
+3. 确认两份清单中的所有下载地址公开可访问，逐个下载并与 Actions 中对应文件按字节比对。最后再人工更新 `updates/macos-arm64.xml` 和 `updates/macos-x64.xml`。
 
 ## 移动端
+
+Android 每次回到前台时检查距上次查询是否已满一小时，串流中推迟检查。正式安装包命名为 `Aurora-Android-<版本号>.apk`，使用对应标签的 GitHub Release 下载地址。客户端核对文件大小和 SHA-256，直接写入系统安装会话。首次安装更新可能需要允许 Aurora 安装应用。
 
 [移动端构建工作流](../.github/workflows/build-mobile.yml) 使用 GitHub Actions 密钥 `AURORA_ANDROID_DEBUG_STORE_BASE64` 还原 Android 测试签名。缺少密钥时使用临时签名。发布前用以下命令核对新旧 APK 的签名证书 SHA-256 指纹，确保可以覆盖安装。
 

@@ -4,6 +4,7 @@
 #include "aurora_session.h"
 
 #include <QHash>
+#include <QSettings>
 #include <QDir>
 #include <QRegularExpression>
 #include <QJsonArray>
@@ -99,6 +100,22 @@ QString releaseMessage(const QByteArray &body, const Version &current, QString &
 AuroraMore::AuroraMore(QNetworkAccessManager &network, OpenUrl openUrl)
     : network(network), openUrl(openUrl)
 {
+    periodic.setSingleShot(true);
+    periodic.setTimerType(Qt::PreciseTimer);
+    connect(&periodic, &QTimer::timeout, this, [this] {
+        if (sessionProbe && sessionProbe()) {
+            periodic.start(5000);
+            return;
+        }
+        periodic.start(60 * 60 * 1000);
+        if (nativeBackgroundCheck) {
+            if (!nativeBackgroundCheck()) periodic.start(60000);
+        } else {
+            checkUpdates(false);
+        }
+    });
+    connect(&idle, &QTimer::timeout, this, &AuroraMore::refreshBusy);
+    idle.setInterval(1500);
     deadline.setSingleShot(true);
     deadline.setTimerType(Qt::PreciseTimer);
     connect(&deadline, &QTimer::timeout, this, [this] {
@@ -113,17 +130,58 @@ AuroraMore::~AuroraMore()
     file.close();
 }
 
-void AuroraMore::nativeUpdateAvailable()
+void AuroraMore::setReminderContext(const QString &settingsFile, std::function<bool()> ready)
 {
-    nativeAvailable = true;
+    reminderSettings = settingsFile;
+    canPresent = std::move(ready);
+}
+
+void AuroraMore::nativeUpdateAvailable(const QString &version, bool presented)
+{
+    latest = version;
+    nativeAvailable = !version.isEmpty();
     emit updateChanged();
+    if (presented) markPresented();
+    else scheduleReminder();
+}
+
+void AuroraMore::markPresented()
+{
+    reminderPending = false;
+    if (!latest.isEmpty() && !reminderSettings.isEmpty())
+        QSettings(reminderSettings, QSettings::IniFormat).setValue("shown/" + latest, true);
+}
+
+void AuroraMore::showDetails()
+{
+    if (nativeAvailable) {
+        // Sparkle confirms presentation separately, after its interactive check.
+        if (nativeUpdateCheck && nativeUpdateCheck()) reminderPending = false;
+        return;
+    }
+    emit showUpdateDetails();
+    markPresented();
+}
+
+void AuroraMore::scheduleReminder()
+{
+    reminderPending = !latest.isEmpty() && canPresent && !reminderSettings.isEmpty() &&
+        !QSettings(reminderSettings, QSettings::IniFormat).value("shown/" + latest).toBool();
+    if (reminderPending) {
+        idle.start();
+        refreshBusy();
+    }
+}
+
+void AuroraMore::tryReminder()
+{
+    if (!reminderPending || busy || progress >= 0 || checking() || !canPresent()) return;
+    showDetails();
 }
 
 void AuroraMore::watchSessions(std::function<bool()> probe)
 {
     sessionProbe = std::move(probe);
-    connect(&idle, &QTimer::timeout, this, &AuroraMore::refreshBusy);
-    idle.setInterval(1500);
 }
 
 void AuroraMore::refreshBusy()
@@ -133,16 +191,15 @@ void AuroraMore::refreshBusy()
         busy = active;
         emit updateChanged();
     }
-    if (!busy && progress == 101)
-        handoff();
+    if (!busy && progress == 101) handoff();
+    else tryReminder();
+    if (!reminderPending && progress != 101 && (nativeAvailable || !updateAvailable())) idle.stop();
 }
 
 void AuroraMore::startChecks(const QByteArray &retryFullDigest, int initialDelayMs)
 {
     retryDigest = retryFullDigest;
-    connect(&periodic, &QTimer::timeout, this, [this] { checkUpdates(false); });
-    periodic.start(6 * 60 * 60 * 1000);
-    QTimer::singleShot(retryDigest.isEmpty() ? initialDelayMs : 0, this, [this] { checkUpdates(false); });
+    periodic.start(retryDigest.isEmpty() ? initialDelayMs : 0);
 }
 
 void AuroraMore::download(bool delta)
@@ -275,11 +332,9 @@ void AuroraMore::request(const QString &action)
 
     if (action == "openUpdate") {
         if (progress >= 0 || !updateAvailable()) return;
-        if (nativeAvailable && nativeUpdateCheck && nativeUpdateCheck()) return;
-        if (!latest.isEmpty()) {
-            refreshBusy();
-            emit showUpdateDetails();
-        }
+        reminderPending = false;
+        refreshBusy();
+        showDetails();
         return;
     }
     if (action == "installUpdate") {
@@ -311,6 +366,10 @@ void AuroraMore::checkUpdates(bool manual)
         return;
     if (manual && nativeUpdateCheck && nativeUpdateCheck())
         return;
+    if (manual && nativeBackgroundCheck) {
+        emit notice(QStringLiteral("正在检查更新，请稍后重试。"));
+        return;
+    }
     updateInProgress = true;
     emit checkingChanged();
     const auto version = parseVersion(currentVersion);
@@ -367,6 +426,7 @@ void AuroraMore::replyFinished()
     if (next.isEmpty()) {
         if (upToDate) {
             idle.stop();
+            reminderPending = false;
             latest.clear();
             notes.clear();
             patch = full = {};
@@ -378,12 +438,7 @@ void AuroraMore::replyFinished()
     const auto info = QJsonDocument::fromJson(response).object();
     const auto from = displayVersion(*version);
     const auto tag = info.value("tag_name").toString();
-    latest = next;
-    if (sessionProbe) {
-        idle.start();
-        refreshBusy();
-    }
-    notes = info.value("body").toString().trimmed().left(8192);
+    reminderPending = false;
     const auto asset = [&](const QString &name) -> Package {
         if (tag != next && tag != "v" + next && tag != "V" + next)
             return {};
@@ -402,7 +457,17 @@ void AuroraMore::replyFinished()
         }
         return {};
     };
-    full = asset(QStringLiteral("Aurora-%1-Setup.exe").arg(next));
+    const auto package = asset(QStringLiteral("Aurora-%1-Setup.exe").arg(next));
+    if (installer && package.digest.isEmpty()) {
+        return finish(QStringLiteral("该版本暂未提供可用的 Windows 安装包。"));
+    }
+    full = package;
+    latest = next;
+    notes = info.value("body").toString().trimmed().left(8192);
+    if (sessionProbe) {
+        idle.start();
+        refreshBusy();
+    }
     patch = asset(QStringLiteral("Aurora-%1-to-%2-Patch.exe").arg(from, next));
     const bool manual = interactive;
     const bool retry = !retryDigest.isEmpty();
@@ -415,7 +480,9 @@ void AuroraMore::replyFinished()
     else if (retry)
         emit notice(QStringLiteral("自动更新未完成，请重新检查版本。"));
     else if (manual)
-        emit showUpdateDetails();
+        showDetails();
+    else
+        scheduleReminder();
 }
 
 void AuroraMore::clearReply()

@@ -24,7 +24,7 @@ target_link_libraries(AuroraQtMoreTests PRIVATE Aurora::Shared Qt${QT_VERSION_MA
 
 enable_testing()
 add_test(NAME AuroraQtMoreTests COMMAND AuroraQtMoreTests)
-set_tests_properties(AuroraQtMoreTests PROPERTIES TIMEOUT 25)
+set_tests_properties(AuroraQtMoreTests PROPERTIES TIMEOUT 45)
 
 # This test needs an interactive Windows desktop and the native Qt renderer.
 if(WIN32 AND QT_VERSION_MAJOR EQUAL 6)

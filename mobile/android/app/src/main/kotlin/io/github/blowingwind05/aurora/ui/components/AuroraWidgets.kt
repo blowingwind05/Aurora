@@ -353,6 +353,8 @@ fun AuroraSettingRow(
     minHeight: Dp = 44.dp,
     labelColor: androidx.compose.ui.graphics.Color = AuroraColors.Ink,
     loading: Boolean = false,
+    valueColor: androidx.compose.ui.graphics.Color = AuroraColors.Muted,
+    valueFontSize: TextUnit = 13.sp,
     onClick: () -> Unit,
 ) {
     val textColor = when {
@@ -388,8 +390,8 @@ fun AuroraSettingRow(
         if (valueText != null) {
             Text(
                 text = valueText,
-                color = AuroraColors.Muted,
-                fontSize = 13.sp,
+                color = valueColor,
+                fontSize = valueFontSize,
             )
         }
         if (showChevron) {

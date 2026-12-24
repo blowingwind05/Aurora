@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.blowingwind05.aurora.model.AuroraDevice
 import io.github.blowingwind05.aurora.model.AuroraUiState
 import io.github.blowingwind05.aurora.model.BottomTab
@@ -63,6 +65,7 @@ import io.github.blowingwind05.aurora.ui.screens.AuroraFileScreen
 import io.github.blowingwind05.aurora.ui.screens.AuroraPortForwardScreen
 import io.github.blowingwind05.aurora.ui.screens.AuroraSheetHost
 import io.github.blowingwind05.aurora.ui.screens.AuroraStreamScreen
+import io.github.blowingwind05.aurora.ui.screens.AuroraUpdateSheet
 import io.github.blowingwind05.aurora.ui.screens.LandscapeStreamOrientation
 import io.github.blowingwind05.aurora.ui.screens.ConnectionStatus
 import io.github.blowingwind05.aurora.ui.screens.AuroraTerminalScreen
@@ -79,6 +82,7 @@ fun AuroraAppRoot(
     vm: AuroraMobileViewModel = viewModel(),
 ) {
     val state by vm.uiState.collectAsState()
+    val update by vm.updates.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val view = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.SideEffect { vm.streamEngine.outputDisplay = view.display }
@@ -203,6 +207,7 @@ fun AuroraAppRoot(
                         MobileView.Devices -> DevicesPage(
                             state = state,
                             covers = vm.deviceCovers.collectAsState().value,
+                            onOpenUpdate = if (update.version.isNotBlank()) vm.updates::open else null,
                             onRefresh = vm::refreshDevices,
                             onLoginTailscale = vm::signInTailscale,
                             onConnectDevice = { dev ->
@@ -284,7 +289,10 @@ fun AuroraAppRoot(
                                 vm.setDefaultInputMode(next)
                             },
                             onToggleHwLowLatency = vm::setLowLatencyHwDecode,
-                            onCheckUpdate = vm::checkUpdates,
+                            updateVersion = update.version,
+                            onCheckUpdate = {
+                                if (update.version.isBlank()) vm.checkUpdates() else vm.updates.open()
+                            },
                             onOpenUrl = openExternalUrl,
                             onOpenFeedback = { vm.openSheet(SheetKind.Feedback) },
                         )
@@ -403,7 +411,18 @@ fun AuroraAppRoot(
         )
 
         val toastText = state.toastMessage
-        if (!toastText.isNullOrBlank()) {
+        if (update.visible && update.version.isNotBlank() && !showingStream && pending == null && state.activeSheet == null) {
+            androidx.compose.runtime.LaunchedEffect(update.version) { vm.updates.presented(update.version) }
+            val activity = LocalActivity.current
+            AuroraUpdateSheet(
+                update = update,
+                message = toastText,
+                onDismiss = vm.updates::dismiss,
+                onDownload = vm.updates::download,
+                onCancel = vm.updates::cancel,
+                onInstall = { activity?.let { vm.updates.install(it) } },
+            )
+        } else if (!toastText.isNullOrBlank()) {
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             AuroraToastPill(
                 message = toastText,

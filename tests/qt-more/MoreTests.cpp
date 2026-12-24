@@ -705,7 +705,89 @@ private slots:
         QCOMPARE(more.updateProgress(), -1);
     }
 
-    void automaticDiscoveryDoesNotOpenOrDownload()
+    void automaticReminderOncePerVersion()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("updates.ini");
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            OfflineNetwork network;
+            AuroraMore more(network, fakeOpen);
+            more.setApplicationVersion("0.8.1");
+            bool foreground = false;
+            more.setReminderContext(path, [&] { return foreground; });
+            QSignalSpy details(&more, &AuroraMore::showUpdateDetails);
+            more.startChecks({}, 0);
+            QTRY_COMPARE(network.requests, 1);
+            network.reply->push(releaseWithFiles());
+            network.reply->complete(200);
+            QVERIFY(more.updateAvailable());
+            QCOMPARE(details.count(), 0);
+            foreground = true;
+            if (attempt == 0) QTRY_COMPARE(details.count(), 1);
+            else QTest::qWait(1700);
+            QCOMPARE(details.count(), attempt == 0 ? 1 : 0);
+            more.request("openUpdate");
+            QCOMPARE(details.count(), attempt == 0 ? 2 : 1);
+            QCOMPARE(network.requests, 1);
+            more.request("checkUpdates");
+            network.reply->push(releaseWithFiles());
+            network.reply->complete(200);
+            QCOMPARE(details.count(), attempt == 0 ? 3 : 2);
+        }
+    }
+
+    void nativeBadgeAndIdleReminder()
+    {
+        QTemporaryDir dir;
+        OfflineNetwork network;
+        AuroraMore more(network, fakeOpen);
+        more.setApplicationVersion("0.8.1");
+        bool busy = true;
+        more.watchSessions([&] { return busy; });
+        more.setReminderContext(dir.filePath("updates.ini"), [] { return true; });
+        static int probes, opened;
+        probes = opened = 0;
+        more.setNativeUpdateCheck([] { ++opened; return true; }, [] { ++probes; return true; });
+        more.startChecks({}, 0);
+        QTest::qWait(50);
+        QCOMPARE(probes, 0);
+        busy = false;
+        QTRY_COMPARE_WITH_TIMEOUT(probes, 1, 6200);
+        QCOMPARE(network.requests, 0);
+        busy = true;
+        more.nativeUpdateAvailable("0.8.2");
+        QVERIFY(more.updateAvailable());
+        QCOMPARE(opened, 0);
+        busy = false;
+        QTRY_COMPARE(opened, 1);
+        more.nativeUpdateAvailable("0.8.2", true);
+        more.nativeUpdateAvailable("0.8.2");
+        QCOMPARE(opened, 1);
+        more.request("openUpdate");
+        QCOMPARE(opened, 2);
+        more.nativeUpdateAvailable("0.8.3");
+        QCOMPARE(opened, 3);
+        more.nativeUpdateAvailable({});
+        QVERIFY(!more.updateAvailable());
+    }
+
+    void installedClientIgnoresMissingInstaller()
+    {
+        OfflineNetwork network;
+        AuroraMore more(network, fakeOpen);
+        more.setApplicationVersion("0.8.1");
+        more.setInstaller([](const QString &, const QByteArray &, const QByteArray &) { return false; });
+        QSignalSpy details(&more, &AuroraMore::showUpdateDetails);
+        more.startChecks({}, 0);
+        QTRY_COMPARE(network.requests, 1);
+        network.reply->push(release("v0.8.2"));
+        network.reply->complete(200);
+        QVERIFY(!more.updateAvailable());
+        QVERIFY(details.isEmpty());
+    }
+
+    void withoutReminderContextDiscoveryOnlySetsBadge()
     {
         OfflineNetwork network;
         AuroraMore more(network, fakeOpen);

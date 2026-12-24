@@ -272,16 +272,21 @@ int main(int argc, char *argv[])
         bridge.installApplicationMenu();
         desktop.start(QFileInfo(packagedEntry).isFile());
         more.watchSessions([&desktop] { return desktop.updateBusy(); });
+        more.setReminderContext(QDir(directory).filePath("updates.ini"), [window] {
+            return window->isVisible() && window->isActive() && window->visibility() != QWindow::Minimized &&
+                   !QApplication::activeModalWidget() && !QApplication::activePopupWidget();
+        });
 #ifdef Q_OS_WIN
         startWindowsUpdates(more, desktop);
 #endif
 #ifdef Q_OS_MACOS
         if (QGuiApplication::platformName() == QLatin1String("cocoa")) {
             if (startMacUpdater([&desktop] { return desktop.updateBusy(); },
-                                [&more] { more.nativeUpdateAvailable(); }))
-                more.setNativeUpdateCheck(&checkMacUpdates);
-            else
-                more.startChecks();
+                                [&more](const QString &version, bool presented) {
+                                    more.nativeUpdateAvailable(version, presented);
+                                }))
+                more.setNativeUpdateCheck(&checkMacUpdates, &checkMacUpdatesInBackground);
+            more.startChecks();
         }
 #endif
     }

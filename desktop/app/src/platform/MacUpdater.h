@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include <QString>
 #include <functional>
 
 // GUI thread only. Supply both hooks for the lifetime of the application.
-bool startMacUpdater(std::function<bool()> busy = {}, std::function<void()> available = {});
+// available(version, detailsSeen): true marks this version as seen. A later false
+// is a discovery event only and must not reset the caller's reminder history.
+// An empty version clears the badge. Failed probes leave it alone.
+bool startMacUpdater(std::function<bool()> busy = {}, std::function<void(QString, bool)> available = {});
+bool checkMacUpdatesInBackground();
+// Opens or focuses Sparkle. A click during a probe is queued until it finishes.
 bool checkMacUpdates();

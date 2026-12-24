@@ -4,12 +4,23 @@
 #import <Foundation/Foundation.h>
 #include <QCoreApplication>
 #include <QTimer>
+#include <optional>
 #include <utility>
 
 // Load the packaged framework lazily so source-built development binaries can
 // still run without a separately installed Sparkle SDK.
 @protocol AuroraSparkleUpdater <NSObject>
+@property(nonatomic) BOOL automaticallyChecksForUpdates;
+@property(nonatomic) BOOL automaticallyDownloadsUpdates;
+@property(nonatomic, readonly) BOOL sessionInProgress;
+@property(nonatomic, readonly) BOOL canCheckForUpdates;
 - (BOOL)startUpdater:(NSError **)error;
+- (void)checkForUpdateInformation;
+@end
+
+@protocol AuroraSparkleItem <NSObject>
+@property(nonatomic, readonly) NSString *displayVersionString;
+@property(nonatomic, readonly) NSString *versionString;
 @end
 
 @protocol AuroraSparkleController <NSObject>
@@ -20,28 +31,63 @@
 - (void)checkForUpdates:(id)sender;
 @end
 
-// SPUStandardUserDriverDelegate and SPUUpdaterDelegate, Sparkle 2.11.
+static QString updateVersion(id<AuroraSparkleItem> item)
+{
+    QString version = QString::fromNSString(item.displayVersionString).trimmed();
+    return version.isEmpty() ? QString::fromNSString(item.versionString).trimmed() : version;
+}
+
+// SPUUpdaterDelegate and SPUStandardUserDriverDelegate, Sparkle 2.11.
 @interface AuroraUpdateDelegate : NSObject {
 @public
     std::function<bool()> busy;
-    std::function<void()> available;
+    std::function<void(QString, bool)> available;
+    bool probing;
+    bool detailsRequested;
+    std::optional<QString> result;
 }
 @end
 
 @implementation AuroraUpdateDelegate
-- (BOOL)supportsGentleScheduledUpdateReminders { return YES; }
-
-- (BOOL)standardUserDriverShouldHandleShowingScheduledUpdate:(id)item
-                                        andInImmediateFocus:(BOOL)focus
+- (void)updater:(id)updater didFindValidUpdate:(id<AuroraSparkleItem>)item
 {
-    return NO;
+    if (!probing)
+        return;
+    const QString version = updateVersion(item);
+    if (!version.isEmpty())
+        result = version;
 }
 
-- (void)standardUserDriverWillHandleShowingUpdate:(BOOL)handled
-                                       forUpdate:(id)item state:(id)state
+// Covers manual checks too. Sparkle sends this when the alert gets attention
+// or the user responds, including Remind Me Later. Keep the badge clickable.
+- (void)standardUserDriverDidReceiveUserAttentionForUpdate:(id<AuroraSparkleItem>)item
 {
-    if (!handled)
-        available();
+    const QString version = updateVersion(item);
+    if (!version.isEmpty())
+        available(version, true);
+}
+
+- (void)updaterDidNotFindUpdate:(id)updater error:(NSError *)error
+{
+    if (probing)
+        result = QString();
+    else
+        available(QString(), false);
+}
+
+- (void)updater:(id)updater didFinishUpdateCycleForUpdateCheck:(NSInteger)check
+          error:(NSError *)error
+{
+    if (!probing)
+        return;
+    // Sparkle has released the session now. Qt may request details synchronously.
+    probing = false;
+    const auto version = std::exchange(result, std::nullopt);
+    const bool showDetails = std::exchange(detailsRequested, false);
+    if (version)
+        available(*version, false);
+    if (showDetails)
+        checkMacUpdates();
 }
 
 // A veto in updaterShouldRelaunchApplication would abort the installation
@@ -72,7 +118,7 @@ AuroraUpdateDelegate *delegate = nil;
 id<AuroraSparkleController> controller = nil;
 }
 
-bool startMacUpdater(std::function<bool()> busy, std::function<void()> available)
+bool startMacUpdater(std::function<bool()> busy, std::function<void(QString, bool)> available)
 {
     @autoreleasepool {
         if (controller)
@@ -102,6 +148,9 @@ bool startMacUpdater(std::function<bool()> busy, std::function<void()> available
         hooks->available = std::move(available);
         id<AuroraSparkleController> candidate =
             [[updaterClass alloc] initWithStartingUpdater:NO updaterDelegate:hooks userDriverDelegate:hooks];
+        // Override any persisted automatic preferences from older builds before startup.
+        candidate.updater.automaticallyChecksForUpdates = NO;
+        candidate.updater.automaticallyDownloadsUpdates = NO;
         if (![candidate.updater startUpdater:&error]) {
             NSLog(@"Could not start Sparkle: %@", error.localizedDescription);
             return false;
@@ -112,10 +161,29 @@ bool startMacUpdater(std::function<bool()> busy, std::function<void()> available
     }
 }
 
+bool checkMacUpdatesInBackground()
+{
+    @autoreleasepool {
+        if (!controller || delegate->probing || controller.updater.sessionInProgress || delegate->busy())
+            return false;
+        // Scheduled checks can present UI or leave a gentle reminder session open.
+        delegate->probing = true;
+        [controller.updater checkForUpdateInformation];
+        return true;
+    }
+}
+
 bool checkMacUpdates()
 {
     @autoreleasepool {
         if (!controller)
+            return false;
+        if (delegate->probing) {
+            delegate->detailsRequested = true;
+            return true;
+        }
+        // An active standard driver can bring an existing dialog back into focus.
+        if (!controller.updater.canCheckForUpdates)
             return false;
         [controller checkForUpdates:nil];
         return true;

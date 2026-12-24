@@ -60,7 +60,8 @@ import io.github.blowingwind05.aurora.media.VideoFormat
 import io.github.blowingwind05.aurora.model.VkPlanPreset
 import io.github.blowingwind05.aurora.model.WallpaperChoice
 import io.github.blowingwind05.aurora.network.AuroraTailnetClient
-import io.github.blowingwind05.aurora.network.AuroraUpdateChecker
+import io.github.blowingwind05.aurora.update.AndroidUpdateController
+import kotlinx.coroutines.flow.map
 import io.github.blowingwind05.aurora.protocol.AuroraAgentClient
 import io.github.blowingwind05.aurora.protocol.AuroraIdentityStore
 import io.github.blowingwind05.aurora.protocol.AuroraProtocolClient
@@ -190,6 +191,13 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             homePrefs.edit().putString("home", next.preview?.encode()).apply()
     }
     val uiState: StateFlow<AuroraUiState> = _uiState.asStateFlow()
+
+    val updates = AndroidUpdateController(
+        application, viewModelScope,
+        uiState.map { it.activeSession != null || it.connectingDesktop != null },
+        checking = { active -> _uiState.update { it.copy(checkingUpdate = active) } },
+        notify = { showToast(it) },
+    )
 
     class DeviceCover(
         private val account: AccountProfile, private val source: AuroraDevice, val bitmap: Bitmap,
@@ -860,6 +868,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     // =========================================================================
 
     fun onAppResumed() {
+        updates.resume()
         resumed = true
         refreshClipboard()
         observeAccount()
@@ -874,6 +883,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun onAppPaused() {
+        updates.pause()
         onStreamWindowFocus(false)
         coverJob?.cancel()
         resumed = false
@@ -1139,18 +1149,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update { it.copy(lowLatencyHwDecode = enabled) }
     }
 
-    fun checkUpdates() {
-        if (_uiState.value.checkingUpdate) return
-        _uiState.update { it.copy(checkingUpdate = true) }
-        viewModelScope.launch {
-            val message = try {
-                AuroraUpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)
-            } finally {
-                _uiState.update { it.copy(checkingUpdate = false) }
-            }
-            showToast(message)
-        }
-    }
+    fun checkUpdates() = updates.check()
 
     fun updateHostVideoConfig(
         source: ActiveStreamSession,
@@ -3156,6 +3155,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     }
 
     override fun onCleared() {
+        updates.cancel()
         retireDesktopKeyboard()
         cancelRoutes()
         stopClipboard()

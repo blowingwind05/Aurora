@@ -10,7 +10,7 @@ import Foundation
 public enum AuroraUpdateChecker {
 
     public static let latestReleaseURL = "https://api.github.com/repos/blowingwind05/Aurora/releases/latest"
-    public static let fallbackAppVersion = "0.8.0"
+    public static let fallbackAppVersion = "0.8.1"
     public static let responseLimit = 1024 * 1024
     public static let timeoutSeconds: TimeInterval = 8.0
 

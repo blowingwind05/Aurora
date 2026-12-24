@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/AuroraMore.h"
 #include "desktop/NativeDesktop.h"
+#include "WindowsUpdateCleanup.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
-#include <QRegularExpression>
 #include <QSettings>
 #include <qt_windows.h>
 
@@ -38,13 +38,8 @@ void startWindowsUpdates(AuroraMore &more, NativeDesktop &desktop)
     qunsetenv("AURORA_UPDATE_RESULT");
     qunsetenv("AURORA_UPDATE_FULL");
     qunsetenv("AURORA_UPDATE_STAGE");
-    const QFileInfo folder(stage);
-    if (!result.isEmpty() && folder.absolutePath() == QDir::tempPath() &&
-        QRegularExpression("^Aurora-update-[a-zA-Z0-9]{6}$").match(folder.fileName()).hasMatch() &&
-        !folder.isSymLink() && folder.canonicalFilePath() == folder.absoluteFilePath()) {
-        QFile::remove(stage + "/Restart.exe");
-        QDir().rmdir(stage);
-    }
+    if (!result.isEmpty())
+        Aurora::cleanupUpdateStage(stage);
     const auto root = QCoreApplication::applicationDirPath();
     QSettings pending(QSettings::IniFormat, QSettings::UserScope, "Aurora", "update");
     const auto previous = pending.value("full").toByteArray();

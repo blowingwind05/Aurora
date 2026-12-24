@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
         )
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                launch { viewModel.updates.receiveResults(this@MainActivity) }
                 viewModel.uiState.map { it.browserLoginUrl }.filterNotNull().collect { url ->
                     TraceLog.event("login", "open_browser")
                     viewModel.consumeBrowserLoginUrl()

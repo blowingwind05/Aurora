@@ -4,13 +4,86 @@ package io.github.blowingwind05.aurora
 import com.sun.net.httpserver.HttpServer
 import io.github.blowingwind05.aurora.network.AuroraUpdateChecker
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class AuroraUpdateCheckerTest {
+
+    @Test
+    fun query_validatesReleaseInOneRequestAndSupportsCaching() = runBlocking {
+        val name = "Aurora-Android-0.8.1.apk"
+        val url = "https://github.com/blowingwind05/Aurora/releases/download/v0.8.1/$name"
+        val hash = "Ab09".repeat(16)
+        val apk = """{"name":"$name","browser_download_url":"$url","size":12345,"digest":"sha256:$hash"}"""
+        fun release(assets: String) = """
+            {"draft":false,"prerelease":false,"tag_name":"v0.8.1",
+             "body":"## 更新\n- **修复** [连接](https://example.org)\n> `版本` ~~旧~~",
+             "assets":[$assets]}
+        """.trimIndent()
+        val requests = AtomicInteger()
+        val response = AtomicReference<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/latest") { ex ->
+            requests.incrementAndGet()
+            val body = response.get().toByteArray()
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            suspend fun query(json: String, current: String = "0.8.0"): AuroraUpdateChecker.UpdateResult {
+                response.set(json)
+                val before = requests.get()
+                val result = AuroraUpdateChecker.query(current, "http://127.0.0.1:${server.address.port}/latest")
+                assertEquals(before + 1, requests.get())
+                return result
+            }
+            val temp = apk.replace(".apk", "-debug.apk")
+            val result = query(release("$temp,$apk"))
+            assertEquals("发现新版本 0.8.1。", result.message)
+            val info = requireNotNull(result.release)
+            assertEquals(AuroraUpdateChecker.ReleaseInfo(
+                "0.8.1", "更新\n修复 连接\n版本 旧", 12345L, url, hash.lowercase(),
+            ), info)
+            assertEquals(info, Json.decodeFromString<AuroraUpdateChecker.ReleaseInfo>(Json.encodeToString(info)))
+            for ((assets, reason) in listOf(
+                "" to "正式版", temp to "正式版", "$apk,$apk" to "正式版",
+                apk.replace("0.8.1.apk", "0.8.2.apk") to "正式版",
+                apk.replace("https:", "http:") to "地址",
+                apk.replace("github.com", "github.com.example.org") to "地址",
+                apk.replace("blowingwind05", "another") to "地址",
+                apk.replace("v0.8.1/", "v0.8.0/") to "地址",
+                apk.replace(url, "$url?redirect=1") to "地址",
+                apk.replace("sha256:", "sha1:") to "SHA-256",
+                apk.replace(hash, hash.drop(1)) to "SHA-256",
+                apk.replace(hash, "g".repeat(64)) to "SHA-256",
+                apk.replace("digest", "missing") to "SHA-256",
+                apk.replace("12345", "0") to "大小",
+                apk.replace("12345", "-1") to "大小",
+                apk.replace("12345", "1.5") to "大小",
+                apk.replace("12345", "\"12345\"") to "大小",
+                apk.replace("12345", "9223372036854775808") to "大小",
+            )) {
+                val error = query(release(assets))
+                assertNull(error.release)
+                assertTrue(error.message, error.message.contains(reason))
+            }
+            for (flag in listOf("draft", "prerelease")) {
+                val blocked = query(release(apk).replace("\"$flag\":false", "\"$flag\":true"))
+                assertEquals(AuroraUpdateChecker.UpdateResult(AuroraUpdateChecker.NO_STABLE_RELEASE), blocked)
+            }
+            assertEquals(AuroraUpdateChecker.UpdateResult(AuroraUpdateChecker.UP_TO_DATE), query(release(""), "0.8.1"))
+            assertNull(query(release(apk), "0.8.2").release)
+        } finally {
+            server.stop(0)
+        }
+    }
 
     private fun releaseJson(tag: String): ByteArray =
         """{"draft":false,"prerelease":false,"tag_name":"$tag"}""".toByteArray(Charsets.UTF_8)

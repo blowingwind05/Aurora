@@ -101,9 +101,20 @@ fun DevicesPage(
     onOpenDeviceMore: (AuroraDevice) -> Unit,
     onLoginTailscale: (() -> Unit)? = null,
     covers: Map<String, DeviceCover> = emptyMap(),
+    onOpenUpdate: (() -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxWidth()) {
         PageHeader("我的设备") {
+            if (onOpenUpdate != null) {
+                Box(
+                    Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))
+                        .semantics { contentDescription = "查看更新" }
+                        .clickable(role = Role.Button, onClick = onOpenUpdate),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AuroraIcon(AuroraIconKind.Update, AuroraColors.Blue, size = 23.dp)
+                }
+            }
             SpinningRefreshButton(state.devicesRefreshing, "刷新设备列表", onRefresh)
         }
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -480,6 +491,7 @@ fun MorePage(
     onCheckUpdate: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onOpenFeedback: () -> Unit,
+    updateVersion: String = "",
 ) {
     Column(Modifier.fillMaxWidth()) {
         val (exporting, exportLogs) = io.github.blowingwind05.aurora.ui.rememberLogExporter()
@@ -490,6 +502,7 @@ fun MorePage(
             }
             AuroraSettingRow(
                 if (state.checkingUpdate) "正在检查…" else "检查更新", leadingIcon = AuroraIconKind.Refresh,
+                valueText = updateVersion.takeIf { it.isNotBlank() }, valueColor = AuroraColors.Blue, valueFontSize = 14.sp,
                 enabled = !state.checkingUpdate, loading = state.checkingUpdate, minHeight = 51.dp, onClick = onCheckUpdate,
             )
             AuroraSettingRow("导出日志", leadingIcon = AuroraIconKind.FileDown, enabled = !exporting,
