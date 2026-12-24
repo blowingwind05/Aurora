@@ -161,5 +161,7 @@ class MobilePreferencesTest {
         assertEquals(TouchInputMode.Touchpad, TouchInputMode.fromLabel("触控指针"))
         assertEquals(8, WallpaperChoice.BuiltInPresets.distinctBy { it.id }.size)
         assertFalse(WallpaperChoice.Default in WallpaperChoice.BuiltInPresets)
+        assertEquals(listOf("aurora-gradient", "aurora-black", "aurora-gradient-icon", "aurora-black-icon", "aurora-gradient-caps", "aurora-black-caps", "aurora-paper", "aurora-blue"), WallpaperChoice.Screensavers.map { it.id })
+        assertFalse(WallpaperChoice.Screensavers.any { cover -> WallpaperChoice.BuiltInPresets.any { it.id == cover.id } })
     }
 }

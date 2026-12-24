@@ -147,7 +147,7 @@ Window {
         color: Aurora.AuroraTheme.clear
         title: qsTr("设置隐私屏保")
         width: Math.min(686, window.width - 24)
-        height: Math.min(520, window.height - 24)
+        height: Math.min(editor.implicitHeight, window.height - 24)
         x: window.x + (window.width - width) / 2
         y: window.y + (window.height - height) / 2
 

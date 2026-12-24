@@ -39,6 +39,10 @@ Item {
         function click(name) {
             var button = control(name)
             verify(button.enabled && button.visible, name + " is available")
+            if (name.indexOf("privacyPreset:") === 0)
+                button.forceActiveFocus(Qt.TabFocusReason)
+            if (name === "privacyEditorImport")
+                control("privacyEditorScroll").contentY = 0
             mouseClick(button)
         }
 
@@ -50,16 +54,16 @@ Item {
             editor.disabledReason = ""
             editor.width = 686
             editor.height = 460
-            editor.beginEdit("书房主机", preset("forest-path"), preset("mountain-valley"))
+            editor.beginEdit("书房主机", preset("aurora-black"), preset("aurora-gradient"))
             tryCompare(control("privacyEditorPreview"), "ready", true)
         }
 
         function test_presetsAndDraft() {
-            var expected = ["aurora-gradient", "mountain-valley", "forest-path", "blossom-grove",
-                            "ginkgo-lakeside", "baikal-piano", "baikal-accordion", "sunflower-field", "sunset-sky"]
+            verify(!editor.normalizeStyle(preset("mountain-valley")))
+            var expected = ["aurora-gradient", "aurora-black", "aurora-gradient-icon", "aurora-black-icon", "aurora-gradient-caps", "aurora-black-caps", "aurora-paper", "aurora-blue"]
             compare(editor.presets.length, expected.length)
             compare(control("privacyEditorDevice").text, "被控设备 · 书房主机")
-            compare(editor.savedId, "forest-path")
+            compare(editor.savedId, "aurora-black")
             compare(editor.draft.id, editor.savedId)
             verify(!control("privacyEditorSave").enabled)
             for (var i = 0; i < expected.length; ++i) {
@@ -70,15 +74,15 @@ Item {
                 verify(String(editor.presetUrl(id)).endsWith("/Wallpapers/" + id + ".webp"))
             }
 
-            click("privacyPreset:blossom-grove")
-            compare(editor.draft.id, "blossom-grove")
-            verify(control("privacyPreset:blossom-grove").selected)
-            verify(!control("privacyPreset:forest-path").selected)
+            click("privacyPreset:aurora-blue")
+            compare(editor.draft.id, "aurora-blue")
+            verify(control("privacyPreset:aurora-blue").selected)
+            verify(!control("privacyPreset:aurora-black").selected)
             click("privacyEditorReset")
-            compare(editor.draft.id, "mountain-valley")
-            compare(editor.savedId, "forest-path")
+            compare(editor.draft.id, "aurora-gradient")
+            compare(editor.savedId, "aurora-black")
             compare(saves.count, 0)
-            click("privacyPreset:forest-path")
+            click("privacyPreset:aurora-black")
             verify(!editor.dirty)
             verify(!control("privacyEditorSave").enabled)
         }
@@ -90,7 +94,7 @@ Item {
             compare(imports.count, 1)
             var id = imports.signalArguments[0][0]
             verify(editor.provideImport(id, custom("untrusted", "https://example.invalid/picture.webp")))
-            compare(editor.draft.id, "forest-path")
+            compare(editor.draft.id, "aurora-black")
             verify(control("privacyEditorImportFeedback").text.length > 0)
 
             click("privacyEditorImport")
@@ -98,22 +102,22 @@ Item {
             ignoreWarning(/QML (?:QQuick)?Image: Cannot open: .*\/Wallpapers\/missing\.webp$/)
             verify(editor.provideImport(id, custom("bad", Aurora.AuroraTheme.desktopAsset("Wallpapers/missing.webp"))))
             tryVerify(function() { return control("privacyEditorImportFeedback").text.indexOf("无法预览") >= 0 })
-            compare(editor.draft.id, "forest-path")
+            compare(editor.draft.id, "aurora-black")
 
             click("privacyEditorImport")
             id = imports.signalArguments[2][0]
-            verify(editor.provideImport(id, custom("custom-a", editor.presetUrl("ginkgo-lakeside"))))
+            verify(editor.provideImport(id, custom("custom-a", editor.presetUrl("aurora-paper"))))
             tryCompare(control("privacyEditorDraftName"), "text", "本机图片.webp")
             tryCompare(control("privacyEditorPreview"), "ready", true)
             compare(editor.draft.id, "custom-a")
-            compare(editor.savedId, "forest-path")
+            compare(editor.savedId, "aurora-black")
             compare(saves.count, 0)
 
             click("privacyEditorImport")
             id = imports.signalArguments[3][0]
-            editor.beginEdit("卧室主机", preset("sunset-sky"), preset("mountain-valley"))
-            verify(!editor.provideImport(id, custom("stale", editor.presetUrl("ginkgo-lakeside"))))
-            compare(editor.draft.id, "sunset-sky")
+            editor.beginEdit("卧室主机", preset("aurora-paper"), preset("aurora-gradient"))
+            verify(!editor.provideImport(id, custom("stale", editor.presetUrl("aurora-paper"))))
+            compare(editor.draft.id, "aurora-paper")
         }
 
         function test_localPreviewAndClose() {
@@ -129,18 +133,18 @@ Item {
             editor.focusEditor()
             keyClick(Qt.Key_Escape)
             compare(closes.count, 1)
-            compare(editor.savedId, "forest-path")
+            compare(editor.savedId, "aurora-black")
         }
 
         function test_saveTransitionsAndConfirmation() {
-            click("privacyPreset:baikal-piano")
+            click("privacyPreset:aurora-blue")
             tryVerify(function() { return control("privacyEditorSave").enabled })
             click("privacyEditorSave")
             compare(saves.count, 1)
             var id = saves.signalArguments[0][0]
-            compare(saves.signalArguments[0][1].id, "baikal-piano")
+            compare(saves.signalArguments[0][1].id, "aurora-blue")
             compare(editor.saveState, Stream.PrivacyScreensaverEditor.Saving)
-            compare(editor.savedId, "forest-path")
+            compare(editor.savedId, "aurora-black")
             verify(!control("privacyEditorClose").enabled)
             verify(!control("privacyEditorImport").enabled)
             editor.requestSave()
@@ -148,8 +152,8 @@ Item {
             verify(editor.completeSave(id, Stream.PrivacyScreensaverEditor.Failed, "保存失败"))
             compare(control("privacyEditorStatus").text, "保存失败")
             compare(control("privacyEditorSave").text, "重试保存")
-            compare(editor.savedId, "forest-path")
-            compare(editor.draft.id, "baikal-piano")
+            compare(editor.savedId, "aurora-black")
+            compare(editor.draft.id, "aurora-blue")
 
             click("privacyEditorSave")
             var retryId = saves.signalArguments[1][0]
@@ -159,27 +163,27 @@ Item {
             compare(control("privacyEditorStatus").text, "保存结果待确认")
             verify(control("privacyEditorClose").enabled)
             verify(!control("privacyEditorSave").enabled)
-            click("privacyPreset:baikal-accordion")
-            verify(editor.reconcileSaved(retryId, preset("baikal-piano")))
-            compare(editor.savedId, "baikal-piano")
-            compare(editor.draft.id, "baikal-accordion")
+            click("privacyPreset:aurora-paper")
+            verify(editor.reconcileSaved(retryId, preset("aurora-blue")))
+            compare(editor.savedId, "aurora-blue")
+            compare(editor.draft.id, "aurora-paper")
             compare(control("privacyEditorStatus").text, "已保存到 书房主机")
             verify(editor.dirty)
         }
 
         function test_saveKeepsHostApplicationFeedback() {
-            click("privacyPreset:baikal-piano")
+            click("privacyPreset:aurora-blue")
             tryVerify(function() { return control("privacyEditorSave").enabled })
             click("privacyEditorSave")
             const id = saves.signalArguments[0][0]
             const message = "样式已保存，正在更新当前屏保。"
             verify(editor.completeSave(id, Stream.PrivacyScreensaverEditor.Succeeded, message))
             compare(control("privacyEditorStatus").text, message)
-            compare(editor.savedId, "baikal-piano")
+            compare(editor.savedId, "aurora-blue")
         }
 
         function test_importAndSaveFailuresExpire() {
-            click("privacyPreset:baikal-piano")
+            click("privacyPreset:aurora-blue")
             tryVerify(function() { return control("privacyEditorSave").enabled })
             click("privacyEditorImport")
             verify(editor.finishImport(imports.signalArguments[0][0], "无法读取这张图片。"))
@@ -197,7 +201,7 @@ Item {
         function test_importSavedWithCanonicalId() {
             click("privacyEditorImport")
             var token = imports.signalArguments[0][0]
-            var source = editor.presetUrl("sunflower-field")
+            var source = editor.presetUrl("aurora-blue")
             verify(editor.provideImport(token, custom("local-id", source)))
             tryVerify(function() { return control("privacyEditorSave").enabled })
             click("privacyEditorSave")
@@ -216,7 +220,7 @@ Item {
             editor.width = 386
             editor.height = 320
             var scroller = control("privacyEditorScroll")
-            var card = control("privacyPreset:sunset-sky")
+            var card = control("privacyPreset:aurora-paper")
             card.forceActiveFocus(Qt.TabFocusReason)
             tryVerify(function() { return scroller.contentY > 0 })
             scroller.contentY = Math.floor((scroller.contentHeight - scroller.height) * 0.62)
@@ -228,15 +232,15 @@ Item {
         }
 
         function test_discardUnsubmittedAndIgnoreLateSave() {
-            click("privacyPreset:mountain-valley")
+            click("privacyPreset:aurora-gradient")
             tryVerify(function() { return control("privacyEditorSave").enabled })
             click("privacyEditorSave")
             var id = saves.signalArguments[0][0]
             editor.endEdit()
-            editor.beginEdit("卧室主机", preset("baikal-accordion"), preset("mountain-valley"), preset("sunflower-field"))
+            editor.beginEdit("卧室主机", preset("aurora-paper"), preset("aurora-gradient"), preset("aurora-blue"))
             verify(!editor.completeSave(id, Stream.PrivacyScreensaverEditor.Succeeded))
-            compare(editor.savedId, "baikal-accordion")
-            compare(editor.draft.id, "sunflower-field")
+            compare(editor.savedId, "aurora-paper")
+            compare(editor.draft.id, "aurora-blue")
             compare(control("privacyEditorDevice").text, "被控设备 · 卧室主机")
         }
 
@@ -246,7 +250,7 @@ Item {
             editor.available = false
             editor.disabledReason = "被控端暂不支持自定义屏保。"
             compare(control("privacyEditorStatus").text, editor.disabledReason)
-            verify(!control("privacyPreset:mountain-valley").enabled)
+            verify(!control("privacyPreset:aurora-gradient").enabled)
             verify(!control("privacyEditorImport").enabled)
             verify(!control("privacyEditorReset").enabled)
             verify(!control("privacyEditorSave").enabled)

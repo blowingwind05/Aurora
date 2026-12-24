@@ -610,7 +610,7 @@ public struct WallpaperChoice: Identifiable, Equatable, Sendable {
         self.customImageData = customImageData
     }
 
-    public static let auroraDefault = WallpaperChoice(id: "aurora-gradient", title: "Aurora 默认")
+    public static let auroraDefault = WallpaperChoice(id: "aurora-default", title: "Aurora 默认")
     public static let builtInPresets: [WallpaperChoice] = [
         WallpaperChoice(id: "mountain-valley", title: "教会山极光"),
         WallpaperChoice(id: "forest-path", title: "祇园夜巷"),
@@ -620,6 +620,16 @@ public struct WallpaperChoice: Identifiable, Equatable, Sendable {
         WallpaperChoice(id: "baikal-accordion", title: "新天鹅堡"),
         WallpaperChoice(id: "sunflower-field", title: "巴黎街头"),
         WallpaperChoice(id: "sunset-sky", title: "圆光寺庭院"),
+    ]
+    public static let screensavers: [WallpaperChoice] = [
+        WallpaperChoice(id: "aurora-gradient", title: "极光蓝 · A"),
+        WallpaperChoice(id: "aurora-black", title: "纯黑 · A"),
+        WallpaperChoice(id: "aurora-gradient-icon", title: "极光蓝 · B"),
+        WallpaperChoice(id: "aurora-black-icon", title: "纯黑 · B"),
+        WallpaperChoice(id: "aurora-gradient-caps", title: "极光蓝 · C"),
+        WallpaperChoice(id: "aurora-black-caps", title: "纯黑 · C"),
+        WallpaperChoice(id: "aurora-paper", title: "极光浅灰"),
+        WallpaperChoice(id: "aurora-blue", title: "蓝屏蓝"),
     ]
 }
 

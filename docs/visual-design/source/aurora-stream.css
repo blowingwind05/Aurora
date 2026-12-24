@@ -497,7 +497,7 @@ fieldset:has([data-frame-rate-choices]) + .control-range { margin-block-start: 6
 .privacy-preview img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border: 1px solid #dbe2ed; border-radius: 11px; background: var(--paper); }
 .privacy-picker-heading { margin-bottom: 6px; }
 .privacy-picker-heading h3 { margin: 0; }
-.privacy-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.privacy-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .privacy-preset { min-width: 0; padding: 3px; border: 1px solid transparent; border-radius: 8px; background: var(--paper); font-size: 11px; text-align: left; }
 .privacy-preset img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 5px; }
 .privacy-preset span { display: block; padding: 3px 2px 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

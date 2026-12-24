@@ -17,10 +17,11 @@
 请基于最新的主分支开发。克隆主仓后，初始化两个媒体引擎子模块。
 
 ```sh
-git submodule update --init -- desktop/upstream/moonlight-aurora desktop/upstream/sunshine-aurora
+git submodule update --init -- engine/moonlight-aurora engine/sunshine-aurora
+git submodule update --init --recursive -- shared/moonlight-common-c
 ```
 
-发布构建从主仓索引读取锁定的子模块提交，并按平台拉取嵌套依赖。源码副本位置与排错方式见[子模块与构建副本](desktop/upstream/README.md)。
+发布构建从主仓索引读取锁定的子模块提交，并按平台拉取嵌套依赖。源码副本位置与排错方式见[子模块与构建副本](engine/README.md)。
 
 ## 本地构建
 
@@ -87,7 +88,7 @@ GitHub Actions 在 `main` 上读取同名仓库变量，并通过 `AURORA_MAC_SI
 | [desktop/runtime/stream/session-control](desktop/runtime/stream/session-control) | Windows 与 macOS 共用的 `SessionControlCore` 会话控制状态机 |
 | [desktop/runtime](desktop/runtime) | `AuroraStream` / `AuroraHost` 第一方入口与 Windows UIAccess 隐私遮罩 |
 | [desktop/packaging](desktop/packaging) | Windows / macOS 构建、打包、安装器与校验脚本 |
-| [desktop/upstream](desktop/upstream) | `moonlight-aurora`、`sunshine-aurora` 子模块与构建源码准备 |
+| [engine](engine) | `moonlight-aurora`、`sunshine-aurora` 子模块与构建源码准备 |
 | [desktop/CMakeLists.txt](desktop/CMakeLists.txt) | 桌面主程序统一 CMake 入口 |
 | [tests/qt-ui](tests/qt-ui) | Qt Quick 页面与交互回归测试 |
 

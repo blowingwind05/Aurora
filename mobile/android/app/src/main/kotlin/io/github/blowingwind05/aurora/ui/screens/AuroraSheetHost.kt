@@ -286,7 +286,7 @@ fun AuroraSheetHost(
                             .aspectRatio(16f / 9f)
                             .clip(RoundedCornerShape(10.dp)),
                     )
-                    WallpaperChoice.BuiltInPresets.chunked(4).forEach { choices ->
+                    WallpaperChoice.Screensavers.chunked(4).forEach { choices ->
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             choices.forEach { choice ->
                                 val selected = choice.id == state.draftWallpaper.id

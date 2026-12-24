@@ -5,7 +5,7 @@ architecture="${1:?Pass arm64 or x64}"
 contents="${2:?Pass the outer Aurora.app Contents directory}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 desktop="$(cd "$script_dir/.." && pwd -P)"
-source_tool="$desktop/upstream/Prepare-EngineSource.py"
+source_tool="$desktop/../engine/Prepare-EngineSource.py"
 privacy_provenance="$script_dir/Mac-Privacy-SOURCE.txt"
 privacy_preview="${AURORA_MACOS_PRIVACY_PREVIEW:-ON}"
 

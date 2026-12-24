@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "../../../upstream/sunshine-aurora/src/aurora_startup.h"
+#include "../aurora_startup.h"
 #include <map>
 #include <stdexcept>
 #include <vector>

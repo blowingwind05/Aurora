@@ -7,7 +7,6 @@ from pathlib import Path
 import subprocess
 
 
-MOONLIGHT_COMMON = "moonlight-common-c/moonlight-common-c"
 SUNSHINE_COMMON = "third-party/moonlight-common-c"
 LIZARDBYTE_COMMON = "third-party/lizardbyte-common"
 VIRTUAL_HID = "third-party/libvirtualhid"
@@ -16,7 +15,6 @@ MOONLIGHT = (
     "app/SDL_GameControllerDB",
     "h264bitstream/h264bitstream",
     "libs",
-    MOONLIGHT_COMMON,
     "soundio/libsoundio",
 )
 
@@ -69,7 +67,7 @@ def main():
 
     if args.component == "moonlight":
         initialize(args.git, args.source, MOONLIGHT)
-        initialize(args.git, args.source / MOONLIGHT_COMMON, ("enet",))
+        initialize(args.git, args.source / "shared/moonlight-common-c", ("enet",))
     else:
         initialize(args.git, args.source, SUNSHINE + SUNSHINE_PLATFORM[args.platform])
         initialize(args.git, args.source / SUNSHINE_COMMON, ("enet", "nanors"))

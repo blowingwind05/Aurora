@@ -74,5 +74,5 @@
 
 1. **扩展独立成文件**：Aurora 专属的协议解析、状态机和平台逻辑尽量放在独立头文件/源文件中（公共协议如 `shared/protocol/` 直接放在主仓维护，构建时注入），上游原有文件只留最小接入点。
 2. **保持 `moonlight-common-c-aurora` 极简**：底层的 `moonlight-common-c` 只维护 `auroraRelayBasePort` 和 `LiSendAuroraDisplayBarrier` 两处轻量改动，桌面端与移动端共享，跟进上游时几乎零冲突。
-3. **版本显式锁定**：主仓通过 Git submodule 指针固定引擎提交，[`desktop/upstream/EngineSources.json`](../desktop/upstream/EngineSources.json) 记录上游发行版基线，每次发行产物都在 `SOURCE.txt` 中留档可追溯的源码提交。
+3. **版本显式锁定**：主仓通过 Git submodule 指针固定引擎提交，[`engine/EngineSources.json`](../engine/EngineSources.json) 记录上游发行版基线，每次发行产物都在 `SOURCE.txt` 中留档可追溯的源码提交。
 4. **按深度顺序推进提交**：修改嵌套依赖时，严格按照「嵌套子模块 → 引擎 fork → Aurora 主仓」的顺序提交并推送，确保任意全新克隆都能完整还原构建。

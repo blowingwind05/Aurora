@@ -38,12 +38,10 @@ Aurora 手机和平板客户端共用 `moonlight-common-c`、Aurora Core 和内�
 
 ## 快速构建与验证
 
-### 0. 初始化 `moonlight-common-c` 极薄子模块
+### 0. 初始化主控串流库
 
 ```powershell
-git submodule update --init desktop/upstream/moonlight-aurora
-git -C desktop/upstream/moonlight-aurora submodule update --init moonlight-common-c/moonlight-common-c
-git -C desktop/upstream/moonlight-aurora/moonlight-common-c/moonlight-common-c submodule update --init enet
+git submodule update --init --recursive -- shared/moonlight-common-c
 ```
 
 ### 1. 移动端原生桥接层 (`mobile/core`)

@@ -43,7 +43,7 @@ $build = Join-Path $work 'build'
 $deploy = Join-Path $work 'Streamer'
 $null = New-Item -ItemType Directory -Force -Path $build, $deploy
 $source = Join-Path $work 'source'
-$sourceTool = Join-Path $desktop 'upstream/Prepare-EngineSource.py'
+$sourceTool = Join-Path (Split-Path -Parent $desktop) 'engine/Prepare-EngineSource.py'
 $sourceArgs = @('checkout', 'moonlight', 'windows', $source)
 if ($SourceDirectory) { $sourceArgs += @('--origin', $SourceDirectory) }
 & python $sourceTool @sourceArgs

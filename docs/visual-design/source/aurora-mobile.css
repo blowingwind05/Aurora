@@ -479,15 +479,6 @@ a.setting-row { color: inherit; text-decoration: none; }
   width: 100%; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden;
   border: 1px solid var(--line); background: var(--screensaver-bg); flex: none; position: relative;
 }
-.ss-aurora-default {
-  width: 100%; height: 100%;
-  background: radial-gradient(circle at 22% 28%, var(--screensaver-glow), transparent 52%),
-              radial-gradient(circle at 78% 74%, var(--screensaver-halo), transparent 56%),
-              linear-gradient(135deg, var(--screensaver-start) 0%, var(--screensaver-end) 100%);
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
-  color: var(--on-dark); font-size: 11px; font-weight: 600; letter-spacing: .04em;
-}
-.ss-aurora-default img { width: 24px; height: 24px; opacity: var(--screensaver-logo-opacity); }
 .screensaver-preview { display: block; width: 100%; height: 100%; object-fit: cover; }
 .ss-caption { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .ss-actions button { min-height: 42px; }
@@ -499,8 +490,8 @@ a.setting-row { color: inherit; text-decoration: none; }
 .preset-heading .quiet-text { min-height: 36px; padding: 0 5px; font-size: 12px; }
 .preset-grid {
   flex: 1; min-height: 0; overflow-y: auto; padding-right: 2px;
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px; align-content: start;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: max-content; gap: 4px; align-content: start;
 }
 .preset-grid button {
   min-width: 0; border: 1.5px solid transparent; border-radius: 6px; padding: 2px;
@@ -508,8 +499,7 @@ a.setting-row { color: inherit; text-decoration: none; }
   display: grid; gap: 2px; text-align: center;
 }
 .preset-grid button[aria-pressed="true"] { border-color: var(--blue); background: var(--blue-soft); color: var(--strong-blue); font-weight: 600; }
-.preset-grid img, .preset-aurora-thumb { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; border-radius: 4px; }
-.preset-aurora-thumb { background: linear-gradient(135deg, var(--preset-start) 0%, var(--blue) 100%); }
+.preset-grid img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; border-radius: 4px; }
 
 /* Extended Keyboard Dock */
 .stream-keyboard {

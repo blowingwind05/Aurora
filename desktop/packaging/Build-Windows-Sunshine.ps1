@@ -46,8 +46,8 @@ $deploy = Join-Path $work 'Sunshine'
 $null = New-Item -ItemType Directory -Force -Path $work
 
 
-$engine = (Get-Content -LiteralPath (Join-Path $desktop 'upstream/EngineSources.json') -Raw | ConvertFrom-Json).sunshine
-$sourceTool = Join-Path $desktop 'upstream/Prepare-EngineSource.py'
+$engine = (Get-Content -LiteralPath (Join-Path (Split-Path -Parent $desktop) 'engine/EngineSources.json') -Raw | ConvertFrom-Json).sunshine
+$sourceTool = Join-Path (Split-Path -Parent $desktop) 'engine/Prepare-EngineSource.py'
 $sourceArgs = @('checkout', 'sunshine', 'windows', $source, '--git', $git)
 if ($SourceDirectory) { $sourceArgs += @('--origin', $SourceDirectory) }
 $virtualHid = Join-Path $source 'third-party/libvirtualhid'

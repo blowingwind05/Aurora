@@ -65,7 +65,7 @@ flowchart TB
 ## 3. 关键技术亮点
 
 ### 3.1 零 OpenSSL 依赖的 `moonlight-common-c` 原生集成 (`mobile/core`)
-- 直接链接 `desktop/upstream/moonlight-aurora/moonlight-common-c/moonlight-common-c` 与 `enet`，无需在 Kotlin/Swift 重写复杂的 RTP FEC Reed-Solomon 纠错、RTSP SDP 协商与 ENet 可靠控制流。
+- 直接链接 `shared/moonlight-common-c` 与 `enet`，无需在 Kotlin/Swift 重写复杂的 RTP FEC Reed-Solomon 纠错、RTSP SDP 协商与 ENet 可靠控制流。
 - 在 [`aurora_platform_crypto.c`](../mobile/core/src/aurora_platform_crypto.c) 中实现符合 NIST SP 800-38A / SP 800-38D 标准测试向量的自包含 **AES-128-GCM（同时支持 RTSP/Video/Control 的 12 字节 IV 与 InputStream 的 16 字节 IV）**、**AES-128-CBC (PKCS#7)** 与系统级 CSPRNG（`BCryptGenRandom` / `arc4random_buf` / `/dev/urandom`），为移动端省去约 15MB 的 OpenSSL 动态库体积。
 
 ### 3.2 宿主机伴生服务协议（`AURORA/AGENT/1`）

@@ -7,6 +7,8 @@ on:
       - '.github/workflows/build-macos.yml'
       - '.gitmodules'
       - 'desktop/**'
+      - 'engine/**'
+      - 'shared/moonlight-common-c'
       - 'shared/**'
       - 'tests/Check-NativeDesktopPackage.py'
       - 'tests/qt-macos-stream-toolbar/**'
@@ -70,8 +72,9 @@ jobs:
         run: |
           toolchain="$({ xcodebuild -version; xcrun --sdk macosx --show-sdk-build-version; } | shasum -a 256 | cut -d ' ' -f 1)"
           image="$(printf '%s\n' "${ImageOS:-macos-15}" "${ImageVersion:-$(sw_vers -buildVersion)}" | shasum -a 256 | cut -d ' ' -f 1)"
-          sunshine="$(git rev-parse HEAD:desktop/upstream/sunshine-aurora)"
-          streamer="$(git rev-parse HEAD:desktop/upstream/moonlight-aurora)"
+          sunshine="$(git rev-parse HEAD:engine/sunshine-aurora)"
+          streamer="$(git rev-parse HEAD:engine/moonlight-aurora)"
+          echo "common=$(git rev-parse HEAD:shared/moonlight-common-c)" >> "$GITHUB_OUTPUT"
           qt_archives="$(printf '%s\n' "$AURORA_QT_ARCHIVES" | shasum -a 256 | cut -d ' ' -f 1)"
           printf 'toolchain=%s\nimage=%s\nsunshine=%s\nstreamer=%s\nqt-archives=%s\n' \
             "$toolchain" "$image" "$sunshine" "$streamer" "$qt_archives" >> "$GITHUB_OUTPUT"
@@ -146,14 +149,14 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.AURORA_MACOS_COMPONENTS }}/streamer
-          key: aurora-macos-streamer-v2-${{ matrix.architecture }}-${{ env.AURORA_QT_VERSION }}-${{ steps.native-inputs.outputs.qt-archives }}-${{ steps.native-inputs.outputs.toolchain }}-${{ steps.native-inputs.outputs.image }}-${{ steps.native-inputs.outputs.streamer }}-${{ steps.qml-imports.outputs.digest }}-${{ hashFiles('shared/protocol/**', 'shared/session/**', 'shared/*.cmake', 'shared/CMakeLists.txt', 'desktop/CMakeLists.txt', 'desktop/app/CMakeLists.txt', 'desktop/app/src/**', 'desktop/Assets/**', 'desktop/runtime/stream/**', 'desktop/app/qml/stream/**', 'desktop/app/qml/common/**', 'desktop/packaging/Build-Mac-Streamer.sh', 'desktop/packaging/Build-NativeDesktop.py', 'desktop/packaging/Info.plist', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', 'tests/qt-macos-stream-toolbar/**', 'tests/qt-native-instance/**', '.gitmodules') }}
+          key: aurora-macos-streamer-v2-${{ matrix.architecture }}-${{ env.AURORA_QT_VERSION }}-${{ steps.native-inputs.outputs.qt-archives }}-${{ steps.native-inputs.outputs.toolchain }}-${{ steps.native-inputs.outputs.image }}-${{ steps.native-inputs.outputs.streamer }}-${{ steps.native-inputs.outputs.common }}-${{ steps.qml-imports.outputs.digest }}-${{ hashFiles('shared/protocol/**', 'shared/session/**', 'shared/*.cmake', 'shared/CMakeLists.txt', 'desktop/CMakeLists.txt', 'desktop/app/CMakeLists.txt', 'desktop/app/src/**', 'desktop/Assets/**', 'desktop/runtime/stream/**', 'desktop/app/qml/stream/**', 'desktop/app/qml/common/**', 'desktop/packaging/Build-Mac-Streamer.sh', 'desktop/packaging/Build-NativeDesktop.py', 'desktop/packaging/Info.plist', 'engine/EngineSources.json', 'engine/Initialize-BuildSubmodules.py', 'engine/Prepare-EngineSource.py', 'tests/qt-macos-stream-toolbar/**', 'tests/qt-native-instance/**', '.gitmodules') }}
 
       - name: Restore AuroraHost
         id: host-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.AURORA_MACOS_COMPONENTS }}/host
-          key: aurora-macos-host-v1-${{ matrix.architecture }}-privacy-${{ env.AURORA_MACOS_PRIVACY_PREVIEW }}-${{ steps.native-inputs.outputs.toolchain }}-${{ steps.native-inputs.outputs.image }}-${{ steps.native-inputs.outputs.sunshine }}-${{ hashFiles('shared/protocol/**', 'desktop/runtime/host/**', 'desktop/Assets/Aurora-mac-Dock-77.icns', 'desktop/packaging/Build-Mac-Sunshine.sh', 'desktop/packaging/Mac-Privacy-SOURCE.txt', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
+          key: aurora-macos-host-v1-${{ matrix.architecture }}-privacy-${{ env.AURORA_MACOS_PRIVACY_PREVIEW }}-${{ steps.native-inputs.outputs.toolchain }}-${{ steps.native-inputs.outputs.image }}-${{ steps.native-inputs.outputs.sunshine }}-${{ hashFiles('shared/protocol/**', 'desktop/runtime/host/**', 'desktop/Assets/Aurora-mac-Dock-77.icns', 'desktop/packaging/Build-Mac-Sunshine.sh', 'desktop/packaging/Mac-Privacy-SOURCE.txt', 'engine/EngineSources.json', 'engine/Initialize-BuildSubmodules.py', 'engine/Prepare-EngineSource.py', '.gitmodules') }}
 
       - name: Restore AuroraTailnet
         id: tailnet-cache
@@ -179,14 +182,14 @@ jobs:
 
           if [[ "$STREAMER_HIT" == true && -f "$streamer/PlugIns/imageformats/libqwebp.dylib" ]] &&
              check_arch "$streamer/MacOS/Aurora" && check_arch "$streamer/MacOS/AuroraStream" &&
-             python3 desktop/upstream/Prepare-EngineSource.py verify moonlight "$streamer/Resources/ThirdParty/Moonlight/SOURCE.txt"; then
+             python3 engine/Prepare-EngineSource.py verify moonlight "$streamer/Resources/ThirdParty/Moonlight/SOURCE.txt"; then
             echo 'streamer=true' >> "$GITHUB_OUTPUT"
           else
             rm -rf -- "$root/streamer"
           fi
           if [[ "$HOST_HIT" == true ]] && check_arch "$host/Contents/MacOS/AuroraHost" &&
              codesign --verify --deep --strict "$host" &&
-             python3 desktop/upstream/Prepare-EngineSource.py verify sunshine "$host/Contents/Resources/licenses/SOURCE.txt"; then
+             python3 engine/Prepare-EngineSource.py verify sunshine "$host/Contents/Resources/licenses/SOURCE.txt"; then
             echo 'host=true' >> "$GITHUB_OUTPUT"
           else
             rm -rf -- "$root/host"
@@ -239,7 +242,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          engine=desktop/upstream/sunshine-aurora
+          engine=engine/sunshine-aurora
           git submodule update --init --depth 1 -- "$engine"
           pin="$engine/cmake/dependencies/Boost_Sunshine.cmake"
           version="$(sed -nE 's/^set\(BOOST_VERSION "([0-9]+\.[0-9]+\.[0-9]+)"\).*$/\1/p' "$pin")"
@@ -506,7 +509,7 @@ jobs:
           test -x "$runtime"
           test "$("${clean_env[@]}" "$runtime" --aurora-runtime-info)" = aurora-stream/1
           test "$("${clean_env[@]}" "$runtime" --aurora-gamestream-relay-info)" = aurora-gamestream-relay/1
-          python3 desktop/upstream/Prepare-EngineSource.py verify moonlight \
+          python3 engine/Prepare-EngineSource.py verify moonlight \
             "$app/Contents/Resources/ThirdParty/Moonlight/SOURCE.txt"
           tailnet="$app/Contents/MacOS/AuroraTailnet"
           test -x "$tailnet"
@@ -521,7 +524,7 @@ jobs:
           cmp "$dock_icon" "$app/Contents/Resources/moonlight.icns"
           cmp "$dock_icon" "$host/Contents/Resources/sunshine.icns"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$host/Contents/Info.plist")" = org.aurora-remote.desktop.host
-          python3 desktop/upstream/Prepare-EngineSource.py verify sunshine \
+          python3 engine/Prepare-EngineSource.py verify sunshine \
             "$host/Contents/Resources/licenses/SOURCE.txt"
 
           native_arch="$AURORA_ARCHITECTURE"

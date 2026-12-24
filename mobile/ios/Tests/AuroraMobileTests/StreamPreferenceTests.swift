@@ -675,7 +675,9 @@ final class StreamPreferenceTests: XCTestCase {
         let presets = WallpaperChoice.builtInPresets
         XCTAssertEqual(Set(presets.map(\.id)).count, 8)
         XCTAssertFalse(presets.contains(.auroraDefault))
-        for item in presets {
+        XCTAssertEqual(WallpaperChoice.screensavers.map(\.id), ["aurora-gradient", "aurora-black", "aurora-gradient-icon", "aurora-black-icon", "aurora-gradient-caps", "aurora-black-caps", "aurora-paper", "aurora-blue"])
+        XCTAssertTrue(Set(presets.map(\.id)).isDisjoint(with: WallpaperChoice.screensavers.map(\.id)))
+        for item in presets + WallpaperChoice.screensavers {
             XCTAssertNotNil(item.privacyPNG(), item.id)
         }
     }

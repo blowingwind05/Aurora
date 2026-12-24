@@ -35,7 +35,7 @@ Aurora 是一款开源远程桌面应用，一个程序搞定全部功能，无�
   <tr><th width="50%">串流界面</th><th width="50%">自定义屏保</th></tr>
   <tr>
     <td><img alt="Mac 串流窗口中的显示器标签和控制中心" src="docs/visual-design/screenshots/stream-session/macos-added-display.png"></td>
-    <td><img alt="选择内置壁纸或导入图片，预览被控电脑上显示的屏保" src="docs/visual-design/screenshots/stream-session/privacy-screen-editor.png"></td>
+    <td><img alt="选择屏保样式或导入图片，预览被控电脑上显示的屏保" src="docs/visual-design/screenshots/stream-session/privacy-screen-editor.png"></td>
   </tr>
   <tr><th>手机上的电脑键盘</th><th>手机上的性能统计</th></tr>
   <tr>
@@ -114,14 +114,15 @@ Aurora/
 │ ├─ app/qml/    主窗口和串流界面
 │ ├─ app/src/    设备管理、配对与会话
 │ ├─ runtime/    主控、被控和组网进程
-│ ├─ upstream/   Moonlight、Sunshine
 │ └─ packaging/  构建脚本和安装器
+├─ engine/       Moonlight Qt、Sunshine
 ├─ mobile/       手机与平板
 │ ├─ android/    Android（Compose）
 │ ├─ ios/        iOS（SwiftUI）
 │ ├─ core/       移动端共用的串流接口
 │ └─ tailnet/    移动端组网和网络切换
 ├─ shared/       桌面端与移动端共用
+│ ├─ moonlight-common-c/  四端主控串流库
 │ ├─ protocol/   设备发现、配对和会话协议
 │ ├─ session/    选路、码率和剪贴板
 │ └─ tailnet/    内置 Tailscale 节点
@@ -138,5 +139,5 @@ Aurora 源码基于 [GPL-3.0-only](LICENSE) 发布。随包分发的第三方组
 
 ## 素材说明
 
-- 内置壁纸的作者、原图和许可见[壁纸清单](docs/visual-design/assets/README.md#设备壁纸)。
+- 设备占位壁纸的作者、原图和许可见[壁纸清单](docs/visual-design/assets/README.md#设备壁纸)。
 - 界面预览中的博丽灵梦头像来自 [Pixiv 作品 96859300](https://www.pixiv.net/artworks/96859300)。

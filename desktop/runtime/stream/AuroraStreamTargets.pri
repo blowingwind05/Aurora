@@ -6,6 +6,7 @@ CONFIG(debug, debug|release) {
     aurora_engine_dir = $$OUT_PWD/engine/release
 }
 
+INCLUDEPATH += $$PWD/../shared/moonlight-common-c/src
 aurora_stream_engine {
     INCLUDEPATH += $$PWD/shared/protocol $$PWD/shared/session
     # Keep the source list explicit so an incremental build notices new units.

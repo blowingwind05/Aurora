@@ -88,10 +88,20 @@ wallpapers = ROOT / 'desktop/Assets/Wallpapers'
 credits = read(ANDROID / 'assets/licenses/wallpapers.txt').strip()
 require(credits and credits == read(KIT / 'Resources/Wallpapers.txt').strip()
         and credits in read(ROOT / 'THIRD-PARTY-NOTICES.txt'), 'Wallpaper credits differ between platforms')
+screensavers = {"aurora-gradient", "aurora-black", "aurora-gradient-icon", "aurora-black-icon", "aurora-gradient-caps", "aurora-black-caps", "aurora-paper", "aurora-blue"}
+mac_presets = read(SESSION / 'AuroraMacPrivacyAppearanceView.h').split('QStringList presets{', 1)[1].split('};', 1)[0]
+require(set(re.findall(r'QStringLiteral\("([^"]+)"\)', mac_presets)) == screensavers,
+        'macOS screensaver file lookup differs from the gallery')
+for folder in (wallpapers, ANDROID / 'assets/wallpapers', KIT / 'Resources',
+               ROOT / 'docs/visual-design/assets/wallpapers/screensavers'):
+    require({p.stem for p in folder.glob('aurora-*.webp')} == screensavers,
+            f'{folder.relative_to(ROOT)}: unexpected screensaver set')
 for photo in wallpapers.glob('*.webp'):
-    if photo.stem == 'aurora-gradient':
-        continue
-    require(photo.name in credits, f'Missing wallpaper credit for {photo.name}')
+    if photo.stem.startswith('aurora-'):
+        source = ROOT / 'docs/visual-design/assets/wallpapers/screensavers' / photo.name
+        require(photo.read_bytes() == source.read_bytes(), f'{photo.name}: preview differs from desktop')
+    else:
+        require(photo.name in credits, f'Missing wallpaper credit for {photo.name}')
     for folder in (ANDROID / 'assets/wallpapers', KIT / 'Resources'):
         require((folder / photo.name).read_bytes() == photo.read_bytes(),
                 f'{folder.relative_to(ROOT)}: {photo.name} differs from desktop')

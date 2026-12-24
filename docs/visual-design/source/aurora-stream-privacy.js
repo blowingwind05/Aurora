@@ -13,11 +13,11 @@ const save = editor.querySelector('[data-privacy-save]');
 const closeEditor = editor.querySelector('[data-privacy-close]');
 const feedback = editor.querySelector('[data-privacy-feedback]');
 const choices = [
-  ['kirkjufell-aurora', '教会山极光'], ['gion-night', '祇园夜巷'],
-  ['vernazza-harbour', '五渔村海港'], ['lijiang-night', '丽江灯火'],
-  ['mount-fuji', '富士山下'], ['neuschwanstein', '新天鹅堡'],
-  ['paris-street', '巴黎街头'], ['enkoji-garden', '圆光寺庭院']
-].map(([id, title]) => ({ title, url: 'assets/wallpapers/default/' + id + '.webp' }));
+  ['aurora-gradient', '极光蓝 · A'], ['aurora-black', '纯黑 · A'],
+  ['aurora-gradient-icon', '极光蓝 · B'], ['aurora-black-icon', '纯黑 · B'],
+  ['aurora-gradient-caps', '极光蓝 · C'], ['aurora-black-caps', '纯黑 · C'],
+  ['aurora-paper', '极光浅灰'], ['aurora-blue', '蓝屏蓝']
+].map(([id, title]) => ({ id, title, url: 'assets/wallpapers/screensavers/' + id + '.webp' }));
 const defaultChoice = choices[0];
 const modeLabels = { off: '关闭', 'display-off': '显示器已关闭', screensaver: '隐私屏保已开启' };
 

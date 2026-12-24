@@ -6,7 +6,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 set(MOONLIGHT_COMMON_DIR
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../desktop/upstream/moonlight-aurora/moonlight-common-c/moonlight-common-c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../shared/moonlight-common-c"
 )
 
 # 1. Build upstream ENet static library (used by moonlight-common-c control/input stream)

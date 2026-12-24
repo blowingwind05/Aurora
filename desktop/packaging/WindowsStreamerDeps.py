@@ -54,7 +54,7 @@ def stage(source):
     # Replace complete header trees, never overlay an older ABI's headers.
     root = source / "libs/windows"
     headers, lib = root / "include/x64", root / "lib/x64"
-    if (source.is_relative_to((DESKTOP / "upstream").resolve()) or
+    if (source.is_relative_to((DESKTOP.parent / "engine").resolve()) or
             not (source / "AURORA-SOURCE.txt").is_file() or
             any(p.resolve() != p or not p.is_dir() for p in (headers, lib))):
         raise ValueError("Expected a disposable Prepare-EngineSource.py Windows checkout")

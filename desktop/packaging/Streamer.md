@@ -1,6 +1,6 @@
 # Aurora 的 Moonlight 串流组件
 
-基线为 [Moonlight Qt v6.0.0](https://github.com/moonlight-stream/moonlight-qt/tree/v6.0.0)，提交 `e7a2d9f44d7b43fe7f6d2e0f08bf55b7cca48818`。发布构建检出 Aurora 的锁定 fork 提交，再复制第一方运行时源码。可从[上游源码阅读入口](../upstream/README.md)打开源码，或直接查看[码率协议解析](../../shared/protocol/aurora_bitrate.h)。
+基线为 [Moonlight Qt v6.0.0](https://github.com/moonlight-stream/moonlight-qt/tree/v6.0.0)，提交 `e7a2d9f44d7b43fe7f6d2e0f08bf55b7cca48818`。发布构建检出 Aurora 的锁定 fork 提交，再复制第一方运行时源码。可从[上游源码阅读入口](../../engine/README.md)打开源码，或直接查看[码率协议解析](../../shared/protocol/aurora_bitrate.h)。
 
 Windows 使用 `Build-Windows-Streamer.ps1`，它沿用上游 qmake 项目、MSVC、jom 和 Qt 部署工具。工具链和依赖版本见基线中的 [构建配置](https://github.com/moonlight-stream/moonlight-qt/blob/v6.0.0/appveyor.yml)。
 

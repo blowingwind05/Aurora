@@ -8,7 +8,7 @@ import Foundation
 // units include pinned sources shared with Android from outside that root.
 let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent()
-let moonlight = "desktop/upstream/moonlight-aurora/moonlight-common-c/moonlight-common-c"
+let moonlight = "shared/moonlight-common-c"
 let sharedHeaders = ["mobile/core/include", "\(moonlight)/src", "\(moonlight)/reedsolomon", "\(moonlight)/enet/include"]
     .map { "-I" + repository.appendingPathComponent($0).path }
 

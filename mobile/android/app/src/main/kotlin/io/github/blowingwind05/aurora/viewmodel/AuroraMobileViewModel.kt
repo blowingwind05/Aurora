@@ -1543,7 +1543,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         val profileKey = hostProfileKey(enrichedDevice)
         val hostProfile = withUnlockProfile(loadHostProfile(profileKey), enrichedDevice)
         val savedId = prefs.getString("hp_${profileKey}_wallpaper", null)
-        val wallpaper = WallpaperChoice.BuiltInPresets.firstOrNull { it.id == savedId } ?: WallpaperChoice.Default
+        val wallpaper = WallpaperChoice.Screensavers.firstOrNull { it.id == savedId } ?: WallpaperChoice.Default
         cancelRoutes()
         displaySession?.close()
         displaySession = null

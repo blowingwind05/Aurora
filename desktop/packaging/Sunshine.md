@@ -4,11 +4,11 @@
 
 Windows 和 macOS 共用 [AuroraHost 入口](../runtime/README.md)，由它读取启动凭据和监听停止信号，再调用 Sunshine 的托管运行接口。
 
-可从[上游源码阅读入口](../upstream/README.md)查看各平台的完整源码和固定提交。两个平台共用 [AuroraHostShared.cmake](../runtime/host/AuroraHostShared.cmake) 引入身份、码率、显示器和会话控制的[协议实现](../../shared/README.md)。宿主的[码率状态机](../runtime/host/VideoBitrateControl.h)在 Aurora 仓库内维护，由构建送入 Sunshine 源码树。
+可从[上游源码阅读入口](../../engine/README.md)查看各平台的完整源码和固定提交。两个平台共用 [AuroraHostShared.cmake](../runtime/host/AuroraHostShared.cmake) 引入身份、码率、显示器和会话控制的[协议实现](../../shared/README.md)。宿主的[码率状态机](../runtime/host/VideoBitrateControl.h)在 Aurora 仓库内维护，由构建送入 Sunshine 源码树。
 
 ## 版本口径
 
-下文的 Windows 打包命令以主仓 `ede08495` 为可重放基线。它固定 Sunshine `1d1e55d` 和 Moonlight `f89e322`。是否已经发布，以发行渠道的记录、包内 `SOURCE.txt` 和校验值为准。本次可读资料未确认最新已发布 Windows 制品的版本或提交。当前 Windows 本地 VDD 候选仍待完整安装器验收。 [引擎固定提交与源码记录](../upstream/README.md)
+下文的 Windows 打包命令以主仓 `ede08495` 为可重放基线。它固定 Sunshine `1d1e55d` 和 Moonlight `f89e322`。是否已经发布，以发行渠道的记录、包内 `SOURCE.txt` 和校验值为准。本次可读资料未确认最新已发布 Windows 制品的版本或提交。当前 Windows 本地 VDD 候选仍待完整安装器验收。 [引擎固定提交与源码记录](../../engine/README.md)
 
 ## Windows
 
@@ -114,9 +114,9 @@ host="$app/Contents/Helpers/AuroraHost.app"
 codesign --verify --deep --strict "$app"
 codesign --verify --deep --strict "$host"
 python3 tests/Check-NativeDesktopPackage.py "$app"
-python3 desktop/upstream/Prepare-EngineSource.py verify sunshine \
+python3 engine/Prepare-EngineSource.py verify sunshine \
   "$host/Contents/Resources/licenses/SOURCE.txt"
-python3 desktop/upstream/Prepare-EngineSource.py verify moonlight \
+python3 engine/Prepare-EngineSource.py verify moonlight \
   "$app/Contents/Resources/ThirdParty/Moonlight/SOURCE.txt"
 clean_env=(/usr/bin/env -i "HOME=$HOME" "TMPDIR=${TMPDIR:-/tmp}" PATH=/usr/bin:/bin QT_QPA_PLATFORM=cocoa)
 test "$("${clean_env[@]}" "$host/Contents/MacOS/AuroraHost" --aurora-runtime-info)" = aurora-host/1

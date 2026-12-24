@@ -40,7 +40,7 @@ fi
 work="$(cd "$work" && pwd -P)"
 source="$work/moonlight"
 build="$work/build"
-source_tool="$desktop/upstream/Prepare-EngineSource.py"
+source_tool="$desktop/../engine/Prepare-EngineSource.py"
 source_ready=false
 source_index="$desktop/obj/upstream-sources/moonlight/macos-$architecture"
 
@@ -164,7 +164,7 @@ cp "${connection_stage[@]}" "$notices/qt-session/"
 cp "$source/AURORA-SOURCE.txt" "$notices/SOURCE.txt"
 (
   cd "$source"
-  find app/SDL_GameControllerDB h264bitstream/h264bitstream moonlight-common-c/moonlight-common-c \
+  find app/SDL_GameControllerDB h264bitstream/h264bitstream shared/moonlight-common-c \
     soundio/libsoundio libs -type f \
     \( -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' \) -print0 |
     while IFS= read -r -d '' item; do

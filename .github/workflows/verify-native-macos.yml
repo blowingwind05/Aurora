@@ -89,9 +89,9 @@ jobs:
       - name: Verify donor engine revisions
         run: |
           donor="$RUNNER_TEMP/aurora-donor/Aurora.app/Contents"
-          python3 desktop/upstream/Prepare-EngineSource.py verify moonlight \
+          python3 engine/Prepare-EngineSource.py verify moonlight \
             "$donor/Resources/ThirdParty/Moonlight/SOURCE.txt"
-          python3 desktop/upstream/Prepare-EngineSource.py verify sunshine \
+          python3 engine/Prepare-EngineSource.py verify sunshine \
             "$donor/Helpers/AuroraHost.app/Contents/Resources/licenses/SOURCE.txt"
 
       - uses: jurplel/install-qt-action@v4

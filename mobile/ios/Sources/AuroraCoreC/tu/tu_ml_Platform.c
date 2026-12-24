@@ -1,3 +1,3 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "../../../../../desktop/upstream/moonlight-aurora/moonlight-common-c/moonlight-common-c/src/Platform.c"
+#include "../../../../../shared/moonlight-common-c/src/Platform.c"
 

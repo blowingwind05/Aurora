@@ -56,7 +56,7 @@ POST /aurora-session-safety?session=<32位小写hex>&action=<action>
 - **主动结束（`finish`）**：主控发送 `finish` 后，被控端等待媒体线程完全停止、恢复显示器配置并撤除隐私保护，再依次执行声音收尾与桌面锁屏。
 - **意外断线（45 秒宽限）**：若未收到 `finish` 而传输意外断开，被控端保留当前逻辑会话 **45 秒**，等待同一客户端证书且携带同一 `auroraSafetySession` 的主控重新接入（换路或断链恢复）。一旦成功接回，旧延迟收尾任务立即失效；若期间有其他会话接入并接管交互桌面，旧会话的延迟任务被撤销，绝不会误锁新会话。
 
-实现与单测：[aurora_session_safety.h](../../desktop/upstream/sunshine-aurora/src/aurora_session_safety.h) · [被控端平台动作](../../desktop/upstream/sunshine-aurora/src/platform/aurora_session_safety.h) · [nvhttp.cpp](../../desktop/upstream/moonlight-aurora/app/backend/nvhttp.cpp) · [test_aurora_session_safety.cpp](../../desktop/upstream/sunshine-aurora/tests/unit/test_aurora_session_safety.cpp)
+实现与单测：[aurora_session_safety.h](../../desktop/runtime/host/aurora_session_safety.h) · [被控端平台动作](../../desktop/runtime/host/platform/aurora_session_safety.h) · [nvhttp.cpp](../../engine/moonlight-aurora/app/backend/nvhttp.cpp) · [test_aurora_session_safety.cpp](../../desktop/runtime/host/tests/unit/test_aurora_session_safety.cpp)
 
 ## 三、隐私模式与屏保素材
 

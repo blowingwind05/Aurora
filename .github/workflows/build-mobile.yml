@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/build-mobile.yml'
       - 'mobile/**'
+      - '.gitmodules'
+      - 'shared/moonlight-common-c'
       - 'shared/**'
       - 'desktop/Assets/Wallpapers/**'
   workflow_dispatch:
@@ -35,9 +37,7 @@ jobs:
 
       - name: Initialize Moonlight Common-C Submodules
         run: |
-          git submodule update --init desktop/upstream/moonlight-aurora
-          git -C desktop/upstream/moonlight-aurora submodule update --init moonlight-common-c/moonlight-common-c
-          git -C desktop/upstream/moonlight-aurora/moonlight-common-c/moonlight-common-c submodule update --init enet
+          git submodule update --init --recursive -- shared/moonlight-common-c
 
       - uses: actions/setup-java@v4
         with:
@@ -135,9 +135,7 @@ jobs:
 
       - name: Initialize Moonlight Common-C Submodules
         run: |
-          git submodule update --init desktop/upstream/moonlight-aurora
-          git -C desktop/upstream/moonlight-aurora submodule update --init moonlight-common-c/moonlight-common-c
-          git -C desktop/upstream/moonlight-aurora/moonlight-common-c/moonlight-common-c submodule update --init enet
+          git submodule update --init --recursive -- shared/moonlight-common-c
 
       - uses: actions/setup-go@v5
         with:

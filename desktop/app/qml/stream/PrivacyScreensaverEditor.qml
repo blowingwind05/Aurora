@@ -30,15 +30,14 @@ FocusScope {
         && (preview.ready || draft.kind === "default" && !draft.previewUrl)
 
     readonly property var presets: [
-        { id: "aurora-gradient", name: qsTr("极光蓝") },
-        { id: "mountain-valley", name: qsTr("教会山极光") },
-        { id: "forest-path", name: qsTr("祇园夜巷") },
-        { id: "blossom-grove", name: qsTr("五渔村海港") },
-        { id: "ginkgo-lakeside", name: qsTr("丽江灯火") },
-        { id: "baikal-piano", name: qsTr("富士山下") },
-        { id: "baikal-accordion", name: qsTr("新天鹅堡") },
-        { id: "sunflower-field", name: qsTr("巴黎街头") },
-        { id: "sunset-sky", name: qsTr("圆光寺庭院") }
+        { id: "aurora-gradient", name: qsTr("极光蓝 · A") },
+        { id: "aurora-black", name: qsTr("纯黑 · A") },
+        { id: "aurora-gradient-icon", name: qsTr("极光蓝 · B") },
+        { id: "aurora-black-icon", name: qsTr("纯黑 · B") },
+        { id: "aurora-gradient-caps", name: qsTr("极光蓝 · C") },
+        { id: "aurora-black-caps", name: qsTr("纯黑 · C") },
+        { id: "aurora-paper", name: qsTr("极光浅灰") },
+        { id: "aurora-blue", name: qsTr("蓝屏蓝") }
     ]
 
     signal importRequested(int requestId)
@@ -46,7 +45,7 @@ FocusScope {
     signal closeRequested()
 
     implicitWidth: 686
-    implicitHeight: 426
+    implicitHeight: 630
 
     Aurora.AuroraTransientNotice {
         id: importNotice
@@ -436,7 +435,7 @@ FocusScope {
 
                         StreamText {
                             Layout.fillWidth: true
-                            text: qsTr("内置壁纸")
+                            text: qsTr("预设样式")
                             font.pixelSize: 14
                             font.weight: Aurora.AuroraTheme.headingWeight
                             Accessible.role: Accessible.Heading
@@ -457,7 +456,7 @@ FocusScope {
                     Grid {
                         id: cards
                         width: parent.width
-                        columns: 3
+                        columns: 2
                         spacing: 6
 
                         Repeater {
@@ -467,7 +466,7 @@ FocusScope {
                                 id: card
                                 required property var modelData
                                 objectName: "privacyPreset:" + modelData.id
-                                width: Math.floor((cards.width - 2 * cards.spacing) / 3)
+                                width: Math.floor((cards.width - cards.spacing) / 2)
                                 height: thumbnail.height + 25
                                 text: modelData.name
                                 selected: !!editor.draft && editor.draft.kind === "preset" && editor.draft.id === modelData.id

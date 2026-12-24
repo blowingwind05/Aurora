@@ -8,7 +8,7 @@ Windows 正式安装器自动配置高级隐私屏保。使用便携版时，可
 
 完整安装器将自己的组件部署到 `%ProgramFiles%\Aurora\Privacy`。两种组件均存在时，宿主优先使用完整安装器的组件。各自卸载时只清理本安装器部署的组件与证书。没有已安装的高级组件时使用标准遮罩。 [Windows 安装器](../../packaging/AuroraSetup.iss)
 
-标准模式使用 WGC 和具备 `WDA_EXCLUDEFROMCAPTURE` 的本机遮罩，开启时校验遮罩覆盖和排除能力。高级遮罩通过 UIAccess 获得更高的窗口层级，也依赖 WGC。两种模式都尽力遮挡本机桌面。任务视图、虚拟桌面切换和更高层级窗口可能让本机桌面短暂露出，串流会继续。已安装的组件若启动失败、令牌不合格或未报告就绪，宿主拒绝本次屏保请求。 [Windows 宿主实现](../../upstream/sunshine-aurora/src/display_device.cpp) · [组件启动与令牌校验](AuroraHostPrivacyOverlay.h)
+标准模式使用 WGC 和具备 `WDA_EXCLUDEFROMCAPTURE` 的本机遮罩，开启时校验遮罩覆盖和排除能力。高级遮罩通过 UIAccess 获得更高的窗口层级，也依赖 WGC。两种模式都尽力遮挡本机桌面。任务视图、虚拟桌面切换和更高层级窗口可能让本机桌面短暂露出，串流会继续。已安装的组件若启动失败、令牌不合格或未报告就绪，宿主拒绝本次屏保请求。 [Windows 宿主实现](../../../engine/sunshine-aurora/src/display_device.cpp) · [组件启动与令牌校验](AuroraHostPrivacyOverlay.h)
 
 ### UIAccess 测试件的签署与临时安装
 
@@ -32,7 +32,7 @@ Get-AuthenticodeSignature -LiteralPath "$env:ProgramFiles\Aurora Developer\Auror
 
 ## macOS 隐私屏保
 
-标准 macOS 包默认包含隐私屏保，符合条件的串流可在控制中心开启或关闭。宿主需要屏幕录制权限，当前会话须已配对并使用加密的 SDR 4:2:0 VideoToolbox 串流。遮罩覆盖活动的非镜像物理屏，Aurora 自建的虚拟屏可在屏保开启时增删和切换。Mac 提供隐私屏保，控制中心会隐藏「关闭显示器」。构建时可设置 `AURORA_MACOS_PRIVACY_PREVIEW=OFF` 省略此功能。 [macOS 构建](../../packaging/Sunshine.md) · [Mac 遮罩实现](../../upstream/sunshine-aurora/src/platform/macos/aurora_privacy.mm)
+标准 macOS 包默认包含隐私屏保，符合条件的串流可在控制中心开启或关闭。宿主需要屏幕录制权限，当前会话须已配对并使用加密的 SDR 4:2:0 VideoToolbox 串流。遮罩覆盖活动的非镜像物理屏，Aurora 自建的虚拟屏可在屏保开启时增删和切换。Mac 提供隐私屏保，控制中心会隐藏「关闭显示器」。构建时可设置 `AURORA_MACOS_PRIVACY_PREVIEW=OFF` 省略此功能。 [macOS 构建](../../packaging/Sunshine.md) · [Mac 遮罩实现](platform/macos/aurora_privacy.mm)
 
 宿主用不透明 AppKit 窗口盖满物理屏，并核对遮罩及排除后的首帧。顶部小状态窗以 WindowServer 进程身份核验，允许系统位置和尺寸变化。切换 Space 后，宿主重新置前遮罩。显示拓扑变化时重新确认物理屏覆盖，确认失败则解除遮罩。换路或重连应用画质后，按已保存的隐私模式重新开启遮罩。 [Apple 的窗口排除接口](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/init%28display%3Aexcludingwindows%3A%29)
 
@@ -40,7 +40,7 @@ Get-AuthenticodeSignature -LiteralPath "$env:ProgramFiles\Aurora Developer\Auror
 
 ## 素材和降级
 
-宿主从 `platf::aurora_profile()/privacy-screensaver.png` 读取已保存素材。修改或恢复默认样式后，正在运行的 macOS 遮罩与 Windows 标准遮罩会原地刷新。未开启的遮罩及 Windows UIAccess 遮罩在下次开启时读取新的样式。主控编辑器和配对素材接口使用规范化的 8 位不透明 RGB PNG，上传和已存文件的接口上限为 8 MiB，单边 4096 像素，总计最多 8,388,608 像素。Windows 本地 WIC 解码器另设 64 MiB、单边 8192 像素和 16,777,216 总像素的防护上限，逐像素检查不透明度。macOS 用 ImageIO 后台解码无 Alpha 通道的单帧 PNG，再把图像安装到仍属本次会话的原遮罩窗口。三条路径都居中等比裁切铺满，素材缺失或解码失败时保留原遮罩。 [素材接口](../../upstream/sunshine-aurora/src/aurora_privacy_appearance.h) · [Windows WIC 实现](AuroraHostPrivacyImage.h) · [Mac ImageIO 实现](../../upstream/sunshine-aurora/src/platform/macos/aurora_privacy_artwork.mm)
+宿主从 `platf::aurora_profile()/privacy-screensaver.png` 读取已保存素材。修改或恢复默认样式后，正在运行的 macOS 遮罩与 Windows 标准遮罩会原地刷新。未开启的遮罩及 Windows UIAccess 遮罩在下次开启时读取新的样式。主控编辑器和配对素材接口使用规范化的 8 位不透明 RGB PNG，上传和已存文件的接口上限为 8 MiB，单边 4096 像素，总计最多 8,388,608 像素。Windows 本地 WIC 解码器另设 64 MiB、单边 8192 像素和 16,777,216 总像素的防护上限，逐像素检查不透明度。macOS 用 ImageIO 后台解码无 Alpha 通道的单帧 PNG，再把图像安装到仍属本次会话的原遮罩窗口。三条路径都居中等比裁切铺满，素材缺失或解码失败时保留原遮罩。 [素材接口](aurora_privacy_appearance.h) · [Windows WIC 实现](AuroraHostPrivacyImage.h) · [Mac ImageIO 实现](platform/macos/aurora_privacy_artwork.mm)
 
 Windows UIAccess 组件从同一会话的 `<lease-prefix>.image` 以只读方式取素材。头部四个小端 32 位整数依次为 `0x4D495041`（APIM）、版本 `1`、宽和高。其后为自上而下紧密排列的 B、G、R、255 数据。宿主持有映射直至组件退出。缺失或无效的映射使用默认遮罩。 [像素交接实现](AuroraHostPrivacyImage.h)
 

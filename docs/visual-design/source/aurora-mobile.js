@@ -61,14 +61,11 @@ const devices = {
   }
 };
 const wallpapers = [
-  { id: 'aurora', title: '极光默认', auroraDefault: true, url: '' },
-  ...([
-    ['kirkjufell-aurora', '教会山极光'], ['gion-night', '祇园夜巷'],
-    ['vernazza-harbour', '五渔村海港'], ['lijiang-night', '丽江灯火'],
-    ['mount-fuji', '富士山下'], ['neuschwanstein', '新天鹅堡'],
-    ['paris-street', '巴黎街头'], ['enkoji-garden', '圆光寺庭院']
-  ].map(([id, title]) => ({ id, title, url: 'assets/wallpapers/default/' + id + '.webp' })))
-];
+  ['aurora-gradient', '极光蓝 · A'], ['aurora-black', '纯黑 · A'],
+  ['aurora-gradient-icon', '极光蓝 · B'], ['aurora-black-icon', '纯黑 · B'],
+  ['aurora-gradient-caps', '极光蓝 · C'], ['aurora-black-caps', '纯黑 · C'],
+  ['aurora-paper', '极光浅灰'], ['aurora-blue', '蓝屏蓝']
+].map(([id, title]) => ({ id, title, url: 'assets/wallpapers/screensavers/' + id + '.webp' }));
 const sheetTitles = {
   feedback: '反馈', 'device-copy-ip': '复制 IP 地址', 'device-unlock': '自动解锁',
   input: '默认输入方式', 'add-account': '添加 Tailscale 账户', logout: '退出登录'
@@ -883,16 +880,7 @@ function selectWallpaper(choice) {
   const previous = draftWallpaper;
   draftWallpaper = choice;
   if (previous.custom && previous !== savedWallpaper && previous !== choice) URL.revokeObjectURL(previous.url);
-  const auroraBox = app.querySelector('[data-screensaver-aurora]');
-  const previewImg = app.querySelector('[data-screensaver-preview]');
-  if (choice.auroraDefault) {
-    auroraBox.hidden = false;
-    previewImg.hidden = true;
-  } else {
-    auroraBox.hidden = true;
-    previewImg.hidden = false;
-    previewImg.src = choice.url;
-  }
+  app.querySelector('[data-screensaver-preview]').src = choice.url;
   app.querySelector('[data-screensaver-caption]').textContent = '书房主机 · ' + choice.title;
   [...app.querySelector('[data-presets]').children].forEach((button, index) => {
     button.setAttribute('aria-pressed', String(wallpapers[index] === choice));
@@ -904,16 +892,10 @@ const presetGrid = app.querySelector('[data-presets]');
 for (const wallpaper of wallpapers) {
   const option = document.createElement('button');
   option.type = 'button';
-  if (wallpaper.auroraDefault) {
-    const media = document.createElement('span');
-    media.className = 'preset-aurora-thumb';
-    option.append(media, wallpaper.title);
-  } else {
-    const picture = document.createElement('img');
-    picture.src = wallpaper.url;
-    picture.alt = '';
-    option.append(picture, wallpaper.title);
-  }
+  const picture = document.createElement('img');
+  picture.src = wallpaper.url;
+  picture.alt = '';
+  option.append(picture, wallpaper.title);
   option.addEventListener('click', () => selectWallpaper(wallpaper));
   presetGrid.append(option);
 }

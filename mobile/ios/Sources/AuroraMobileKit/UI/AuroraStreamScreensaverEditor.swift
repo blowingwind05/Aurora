@@ -77,8 +77,8 @@ struct StreamScreensaverEditor: View {
                     }
                     .font(.system(size: 12, weight: .semibold))
                     ScrollView {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
-                            ForEach([WallpaperChoice.auroraDefault] + WallpaperChoice.builtInPresets) { choice in
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 2), spacing: 4) {
+                            ForEach(WallpaperChoice.screensavers) { choice in
                                 thumbnail(choice)
                             }
                         }

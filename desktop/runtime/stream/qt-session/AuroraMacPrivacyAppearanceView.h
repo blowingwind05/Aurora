@@ -42,9 +42,11 @@ public:
 
     QString presetFile(const QString& id) const
     {
-        static const QStringList presets{QStringLiteral("mountain-valley"), QStringLiteral("forest-path"),
-            QStringLiteral("blossom-grove"), QStringLiteral("ginkgo-lakeside"), QStringLiteral("baikal-piano"),
-            QStringLiteral("baikal-accordion"), QStringLiteral("sunflower-field"), QStringLiteral("sunset-sky")};
+        static const QStringList presets{
+            QStringLiteral("aurora-gradient"), QStringLiteral("aurora-black"),
+            QStringLiteral("aurora-gradient-icon"), QStringLiteral("aurora-black-icon"),
+            QStringLiteral("aurora-gradient-caps"), QStringLiteral("aurora-black-caps"),
+            QStringLiteral("aurora-paper"), QStringLiteral("aurora-blue")};
         return presets.contains(id) ? source().resolved(QUrl(QStringLiteral("../../../Assets/Wallpapers/") +
             id + QStringLiteral(".webp"))).toLocalFile() : QString();
     }

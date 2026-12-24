@@ -2421,7 +2421,7 @@ public final class AuroraMobileStore: ObservableObject {
 
     private func wallpaperForHost(_ key: String) -> WallpaperChoice {
         guard let id = UserDefaults.standard.string(forKey: "aurora.wallpaper.\(key)") else { return .auroraDefault }
-        return WallpaperChoice.builtInPresets.first { $0.id == id } ?? .auroraDefault
+        return WallpaperChoice.screensavers.first { $0.id == id } ?? .auroraDefault
     }
 
     public func savePrivacyScreensaver() {

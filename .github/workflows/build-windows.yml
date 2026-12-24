@@ -66,12 +66,16 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           foreach ($engine in 'moonlight', 'sunshine') {
-            $revision = git rev-parse "HEAD:desktop/upstream/$engine-aurora"
+            $revision = git rev-parse "HEAD:engine/$engine-aurora"
             if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-f]{40}$') {
               throw "Could not determine the pinned $engine revision."
             }
             "$engine=$revision" >> $env:GITHUB_OUTPUT
           }
+
+          $common = git rev-parse HEAD:shared/moonlight-common-c
+          if ($LASTEXITCODE) { throw 'Missing Common C revision' }
+          "common=$common" >> $env:GITHUB_OUTPUT
 
           # windeployqt scans the desktop QML imports to select Qt modules.
           # Layout-only edits can reuse the same staged runtime.
@@ -96,14 +100,14 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/aurora-windows-runtimes/Moonlight
-          key: windows-2025-x64-streamer-v26-qt-${{ env.AURORA_QT_VERSION }}-${{ steps.runtime-keys.outputs.moonlight }}-${{ steps.runtime-keys.outputs.qml-imports }}-${{ hashFiles('shared/protocol/**', 'shared/session/**', 'shared/*.cmake', 'shared/CMakeLists.txt', 'desktop/runtime/stream/**', 'desktop/app/qml/stream/ConnectionStage.qml', 'desktop/app/qml/common/AuroraTheme.qml', 'desktop/Assets/Aurora.ico', 'desktop/packaging/Build-Windows-Streamer.ps1', 'desktop/packaging/WindowsStreamerDeps.py', 'desktop/licenses/moonlight-v26/**', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
+          key: windows-2025-x64-streamer-v26-qt-${{ env.AURORA_QT_VERSION }}-${{ steps.runtime-keys.outputs.moonlight }}-${{ steps.runtime-keys.outputs.common }}-${{ steps.runtime-keys.outputs.qml-imports }}-${{ hashFiles('shared/protocol/**', 'shared/session/**', 'shared/*.cmake', 'shared/CMakeLists.txt', 'desktop/runtime/stream/**', 'desktop/app/qml/stream/ConnectionStage.qml', 'desktop/app/qml/common/AuroraTheme.qml', 'desktop/Assets/Aurora.ico', 'desktop/packaging/Build-Windows-Streamer.ps1', 'desktop/packaging/WindowsStreamerDeps.py', 'desktop/licenses/moonlight-v26/**', 'engine/EngineSources.json', 'engine/Initialize-BuildSubmodules.py', 'engine/Prepare-EngineSource.py', '.gitmodules') }}
 
       - name: Restore AuroraHost runtime
         id: host-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/aurora-windows-runtimes/Sunshine
-          key: windows-2025-x64-host-ucrt-v1-${{ steps.runtime-keys.outputs.sunshine }}-${{ hashFiles('shared/protocol/**', 'desktop/runtime/host/**', 'desktop/Assets/Aurora.ico', 'desktop/packaging/Build-Windows-Sunshine.ps1', 'desktop/upstream/EngineSources.json', 'desktop/upstream/Initialize-BuildSubmodules.py', 'desktop/upstream/Prepare-EngineSource.py', '.gitmodules') }}
+          key: windows-2025-x64-host-ucrt-v1-${{ steps.runtime-keys.outputs.sunshine }}-${{ hashFiles('shared/protocol/**', 'desktop/runtime/host/**', 'desktop/Assets/Aurora.ico', 'desktop/packaging/Build-Windows-Sunshine.ps1', 'engine/EngineSources.json', 'engine/Initialize-BuildSubmodules.py', 'engine/Prepare-EngineSource.py', '.gitmodules') }}
 
       - name: Restore AuroraTailnet runtime
         id: tailnet-cache
@@ -132,7 +136,7 @@ jobs:
             $ready = $runtime.hit -eq 'true' -and (Test-Path -LiteralPath $manifest -PathType Leaf) -and
                 -not ($runtime.files | Where-Object { -not (Test-Path -LiteralPath (Join-Path $dir $_) -PathType Leaf) })
             if ($ready -and $runtime.engine) {
-              python desktop/upstream/Prepare-EngineSource.py verify $runtime.engine $manifest
+              python engine/Prepare-EngineSource.py verify $runtime.engine $manifest
               $ready = $LASTEXITCODE -eq 0
               if ($ready -and $runtime.id -eq 'streamer') {
                 python desktop/packaging/WindowsStreamerDeps.py verify $dir

@@ -6,13 +6,14 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 
 
 HERE = Path(__file__).resolve().parent
-REPOSITORY = HERE.parents[1]
+REPOSITORY = HERE.parent
 METADATA = HERE / "EngineSources.json"
 
 
@@ -32,12 +33,43 @@ def engine_submodule(component, git):
     return REPOSITORY / relative, repository, revision
 
 
-def checkout(component, platform, source, git, origin):
-    metadata = json.loads(METADATA.read_text(encoding="utf-8"))[component]
+def stage_runtime(component, source):
+    """Assemble Aurora's modules in the disposable qmake/CMake source tree."""
+    runtime = REPOSITORY / "desktop/runtime"
+    if component == "moonlight":
+        base = runtime / "stream"
+        project = source / "moonlight-common-c"
+        project.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(base / "moonlight-common-c.pro", project / "moonlight-common-c.pro")
+        groups = (
+            ("backend", "app/backend", "aurora-*.h"),
+            ("cli", "app/cli", "aurora-*"),
+            ("session", "app/streaming", "aurora*"),
+            ("session/tests", "app/streaming/tests", "aurora-*.cpp"),
+            ("tests", "tests", "aurora-*.cpp"),
+        )
+    else:
+        base = runtime / "host"
+        groups = (
+            (".", "src", "aurora_*"),
+            ("platform", "src/platform", "aurora_*"),
+            ("platform/windows", "src/platform/windows", "aurora_*"),
+            ("platform/macos", "src/platform/macos", "aurora_*"),
+            ("tests/scripts", "tests/scripts", "aurora_*"),
+            ("tests/unit", "tests/unit", "test_aurora_*"),
+        )
+    for folder, target, pattern in groups:
+        for path in (base / folder).glob(pattern):
+            # The host's local forwarding header is replaced by the shared wire header.
+            if path.suffix not in {".h", ".cpp", ".mm"} or path.name == "aurora_ws.h":
+                continue
+            directory = source / target
+            directory.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, directory / path.name)
+
+
+def checkout_pinned(component, source, git, environment, origin=None):
     local_checkout, repository, locked_revision = engine_submodule(component, git)
-    environment = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    # The parent index selects the revision. Each component checkout owns its index.
-    environment.pop("GIT_INDEX_FILE", None)
     if not origin and (local_checkout / ".git").exists():
         has_revision = subprocess.run(
             [git, "-C", str(local_checkout), "cat-file", "-e", f"{locked_revision}^{{commit}}"],
@@ -62,15 +94,36 @@ def checkout(component, platform, source, git, origin):
     if revision != locked_revision:
         raise RuntimeError(f"Unexpected {component} revision {revision}")
 
+    return repository, revision
+
+
+def checkout(component, platform, source, git, origin):
+    metadata = json.loads(METADATA.read_text(encoding="utf-8"))[component]
+    environment = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    # The parent index selects the revision. Each component checkout owns its index.
+    environment.pop("GIT_INDEX_FILE", None)
+    repository, revision = checkout_pinned(component, source, git, environment, origin)
+    common = source / "shared/moonlight-common-c"
+    client_sources = []
+    if component == "moonlight":
+        url, commit = checkout_pinned("moonlight-common-c", common, git, environment)
+        client_sources = [f"Common C repository: {url}", f"Common C revision: {commit}"]
+
     subprocess.run([sys.executable, str(HERE / "Initialize-BuildSubmodules.py"),
                     component, platform, str(source), "--git", git], env=environment, check=True)
 
-    submodules = subprocess.check_output([*command, "submodule", "status", "--recursive"],
+    stage_runtime(component, source)
+    if component == "moonlight":
+        enet = subprocess.check_output([git, "-C", str(common / "enet"), "rev-parse", "HEAD"],
+                                       encoding="ascii", env=environment).strip()
+        client_sources.append(f"ENet revision: {enet}")
+    submodules = subprocess.check_output([git, "-C", str(source), "submodule", "status", "--recursive"],
                                          encoding="utf-8", env=environment)
     checked_out = [line for line in submodules.splitlines() if line.startswith(" ")]
     (source / "AURORA-SOURCE.txt").write_text("\n".join([
         f"Repository: {repository}",
         f"Revision: {revision}",
+        *client_sources,
         f"Upstream repository: {metadata['upstreamRepository']}",
         f"Upstream release: {metadata['upstreamRelease']}",
         f"Upstream revision: {metadata['upstreamRevision']}",
@@ -98,7 +151,11 @@ def publish_index(index, source):
 def verify_manifest(component, manifest, git):
     _, repository, revision = engine_submodule(component, git)
     lines = manifest.read_text(encoding="utf-8").splitlines()
-    for key, expected in (("Repository: ", repository), ("Revision: ", revision)):
+    fields = {"Repository: ": repository, "Revision: ": revision}
+    if component == "moonlight":
+        _, url, commit = engine_submodule("moonlight-common-c", git)
+        fields.update({"Common C repository: ": url, "Common C revision: ": commit})
+    for key, expected in fields.items():
         values = [line[len(key):] for line in lines if line.startswith(key)]
         if values != [expected]:
             raise RuntimeError(f"{manifest}: expected exactly one {key}{expected} from the Aurora submodule")

@@ -46,7 +46,7 @@ internal fun StreamWallpaperEditor(
     save: () -> Unit,
 ) {
     val draft = state.draftWallpaper
-    val choices = remember { listOf(WallpaperChoice.Default) + WallpaperChoice.BuiltInPresets }
+    val choices = WallpaperChoice.Screensavers
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
@@ -101,7 +101,7 @@ internal fun StreamWallpaperEditor(
                 }
             }
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (row in choices.chunked(3)) {
+                for (row in choices.chunked(2)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         for (choice in row) {
                             val active = draft.id == choice.id

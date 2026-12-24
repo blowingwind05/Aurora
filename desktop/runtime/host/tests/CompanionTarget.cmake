@@ -2,7 +2,7 @@
 find_package(OpenSSL REQUIRED COMPONENTS SSL Crypto)
 find_path(AURORA_JSON_INCLUDE_DIR nlohmann/json.hpp)
 if(NOT AURORA_JSON_INCLUDE_DIR)
-    include("${CMAKE_CURRENT_LIST_DIR}/../../../upstream/sunshine-aurora/cmake/dependencies/nlohmann_json.cmake")
+    include("${CMAKE_CURRENT_LIST_DIR}/../../../../engine/sunshine-aurora/cmake/dependencies/nlohmann_json.cmake")
 endif()
 
 set(companion_dir "${CMAKE_CURRENT_LIST_DIR}/..")

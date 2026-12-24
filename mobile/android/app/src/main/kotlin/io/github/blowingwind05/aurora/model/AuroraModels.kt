@@ -244,7 +244,7 @@ data class WallpaperChoice(
     val isCustom: Boolean get() = customUri != null
 
     companion object {
-        val Default = WallpaperChoice("aurora-gradient", "Aurora 默认", "wallpapers/aurora-gradient.webp")
+        val Default = WallpaperChoice("aurora-default", "Aurora 默认", "wallpapers/aurora-gradient.webp")
         val BuiltInPresets: List<WallpaperChoice> = listOf(
             WallpaperChoice("mountain-valley", "教会山极光", "wallpapers/mountain-valley.webp"),
             WallpaperChoice("forest-path", "祇园夜巷", "wallpapers/forest-path.webp"),
@@ -254,6 +254,16 @@ data class WallpaperChoice(
             WallpaperChoice("baikal-accordion", "新天鹅堡", "wallpapers/baikal-accordion.webp"),
             WallpaperChoice("sunflower-field", "巴黎街头", "wallpapers/sunflower-field.webp"),
             WallpaperChoice("sunset-sky", "圆光寺庭院", "wallpapers/sunset-sky.webp"),
+        )
+        val Screensavers = listOf(
+            WallpaperChoice("aurora-gradient", "极光蓝 · A", "wallpapers/aurora-gradient.webp"),
+            WallpaperChoice("aurora-black", "纯黑 · A", "wallpapers/aurora-black.webp"),
+            WallpaperChoice("aurora-gradient-icon", "极光蓝 · B", "wallpapers/aurora-gradient-icon.webp"),
+            WallpaperChoice("aurora-black-icon", "纯黑 · B", "wallpapers/aurora-black-icon.webp"),
+            WallpaperChoice("aurora-gradient-caps", "极光蓝 · C", "wallpapers/aurora-gradient-caps.webp"),
+            WallpaperChoice("aurora-black-caps", "纯黑 · C", "wallpapers/aurora-black-caps.webp"),
+            WallpaperChoice("aurora-paper", "极光浅灰", "wallpapers/aurora-paper.webp"),
+            WallpaperChoice("aurora-blue", "蓝屏蓝", "wallpapers/aurora-blue.webp"),
         )
     }
 }

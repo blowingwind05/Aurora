@@ -20,9 +20,13 @@
 
 [博丽灵梦头像](demo/reimu.png)来自 [Pixiv 作品 96859300](https://www.pixiv.net/artworks/96859300)，用于桌面端和移动端的 Tailscale 账户演示。
 
+## 隐私屏保
+
+[八款原创样式](wallpapers/screensavers/)由[生成脚本](wallpapers/render-screensavers.cjs)使用[深色字标](wallpapers/aurora-gradient.svg)和[浅灰横幅](wallpapers/aurora-paper.svg)生成。
+
 ## 设备壁纸
 
-「我的设备」优先显示远端壁纸，没有缓存时按顺序使用内置照片。隐私屏保也可选用这八张照片。主屏演示使用「教会山极光」，虚拟屏演示使用「富士山下」。
+「我的设备」优先显示远端壁纸，没有缓存时按顺序使用内置照片。主屏演示使用「教会山极光」，虚拟屏演示使用「富士山下」。
 
 [卡片取景对比](../screenshots/components/device-default-wallpapers.png) · [随包署名与许可](../../../THIRD-PARTY-NOTICES.txt)
 
