@@ -31,8 +31,8 @@
 namespace {
 
 constexpr int responseLimit = 1024 * 1024;
-const auto networkError = QStringLiteral("无法连接 GitHub，请检查网络后重试。");
-const auto noStable = QStringLiteral("GitHub 未返回可用的正式版本。");
+const auto networkError = QStringLiteral("无法连接更新服务器，请检查网络后重试。");
+const auto noStable = QStringLiteral("更新服务器未返回可用的正式版本。");
 const auto latest = QStringLiteral("当前已是最新版本");
 
 QByteArray release(const QByteArray &tag)
@@ -48,6 +48,7 @@ public:
         setRequest(request);
         setUrl(request.url());
         setOperation(QNetworkAccessManager::GetOperation);
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, 200);
         open(ReadOnly | Unbuffered);
     }
 
@@ -62,6 +63,14 @@ public:
     {
         data.append(bytes);
         emit readyRead();
+    }
+
+    void redirect(const QUrl &to)
+    {
+        setAttribute(QNetworkRequest::RedirectionTargetAttribute, to);
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, 302);
+        push("redirect body");
+        complete(302);
     }
 
     void announceLength(qint64 bytes)
@@ -108,6 +117,7 @@ class OfflineNetwork final : public QNetworkAccessManager
 public:
     int requests = 0;
     MemoryReply *reply = nullptr;
+    MemoryReply *mirror = nullptr;
 
 protected:
     QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request, QIODevice *) override
@@ -115,8 +125,10 @@ protected:
         Q_ASSERT(operation == GetOperation);
         Q_UNUSED(operation);
         ++requests;
-        reply = new MemoryReply(request, this);
-        return reply;
+        auto *result = new MemoryReply(request, this);
+        if (request.url().host().endsWith("cnb.cool")) mirror = result;
+        else reply = result;
+        return result;
     }
 };
 
@@ -500,8 +512,10 @@ private slots:
 
         more.setNativeUpdateCheck([] { return false; });
         more.request("checkUpdates");
-        QCOMPARE(network.requests, 1);
+        QCOMPARE(network.requests, 2);
         network.reply->complete(404, QNetworkReply::ContentNotFoundError);
+        QVERIFY(more.checking());
+        network.mirror->complete(404, QNetworkReply::ContentNotFoundError);
         QVERIFY(!more.checking());
     }
 
@@ -518,7 +532,7 @@ private slots:
         QSignalSpy notices(&more, &AuroraMore::notice);
         more.request("checkUpdates");
         more.request("checkUpdates");
-        QCOMPARE(network.requests, 1);
+        QCOMPARE(network.requests, 2);
         QCOMPARE(checking.size(), 1);
         QVERIFY(more.checking());
         const auto request = network.reply->request();
@@ -539,8 +553,13 @@ private slots:
         QCOMPARE(notices.first().first().toString(), latest);
 
         more.request("checkUpdates");
-        QCOMPARE(network.requests, 2);
+        QCOMPARE(network.requests, 4);
         network.reply->complete(0, QNetworkReply::HostNotFoundError);
+        QCOMPARE(notices.size(), 1);
+        QCOMPARE(network.mirror->url(), QUrl("https://cnb.cool/Aurora_CNB/Aurora/-/git/raw/main/updates/latest.json"));
+        more.request("checkUpdates");
+        QCOMPARE(network.requests, 4);
+        network.mirror->complete(0, QNetworkReply::HostNotFoundError);
         QVERIFY(!more.checking());
         QCOMPARE(notices.size(), 2);
         QCOMPARE(notices.last().first().toString(), networkError);
@@ -554,29 +573,29 @@ private slots:
         QTest::newRow("newer") << release(" V0.8.0.1 ") << 200 << QStringLiteral("发现新版本 0.8.0.1。");
         QTest::newRow("normalizes-two-parts") << release("v0.8") << 200 << latest;
         QTest::newRow("unicode-trim") << release("\\u3000V0.8\\u00a0") << 200 << latest;
-        QTest::newRow("empty-tag") << release("") << 200 << QStringLiteral("无法识别 GitHub 的正式版本号。");
+        QTest::newRow("empty-tag") << release("") << 200 << QStringLiteral("无法识别正式版本号。");
         QTest::newRow("string-false") << QByteArray(R"({"draft":"false","prerelease":false,"tag_name":"9.9"})") << 200 << noStable;
         QTest::newRow("draft-before-tag") << QByteArray(R"({"draft":true,"prerelease":false,"tag_name":"bad"})") << 200 << noStable;
         QTest::newRow("normalizes-zero-revision") << release("0.8.0.0") << 200 << latest;
         QTest::newRow("numeric-order") << release("0.10") << 200 << QStringLiteral("发现新版本 0.10.0。");
         QTest::newRow("current-ahead") << release("0.7.9.1") << 200 << QStringLiteral("当前版本高于已发布的正式版本 0.7.9.1。");
         QTest::newRow("version-int32-rules") << release("v +0 . 08. -0") << 200 << latest;
-        QTest::newRow("int32-overflow") << release("2147483648.0") << 200 << QStringLiteral("无法识别 GitHub 的正式版本号。");
-        QTest::newRow("negative") << release("0.-8") << 200 << QStringLiteral("无法识别 GitHub 的正式版本号。");
-        QTest::newRow("single-part") << release("8") << 200 << QStringLiteral("无法识别 GitHub 的正式版本号。");
-        QTest::newRow("extra-part") << release("0.8.0.0.0") << 200 << QStringLiteral("无法识别 GitHub 的正式版本号。");
-        QTest::newRow("suffix") << release("0.8-rc.1") << 200 << QStringLiteral("无法识别 GitHub 的正式版本号。");
+        QTest::newRow("int32-overflow") << release("2147483648.0") << 200 << QStringLiteral("无法识别正式版本号。");
+        QTest::newRow("negative") << release("0.-8") << 200 << QStringLiteral("无法识别正式版本号。");
+        QTest::newRow("single-part") << release("8") << 200 << QStringLiteral("无法识别正式版本号。");
+        QTest::newRow("extra-part") << release("0.8.0.0.0") << 200 << QStringLiteral("无法识别正式版本号。");
+        QTest::newRow("suffix") << release("0.8-rc.1") << 200 << QStringLiteral("无法识别正式版本号。");
         QTest::newRow("draft") << QByteArray("{\"draft\":true,\"prerelease\":false,\"tag_name\":\"9.9\"}") << 200 << noStable;
         QTest::newRow("prerelease") << QByteArray("{\"draft\":false,\"prerelease\":true,\"tag_name\":\"9.9\"}") << 200 << noStable;
         QTest::newRow("missing-prerelease") << QByteArray("{\"draft\":false,\"tag_name\":\"9.9\"}") << 200 << noStable;
         QTest::newRow("explicit-bool") << QByteArray("{\"draft\":false,\"prerelease\":0,\"tag_name\":\"9.9\"}") << 200 << noStable;
         QTest::newRow("string-tag") << QByteArray("{\"draft\":false,\"prerelease\":false,\"tag_name\":8}") << 200 << noStable;
         QTest::newRow("primitive-root") << QByteArray("true") << 200 << noStable;
-        QTest::newRow("invalid-json") << QByteArray("{") << 200 << QStringLiteral("无法读取 GitHub 的版本信息。");
-        QTest::newRow("not-found") << QByteArray() << 404 << QStringLiteral("GitHub 未返回可用的正式版本（HTTP 404）。");
-        QTest::newRow("denied") << QByteArray() << 403 << QStringLiteral("无法检查更新。GitHub 返回 HTTP 403。");
-        QTest::newRow("rate-limited") << QByteArray() << 429 << QStringLiteral("无法检查更新。GitHub 返回 HTTP 429。");
-        QTest::newRow("redirect") << release("99.9") << 302 << QStringLiteral("无法检查更新。GitHub 返回 HTTP 302。");
+        QTest::newRow("invalid-json") << QByteArray("{") << 200 << QStringLiteral("无法读取版本信息。");
+        QTest::newRow("not-found") << QByteArray() << 404 << QStringLiteral("更新服务器未返回可用的正式版本（HTTP 404）。");
+        QTest::newRow("denied") << QByteArray() << 403 << QStringLiteral("无法检查更新。更新服务器返回 HTTP 403。");
+        QTest::newRow("rate-limited") << QByteArray() << 429 << QStringLiteral("无法检查更新。更新服务器返回 HTTP 429。");
+        QTest::newRow("redirect") << release("99.9") << 302 << QStringLiteral("无法检查更新。更新服务器返回 HTTP 302。");
         QTest::newRow("2xx-other") << release("0.8") << 201 << latest;
     }
 
@@ -594,7 +613,14 @@ private slots:
         if (!body.isEmpty())
             network.reply->push(body);
         network.reply->complete(status, status == 404 ? QNetworkReply::ContentNotFoundError : QNetworkReply::NoError);
-        QCOMPARE(network.requests, 1);
+        const bool failure = expected.startsWith("无法") || expected.startsWith("更新服务器");
+        QCOMPARE(network.requests, 2);
+        if (failure) {
+            QVERIFY(notices.isEmpty());
+            QCOMPARE(network.mirror->url().host(), QString("cnb.cool"));
+            if (!body.isEmpty()) network.mirror->push(body);
+            network.mirror->complete(status);
+        }
         QVERIFY(!more.checking());
         if (expected.startsWith(QStringLiteral("发现新版本"))) {
             QCOMPARE(details.count(), 1);
@@ -620,7 +646,7 @@ private slots:
         QCOMPARE(notices.first().first().toString(), QStringLiteral("无法读取当前版本。"));
     }
 
-    static QByteArray releaseWithFiles()
+    static QByteArray releaseWithFiles(const QByteArray &delta = "delta")
     {
         auto asset = [](const QString &name, const QByteArray &body) {
             return QJsonObject{{"name", name}, {"size", int(body.size())},
@@ -628,20 +654,21 @@ private slots:
                 {"browser_download_url", "https://untrusted.invalid/other.exe"}};
         };
         return QJsonDocument(QJsonObject{{"tag_name","v0.9.0"}, {"prerelease",false}, {"draft",false},
-            {"body","版本说明"}, {"assets",QJsonArray{asset("Aurora-0.9.0-Setup.exe","complete"),
-                asset("Aurora-0.7.0-to-0.9.0-Patch.exe","wrong"), asset("Aurora-0.8.0-to-0.9.0-Patch.exe","delta")}}}).toJson();
+            {"body","版本说明"}, {"assets",QJsonArray{asset("Aurora-0.9.0-Setup.exe",delta.size() > 8 ? delta + "full" : QByteArray("complete")),
+                asset("Aurora-0.7.0-to-0.9.0-Patch.exe","wrong"), asset("Aurora-0.8.0-to-0.9.0-Patch.exe",delta)}}}).toJson();
     }
 
     void downloadAndDefer_data()
     {
-        QTest::addColumn<bool>("damage");
-        QTest::newRow("exact-base") << false;
-        QTest::newRow("corrupt-delta") << true;
+        QTest::addColumn<int>("status");
+        QTest::newRow("exact-base") << 200;
+        QTest::newRow("corrupt-delta") << 0;
+        QTest::newRow("unavailable-delta") << 503;
     }
 
     void downloadAndDefer()
     {
-        QFETCH(bool, damage);
+        QFETCH(int, status);
         OfflineNetwork network;
         bool busy = true;
         AuroraMore more(network, fakeOpen);
@@ -655,6 +682,7 @@ private slots:
             ++calls;
             return false; // No installer or desktop is launched by this fixture.
         });
+        QSignalSpy notices(&more, &AuroraMore::notice);
         QSignalSpy details(&more, &AuroraMore::showUpdateDetails);
         more.request("checkUpdates");
         network.reply->push(releaseWithFiles());
@@ -664,26 +692,189 @@ private slots:
         QCOMPARE(more.updateNotes(), QStringLiteral("版本说明"));
         more.request("openUpdate");
         QCOMPARE(details.count(), 2);
-        QCOMPARE(network.requests, 1);
-        more.request("installUpdate");
-        more.request("installUpdate");
         QCOMPARE(network.requests, 2);
+        more.request("installUpdate");
+        more.request("installUpdate");
+        QCOMPARE(network.requests, 4);
         QCOMPARE(network.reply->url(), QUrl("https://github.com/blowingwind05/Aurora/releases/download/v0.9.0/Aurora-0.8.0-to-0.9.0-Patch.exe"));
         network.reply->push("de");
-        QCOMPARE(more.updateProgress(), 40);
-        network.reply->push(damage ? "ad!" : "lta");
-        network.reply->complete(200);
-        if (damage) {
-            QCOMPARE(network.requests, 3);
-            QVERIFY(network.reply->url().path().endsWith("Aurora-0.9.0-Setup.exe"));
-            network.reply->push("complete");
+        QCOMPARE(more.updateProgress(), 0);
+        if (status != 503) network.reply->push(status == 0 ? "ad!" : "lta");
+        network.reply->complete(status == 0 ? 200 : status);
+        if (status == 503) {
+            QVERIFY(notices.isEmpty());
+            QCOMPARE(network.requests, 4);
+            QCOMPARE(network.mirror->url(), QUrl("https://cnb.cool/Aurora_CNB/Aurora/-/releases/download/v0.9.0/Aurora-0.8.0-to-0.9.0-Patch.exe"));
+            network.mirror->complete(503);
+        }
+        if (status != 200) {
+            QCOMPARE(notices.size(), 1);
+            const int attempts = 4;
+            QCOMPARE(network.requests, attempts);
+            QCOMPARE(more.updateProgress(), -1);
+            QCOMPARE(calls, 0);
+            more.request("installUpdate");
+            QCOMPARE(network.requests, attempts + 2);
+            QVERIFY(network.reply->url().path().endsWith("-Patch.exe"));
+            network.reply->push("delta");
             network.reply->complete(200);
         }
         QCOMPARE(more.updateProgress(), 101);
         QCOMPARE(calls, 0);
         busy = false;
         QTRY_COMPARE(calls, 1);
-        QCOMPARE(received, damage ? QByteArray("complete") : QByteArray("delta"));
+        QCOMPARE(received, QByteArray("delta"));
+        QCOMPARE(more.updateProgress(), -1);
+    }
+
+    void raceBothSources()
+    {
+        OfflineNetwork network;
+        AuroraMore more(network, fakeOpen);
+        more.setApplicationVersion("0.8.0");
+        more.watchSessions([] { return true; });
+        more.setInstaller([](const QString &, const QByteArray &, const QByteArray &) { return false; });
+        more.request("checkUpdates");
+        QCOMPARE(network.requests, 2);
+        network.reply->push("{");
+        network.mirror->push(releaseWithFiles());
+        network.mirror->complete(200);
+        QVERIFY(network.reply->aborted);
+        more.request("installUpdate");
+        QCOMPARE(network.requests, 4);
+        network.mirror->push("d");
+        network.reply->push("delta");
+        network.reply->complete(200);
+        QVERIFY(network.mirror->aborted);
+        QCOMPARE(more.updateProgress(), 101);
+    }
+
+    void fasterPrefixWinsAndRetriesSamePatch()
+    {
+        OfflineNetwork network;
+        AuroraMore more(network, fakeOpen);
+        more.setApplicationVersion("0.8.0");
+        more.watchSessions([] { return true; });
+        more.setInstaller([](const QString &, const QByteArray &, const QByteArray &) { return false; });
+        const QByteArray patch(128 * 1024, 'p');
+        more.request("checkUpdates");
+        network.reply->push(releaseWithFiles(patch));
+        network.reply->complete(200);
+        more.request("installUpdate");
+        auto *slow = network.reply;
+        slow->push(QByteArray(4096, 'x'));
+        network.mirror->push(patch.left(65536));
+        QVERIFY(slow->aborted);
+        QCOMPARE(more.updateProgress(), 50);
+        network.mirror->complete(0, QNetworkReply::RemoteHostClosedError);
+        QCOMPARE(network.requests, 5);
+        QVERIFY(network.reply->url().path().endsWith("-Patch.exe"));
+        network.reply->push(patch);
+        network.reply->complete(200);
+        QCOMPARE(more.updateProgress(), 101);
+    }
+
+    void mirrorDownload_data()
+    {
+        QTest::addColumn<bool>("manifestFailed");
+        QTest::addColumn<bool>("full");
+        QTest::newRow("github-unreachable") << true << false;
+        QTest::newRow("interrupted-github-patch") << false << false;
+        QTest::newRow("interrupted-github-setup") << false << true;
+    }
+
+    void mirrorDownload()
+    {
+        QFETCH(bool, manifestFailed);
+        QFETCH(bool, full);
+        OfflineNetwork network;
+        AuroraMore more(network, fakeOpen);
+        more.setApplicationVersion(full ? "0.8.1" : "0.8.0");
+        more.watchSessions([] { return true; });
+        more.setInstaller([](const QString &, const QByteArray &, const QByteArray &) { return false; });
+        QSignalSpy notices(&more, &AuroraMore::notice);
+        QSignalSpy details(&more, &AuroraMore::showUpdateDetails);
+        more.request("checkUpdates");
+        if (manifestFailed) {
+            network.reply->push("partial");
+            network.reply->complete(0, QNetworkReply::HostNotFoundError);
+            network.mirror->redirect(QUrl("https://asset.cnb.cool/latest.json?test=1"));
+            QCOMPARE(network.mirror->url().host(), QString("asset.cnb.cool"));
+        }
+        (manifestFailed ? network.mirror : network.reply)->push(releaseWithFiles());
+        (manifestFailed ? network.mirror : network.reply)->complete(200);
+        QCOMPARE(details.size(), 1);
+        more.request("installUpdate");
+        if (!manifestFailed) {
+            network.reply->redirect(QUrl("https://release-assets.githubusercontent.com/asset"));
+            QCOMPARE(network.reply->url().host(), QString("release-assets.githubusercontent.com"));
+            network.reply->push("xx");
+            network.reply->complete(0, QNetworkReply::RemoteHostClosedError);
+        }
+        QCOMPARE(more.updateProgress(), 0);
+        const QString base = "https://cnb.cool/Aurora_CNB/Aurora/-/releases/download/v0.9.0/";
+        QCOMPARE(network.mirror->url(), QUrl(base + (full ? "Aurora-0.9.0-Setup.exe" : "Aurora-0.8.0-to-0.9.0-Patch.exe")));
+        network.mirror->redirect(QUrl("https://asset.cnb.cool/download?test=2"));
+        QCOMPARE(network.mirror->url().host(), QString("asset.cnb.cool"));
+        network.mirror->push(full ? "complete" : "delta");
+        network.mirror->complete(200);
+        QCOMPARE(more.updateProgress(), 101);
+        QVERIFY(notices.isEmpty());
+    }
+
+    void rejectMirrorRedirects()
+    {
+        for (const auto target : {"http://asset.cnb.cool/file", "https://asset.cnb.cool.invalid/file",
+                                  "https://user@asset.cnb.cool/file", "https://asset.cnb.cool:444/file",
+                                  "https://cnb.cool/other/repo", "https://github.com/file"}) {
+            OfflineNetwork network;
+            AuroraMore more(network, fakeOpen);
+            more.setApplicationVersion("0.8.0");
+            QSignalSpy notices(&more, &AuroraMore::notice);
+            more.request("checkUpdates");
+            network.reply->complete(503);
+            network.mirror->redirect(QUrl(target));
+            QCOMPARE(network.requests, 2);
+            QCOMPARE(notices.size(), 1);
+            QVERIFY(!more.checking());
+        }
+    }
+
+    void mirrorRedirectLoop()
+    {
+        OfflineNetwork network;
+        AuroraMore more(network, fakeOpen);
+        more.setApplicationVersion("0.8.0");
+        QSignalSpy notices(&more, &AuroraMore::notice);
+        more.request("checkUpdates");
+        network.reply->complete(503);
+        for (int i = 0; i < 6; ++i) {
+            QVERIFY(notices.isEmpty());
+            network.mirror->redirect(QUrl("https://asset.cnb.cool/loop"));
+        }
+        QCOMPARE(network.requests, 7);
+        QCOMPARE(notices.size(), 1);
+        QVERIFY(!more.checking());
+    }
+
+    void mirrorTimeoutAndIntegrity()
+    {
+        OfflineNetwork network;
+        AuroraMore more(network, fakeOpen);
+        more.setApplicationVersion("0.8.0");
+        more.setInstaller([](const QString &, const QByteArray &, const QByteArray &) { return false; });
+        QSignalSpy notices(&more, &AuroraMore::notice);
+        more.request("checkUpdates");
+        network.reply->push(releaseWithFiles());
+        network.reply->complete(200);
+        more.request("installUpdate");
+        QCOMPARE(network.requests, 4);
+        QCOMPARE(network.mirror->url().host(), QString("cnb.cool"));
+        QVERIFY(notices.isEmpty());
+        network.mirror->push("wrong");
+        network.mirror->complete(200);
+        QCOMPARE(network.requests, 4);
+        QCOMPARE(notices.size(), 1);
         QCOMPARE(more.updateProgress(), -1);
     }
 
@@ -695,14 +886,14 @@ private slots:
         QSignalSpy details(&more, &AuroraMore::showUpdateDetails);
         more.setInstaller([](const QString &,const QByteArray &,const QByteArray &){return false;});
         more.startChecks(QCryptographicHash::hash("complete", QCryptographicHash::Sha256).toHex());
-        QTRY_COMPARE(network.requests, 1);
+        QTRY_COMPARE(network.requests, 2);
         network.reply->push(releaseWithFiles());
         network.reply->complete(200);
         QCOMPARE(details.count(), 0);
         QVERIFY(network.reply->url().path().endsWith("Aurora-0.9.0-Setup.exe"));
         network.reply->push("tampered");
         network.reply->complete(200);
-        QCOMPARE(network.requests, 2);
+        QCOMPARE(network.requests, 4);
         QCOMPARE(more.updateProgress(), -1);
     }
 
@@ -719,7 +910,7 @@ private slots:
             more.setReminderContext(path, [&] { return foreground; });
             QSignalSpy details(&more, &AuroraMore::showUpdateDetails);
             more.startChecks({}, 0);
-            QTRY_COMPARE(network.requests, 1);
+            QTRY_COMPARE(network.requests, 2);
             network.reply->push(releaseWithFiles());
             network.reply->complete(200);
             QVERIFY(more.updateAvailable());
@@ -730,7 +921,7 @@ private slots:
             QCOMPARE(details.count(), attempt == 0 ? 1 : 0);
             more.request("openUpdate");
             QCOMPARE(details.count(), attempt == 0 ? 2 : 1);
-            QCOMPARE(network.requests, 1);
+            QCOMPARE(network.requests, 2);
             more.request("checkUpdates");
             network.reply->push(releaseWithFiles());
             network.reply->complete(200);
@@ -781,10 +972,13 @@ private slots:
         more.setInstaller([](const QString &, const QByteArray &, const QByteArray &) { return false; });
         QSignalSpy details(&more, &AuroraMore::showUpdateDetails);
         more.startChecks({}, 0);
-        QTRY_COMPARE(network.requests, 1);
+        QTRY_COMPARE(network.requests, 2);
         network.reply->push(release("v0.8.2"));
         network.reply->complete(200);
-        QCOMPARE(network.requests, 1);
+        QCOMPARE(network.requests, 2);
+        network.mirror->push(release("v0.8.2"));
+        network.mirror->complete(200);
+        QVERIFY(!more.checking());
         QVERIFY(!more.updateAvailable());
         QVERIFY(details.isEmpty());
     }
@@ -797,14 +991,14 @@ private slots:
         QSignalSpy details(&more, &AuroraMore::showUpdateDetails);
         QSignalSpy notices(&more, &AuroraMore::notice);
         more.startChecks({}, 0);
-        QTRY_COMPARE(network.requests, 1);
+        QTRY_COMPARE(network.requests, 2);
         network.reply->push(releaseWithFiles());
         network.reply->complete(200);
         QVERIFY(more.updateAvailable());
         QVERIFY(details.isEmpty() && notices.isEmpty());
         more.request("openUpdate");
         QCOMPARE(details.size(), 1);
-        QCOMPARE(network.requests, 1);
+        QCOMPARE(network.requests, 2);
         more.request("checkUpdates");
         network.reply->push(release("v0.8.0"));
         network.reply->complete(200);
@@ -823,7 +1017,7 @@ private slots:
         QVERIFY(!more.canInstallUpdate());
         more.request("installUpdate");
         QCOMPARE(openedUrls, QList<QUrl>{QUrl("https://github.com/blowingwind05/Aurora/releases/latest")});
-        QCOMPARE(network.requests, 1);
+        QCOMPARE(network.requests, 2);
     }
 
     void sizeLimit()
@@ -846,14 +1040,26 @@ private slots:
         network.reply->push(exact.left(responseLimit / 2));
         network.reply->push(exact.mid(responseLimit / 2));
         QVERIFY(more.checking());
-        network.reply->push(" ");
-        QVERIFY(network.reply->aborted);
+        {
+            auto primary = network.reply;
+            primary->push(" ");
+            QVERIFY(primary->aborted);
+            QVERIFY(more.checking());
+            network.mirror->push(QByteArray(responseLimit + 1, 32));
+            QVERIFY(network.mirror->aborted);
+        }
         QVERIFY(!more.checking());
         QCOMPARE(notices.last().first().toString(), networkError);
 
         more.request("checkUpdates");
-        network.reply->announceLength(responseLimit + 1);
-        QVERIFY(network.reply->aborted);
+        {
+            auto primary = network.reply;
+            primary->announceLength(responseLimit + 1);
+            QVERIFY(primary->aborted);
+            QVERIFY(more.checking());
+            network.mirror->announceLength(responseLimit + 1);
+            QVERIFY(network.mirror->aborted);
+        }
         QVERIFY(!more.checking());
         QCOMPARE(notices.size(), 3);
         QCOMPARE(notices.last().first().toString(), networkError);
@@ -868,13 +1074,16 @@ private slots:
         QElapsedTimer elapsed;
         elapsed.start();
         more.request("checkUpdates");
-        QTimer::singleShot(3000, network.reply, [&network] { network.reply->push("{"); });
+        network.reply->push("{");
+        QTRY_COMPARE_WITH_TIMEOUT(network.requests, 2, 4500);
+        QVERIFY(notices.isEmpty());
+        network.mirror->push("{");
         QTRY_COMPARE_WITH_TIMEOUT(notices.size(), 1, 9500);
-        QVERIFY(elapsed.elapsed() >= 7900);
+        QVERIFY(elapsed.elapsed() >= 4500 && elapsed.elapsed() < 7500);
         QVERIFY(!more.checking());
         QCOMPARE(notices.first().first().toString(), QStringLiteral("检查更新超时，请重试。"));
         more.request("checkUpdates");
-        QCOMPARE(network.requests, 2);
+        QCOMPARE(network.requests, 4);
         network.reply->push(release("0.8"));
         network.reply->complete(200);
         QCOMPARE(notices.last().first().toString(), latest);
@@ -920,7 +1129,7 @@ private slots:
         QTRY_VERIFY(menu->property("opened").toBool());
         QVERIFY(QMetaObject::invokeMethod(update, "clicked"));
         QVERIFY(QMetaObject::invokeMethod(update, "clicked"));
-        QCOMPARE(network.requests, 1);
+        QCOMPARE(network.requests, 2);
         QCOMPARE(update->property("text").toString(), QStringLiteral("正在检查…"));
         QVERIFY(!update->property("enabled").toBool());
         QVERIFY(spinner->property("visible").toBool());

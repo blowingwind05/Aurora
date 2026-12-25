@@ -59,59 +59,119 @@ finish_build() {
 }
 trap finish_build EXIT
 
-echo '获取 Moonlight 源码和固定版本的依赖…'
-python3 "$source_tool" checkout moonlight macos "$source"
-entry_sources=("$desktop/runtime/stream"/AuroraStream*)
-cp "${entry_sources[@]}" "$source/app/"
-connection_views="$desktop/runtime/stream/qt-session"
-cp -R "$connection_views" "$source/app/"
-session_control="$desktop/runtime/stream/session-control"
-session_control_sources=("$session_control"/*.cpp "$session_control"/*.h)
-mkdir -p "$source/app/session-control"
-cp "${session_control_sources[@]}" "$source/app/session-control/"
-connection_stage=("$desktop/app/qml/stream/ConnectionStage.qml" "$desktop/app/qml/common/AuroraTheme.qml")
-cp "${connection_stage[@]}" "$source/app/qt-session/"
-bitrate_source="$desktop/runtime/stream/qt-session/QtBitrate.h"
-shared=("$desktop/../shared/protocol" "$desktop/../shared/session")
-mkdir -p "$source/app/shared"
-cp -R "${shared[@]}" "$source/app/shared/"
-cp "$bitrate_source" "$source/app/backend/aurora-bitrate.h"
-client_proof_source="$desktop/../shared/protocol/ClientProof.h"
-cp "$client_proof_source" "$source/app/backend/aurora-client-proof.h"
-cp "$desktop/Assets/Aurora-mac-Dock-77.icns" "$source/app/moonlight.icns"
-source_ready=true
-
 qt_prefix="$("$qmake" -query QT_INSTALL_PREFIX)"
-if [[ "${AURORA_VERIFY_COCOA_TOOLBAR:-0}" == 1 ]]; then
-  fixture="$work/cocoa-toolbar"
-  cmake -S "$repository/tests/qt-macos-stream-toolbar" -B "$fixture" -DCMAKE_BUILD_TYPE=Release \
-    "-DCMAKE_PREFIX_PATH=$qt_prefix" "-DMOONLIGHT_SOURCE=$source"
-  cmake --build "$fixture" --config Release --parallel "$jobs"
-  ctest --test-dir "$fixture" -C Release --output-on-failure
+stage="$build/app/Moonlight.app/Contents"
+# macdeployqt rewrites both executables. Never let it modify cached inputs.
+cache="${AURORA_MACOS_PREDEPLOY:-}"
+notices="$destination/Resources/ThirdParty/Moonlight"
+if [[ -n "$cache" && -x "$cache/player/Moonlight.app/Contents/MacOS/Moonlight" ]] &&
+   /usr/bin/lipo "$cache/player/Moonlight.app/Contents/MacOS/Moonlight" -verify_arch "$native_arch" &&
+   python3 "$source_tool" verify moonlight "$cache/player/notices/SOURCE.txt"; then
+  echo 'Reusing tested AuroraStream before Qt deployment'
+  mkdir -p "$build/app" "$notices"
+  /usr/bin/ditto "$cache/player/Moonlight.app" "$build/app/Moonlight.app"
+  /usr/bin/ditto "$cache/player/notices" "$notices"
+else
+  echo '获取 Moonlight 源码和固定版本的依赖…'
+  python3 "$source_tool" checkout moonlight macos "$source"
+  entry_sources=("$desktop/runtime/stream"/AuroraStream*)
+  cp "${entry_sources[@]}" "$source/app/"
+  connection_views="$desktop/runtime/stream/qt-session"
+  cp -R "$connection_views" "$source/app/"
+  session_control="$desktop/runtime/stream/session-control"
+  session_control_sources=("$session_control"/*.cpp "$session_control"/*.h)
+  mkdir -p "$source/app/session-control"
+  cp "${session_control_sources[@]}" "$source/app/session-control/"
+  connection_stage=("$desktop/app/qml/stream/ConnectionStage.qml" "$desktop/app/qml/common/AuroraTheme.qml")
+  cp "${connection_stage[@]}" "$source/app/qt-session/"
+  bitrate_source="$desktop/runtime/stream/qt-session/QtBitrate.h"
+  shared=("$desktop/../shared/protocol" "$desktop/../shared/session")
+  mkdir -p "$source/app/shared"
+  cp -R "${shared[@]}" "$source/app/shared/"
+  cp "$bitrate_source" "$source/app/backend/aurora-bitrate.h"
+  client_proof_source="$desktop/../shared/protocol/ClientProof.h"
+  cp "$client_proof_source" "$source/app/backend/aurora-client-proof.h"
+  cp "$desktop/Assets/Aurora-mac-Dock-77.icns" "$source/app/moonlight.icns"
+  source_ready=true
+
+  if [[ "${AURORA_VERIFY_COCOA_TOOLBAR:-0}" == 1 ]]; then
+    fixture="$work/cocoa-toolbar"
+    cmake -S "$repository/tests/qt-macos-stream-toolbar" -B "$fixture" -DCMAKE_BUILD_TYPE=Release \
+      "-DCMAKE_PREFIX_PATH=$qt_prefix" "-DMOONLIGHT_SOURCE=$source"
+    cmake --build "$fixture" --config Release --parallel "$jobs"
+    ctest --test-dir "$fixture" -C Release --output-on-failure
+  fi
+
+  echo '编译极光串流组件…'
+  mkdir "$build"
+  (
+    cd "$build"
+    "$qmake" "$source/moonlight-qt.pro" "QMAKE_APPLE_DEVICE_ARCHS=$native_arch" \
+      'DEFINES+=AURORA_STREAM_RUNTIME'
+    make_args=(-j"$jobs" release)
+    if [[ "${AURORA_MACOS_QMAKE_CCACHE:-0}" == 1 ]]; then
+      make_args+=("CC=ccache $(xcrun --sdk macosx --find clang)" "CXX=ccache $(xcrun --sdk macosx --find clang++)")
+    fi
+    make "${make_args[@]}"
+  )
+  mkdir -p "$notices"
+  cp "$source/LICENSE" "$notices/LICENSE"
+  cp "${entry_sources[@]}" "$bitrate_source" "$client_proof_source" "$notices/"
+  mkdir -p "$notices/shared"
+  cp -R "${shared[@]}" "$notices/shared/"
+  cp -R "$connection_views" "$notices/"
+  mkdir -p "$notices/session-control"
+  cp "${session_control_sources[@]}" "$notices/session-control/"
+  cp "${connection_stage[@]}" "$notices/qt-session/"
+  cp "$source/AURORA-SOURCE.txt" "$notices/SOURCE.txt"
+  (
+    cd "$source"
+    find app/SDL_GameControllerDB h264bitstream/h264bitstream shared/moonlight-common-c \
+      soundio/libsoundio libs -type f \
+      \( -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' \) -print0 |
+      while IFS= read -r -d '' item; do
+        mkdir -p "$notices/$(dirname "$item")"
+        cp "$item" "$notices/$item"
+      done
+  )
+  for license in "$qt_bin/../LICENSES/"* "$qt_bin/../LICENSE."*; do
+    if [[ -f "$license" ]]; then
+      mkdir -p "$notices/Qt"
+      cp "$license" "$notices/Qt/"
+    fi
+  done
+  if [[ -n "$cache" ]]; then
+    mkdir -p "$cache/player"
+    /usr/bin/ditto "$build/app/Moonlight.app" "$cache/player/Moonlight.app"
+    /usr/bin/ditto "$notices" "$cache/player/notices"
+  fi
 fi
 
-echo '编译极光串流组件…'
-mkdir "$build"
-(
-  cd "$build"
-  "$qmake" "$source/moonlight-qt.pro" "QMAKE_APPLE_DEVICE_ARCHS=$native_arch" \
-    'DEFINES+=AURORA_STREAM_RUNTIME'
-  make_args=(-j"$jobs" release)
-  if [[ "${AURORA_MACOS_QMAKE_CCACHE:-0}" == 1 ]]; then
-    make_args+=("CC=ccache $(xcrun --sdk macosx --find clang)" "CXX=ccache $(xcrun --sdk macosx --find clang++)")
+expected_arch="$(uname -m)"
+if [[ -n "$cache" && -x "$cache/launcher/Aurora" ]] &&
+   /usr/bin/lipo "$cache/launcher/Aurora" -verify_arch "$native_arch"; then
+  echo 'Reusing tested Aurora launcher before Qt deployment'
+  /usr/bin/ditto "$cache/launcher/Aurora" "$stage/MacOS/Aurora"
+else
+  echo '编译 Aurora…'
+  min_os="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$destination/Info.plist")"
+  aurora_build="$work/aurora"
+  cmake -S "$desktop" -B "$aurora_build" -DCMAKE_BUILD_TYPE=Release \
+    "-DCMAKE_PREFIX_PATH=$qt_prefix" "-DCMAKE_OSX_ARCHITECTURES=$native_arch" \
+    "-DCMAKE_OSX_DEPLOYMENT_TARGET=$min_os"
+  cmake --build "$aurora_build" --config Release --target Aurora --parallel "$jobs"
+  /usr/bin/ditto "$aurora_build/bin/Aurora" "$stage/MacOS/Aurora"
+  if [[ "$expected_arch" == "$native_arch" ]]; then
+    cmake -S "$repository/tests/qt-native-instance" -B "$work/instance-test" -DCMAKE_BUILD_TYPE=Release \
+      "-DCMAKE_PREFIX_PATH=$qt_prefix" "-DCMAKE_OSX_ARCHITECTURES=$native_arch"
+    cmake --build "$work/instance-test" --config Release --parallel "$jobs"
+    (cd "$work/instance-test" && ctest -C Release --output-on-failure)
   fi
-  make "${make_args[@]}"
-)
-stage="$build/app/Moonlight.app/Contents"
-
-echo '编译 Aurora…'
-min_os="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$destination/Info.plist")"
-aurora_build="$work/aurora"
-cmake -S "$desktop" -B "$aurora_build" -DCMAKE_BUILD_TYPE=Release \
-  "-DCMAKE_PREFIX_PATH=$qt_prefix" "-DCMAKE_OSX_ARCHITECTURES=$native_arch" \
-  "-DCMAKE_OSX_DEPLOYMENT_TARGET=$min_os"
-cmake --build "$aurora_build" --config Release --target Aurora --parallel "$jobs"
-/usr/bin/ditto "$aurora_build/bin/Aurora" "$stage/MacOS/Aurora"
+  if [[ -n "$cache" ]]; then
+    mkdir -p "$cache/launcher"
+    /usr/bin/ditto "$stage/MacOS/Aurora" "$cache/launcher/Aurora"
+  fi
+fi
 
 /usr/bin/lipo "$stage/MacOS/Moonlight" -verify_arch "$native_arch"
 /usr/bin/lipo "$stage/MacOS/Aurora" -verify_arch "$native_arch"
@@ -121,16 +181,11 @@ ui="$stage/Resources/ui"
 python3 "$here/Build-NativeDesktop.py" stage-ui --output "$ui"
 
 "$qt_bin/macdeployqt" "$build/app/Moonlight.app" \
-  "-executable=$stage/MacOS/Aurora" "-qmldir=$source/app/qt-session" \
+  "-executable=$stage/MacOS/Aurora" "-qmldir=$notices/qt-session" \
   "-qmldir=$ui/desktop/app/qml" "-qmlimport=$qt_qml" -appstore-compliant
-expected_arch="$(uname -m)"
 if [[ "$expected_arch" == "$native_arch" ]]; then
   [[ "$("$stage/MacOS/Moonlight" --aurora-runtime-info)" == aurora-stream/1 ]] ||
     { echo 'The private Aurora streaming entry point is missing.' >&2; exit 1; }
-  cmake -S "$repository/tests/qt-native-instance" -B "$work/instance-test" -DCMAKE_BUILD_TYPE=Release \
-    "-DCMAKE_PREFIX_PATH=$qt_prefix" "-DCMAKE_OSX_ARCHITECTURES=$native_arch"
-  cmake --build "$work/instance-test" --config Release --parallel "$jobs"
-  (cd "$work/instance-test" && ctest -C Release --output-on-failure)
 fi
 
 # Keep @executable_path/../Frameworks and the Qt plug-in paths from macdeployqt.
@@ -150,31 +205,3 @@ fi
 
 mkdir -p "$destination/Resources"
 cp "$desktop/Assets/Aurora.png" "$destination/Resources/AuroraStreamBrand.png"
-
-notices="$destination/Resources/ThirdParty/Moonlight"
-mkdir -p "$notices"
-cp "$source/LICENSE" "$notices/LICENSE"
-cp "${entry_sources[@]}" "$bitrate_source" "$client_proof_source" "$notices/"
-mkdir -p "$notices/shared"
-cp -R "${shared[@]}" "$notices/shared/"
-cp -R "$connection_views" "$notices/"
-mkdir -p "$notices/session-control"
-cp "${session_control_sources[@]}" "$notices/session-control/"
-cp "${connection_stage[@]}" "$notices/qt-session/"
-cp "$source/AURORA-SOURCE.txt" "$notices/SOURCE.txt"
-(
-  cd "$source"
-  find app/SDL_GameControllerDB h264bitstream/h264bitstream shared/moonlight-common-c \
-    soundio/libsoundio libs -type f \
-    \( -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' \) -print0 |
-    while IFS= read -r -d '' item; do
-      mkdir -p "$notices/$(dirname "$item")"
-      cp "$item" "$notices/$item"
-    done
-)
-for license in "$qt_bin/../LICENSES/"* "$qt_bin/../LICENSE."*; do
-  if [[ -f "$license" ]]; then
-    mkdir -p "$notices/Qt"
-    cp "$license" "$notices/Qt/"
-  fi
-done

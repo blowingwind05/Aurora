@@ -18,7 +18,6 @@ $localGo = Join-Path $localRoot 'toolchains/go/1.27.4/bin/go.exe'
 $localWindres = Join-Path $localRoot 'toolchains/msys64/ucrt64/bin/windres.exe'
 if ($IsWindows -and !$PSBoundParameters.ContainsKey('GoExecutable') -and (Test-Path -LiteralPath $localGo)) { $GoExecutable = $localGo }
 if ($IsWindows -and !$PSBoundParameters.ContainsKey('Windres') -and (Test-Path -LiteralPath $localWindres)) { $Windres = $localWindres }
-if (!$SourceDirectory -and (Test-Path -LiteralPath "$localRoot/deps/tailscale/.git")) { $SourceDirectory = "$localRoot/deps/tailscale" }
 $useLocalCache = !$PSBoundParameters.ContainsKey('BuildDirectory') -and (Test-Path -LiteralPath "$localRoot/cache/go/modules")
 $go = (Get-Command $GoExecutable -CommandType Application -TotalCount 1).Source
 if ((& $go version) -notmatch '^go version go1\.27\.4 ') { throw 'AuroraTailnet requires Go 1.27.4.' }
@@ -35,14 +34,7 @@ $source = Join-Path $job 'src'
 $licenses = Join-Path $job 'licenses'
 $null = New-Item -ItemType Directory -Force -Path $job, $licenses
 
-$origin = if ($SourceDirectory) { (Resolve-Path -LiteralPath $SourceDirectory).Path } else { 'https://github.com/tailscale/tailscale.git' }
-$hooks = Join-Path $job 'no-hooks'
-$clone = @('-c', 'credential.helper=', '-c', "core.hooksPath=$hooks", 'clone', '--quiet', '--no-checkout')
-if ($SourceDirectory) { $clone += @('--no-hardlinks') } else { $clone += @('--depth', '1', '--branch', "v$version") }
-& git @clone -- $origin $source
-if ($LASTEXITCODE -ne 0) { throw 'Could not fetch Tailscale source.' }
-& git -C $source -c core.longpaths=true -c core.autocrlf=false -c "core.hooksPath=$hooks" checkout --detach --quiet $commit
-if ($LASTEXITCODE -ne 0 -or (& git -C $source rev-parse HEAD) -cne $commit) { throw 'Unexpected Tailscale revision.' }
+Initialize-AuroraTailnetSource $localRoot $SourceDirectory $source
 
 $package = './cmd/aurora-tailnet'
 $packagePath = Join-Path $source $package

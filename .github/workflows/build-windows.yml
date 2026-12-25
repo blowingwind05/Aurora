@@ -153,6 +153,74 @@ jobs:
             "$($runtime.id)=$($ready.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           }
 
+      - name: Cache pinned moonlight source dependencies
+        if: steps.runtime-ready.outputs.streamer != 'true'
+        uses: actions/cache@v4
+        with:
+          path: .local/cache/engine/moonlight
+          key: engine-deps-v1-${{ runner.os }}-moonlight-${{ hashFiles('engine/EngineSources.json') }}
+          restore-keys: engine-deps-v1-${{ runner.os }}-moonlight-
+
+      - name: Cache verified host FFmpeg archive
+        if: steps.runtime-ready.outputs.host != 'true'
+        uses: actions/cache@v4
+        with:
+          path: .local/cache/host-ffmpeg
+          key: host-ffmpeg-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/EngineSources.json') }}
+          restore-keys: host-ffmpeg-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache pinned sunshine source dependencies
+        if: steps.runtime-ready.outputs.host != 'true'
+        uses: actions/cache@v4
+        with:
+          path: .local/cache/engine/sunshine
+          key: engine-deps-v1-${{ runner.os }}-sunshine-${{ hashFiles('engine/EngineSources.json') }}
+          restore-keys: engine-deps-v1-${{ runner.os }}-sunshine-
+
+      - name: Reuse Boost source when the MSYS2 version differs
+        if: steps.runtime-ready.outputs.host != 'true'
+        uses: actions/cache@v4
+        with:
+          path: .local/cache/host-boost
+          key: windows-boost-v1-${{ hashFiles('engine/sunshine-aurora/cmake/dependencies/Boost_Sunshine.cmake') }}
+          restore-keys: windows-boost-v1-
+
+      - name: Reuse the Windows codec archive
+        if: steps.runtime-ready.outputs.streamer != 'true'
+        uses: actions/cache@v4
+        with:
+          path: .local/cache/moonlight-deps
+          key: windows-moonlight-deps-v1-${{ hashFiles('desktop/packaging/WindowsStreamerDeps.py') }}
+          restore-keys: windows-moonlight-deps-v1-
+
+      - name: Reuse verified driver downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            .local/deps/ViGEmBus/*.exe
+            .local/deps/MttVDD-*/VirtualDisplayDriver-x64.Driver.Only.zip
+            .local/deps/MttVDD-*/LICENSE.txt
+          key: windows-drivers-v1-${{ hashFiles('desktop/packaging/Get-VirtualDisplayDriver.ps1', 'desktop/packaging/Build-Windows.ps1') }}
+          restore-keys: windows-drivers-v1-
+
+      - name: Restore pinned Tailscale source and Go module downloads
+        if: steps.runtime-ready.outputs.tailnet != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            .local/cache/tailscale.git
+            desktop/obj/aurora-tsnet/modules/cache/download
+          key: tailnet-deps-v1-${{ runner.os }}-windows-${{ hashFiles('shared/tailnet/Source.ps1') }}
+          restore-keys: tailnet-deps-v1-${{ runner.os }}-windows-
+
+      - name: Reuse Go objects
+        if: steps.runtime-ready.outputs.tailnet != 'true'
+        uses: actions/cache@v4
+        with:
+          path: desktop/obj/aurora-tsnet/cache
+          key: tailnet-objects-v1-windows-${{ runner.arch }}-1.27.4-${{ hashFiles('shared/tailnet/Source.ps1', 'desktop/packaging/Build-Tailnet.ps1') }}
+          restore-keys: tailnet-objects-v1-windows-${{ runner.arch }}-1.27.4-
+
       - uses: actions/setup-go@v5
         if: steps.runtime-ready.outputs.tailnet != 'true'
         with:

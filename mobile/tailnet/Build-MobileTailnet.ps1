@@ -19,7 +19,6 @@ $ErrorActionPreference = 'Stop'
 $localRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../.local'))
 $go = Join-Path $localRoot 'toolchains/go/1.27.4/bin/go.exe'
 if ($IsWindows -and !$PSBoundParameters.ContainsKey('GoExecutable') -and (Test-Path -LiteralPath $go)) { $GoExecutable = $go }
-if (!$SourceDirectory -and (Test-Path -LiteralPath "$localRoot/deps/tailscale/.git")) { $SourceDirectory = "$localRoot/deps/tailscale" }
 if (-not (Test-Path -LiteralPath $GoExecutable)) {
     $GoExecutable = (Get-Command 'go' -CommandType Application -TotalCount 1).Source
 }
@@ -31,14 +30,7 @@ $job = Join-Path $BuildDirectory ('mobile-' + [Guid]::NewGuid().ToString('N').Su
 $source = Join-Path $job 'src'
 $null = New-Item -ItemType Directory -Force -Path $job
 
-$origin = if ($SourceDirectory) { (Resolve-Path -LiteralPath $SourceDirectory).Path } else { 'https://github.com/tailscale/tailscale.git' }
-$hooks = Join-Path $job 'no-hooks'
-$clone = @('-c', 'credential.helper=', '-c', "core.hooksPath=$hooks", 'clone', '--quiet', '--no-checkout')
-if ($SourceDirectory) { $clone += @('--no-hardlinks') } else { $clone += @('--depth', '1', '--branch', "v$version") }
-& git @clone -- $origin $source
-if ($LASTEXITCODE -ne 0) { throw 'Could not prepare Tailscale source.' }
-& git -C $source -c core.longpaths=true -c core.autocrlf=false -c "core.hooksPath=$hooks" checkout --detach --quiet $commit
-if ($LASTEXITCODE -ne 0) { throw 'Unexpected Tailscale revision.' }
+Initialize-AuroraTailnetSource $localRoot $SourceDirectory $source
 
 $package = './cmd/aurora-tailnet-mobile'
 $packagePath = Join-Path $source $package

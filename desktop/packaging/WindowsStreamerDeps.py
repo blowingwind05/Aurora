@@ -12,11 +12,13 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import tempfile
 import urllib.request
 import zipfile
 
 
 DESKTOP = Path(__file__).resolve().parents[1]
+CACHE = DESKTOP.parent / ".local/cache/moonlight-deps"
 NOTICES = DESKTOP / "licenses/moonlight-v26"
 URL = "https://github.com/moonlight-stream/moonlight-qt-deps/releases/download/v26/Windows-x64.zip"
 SHA256 = "7fc1af71c1bf1bc04ea2824c19f2f9dadb38c46d0c3a00593809794071d11696"
@@ -38,16 +40,36 @@ dav1d: https://github.com/videolan/dav1d/tree/6c7bee685677fd997a431302be4fea8ea4
 CODEC_FILE = re.compile(r"(?:avcodec|avutil|avformat|swscale|dav1d)(?:-[\d.]+)?\.(?:dll|lib|pdb)", re.I)
 
 
+def checked_archive(data, source):
+    if hashlib.sha256(data).hexdigest() != SHA256:
+        raise ValueError(f"Moonlight v26 archive SHA-256 mismatch: {source}")
+    return zipfile.ZipFile(io.BytesIO(data))
+
+
 def archive():
     local = os.environ.get("AURORA_MOONLIGHT_DEPS_ARCHIVE")
     if local:
-        data = Path(local).read_bytes()
-    else:
-        with urllib.request.urlopen(URL, timeout=120) as response:
-            data = response.read()
-    if hashlib.sha256(data).hexdigest() != SHA256:
-        raise ValueError(f"Moonlight v26 archive SHA-256 mismatch: {local or URL}")
-    return zipfile.ZipFile(io.BytesIO(data))
+        return checked_archive(Path(local).read_bytes(), local)
+
+    cached = CACHE / f"{SHA256}.zip"
+    try:
+        return checked_archive(cached.read_bytes(), cached)
+    except (FileNotFoundError, ValueError):
+        pass
+
+    with urllib.request.urlopen(URL, timeout=120) as response:
+        data = response.read()
+    result = checked_archive(data, URL)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    output = tempfile.NamedTemporaryFile(dir=CACHE, suffix=".download", delete=False)
+    temporary = Path(output.name)
+    try:
+        with output:
+            output.write(data)
+        temporary.replace(cached)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return result
 
 
 def stage(source):

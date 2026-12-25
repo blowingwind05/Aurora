@@ -42,7 +42,14 @@
       },
       "third-party/build-deps": {
         "repository": "https://github.com/LizardByte/build-deps.git",
-        "revision": "a1fe2841cbc0d8c4501a1006d2d1cb88f219cc8c"
+        "revision": "a1fe2841cbc0d8c4501a1006d2d1cb88f219cc8c",
+        "tag": "v2026.910.121303",
+        "sha256": {
+          "Darwin-arm64-ffmpeg.tar.gz": "dac277b307498011e747019941e794514b2824ef73a574fec33f0cf85fbcd291",
+          "Darwin-x86_64-ffmpeg.tar.gz": "cb63a85c4599d94b547d68b240d96c6cc146eba33e6bf22b4d591a1bf52ecfc7",
+          "Windows-AMD64-ffmpeg.tar.gz": "ee79a7a295e8fbd24305a3f4ec94a06f550e0b52f49cb1c4535f649e2dd8b234",
+          "Windows-ARM64-ffmpeg.tar.gz": "900629d5f74f3988bf47397f8a5aa9c3926e8aeb5aeffa31707bb16462a01780"
+        }
       },
       "third-party/libdisplaydevice": {
         "repository": "https://github.com/LizardByte/libdisplaydevice.git",

@@ -65,13 +65,22 @@ signals:
 
 private:
     struct Package {
-        QUrl url;
+        QString path;
         QByteArray digest;
         qint64 size = 0;
     };
     void checkUpdates(bool manual = true);
-    bool readResponse();
-    void replyFinished();
+    struct Source {
+        QNetworkReply *reply = nullptr;
+        QTimer timer;
+        int redirects = 0;
+    };
+    void startRequest(int source, const QUrl &url);
+    void startSource(int source);
+    bool followRedirect(int source);
+    void sourceFailed(int source, const QString &message);
+    void replyFinished(int source);
+    void stopSource(int source);
     void finish(const QString &message);
     void refreshBusy();
     void showDetails();
@@ -79,7 +88,7 @@ private:
     void scheduleReminder();
     void tryReminder();
     void download(bool patch);
-    bool consumeDownload();
+    bool consumeDownload(int source);
     void failedDownload(const QString &message);
     void handoff();
     void clearReply();
@@ -93,9 +102,11 @@ private:
     bool reminderPending = false;
     DesktopLog *desktopLog = nullptr;
     SaveDialog saveDialog;
-    QNetworkReply *activeReply = nullptr;
-    QTimer deadline, periodic, idle;
-    QByteArray response, retryDigest;
+    Source sources[2]; // GitHub and CNB
+    int winner = -1;
+    bool retryOther = false;
+    QTimer periodic, idle;
+    QByteArray retryDigest;
     QString currentVersion, latest, notes;
     bool hasSnapshot = false;
     bool updateInProgress = false;
@@ -103,6 +114,7 @@ private:
     bool nativeAvailable = false;
     bool busy = false;
     bool usePatch = false;
+    bool releaseFromCnb = false;
     int progress = -1;
     Package full, patch;
     std::function<bool()> sessionProbe;

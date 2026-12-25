@@ -18,7 +18,8 @@ internal class InvalidApk : IOException("APK size or SHA-256 mismatch")
 
 // 100% denotes a verified session, never just the end of the network transfer.
 internal fun transferApk(
-    input: InputStream, output: OutputStream, size: Long, sha256: String, progress: (Int) -> Unit,
+    input: InputStream, output: OutputStream, size: Long, sha256: String,
+    checkActive: () -> Unit = {}, progress: (Int) -> Unit,
 ) {
     if (size <= 0 || sha256.length != 64) throw InvalidApk()
     val hash = MessageDigest.getInstance("SHA-256")
@@ -26,6 +27,7 @@ internal fun transferApk(
     var last = -1
     val buffer = ByteArray(128 * 1024)
     while (true) {
+        checkActive()
         val n = input.read(buffer)
         if (n < 0) break
         total += n
@@ -38,6 +40,8 @@ internal fun transferApk(
             progress(percent)
         }
     }
-    val actual = hash.digest().joinToString("") { "%02x".format(it) }
+    val actual = hash.hexDigest()
     if (total != size || !actual.equals(sha256, ignoreCase = true)) throw InvalidApk()
 }
+
+internal fun MessageDigest.hexDigest() = digest().joinToString("") { "%02x".format(it) }

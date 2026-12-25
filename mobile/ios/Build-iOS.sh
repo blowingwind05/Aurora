@@ -24,7 +24,38 @@ verify_stream_core() {
 
 echo "=== [1/3] Running AuroraMobileKit & AuroraCoreC SwiftPM Tests ==="
 cd "${SCRIPT_DIR}"
-swift test
+cache="${AURORA_APPLE_CACHE:-}"
+run_tests() {
+  if [[ -n "$cache" ]]; then
+    mkdir -p "$cache"
+    set -- --cache-path "$cache/dependencies"
+    local help
+    help="$(swift test --help)"
+    if [[ "$help" == *--enable-build-caching* && "$help" == *--build-cache-path* ]]; then
+      set -- "$@" --enable-build-caching --build-cache-path "$cache/swiftpm"
+    else
+      echo "SwiftPM build caching unavailable, using dependency and module caches"
+    fi
+  fi
+  swift test "$@"
+}
+run_tests
+
+# Keep host tests, simulator and device compilations separate. Signed builds
+# bypass this wrapper. Older Xcode versions still reuse compiler modules.
+build_unsigned() {
+  local sdk="$1" major
+  shift
+  if [[ -n "$cache" ]]; then
+    set -- "$@" "MODULE_CACHE_DIR=$cache/modules-$sdk"
+    major="$(xcodebuild -version | awk '/^Xcode / {split($2,v,"."); print v[1]}')"
+    if [[ "$major" =~ ^[0-9]+$ && "$major" -ge 26 ]]; then
+      set -- "$@" COMPILATION_CACHE_ENABLE_CACHING=YES \
+        "COMPILATION_CACHE_CAS_PATH=$cache/cas-$sdk"
+    fi
+  fi
+  xcodebuild -sdk "$sdk" "$@" build
+}
 
 if command -v pwsh >/dev/null 2>&1 && command -v go >/dev/null 2>&1; then
   echo "=== [2/3] Building AuroraTailnet iOS Static Archives ==="
@@ -46,22 +77,20 @@ if command -v xcodegen >/dev/null 2>&1; then
   echo "=== [3/3] Generating AuroraMobile.xcodeproj and Building for iOS Simulator ==="
   swift "$SCRIPT_DIR/Prepare-AppIcon.swift" "$SCRIPT_DIR/Sources/AuroraMobileKit/Resources/aurora_logo.png" "$REPO_ROOT/mobile/obj/AuroraIcons.xcassets"
   xcodegen generate --spec "${SCRIPT_DIR}/project.yml"
-  xcodebuild -project "${SCRIPT_DIR}/AuroraMobile.xcodeproj" \
+  build_unsigned iphonesimulator -project "${SCRIPT_DIR}/AuroraMobile.xcodeproj" \
     -scheme AuroraApp \
-    -sdk iphonesimulator \
     -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "${SCRIPT_DIR}/DerivedData" \
     ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
     -configuration Debug \
-    CODE_SIGNING_ALLOWED=NO \
-    build
+    CODE_SIGNING_ALLOWED=NO
   verify_stream_core iphonesimulator
 
   if [[ "${AURORA_IOS_UNSIGNED_DEVICE:-0}" == 1 ]]; then
-    xcodebuild -project "${SCRIPT_DIR}/AuroraMobile.xcodeproj" \
-      -scheme AuroraApp -sdk iphoneos -destination 'generic/platform=iOS' \
+    build_unsigned iphoneos -project "${SCRIPT_DIR}/AuroraMobile.xcodeproj" \
+      -scheme AuroraApp -destination 'generic/platform=iOS' \
       -derivedDataPath "${SCRIPT_DIR}/DerivedData" -configuration Release \
-      ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
+      ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
     verify_stream_core iphoneos Release
   fi
 

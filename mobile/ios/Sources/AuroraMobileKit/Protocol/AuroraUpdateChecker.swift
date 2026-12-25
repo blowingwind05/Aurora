@@ -3,24 +3,21 @@ import AuroraCoreC
 import CoreFoundation
 import Foundation
 
-/// GitHub Releases update checker aligned with desktop's `AuroraMore.cpp`:
-/// - Queries `https://raw.githubusercontent.com/blowingwind05/Aurora/main/updates/latest.json`
-/// - Enforces 1 MiB response ceiling, 8 s total deadline, no automatic redirects, no cookies
-/// - Validates strict JSON schema (`draft == false`, `prerelease == false`, string `tag_name`)
 public enum AuroraUpdateChecker {
 
     public static let latestReleaseURL = "https://raw.githubusercontent.com/blowingwind05/Aurora/main/updates/latest.json"
-    public static let fallbackAppVersion = "0.8.2"
+    static let mirrorURL = "https://cnb.cool/Aurora_CNB/Aurora/-/git/raw/main/updates/latest.json"
+    public static let fallbackAppVersion = "0.8.3"
     public static let responseLimit = 1024 * 1024
     public static let timeoutSeconds: TimeInterval = 8.0
 
-    public static let networkError = "无法连接 GitHub，请检查网络后重试。"
+    public static let networkError = "无法连接更新源，请检查网络后重试。"
     public static let timeoutError = "检查更新超时，请重试。"
     public static let unknownCurrentVersion = "无法读取当前版本。"
-    public static let invalidJsonError = "无法读取 GitHub 的版本信息。"
-    public static let noStableRelease = "GitHub 未返回可用的正式版本。"
-    public static let notFoundRelease = "GitHub 未返回可用的正式版本（HTTP 404）。"
-    public static let unrecognizedVersion = "无法识别 GitHub 的正式版本号。"
+    public static let invalidJsonError = "无法读取版本信息。"
+    public static let noStableRelease = "更新源未返回可用的正式版本。"
+    public static let notFoundRelease = "更新源未返回可用的正式版本（HTTP 404）。"
+    public static let unrecognizedVersion = "无法识别正式版本号。"
     public static let upToDate = "当前已是最新版本"
 
     public struct AppVersion: Comparable, Equatable, Sendable {
@@ -70,11 +67,24 @@ public enum AuroraUpdateChecker {
     }
 
     public static func releaseMessage(body: Data, current: AppVersion) -> String {
+        parse(body, current: current).message
+    }
+
+    struct Check: Sendable {
+        let message: String
+        let valid: Bool
+        init(_ message: String, valid: Bool = false) {
+            self.message = message
+            self.valid = valid
+        }
+    }
+
+    static func parse(_ body: Data, current: AppVersion) -> Check {
         let parsed: Any
         do {
             parsed = try JSONSerialization.jsonObject(with: body, options: [.fragmentsAllowed])
         } catch {
-            return invalidJsonError
+            return Check(invalidJsonError)
         }
 
         let object = parsed as? [String: Any]
@@ -87,22 +97,22 @@ public enum AuroraUpdateChecker {
         let latest = AppVersion(major: values[0], minor: values[1], patch: values[2], revision: values[3])
         switch result {
         case Int32(AURORA_UPDATE_INVALID_TAG):
-            return unrecognizedVersion
+            return Check(unrecognizedVersion)
         case Int32(AURORA_UPDATE_AVAILABLE):
-            return "发现新版本 \(latest.displayString)。"
+            return Check("发现新版本 \(latest.displayString)。", valid: true)
         case Int32(AURORA_UPDATE_CURRENT):
-            return upToDate
+            return Check(upToDate, valid: true)
         case Int32(AURORA_UPDATE_AHEAD):
-            return "当前版本高于已发布的正式版本 \(latest.displayString)。"
+            return Check("当前版本高于已发布的正式版本 \(latest.displayString)。", valid: true)
         default:
-            return noStableRelease
+            return Check(noStableRelease)
         }
     }
 
     public static func evaluateHttpResponse(status: Int, body: Data, currentVersion: String) -> String {
         if status == 0 { return networkError }
         if status == 404 { return notFoundRelease }
-        if status < 200 || status >= 300 { return "无法检查更新。GitHub 返回 HTTP \(status)。" }
+        if status < 200 || status >= 300 { return "无法检查更新。更新源返回 HTTP \(status)。" }
         guard let current = parseVersion(currentVersion) else { return unknownCurrentVersion }
         return releaseMessage(body: body, current: current)
     }
@@ -112,13 +122,40 @@ public enum AuroraUpdateChecker {
         endpoint: String = latestReleaseURL,
         timeout: TimeInterval = timeoutSeconds
     ) async -> String {
-        guard let current = parseVersion(currentVersion) else {
-            return unknownCurrentVersion
-        }
-        guard let url = URL(string: endpoint) else {
-            return networkError
-        }
+        guard let current = parseVersion(currentVersion) else { return unknownCurrentVersion }
+        if endpoint != latestReleaseURL { return await fetch(endpoint, current, timeout).message }
+        let result = await preferred(timeout: timeout) { await fetch($0, current, timeout) }
+        return result.message
+    }
 
+    static func preferred(
+        timeout: TimeInterval = timeoutSeconds,
+        _ load: @escaping @Sendable (String) async -> Check
+    ) async -> Check {
+        guard timeout.isFinite, timeout > 0, !Task.isCancelled else { return Check(networkError) }
+        let deadline = ContinuousClock.now + .seconds(timeout)
+        return await withTaskGroup(of: Check?.self) { group in
+            defer { group.cancelAll() }
+            for endpoint in [latestReleaseURL, mirrorURL] {
+                group.addTask { await load(endpoint) }
+            }
+            // One deadline covers both requests, including body validation.
+            group.addTask {
+                try? await Task.sleep(until: deadline, clock: .continuous)
+                return nil
+            }
+            var failures = 0
+            for await response in group {
+                guard let response, !Task.isCancelled, ContinuousClock.now < deadline else { break }
+                if response.valid { return response }
+                failures += 1
+                if failures == 2 { break }
+            }
+            return Check(networkError)
+        }
+    }
+
+    private static func session(mirror: Bool, timeout: TimeInterval) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.urlCache = nil
@@ -127,8 +164,15 @@ public enum AuroraUpdateChecker {
         config.timeoutIntervalForRequest = timeout
         config.timeoutIntervalForResource = timeout
 
-        let delegate = NoRedirectDelegate()
-        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        config.urlCredentialStorage = nil
+        let delegate = RedirectDelegate(mirror: mirror)
+        return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+    }
+
+    private static func fetch(_ endpoint: String, _ current: AppVersion, _ timeout: TimeInterval) async -> Check {
+        guard let url = URL(string: endpoint) else { return Check(networkError) }
+        let mirror = endpoint == mirrorURL
+        let session = session(mirror: mirror, timeout: timeout)
         defer { session.invalidateAndCancel() }
 
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
@@ -138,35 +182,40 @@ public enum AuroraUpdateChecker {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
 
-        do {
-            let (asyncBytes, response) = try await session.bytes(for: request)
-            guard let httpResponse = response as? HTTPURLResponse else {
-                return networkError
-            }
-            if httpResponse.expectedContentLength > Int64(responseLimit) {
-                return networkError
-            }
-            let status = httpResponse.statusCode
-            if status == 404 { return notFoundRelease }
-            if status < 200 || status >= 300 {
-                return "无法检查更新。GitHub 返回 HTTP \(status)。"
-            }
-
-            var body = Data()
-            if httpResponse.expectedContentLength > 0 && httpResponse.expectedContentLength <= Int64(responseLimit) {
-                body.reserveCapacity(Int(httpResponse.expectedContentLength))
-            }
-            for try await byte in asyncBytes {
-                if body.count >= responseLimit {
-                    return networkError
+        return await withTaskCancellationHandler {
+            guard !Task.isCancelled else { return Check(networkError) }
+            do {
+                let (asyncBytes, response) = try await session.bytes(for: request)
+                guard let httpResponse = response as? HTTPURLResponse else {
+                    return Check(networkError)
                 }
-                body.append(byte)
+                if httpResponse.expectedContentLength > Int64(responseLimit) {
+                    return Check(networkError)
+                }
+                let status = httpResponse.statusCode
+                if status == 404 { return Check(notFoundRelease) }
+                if status < 200 || status >= 300 {
+                    return Check("无法检查更新。更新源返回 HTTP \(status)。")
+                }
+
+                var body = Data()
+                if httpResponse.expectedContentLength > 0 && httpResponse.expectedContentLength <= Int64(responseLimit) {
+                    body.reserveCapacity(Int(httpResponse.expectedContentLength))
+                }
+                for try await byte in asyncBytes {
+                    if Task.isCancelled || body.count >= responseLimit {
+                        return Check(networkError)
+                    }
+                    body.append(byte)
+                }
+                return parse(body, current: current)
+            } catch let error as URLError where error.code == .timedOut {
+                return Check(timeoutError)
+            } catch {
+                return Check(networkError)
             }
-            return releaseMessage(body: body, current: current)
-        } catch let error as URLError where error.code == .timedOut {
-            return timeoutError
-        } catch {
-            return networkError
+        } onCancel: {
+            session.invalidateAndCancel()
         }
     }
 
@@ -176,7 +225,21 @@ public enum AuroraUpdateChecker {
         return number.boolValue ? 1 : 0
     }
 
-    private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    static func allowed(_ url: URL, mirror: Bool) -> Bool {
+        guard url.scheme == "https", url.port == nil || url.port == 443,
+              url.user == nil, url.password == nil, url.fragment == nil else { return false }
+        return mirror && (url.host == "asset.cnb.cool" ||
+            (url.host == "cnb.cool" && url.standardized.path.hasPrefix("/Aurora_CNB/Aurora/-/")))
+    }
+
+    // One session per request, with a serial delegate queue.
+    private final class RedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        let mirror: Bool
+        var hops = 0
+        init(mirror: Bool) {
+            self.mirror = mirror
+        }
+
         func urlSession(
             _ session: URLSession,
             task: URLSessionTask,
@@ -184,7 +247,10 @@ public enum AuroraUpdateChecker {
             newRequest request: URLRequest,
             completionHandler: @escaping (URLRequest?) -> Void
         ) {
-            completionHandler(nil)
+            hops += 1
+            guard hops <= 3, let url = request.url, AuroraUpdateChecker.allowed(url, mirror: mirror)
+            else { completionHandler(nil); return }
+            completionHandler(request)
         }
     }
 }

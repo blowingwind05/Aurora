@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 cmake_minimum_required(VERSION 3.16)
-project(Aurora VERSION 0.8.2 LANGUAGES CXX)
+project(Aurora VERSION 0.8.3 LANGUAGES CXX)
 
 option(AURORA_BUILD_DESKTOP_TESTS "Build the desktop regression suites together" OFF)
 if(AURORA_BUILD_DESKTOP_TESTS)

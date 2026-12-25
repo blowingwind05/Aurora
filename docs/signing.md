@@ -43,6 +43,12 @@ Windows、Android 和 iOS 从 `updates/latest.json` 读取版本，macOS 使用�
 
 正式发布且附件上传完毕后，保存该 Release 的 JSON 响应为 `published.json`，运行 `python desktop/packaging/Write-UpdateManifest.py published.json`。核对版本及文件名，将 `updates/latest.json` 和对应的 Sparkle 清单一同提交到 main。草稿、预发布版及不完整的附件不会写入清单。
 
+## Android 增量更新
+
+用前后两个正式签名 APK 生成 `Aurora-Android-旧版本-to-新版本.apk.zst`，还原后核对完整 APK 的 SHA-256。将差分包和完整 APK 一起上传。生成更新清单时，脚本从上一版 `updates/latest.json` 读取旧 APK 的摘要，写入差分附件的 `base_digest`。跨版本重新生成时可用 `--base-release 旧版发布记录.json` 指定基线。
+
+从 0.8.3 起，已安装的单 APK 与基线匹配且差分包更小时才使用差分。0.8.2 升级到 0.8.3 仍下载完整 APK。下载失败时只换源重试同一文件，校验完成后由 Android 系统确认安装。
+
 ## 桌面端增量更新
 
 空闲时每小时检查更新。首次发现新版本后，主窗口处于前台时显示详情。同一版本关闭后只保留下载图标，点击图标或手动检查可再次查看。确认后才下载。Windows 安装版使用 Inno Setup，便携版打开发布页。macOS 使用 Sparkle 原生更新详情。请先结束主控和被控会话再验收自动重启。检测到正在远控时，Windows 延后安装，Sparkle 延后重启。被控端媒体端口释放后保留 45 秒重连时间。

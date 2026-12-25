@@ -46,7 +46,7 @@ class AndroidUpdateController(
             .onFailure { TraceLog.fault("update", "cleanup", it) }
         if (prefs.getInt("build", -1) == BuildConfig.VERSION_CODE) {
             lastCheck = prefs.getLong("checked", 0)
-            prefs.getString("release", null)?.let { runCatching { Json.decodeFromString<ReleaseInfo>(it) }.getOrNull() }
+            prefs.getString("release", null)?.let { runCatching { Json.decodeFromString<ReleaseInfo>(it) }.getOrNull()?.let { apk.select(it) } }
         } else null
     }
 
@@ -86,7 +86,7 @@ class AndroidUpdateController(
 
     private fun setRelease(next: ReleaseInfo) {
         release = next
-        ui.update { it.copy(version = next.version, notes = next.notes, size = next.size) }
+        ui.update { it.copy(version = next.version, notes = next.notes, size = next.patch?.size ?: next.size) }
     }
 
     fun check(user: Boolean = true) {
@@ -106,7 +106,7 @@ class AndroidUpdateController(
                 initialized.await()
                 val result = AuroraUpdateChecker.query(BuildConfig.VERSION_NAME)
                 lastCheck = System.currentTimeMillis()
-                val next = result.release
+                val next = result.release?.let { apk.select(it) }
                 TraceLog.event("update", "check", "result" to result.message)
                 if (next != null || result.message == AuroraUpdateChecker.UP_TO_DATE) {
                     prefs.edit().putInt("build", BuildConfig.VERSION_CODE).putLong("checked", lastCheck)

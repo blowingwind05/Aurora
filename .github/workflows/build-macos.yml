@@ -142,14 +142,25 @@ jobs:
             python3 -c 'import hashlib, json, sys; print("digest=" + hashlib.sha256(json.dumps(json.load(sys.stdin), sort_keys=True).encode()).hexdigest())' \
             >> "$GITHUB_OUTPUT"
 
-      # The native Cocoa fixture reads the stream and common QML folders. Include
-      # these in the key so changes to the native controls also rerun that test.
-      - name: Restore AuroraStream and launcher
+      # The fixture also compiles MacTitleBar and reads the stream/common QML.
+      # Keep UI-only or version-only edits out of the player key.
+      - name: Identify player, launcher and deployment cache inputs
+        id: qt-keys
+        env:
+          BASE: ${{ matrix.architecture }}-${{ env.AURORA_QT_VERSION }}-${{ steps.native-inputs.outputs.qt-archives }}-${{ steps.native-inputs.outputs.toolchain }}-${{ steps.native-inputs.outputs.image }}-${{ hashFiles('shared/protocol/**', 'shared/session/**', 'shared/*.cmake', 'shared/CMakeLists.txt', 'desktop/packaging/Build-Mac-Streamer.sh') }}
+          PLAYER: ${{ steps.native-inputs.outputs.streamer }}-${{ steps.native-inputs.outputs.common }}-${{ hashFiles('desktop/runtime/stream/**', 'desktop/app/src/platform/MacTitleBar.*', 'desktop/app/qml/stream/**', 'desktop/app/qml/common/**', 'desktop/Assets/**', 'engine/EngineSources.json', 'engine/Initialize-BuildSubmodules.py', 'engine/Prepare-EngineSource.py', 'tests/qt-macos-stream-toolbar/**') }}
+          LAUNCHER: ${{ hashFiles('desktop/CMakeLists.txt', 'desktop/app/CMakeLists.txt', 'desktop/app/src/**', 'desktop/runtime/stream/*.h', 'desktop/runtime/stream/qt-session/**', 'desktop/runtime/stream/session-control/**', 'desktop/runtime/host/*.h', 'desktop/Assets/**', 'desktop/packaging/Info.plist', 'tests/qt-native-instance/**') }}
+        run: |
+          digest() { printf '%s' "$1" | shasum -a 256 | cut -d ' ' -f 1; }
+          echo "player=$(digest "$BASE-$PLAYER")" >> "$GITHUB_OUTPUT"
+          echo "launcher=$(digest "$BASE-$LAUNCHER")" >> "$GITHUB_OUTPUT"
+
+      - name: Restore deployed Qt components
         id: streamer-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.AURORA_MACOS_COMPONENTS }}/streamer
-          key: aurora-macos-streamer-v2-${{ matrix.architecture }}-${{ env.AURORA_QT_VERSION }}-${{ steps.native-inputs.outputs.qt-archives }}-${{ steps.native-inputs.outputs.toolchain }}-${{ steps.native-inputs.outputs.image }}-${{ steps.native-inputs.outputs.streamer }}-${{ steps.native-inputs.outputs.common }}-${{ steps.qml-imports.outputs.digest }}-${{ hashFiles('shared/protocol/**', 'shared/session/**', 'shared/*.cmake', 'shared/CMakeLists.txt', 'desktop/CMakeLists.txt', 'desktop/app/CMakeLists.txt', 'desktop/app/src/**', 'desktop/Assets/**', 'desktop/runtime/stream/**', 'desktop/app/qml/stream/**', 'desktop/app/qml/common/**', 'desktop/packaging/Build-Mac-Streamer.sh', 'desktop/packaging/Build-NativeDesktop.py', 'desktop/packaging/Info.plist', 'engine/EngineSources.json', 'engine/Initialize-BuildSubmodules.py', 'engine/Prepare-EngineSource.py', 'tests/qt-macos-stream-toolbar/**', 'tests/qt-native-instance/**') }}
+          key: aurora-macos-deploy-v3-${{ steps.qt-keys.outputs.player }}-${{ steps.qt-keys.outputs.launcher }}-${{ steps.qml-imports.outputs.digest }}-${{ hashFiles('desktop/packaging/Build-NativeDesktop.py') }}
 
       - name: Restore AuroraHost
         id: host-cache
@@ -207,28 +218,73 @@ jobs:
           go-version: ${{ env.AURORA_GO_VERSION }}
           cache: false
 
-      # Go module sources are architecture independent. Compiled objects below are not.
-      - name: Cache Go modules
+      - name: Restore pinned Tailscale source and Go module downloads
         if: steps.components.outputs.tailnet != 'true'
         uses: actions/cache@v4
         with:
-          path: desktop/obj/aurora-tsnet/modules
-          key: aurora-go-modules-macos-${{ hashFiles('shared/tailnet/Source.ps1', 'desktop/packaging/Build-Tailnet.ps1') }}
-          restore-keys: |
-            aurora-go-modules-macos-
+          path: |
+            .local/cache/tailscale.git
+            desktop/obj/aurora-tsnet/modules/cache/download
+          key: tailnet-deps-v1-${{ runner.os }}-macos-${{ hashFiles('shared/tailnet/Source.ps1') }}
+          restore-keys: tailnet-deps-v1-${{ runner.os }}-macos-
 
-      - name: Cache Go build results
+      - name: Reuse Go objects
         if: steps.components.outputs.tailnet != 'true'
         uses: actions/cache@v4
         with:
           path: desktop/obj/aurora-tsnet/cache
-          key: aurora-go-build-macos-${{ matrix.architecture }}-${{ hashFiles('shared/tailnet/Source.ps1', 'desktop/packaging/Build-Tailnet.ps1') }}-${{ hashFiles('shared/tailnet/*.go', 'desktop/runtime/tailnet/*.go') }}
-          restore-keys: |
-            aurora-go-build-macos-${{ matrix.architecture }}-${{ hashFiles('shared/tailnet/Source.ps1', 'desktop/packaging/Build-Tailnet.ps1') }}-
+          key: tailnet-objects-v1-macos-${{ runner.arch }}-1.27.4-${{ hashFiles('shared/tailnet/Source.ps1', 'desktop/packaging/Build-Tailnet.ps1') }}
+          restore-keys: tailnet-objects-v1-macos-${{ runner.arch }}-1.27.4-
+
+      - name: Reuse AuroraStream independently of the launcher
+        id: player-cache
+        if: steps.components.outputs.streamer != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.AURORA_MACOS_COMPONENTS }}/predeploy/player
+          key: aurora-macos-player-v1-${{ steps.qt-keys.outputs.player }}
+
+      - name: Reuse launcher independently of AuroraStream
+        if: steps.components.outputs.streamer != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.AURORA_MACOS_COMPONENTS }}/predeploy/launcher
+          key: aurora-macos-launcher-v1-${{ steps.qt-keys.outputs.launcher }}
+
+      - name: Cache pinned moonlight source dependencies
+        if: steps.components.outputs.streamer != 'true' && steps.player-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: .local/cache/engine/moonlight
+          key: engine-deps-v1-${{ runner.os }}-moonlight-${{ hashFiles('engine/EngineSources.json') }}
+          restore-keys: engine-deps-v1-${{ runner.os }}-moonlight-
+
+      - name: Cache verified host FFmpeg archive
+        if: steps.components.outputs.host != 'true'
+        uses: actions/cache@v4
+        with:
+          path: .local/cache/host-ffmpeg
+          key: host-ffmpeg-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/EngineSources.json') }}
+          restore-keys: host-ffmpeg-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache pinned sunshine source dependencies
+        if: steps.components.outputs.host != 'true'
+        uses: actions/cache@v4
+        with:
+          path: .local/cache/engine/sunshine
+          key: engine-deps-v1-${{ runner.os }}-sunshine-${{ hashFiles('engine/EngineSources.json') }}
+          restore-keys: engine-deps-v1-${{ runner.os }}-sunshine-
+
+      - name: Reuse Sparkle distribution
+        uses: actions/cache@v4
+        with:
+          path: desktop/obj/sparkle/Sparkle-*.tar.xz
+          key: macos-sparkle-v1-${{ hashFiles('desktop/packaging/Install-Mac-Sparkle.sh') }}
+          restore-keys: macos-sparkle-v1-
 
       - name: Restore native compiler cache
         id: compiler-cache
-        if: matrix.architecture != 'x64' && (steps.components.outputs.streamer != 'true' || steps.components.outputs.host != 'true')
+        if: steps.components.outputs.streamer != 'true' || steps.components.outputs.host != 'true'
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -294,7 +350,6 @@ jobs:
         id: native-dependencies
         run: |
           packages=(cmake)
-          if [[ "$AURORA_ARCHITECTURE" != x64 ]]; then packages+=(ccache); fi
           if [[ "${{ steps.components.outputs.host }}" != true ]]; then
             packages+=(pkgconf icu4c@78 openssl@3 opus)
             python -m venv "$RUNNER_TEMP/aurora-host-python"
@@ -307,6 +362,10 @@ jobs:
           done
           if (( ${#missing[@]} )); then
             HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 brew install "${missing[@]}"
+          fi
+          if ! command -v ccache >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 brew install --force-bottle ccache ||
+              echo "::warning::ccache unavailable, continuing without compiler caching"
           fi
           if [[ -n '${{ steps.compiler-cache.outputs.cache-primary-key }}' ]] && command -v ccache >/dev/null; then
             ccache --zero-stats
@@ -348,6 +407,7 @@ jobs:
           BUILD_STREAMER: ${{ steps.components.outputs.streamer != 'true' }}
           BUILD_HOST: ${{ steps.components.outputs.host != 'true' }}
           AURORA_VERIFY_COCOA_TOOLBAR: '1'
+          AURORA_MACOS_PREDEPLOY: ${{ env.AURORA_MACOS_COMPONENTS }}/predeploy
         run: |
           set -euo pipefail
           jobs="$(sysctl -n hw.logicalcpu)"
@@ -395,7 +455,7 @@ jobs:
           done
           exit "$status"
 
-      - name: Save tested AuroraStream and launcher
+      - name: Save deployed Qt components
         if: ${{ !cancelled() && steps.native-build.outputs.streamer == 'true' && steps.streamer-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
@@ -408,17 +468,6 @@ jobs:
         with:
           path: ${{ env.AURORA_MACOS_COMPONENTS }}/host
           key: ${{ steps.host-cache.outputs.cache-primary-key }}
-
-      - name: Report native compiler cache statistics
-        if: ${{ always() && steps.native-dependencies.outcome == 'success' && env.AURORA_MACOS_QMAKE_CCACHE == '1' }}
-        run: ccache --show-stats
-
-      - name: Save native compiler cache
-        if: ${{ !cancelled() && env.AURORA_MACOS_QMAKE_CCACHE == '1' && steps.native-dependencies.outcome == 'success' && steps.compiler-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
 
       - name: Assemble and sign Aurora.app
         env:
@@ -608,6 +657,50 @@ jobs:
             desktop/obj/sparkle-output/*.delta
           if-no-files-found: error
           compression-level: 0
+
+      - name: Report native compiler cache statistics
+        id: cache-stats
+        if: env.AURORA_MACOS_QMAKE_CCACHE == '1'
+        run: |
+          ccache --show-stats
+          if ccache --print-stats | awk '$1 == "cache_miss" && $2 > 0 { changed=1 } END { exit !changed }'; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save changed compiler cache after package verification
+        if: steps.cache-stats.outputs.changed == 'true' && steps.compiler-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+
+  # Keep write access isolated from the build. No checkout or repository code.
+  prune-compiler-cache:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.repository == 'blowingwind05/Aurora'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Retain the newest verified ccache per architecture
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ inputs.architecture || 'arm64' }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions/caches"
+          for arch in arm64 x64; do
+            [[ "$ARCH" == both || "$ARCH" == "$arch" ]] || continue
+            prefix="aurora-ccache-macos-v1-$arch-"
+            gh api -X GET "$api" -f ref=refs/heads/main -f key="$prefix" -f sort=created_at -f direction=desc -F per_page=100 |
+              jq -r --arg prefix "$prefix" --arg sha "$GITHUB_SHA" '
+                [.actions_caches[] | select(.ref == "refs/heads/main" and
+                  (.key | test("^" + $prefix + "[0-9a-f]{64}-[0-9a-f]{40}$")))] |
+                if length > 1 and (.[0].key | endswith("-" + $sha)) and .[0].size_in_bytes > 0 then
+                  .[0].created_at as $new | .[1:][] | select(.created_at < $new) | .id
+                else empty end' |
+              while read -r id; do gh api -X DELETE "$api/$id"; done
+          done
 
   attest:
     name: Attest macOS artifacts

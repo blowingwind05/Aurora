@@ -10,17 +10,39 @@ ROOT = Path(__file__).resolve().parents[2]
 DOWNLOADS = "https://github.com/blowingwind05/Aurora/releases/download/"
 
 
-def manifest(release):
+def android_base(previous, version, delta, previous_delta_digest):
+    if not previous or previous["draft"] or previous["prerelease"]:
+        raise ValueError("Expected previous stable Android release")
+    tag = previous["tag_name"]
+    if tag.lstrip("v") == version:
+        name = f"Aurora-Android-{version}.apk"
+        asset = next((a for a in previous["assets"] if a["name"] == name), {})
+        digest = asset.get("digest")
+        if (asset.get("browser_download_url") != DOWNLOADS + tag + "/" + name or
+                asset.get("state", "uploaded") != "uploaded"):
+            raise ValueError("Invalid Android base APK")
+    else:
+        # Re-exporting the same release after edits to its notes.
+        digest = next((a.get("base_digest") for a in previous["assets"]
+                       if a["name"] == delta and a["digest"] == previous_delta_digest), None)
+    if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest or ""):
+        raise ValueError("Missing Android base APK digest; pass --base-release")
+    return digest
+
+
+def manifest(release, previous=None):
     tag = release["tag_name"]
     if release["draft"] is not False or release["prerelease"] is not False or not re.fullmatch(r"v?\d+\.\d+\.\d+", tag):
         raise ValueError("Expected a published stable release")
     version = tag.lstrip("v")
     required = {f"Aurora-{version}-Setup.exe", f"Aurora-Android-{version}.apk"}
     patch = re.compile(r"Aurora-\d+\.\d+\.\d+-to-" + re.escape(version) + r"-Patch\.exe")
+    android = re.compile(r"Aurora-Android-(\d+\.\d+\.\d+)-to-" + re.escape(version) + r"\.apk\.zst")
     files = {}
     for asset in release["assets"]:
         name = asset["name"]
-        if name not in required and not patch.fullmatch(name):
+        delta = android.fullmatch(name)
+        if name not in required and not patch.fullmatch(name) and not delta:
             continue
         if (name in files or asset["state"] != "uploaded" or
                 asset["browser_download_url"] != DOWNLOADS + tag + "/" + name or
@@ -28,6 +50,11 @@ def manifest(release):
                 type(asset["size"]) is not int or asset["size"] <= 0):
             raise ValueError(f"Invalid release file: {name}")
         files[name] = {k: asset[k] for k in ("name", "size", "digest", "browser_download_url")}
+        if delta:
+            base = delta.group(1)
+            if tuple(map(int, base.split("."))) >= tuple(map(int, version.split("."))):
+                raise ValueError("Expected an older Android base version")
+            files[name]["base_digest"] = android_base(previous, base, name, asset["digest"])
     if not required.issubset(files):
         raise ValueError(f"Missing release files: {required - files.keys()}")
     return {"tag_name": tag, "draft": False, "prerelease": False,
@@ -37,8 +64,11 @@ def manifest(release):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path, help="GitHub release JSON saved after publishing")
+    parser.add_argument("--base-release", type=Path, help="Previous release JSON or its update manifest")
     args = parser.parse_args()
-    data = manifest(json.loads(args.release.read_text(encoding="utf-8-sig")))
     target = ROOT / "updates/latest.json"
+    base = args.base_release or target
+    previous = json.loads(base.read_text(encoding="utf-8-sig")) if base.exists() else None
+    data = manifest(json.loads(args.release.read_text(encoding="utf-8-sig")), previous)
     target.write_bytes((json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode())
     print(target, data["tag_name"])

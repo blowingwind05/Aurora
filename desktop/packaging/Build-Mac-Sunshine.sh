@@ -62,6 +62,7 @@ python3 "$source_tool" index "$source_index" "$source_dir"
 
 BRANCH="$tag" BUILD_VERSION="$tag" COMMIT="$aurora_commit" \
   cmake -S "$source_dir" -B "$build" \
+    "-DAURORA_REPOSITORY:PATH=$desktop/.." \
     "-DCMAKE_PROJECT_Sunshine_INCLUDE:FILEPATH=$source_dir/src/AuroraHostShared.cmake" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_OSX_ARCHITECTURES="$native_arch" \

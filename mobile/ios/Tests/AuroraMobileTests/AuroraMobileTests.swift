@@ -1,9 +1,83 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AuroraCoreC
-import AuroraMobileKit
+@testable import AuroraMobileKit
 import XCTest
 
 final class AuroraMobileTests: XCTestCase {
+
+    private actor FeedLog {
+        var started: Set<String> = []
+        var cancelled: Set<String> = []
+
+        func recordStart(_ endpoint: String) { started.insert(endpoint) }
+        func recordCancellation(_ endpoint: String) { cancelled.insert(endpoint) }
+    }
+
+    func testUpdateRaceCancelsOtherSource() async {
+        typealias Checker = AuroraUpdateChecker
+        let endpoints: Set<String> = [Checker.latestReleaseURL, Checker.mirrorURL]
+        for winner in endpoints {
+            let log = FeedLog()
+            let result = await Checker.preferred(timeout: 1) { endpoint in
+                await log.recordStart(endpoint)
+                if endpoint == winner {
+                    // Neither source may need the other to fail before it starts.
+                    while !Task.isCancelled {
+                        let started = await log.started
+                        if started == endpoints { break }
+                        await Task.yield()
+                    }
+                    return Checker.Check(endpoint, valid: true)
+                }
+                do {
+                    try await Task.sleep(for: .seconds(3))
+                } catch {
+                    await log.recordCancellation(endpoint)
+                }
+                return Checker.Check(Checker.networkError)
+            }
+            let cancelled = await log.cancelled
+            XCTAssertEqual(result.message, winner)
+            XCTAssertEqual(cancelled, endpoints.subtracting([winner]))
+        }
+    }
+
+    func testUpdateRaceDeadline() async {
+        typealias Checker = AuroraUpdateChecker
+        let log = FeedLog()
+        let result = await Checker.preferred(timeout: 0.1) { endpoint in
+            do {
+                try await Task.sleep(for: .seconds(3))
+            } catch {
+                await log.recordCancellation(endpoint)
+            }
+            return Checker.Check(endpoint, valid: true)
+        }
+        let cancelled = await log.cancelled
+        XCTAssertEqual(cancelled, [Checker.latestReleaseURL, Checker.mirrorURL])
+        XCTAssertEqual(result.message, Checker.networkError)
+    }
+
+    func testUpdateMirror() async throws {
+        typealias Checker = AuroraUpdateChecker
+        for winner in [Checker.latestReleaseURL, Checker.mirrorURL] {
+            let result = await Checker.preferred { endpoint in
+                guard endpoint == winner else { return Checker.Check(Checker.invalidJsonError) }
+                try? await Task.sleep(for: .milliseconds(20))
+                return Checker.Check(Checker.upToDate, valid: true)
+            }
+            XCTAssertEqual(result.message, Checker.upToDate)
+        }
+        let failed = await Checker.preferred { _ in Checker.Check(Checker.notFoundRelease) }
+        XCTAssertEqual(failed.message, Checker.networkError)
+        let cdn = try XCTUnwrap(URL(string: "https://asset.cnb.cool/assets/t/example"))
+        XCTAssertTrue(Checker.allowed(cdn, mirror: true))
+        XCTAssertFalse(Checker.allowed(cdn, mirror: false))
+        for address in ["http://asset.cnb.cool", "https://asset.cnb.cool.evil.org",
+                        "https://asset.cnb.cool:444", "https://user@asset.cnb.cool", "https://cnb.cool/other"] {
+            XCTAssertFalse(Checker.allowed(try XCTUnwrap(URL(string: address)), mirror: true))
+        }
+    }
 
     func testPresenceRoundTripAndDotNetGuid() {
         let bridge = AuroraNativeBridge.shared
@@ -172,8 +246,8 @@ final class AuroraMobileTests: XCTestCase {
             (Data("true".utf8), 200, AuroraUpdateChecker.noStableRelease),
             (Data("{".utf8), 200, AuroraUpdateChecker.invalidJsonError),
             (Data(), 404, AuroraUpdateChecker.notFoundRelease),
-            (Data(), 429, "无法检查更新。GitHub 返回 HTTP 429。"),
-            (release("99.9"), 302, "无法检查更新。GitHub 返回 HTTP 302。"),
+            (Data(), 429, "无法检查更新。更新源返回 HTTP 429。"),
+            (release("99.9"), 302, "无法检查更新。更新源返回 HTTP 302。"),
             (release("0.8"), 201, AuroraUpdateChecker.upToDate),
         ]
 

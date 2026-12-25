@@ -85,6 +85,7 @@ try {
 
     $localInputs = & (Join-Path $PSScriptRoot 'Get-LocalHostDependencies.ps1')
     Invoke-BuildTool $cmake (@($localInputs) + @('-S', $source, '-B', $build, '-G', 'Ninja',
+        "-DAURORA_REPOSITORY:PATH=$(Split-Path -Parent $desktop)",
         "-DCMAKE_PROJECT_Sunshine_INCLUDE:FILEPATH=$source/src/AuroraHostShared.cmake",
         "-DCMAKE_MAKE_PROGRAM:FILEPATH=$ninja", "-DCMAKE_C_COMPILER:FILEPATH=$gcc", "-DCMAKE_CXX_COMPILER:FILEPATH=$gxx",
         '-DCMAKE_BUILD_TYPE=RelWithDebInfo',

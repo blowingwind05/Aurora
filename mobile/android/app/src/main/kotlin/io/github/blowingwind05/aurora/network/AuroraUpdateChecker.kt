@@ -2,45 +2,47 @@
 package io.github.blowingwind05.aurora.network
 
 import io.github.blowingwind05.aurora.core.AuroraNative
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.SocketTimeoutException
-import java.net.URI
-import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * GitHub Releases update checker aligned with desktop's `AuroraMore.cpp`:
- * - Read the published static release manifest.
- * - Enforces 1 MiB response ceiling, 8 s total deadline, no automatic redirects, no cookies
- * - Validates strict JSON schema (`draft == false`, `prerelease == false`, string `tag_name`)
- */
 object AuroraUpdateChecker {
-
+    const val CNB_RELEASE_URL = "https://cnb.cool/Aurora_CNB/Aurora/-/git/raw/main/updates/latest.json"
+    internal const val CNB_DOWNLOAD = "https://cnb.cool/Aurora_CNB/Aurora/-/releases/download/"
+    internal const val GITHUB_DOWNLOAD = "https://github.com/blowingwind05/Aurora/releases/download/"
     const val LATEST_RELEASE_URL = "https://raw.githubusercontent.com/blowingwind05/Aurora/main/updates/latest.json"
     const val RESPONSE_LIMIT = 1024 * 1024
     const val TIMEOUT_MS = 8000
 
-    const val NETWORK_ERROR = "无法连接 GitHub，请检查网络后重试。"
+    const val NETWORK_ERROR = "无法连接更新源，请检查网络后重试。"
     const val TIMEOUT_ERROR = "检查更新超时，请重试。"
     const val UNKNOWN_CURRENT_VERSION = "无法读取当前版本。"
-    const val INVALID_JSON_ERROR = "无法读取 GitHub 的版本信息。"
-    const val NO_STABLE_RELEASE = "GitHub 未返回可用的正式版本。"
-    const val NOT_FOUND_RELEASE = "GitHub 未返回可用的正式版本（HTTP 404）。"
-    const val UNRECOGNIZED_VERSION = "无法识别 GitHub 的正式版本号。"
+    const val INVALID_JSON_ERROR = "无法读取版本信息。"
+    const val NO_STABLE_RELEASE = "更新源未返回可用的正式版本。"
+    const val NOT_FOUND_RELEASE = "更新源未返回可用的正式版本（HTTP 404）。"
+    const val UNRECOGNIZED_VERSION = "无法识别正式版本号。"
     const val UP_TO_DATE = "当前已是最新版本"
 
-    data class UpdateResult(val message: String, val release: ReleaseInfo? = null)
+    data class UpdateResult(
+        val message: String,
+        val release: ReleaseInfo? = null,
+        internal val valid: Boolean = release != null,
+    )
 
     @kotlinx.serialization.Serializable
     data class ReleaseInfo(
@@ -49,6 +51,16 @@ object AuroraUpdateChecker {
         val size: Long,
         val url: String,
         val sha256: String,
+        val patch: PatchInfo? = null,
+    )
+
+    @kotlinx.serialization.Serializable
+    data class PatchInfo(
+        val from: String,
+        val size: Long,
+        val url: String,
+        val sha256: String,
+        val baseSha256: String,
     )
 
     data class AppVersion(
@@ -95,29 +107,43 @@ object AuroraUpdateChecker {
             .replace(link, "$1").replace(emphasis, "$2").replace("`", "").trim()
     }.joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim()
 
-    private fun androidRelease(obj: JsonObject, tag: String, version: String, message: String): UpdateResult {
+    private fun JsonObject.digest(key: String): String? = string(key)
+        ?.takeIf { it.matches(Regex("sha256:[0-9a-fA-F]{64}")) }?.drop(7)?.lowercase()
+
+    private fun JsonObject.assetSize(): Long? = (get("size") as? JsonPrimitive)
+        ?.takeUnless { it.isString }?.content?.toLongOrNull()?.takeIf { it > 0 }
+
+    private fun androidRelease(
+        obj: JsonObject, tag: String, version: String, message: String, cnb: Boolean, from: String,
+    ): UpdateResult {
         val name = "Aurora-Android-$version.apk"
-        val asset = (obj["assets"] as? JsonArray)?.filterIsInstance<JsonObject>()
-            ?.singleOrNull { it.string("name") == name }
+        val assets = (obj["assets"] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
+        val asset = assets.singleOrNull { it.string("name") == name }
             ?: return UpdateResult("无法找到唯一的正式版 Android 安装包 $name。")
-        val url = "https://github.com/blowingwind05/Aurora/releases/download/$tag/$name"
+        val prefix = (if (cnb) CNB_DOWNLOAD else GITHUB_DOWNLOAD) + "$tag/"
+        val url = prefix + name
         if (!tag.matches(Regex("""[vV]?\d+(?:\.\d+){1,3}""")) || asset.string("browser_download_url") != url) {
-            return UpdateResult("Android 安装包的 GitHub 下载地址无效。")
+            return UpdateResult("Android 安装包的下载地址无效。")
         }
-        val digest = asset.string("digest")
-        if (digest == null || !digest.matches(Regex("sha256:[0-9a-fA-F]{64}"))) {
-            return UpdateResult("Android 安装包缺少有效的 SHA-256 校验值。")
+        val digest = asset.digest("digest") ?: return UpdateResult("Android 安装包缺少有效的 SHA-256 校验值。")
+        val size = asset.assetSize() ?: return UpdateResult("Android 安装包大小无效。")
+        val patchName = "Aurora-Android-$from-to-$version.apk.zst"
+        val matches = assets.filter { it.string("name") == patchName }
+        val patch = if (matches.isEmpty()) null else {
+            val invalid = UpdateResult("Android 增量包信息无效。")
+            val delta = matches.singleOrNull() ?: return invalid
+            if (delta.string("browser_download_url") != prefix + patchName) return invalid
+            PatchInfo(from, delta.assetSize() ?: return invalid, prefix + patchName,
+                delta.digest("digest") ?: return invalid, delta.digest("base_digest") ?: return invalid)
         }
-        val size = (asset["size"] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toLongOrNull()
-        if (size == null || size <= 0) return UpdateResult("Android 安装包大小无效。")
         val notes = plainNotes(obj.string("body").orEmpty())
-        return UpdateResult(message, ReleaseInfo(version, notes, size, url, digest.substringAfter(':').lowercase()))
+        return UpdateResult(message, ReleaseInfo(version, notes, size, url, digest, patch))
     }
 
     fun releaseMessage(body: ByteArray, current: AppVersion): String =
         parseRelease(body, current, requireApk = false).message
 
-    private fun parseRelease(body: ByteArray, current: AppVersion, requireApk: Boolean): UpdateResult {
+    private fun parseRelease(body: ByteArray, current: AppVersion, requireApk: Boolean, cnb: Boolean = false): UpdateResult {
         val text = try {
             body.decodeToString(throwOnInvalidSequence = true)
         } catch (_: CharacterCodingException) {
@@ -144,20 +170,20 @@ object AuroraUpdateChecker {
             Release.AVAILABLE -> {
                 val version = latest.displayString()
                 val available = "发现新版本 $version。"
-                if (requireApk) return androidRelease(obj, tag, version, available)
+                if (requireApk) return androidRelease(obj, tag, version, available, cnb, current.displayString())
                 available
             }
             Release.CURRENT -> UP_TO_DATE
             Release.AHEAD -> "当前版本高于已发布的正式版本 ${latest.displayString()}。"
             Release.NO_STABLE, null -> NO_STABLE_RELEASE
         }
-        return UpdateResult(message)
+        return UpdateResult(message, valid = status in listOf(Release.AVAILABLE, Release.CURRENT, Release.AHEAD))
     }
 
     fun evaluateHttpResponse(status: Int, body: ByteArray, currentVersion: String): String {
         if (status == 0) return NETWORK_ERROR
         if (status == 404) return NOT_FOUND_RELEASE
-        if (status < 200 || status >= 300) return "无法检查更新。GitHub 返回 HTTP $status。"
+        if (status < 200 || status >= 300) return "无法检查更新。更新源返回 HTTP $status。"
         val current = parseVersion(currentVersion) ?: return UNKNOWN_CURRENT_VERSION
         return releaseMessage(body, current)
     }
@@ -173,76 +199,92 @@ object AuroraUpdateChecker {
     internal suspend fun query(currentVersion: String, endpoint: String): UpdateResult =
         request(currentVersion, endpoint, TIMEOUT_MS, requireApk = true)
 
-    private suspend fun request(
-        currentVersion: String, endpoint: String, timeoutMs: Int, requireApk: Boolean,
-    ): UpdateResult {
-        val current = parseVersion(currentVersion) ?: return UpdateResult(UNKNOWN_CURRENT_VERSION)
-        return withContext(Dispatchers.IO) {
-            val connection = try {
-                (URI(endpoint).toURL().openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = timeoutMs
-                    readTimeout = timeoutMs
-                    instanceFollowRedirects = false
-                    useCaches = false
-                    setRequestProperty("User-Agent", current.userAgent())
-                    setRequestProperty("Accept", "application/json")
-                    setRequestProperty("Accept-Encoding", "identity")
-                }
-            } catch (_: Exception) {
-                return@withContext UpdateResult(NETWORK_ERROR)
-            }
-
-            val timedOut = AtomicBoolean(false)
-            coroutineScope {
-                val watchdog = launch {
-                    delay(timeoutMs.toLong())
-                    timedOut.set(true)
-                    runCatching { connection.disconnect() }
-                }
-                try {
-                    val status = connection.responseCode
-                    if (connection.contentLengthLong > RESPONSE_LIMIT) {
-                        return@coroutineScope UpdateResult(NETWORK_ERROR)
-                    }
-                    if (status == 404) {
-                        return@coroutineScope UpdateResult(NOT_FOUND_RELEASE)
-                    }
-                    if (status < 200 || status >= 300) {
-                        return@coroutineScope UpdateResult("无法检查更新。GitHub 返回 HTTP $status。")
-                    }
-
-                    val out = ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    val stream = connection.inputStream
-                    stream.use { input ->
-                        while (true) {
-                            if (timedOut.get()) {
-                                return@coroutineScope UpdateResult(TIMEOUT_ERROR)
-                            }
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            if (out.size() + n > RESPONSE_LIMIT) {
-                                return@coroutineScope UpdateResult(NETWORK_ERROR)
-                            }
-                            out.write(buffer, 0, n)
-                        }
-                    }
-                    if (timedOut.get()) {
-                        return@coroutineScope UpdateResult(TIMEOUT_ERROR)
-                    }
-                    parseRelease(out.toByteArray(), current, requireApk)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: SocketTimeoutException) {
-                    UpdateResult(TIMEOUT_ERROR)
-                } catch (_: Exception) {
-                    UpdateResult(if (timedOut.get()) TIMEOUT_ERROR else NETWORK_ERROR)
-                } finally {
-                    watchdog.cancel()
-                    runCatching { connection.disconnect() }
-                }
-            }
+    internal fun trustedRedirect(url: HttpUrl, cnb: Boolean, apk: Boolean): Boolean {
+        if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() ||
+            url.password.isNotEmpty() || url.fragment != null) return false
+        return when {
+            cnb -> url.host == "asset.cnb.cool" ||
+                (url.host == "cnb.cool" && url.encodedPath.startsWith("/Aurora_CNB/Aurora/-/"))
+            apk -> url.host in setOf("release-assets.githubusercontent.com", "objects.githubusercontent.com")
+            else -> false
         }
     }
+
+    internal fun updateClient(apk: Boolean) = OkHttpClient.Builder()
+        .followRedirects(false)
+        .addInterceptor { chain ->
+            var request = chain.request()
+            val cnb = request.url.host == "cnb.cool"
+            var response = chain.proceed(request)
+            repeat(3) {
+                if (!response.isRedirect) return@addInterceptor response
+                val next = response.header("Location")?.let { request.url.resolve(it) }
+                if (next == null || !trustedRedirect(next, cnb, apk)) return@addInterceptor response
+                response.close()
+                request = request.newBuilder().url(next).build()
+                response = chain.proceed(request)
+            }
+            response
+        }
+
+    private val client by lazy { updateClient(apk = false).build() }
+
+    internal suspend fun request(
+        currentVersion: String, endpoint: String, timeoutMs: Int, requireApk: Boolean,
+        http: OkHttpClient = client,
+    ): UpdateResult {
+        val current = parseVersion(currentVersion) ?: return UpdateResult(UNKNOWN_CURRENT_VERSION)
+        return withTimeoutOrNull(timeoutMs.toLong()) {
+            if (endpoint != LATEST_RELEASE_URL) return@withTimeoutOrNull fetch(http, endpoint, current, requireApk)
+            val results = Channel<UpdateResult>(2)
+            val requests = listOf(endpoint, CNB_RELEASE_URL).map { url ->
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    results.send(fetch(http, url, current, requireApk))
+                }
+            }
+            try {
+                repeat(requests.size) {
+                    val result = results.receive()
+                    if (result.valid) return@withTimeoutOrNull result
+                }
+                UpdateResult("暂时无法检查更新，请稍后重试。")
+            } finally {
+                requests.forEach { it.cancel() }
+            }
+        } ?: UpdateResult(TIMEOUT_ERROR)
+    }
+
+    private suspend fun fetch(
+        http: OkHttpClient, endpoint: String, current: AppVersion, requireApk: Boolean,
+    ): UpdateResult =
+        suspendCancellableCoroutine<UpdateResult> { continuation ->
+            val request = Request.Builder().url(endpoint)
+                .header("User-Agent", current.userAgent())
+                .header("Accept", "application/json")
+                .header("Accept-Encoding", "identity").build()
+            val call = http.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resume(UpdateResult(NETWORK_ERROR))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val result = try {
+                        response.use {
+                            if (it.code == 404) return@use UpdateResult(NOT_FOUND_RELEASE)
+                            if (!it.isSuccessful) return@use UpdateResult("无法检查更新。更新源返回 HTTP ${it.code}。")
+                            val body = it.body ?: return@use UpdateResult(NETWORK_ERROR)
+                            if (body.contentLength() > RESPONSE_LIMIT) return@use UpdateResult(NETWORK_ERROR)
+                            val source = body.source()
+                            if (source.request(RESPONSE_LIMIT + 1L)) return@use UpdateResult(NETWORK_ERROR)
+                            parseRelease(source.readByteArray(), current, requireApk, endpoint == CNB_RELEASE_URL)
+                        }
+                    } catch (_: IOException) {
+                        UpdateResult(NETWORK_ERROR)
+                    }
+                    continuation.resume(result)
+                }
+            })
+        }
 }

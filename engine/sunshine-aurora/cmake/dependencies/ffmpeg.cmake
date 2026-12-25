@@ -18,37 +18,43 @@ if(NOT DEFINED FFMPEG_PREPARED_BINARIES)
     # Determine download location
     set(FFMPEG_DOWNLOAD_DIR "${CMAKE_BINARY_DIR}/_deps")
 
-    # Fetch tags for the build-deps submodule so tag lookups work in CI shallow clones
-    execute_process(
-        COMMAND git -C "${CMAKE_SOURCE_DIR}/third-party/build-deps" fetch --tags --depth=1
-        OUTPUT_QUIET
-        ERROR_QUIET
-    )
-
-    # Get the current commit/tag from the build-deps submodule
-    execute_process(
-        COMMAND git -C "${CMAKE_SOURCE_DIR}/third-party/build-deps" describe --tags --exact-match
-        OUTPUT_VARIABLE FFMPEG_RELEASE_TAG
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-        ERROR_QUIET
-    )
-
-    # If no exact tag match, try to get the commit hash and look for a tag
-    if(NOT FFMPEG_RELEASE_TAG)
+    if(AURORA_REPOSITORY)
+        file(READ "${AURORA_REPOSITORY}/engine/EngineSources.json" engine_lock)
+        string(JSON build_deps GET "${engine_lock}" sunshine dependencies "third-party/build-deps")
+        string(JSON FFMPEG_RELEASE_TAG GET "${build_deps}" tag)
+    else()
+        # Fetch tags for the build-deps submodule so tag lookups work in CI shallow clones
         execute_process(
-            COMMAND git -C "${CMAKE_SOURCE_DIR}/third-party/build-deps" rev-parse HEAD
-            OUTPUT_VARIABLE BUILD_DEPS_COMMIT
-            OUTPUT_STRIP_TRAILING_WHITESPACE
+            COMMAND git -C "${CMAKE_SOURCE_DIR}/third-party/build-deps" fetch --tags --depth=1
+            OUTPUT_QUIET
             ERROR_QUIET
         )
 
-        # Try to find a tag that points to this commit
+        # Get the current commit/tag from the build-deps submodule
         execute_process(
-            COMMAND git -C "${CMAKE_SOURCE_DIR}/third-party/build-deps" tag --points-at ${BUILD_DEPS_COMMIT}
+            COMMAND git -C "${CMAKE_SOURCE_DIR}/third-party/build-deps" describe --tags --exact-match
             OUTPUT_VARIABLE FFMPEG_RELEASE_TAG
             OUTPUT_STRIP_TRAILING_WHITESPACE
             ERROR_QUIET
         )
+
+        # If no exact tag match, try to get the commit hash and look for a tag
+        if(NOT FFMPEG_RELEASE_TAG)
+            execute_process(
+                COMMAND git -C "${CMAKE_SOURCE_DIR}/third-party/build-deps" rev-parse HEAD
+                OUTPUT_VARIABLE BUILD_DEPS_COMMIT
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+                ERROR_QUIET
+            )
+
+            # Try to find a tag that points to this commit
+            execute_process(
+                COMMAND git -C "${CMAKE_SOURCE_DIR}/third-party/build-deps" tag --points-at ${BUILD_DEPS_COMMIT}
+                OUTPUT_VARIABLE FFMPEG_RELEASE_TAG
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+                ERROR_QUIET
+            )
+        endif()
     endif()
 
     # Set GitHub release URL
@@ -73,13 +79,22 @@ if(NOT DEFINED FFMPEG_PREPARED_BINARIES)
     else()
         set(FFMPEG_ARCHIVE_NAME "${FFMPEG_RELEASE_ASSET_NAME}")
     endif()
+    if(AURORA_REPOSITORY)
+        string(JSON archive_hash GET "${build_deps}" sha256 "${FFMPEG_ARCHIVE_NAME}")
+        set(FFMPEG_VERSION_DIR "${AURORA_REPOSITORY}/.local/cache/host-ffmpeg/${FFMPEG_RELEASE_TAG}")
+    endif()
     set(FFMPEG_ARCHIVE_PATH "${FFMPEG_VERSION_DIR}/${FFMPEG_ARCHIVE_NAME}")
     set(FFMPEG_DOWNLOAD_URL "${FFMPEG_RELEASE_URL}/${FFMPEG_ARCHIVE_NAME}")
 
     # Check if already downloaded and extracted
     if(NOT EXISTS "${FFMPEG_PREPARED_BINARIES}/lib/libavcodec.a")
         # Check if we need to download the archive
-        if(NOT EXISTS "${FFMPEG_ARCHIVE_PATH}")
+        if(AURORA_REPOSITORY)
+            # CMake checks the existing file before attempting a transfer.
+            file(MAKE_DIRECTORY "${FFMPEG_VERSION_DIR}")
+            file(DOWNLOAD "${FFMPEG_DOWNLOAD_URL}" "${FFMPEG_ARCHIVE_PATH}"
+                 EXPECTED_HASH "SHA256=${archive_hash}" TIMEOUT 300)
+        elseif(NOT EXISTS "${FFMPEG_ARCHIVE_PATH}")
             message(STATUS "Downloading FFmpeg binaries from ${FFMPEG_DOWNLOAD_URL}")
 
             # Download the archive

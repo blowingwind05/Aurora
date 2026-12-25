@@ -35,8 +35,8 @@ android {
     minSdk = 26
     targetSdk = 37
     manifestPlaceholders["auroraLabel"] = "@string/app_name"
-    versionCode = 802
-    versionName = "0.8.2"
+    versionCode = 803
+    versionName = "0.8.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -127,6 +127,9 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.serialization.json)
   implementation("com.squareup.okhttp3:okhttp:4.12.0")
+  val zstd = "com.github.luben:zstd-jni:1.5.7-4"
+  implementation("$zstd@aar")
+  testRuntimeOnly("$zstd@jar") // Host JNI binaries for JVM patch tests.
 
   implementation(libs.androidx.navigation3.ui)
   implementation(libs.androidx.navigation3.runtime)

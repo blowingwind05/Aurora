@@ -4,9 +4,14 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
+import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
 PLATFORMS = {
@@ -16,22 +21,74 @@ PLATFORMS = {
 }
 
 
+@contextmanager
+def cache_lock(cache):
+    # Closing the handle releases the lock, including after an interrupted build.
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    with cache.with_suffix(".lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except PermissionError:
+                    time.sleep(0.2)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def fetch_pinned(command, local, cache, repository, revision):
+    fetch = ["fetch", "--quiet", "--no-tags", "--depth=1"]
+    prefix = f"{cache.stem}-{revision}-"
+
+    def reuse():
+        # Fetch checks that the tree and blobs are available too.
+        for path in (*cache.parent.glob(prefix + "*.git"), cache):
+            if path.is_dir() and subprocess.run(
+                    [*local, *fetch, str(path), revision], stderr=subprocess.PIPE).returncode == 0:
+                return True
+        return False
+
+    if reuse():
+        return
+    fetched = False
+    try:
+        with cache_lock(cache):
+            if reuse():  # Another build may have finished while we waited.
+                return
+            with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
+                bare = Path(tmp) / "repo.git"
+                subprocess.run([*command, "init", "--quiet", "--bare", str(bare)], check=True)
+                subprocess.run([*command, "-C", str(bare), *fetch, repository,
+                                revision + ":refs/heads/pinned"], check=True)
+                subprocess.run([*local, *fetch, str(bare), revision], check=True)
+                fetched = True
+                # Publish atomically, leaving existing mirrors untouched.
+                dest = cache
+                if cache.exists() or cache.is_symlink():
+                    dest = cache.with_name(prefix + Path(tmp).name + ".git")
+                bare.rename(dest)
+    except OSError:
+        if not fetched:  # Read-only cache.
+            subprocess.run([*local, *fetch, "origin", revision], check=True)
+
+
 def initialize(git, source, component, relative, pin):
     target = source / relative
-    revision = pin["revision"]
+    revision = pin["revision"].lower()
+    if not re.fullmatch("[0-9a-f]{40}", revision):
+        raise ValueError(f"Invalid pinned revision for {relative}: {revision}")
     cache = HERE.parent / ".local/cache/engine" / component / (target.name + ".git")
     command = [git, "-c", "core.longpaths=true", "-c", "core.autocrlf=false",
                "-c", "credential.helper=", "-c", "submodule.recurse=false"]
     local = [*command, "-C", str(target)]
-    origin = "origin"
-    if cache.is_dir() and subprocess.run(
-            [git, "-C", str(cache), "cat-file", "-e", revision + "^{commit}"],
-            capture_output=True).returncode == 0:
-        origin = str(cache)
     subprocess.run([*command, "init", "--quiet", str(target)], check=True)
     subprocess.run([*local, "remote", "add", "origin", pin["repository"]], check=True)
-    subprocess.run([*local, "fetch", "--quiet", "--no-tags", "--depth=1",
-                    origin, revision], check=True)
+    fetch_pinned(command, local, cache, pin["repository"], revision)
     subprocess.run([*local, "checkout", "--quiet", "--detach", revision], check=True)
     if subprocess.check_output([*local, "rev-parse", "HEAD"], text=True).strip() != revision:
         raise RuntimeError(f"Unexpected revision for {relative}")

@@ -60,7 +60,7 @@ extension AuroraMobileLog {
         default:
             if message.hasPrefix("发现新版本 ") || message.hasPrefix("当前版本高于已发布的正式版本 ") {
                 record("update.check", .ok, .init("state", message.hasPrefix("发现") ? "available" : "ahead"))
-            } else if message.hasPrefix("无法检查更新。GitHub 返回 HTTP "),
+            } else if message.hasPrefix("无法检查更新。更新源返回 HTTP "),
                       let code = Int(message.dropLast().suffix(3)), (100...599).contains(code) {
                 record("update.check", .failed("http_status"), .init("code", code))
             } else {

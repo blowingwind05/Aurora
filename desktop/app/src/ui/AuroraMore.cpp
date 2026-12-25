@@ -21,8 +21,11 @@
 namespace {
 
 constexpr int responseLimit = 1024 * 1024;
-constexpr int timeoutMs = 8000;
-const auto networkError = QStringLiteral("无法连接 GitHub，请检查网络后重试。");
+constexpr int primaryTimeoutMs = 3000;
+const auto githubManifest = QUrl(QStringLiteral("https://raw.githubusercontent.com/blowingwind05/Aurora/main/updates/latest.json"));
+const auto cnbManifest = QUrl(QStringLiteral("https://cnb.cool/Aurora_CNB/Aurora/-/git/raw/main/updates/latest.json"));
+const auto cnbRepository = QStringLiteral("https://cnb.cool/Aurora_CNB/Aurora/-");
+const auto networkError = QStringLiteral("无法连接更新服务器，请检查网络后重试。");
 const auto feedbackEmail = QStringLiteral("blowingwind05@mail.ustc.edu.cn");
 const auto repository = QStringLiteral("https://github.com/blowingwind05/Aurora");
 
@@ -68,7 +71,7 @@ QString releaseMessage(const QByteArray &body, const Version &current, QString &
         // QJsonDocument only accepts objects and arrays at the root.
         const auto wrapped = QJsonDocument::fromJson('[' + body + ']');
         if (!wrapped.isArray() || wrapped.array().size() != 1)
-            return QStringLiteral("无法读取 GitHub 的版本信息。");
+            return QStringLiteral("无法读取版本信息。");
     }
 
     const auto info = document.object();
@@ -80,7 +83,7 @@ QString releaseMessage(const QByteArray &body, const Version &current, QString &
             flag(info.value(QStringLiteral("prerelease"))), tag.isString() ? bytes.constData() : nullptr,
             bytes.size(), latest.data())) {
     case AURORA_UPDATE_INVALID_TAG:
-        return QStringLiteral("无法识别 GitHub 的正式版本号。");
+        return QStringLiteral("无法识别正式版本号。");
     case AURORA_UPDATE_AVAILABLE:
         next = displayVersion(latest);
         return {};
@@ -91,7 +94,7 @@ QString releaseMessage(const QByteArray &body, const Version &current, QString &
         upToDate = true;
         return QStringLiteral("当前版本高于已发布的正式版本 %1。").arg(displayVersion(latest));
     default:
-        return QStringLiteral("GitHub 未返回可用的正式版本。");
+        return QStringLiteral("更新服务器未返回可用的正式版本。");
     }
 }
 
@@ -116,12 +119,13 @@ AuroraMore::AuroraMore(QNetworkAccessManager &network, OpenUrl openUrl)
     });
     connect(&idle, &QTimer::timeout, this, &AuroraMore::refreshBusy);
     idle.setInterval(1500);
-    deadline.setSingleShot(true);
-    deadline.setTimerType(Qt::PreciseTimer);
-    connect(&deadline, &QTimer::timeout, this, [this] {
-        if (progress >= 0) return failedDownload(QStringLiteral("下载更新超时，请重试。"));
-        finish(QStringLiteral("检查更新超时，请重试。"));
-    });
+    for (int i : {0, 1}) {
+        sources[i].timer.setSingleShot(true);
+        connect(&sources[i].timer, &QTimer::timeout, this, [this, i] {
+            sourceFailed(i, checking() ? QStringLiteral("检查更新超时，请重试。")
+                                       : QStringLiteral("下载更新超时，请重试。"));
+        });
+    }
 }
 
 AuroraMore::~AuroraMore()
@@ -205,7 +209,6 @@ void AuroraMore::startChecks(const QByteArray &retryFullDigest, int initialDelay
 void AuroraMore::download(bool delta)
 {
     usePatch = delta;
-    const Package &package = delta ? patch : full;
     progress = 0;
     emit updateChanged();
     staging = std::make_unique<QTemporaryDir>(QDir::tempPath() + QStringLiteral("/Aurora-update-XXXXXX"));
@@ -215,44 +218,145 @@ void AuroraMore::download(bool delta)
     if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly))
         return failedDownload(QStringLiteral("无法写入更新文件。"));
     hash.reset();
-    QNetworkRequest request(package.url);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    winner = -1;
+    retryOther = false;
+    startSource(0);
+    startSource(1);
+}
+
+void AuroraMore::startSource(int i)
+{
+    sources[i].redirects = 0;
+    sources[i].timer.start(checking() ? (i ? 5000 : primaryTimeoutMs) : 6000);
+    const auto &package = usePatch ? patch : full;
+    startRequest(i, checking() ? (i ? cnbManifest : githubManifest)
+                               : QUrl((i ? cnbRepository : repository) + package.path));
+}
+
+void AuroraMore::sourceFailed(int i, const QString &message)
+{
+    stopSource(i);
+    if (sources[1-i].reply) return;
+    if (checking()) return finish(message);
+    if (!retryOther) return failedDownload(message);
+    retryOther = false;
+    winner = -1;
+    if (!file.resize(0) || !file.seek(0))
+        return failedDownload(QStringLiteral("无法写入更新文件。"));
+    hash.reset();
+    progress = 0;
+    emit updateChanged();
+    startSource(1-i);
+}
+
+void AuroraMore::startRequest(int i, const QUrl &url)
+{
+    QNetworkRequest request(url);
+    request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
+    if (checking()) {
+        const auto version = parseVersion(currentVersion);
+        if (!version) return finish(QStringLiteral("无法读取当前版本。"));
+        const auto userAgent = QStringLiteral("Aurora/%1.%2.%3.%4")
+            .arg((*version)[0]).arg((*version)[1]).arg((*version)[2]).arg((*version)[3]);
+        request.setRawHeader("User-Agent", userAgent.toLatin1());
+        request.setRawHeader("Accept", "application/json");
+    }
+    request.setRawHeader("Accept-Encoding", "identity");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
     request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
-    request.setRawHeader("Accept-Encoding", "identity");
-    request.setMaximumRedirectsAllowed(5);
-    activeReply = network.get(request);
-    activeReply->setReadBufferSize(512 * 1024);
-    connect(activeReply, &QIODevice::readyRead, this, [this] {
-        if (!consumeDownload())
-            failedDownload(QStringLiteral("更新文件大小不符或磁盘空间不足。"));
+
+    auto *reply = sources[i].reply = network.get(request);
+    reply->setReadBufferSize(checking() ? responseLimit + 1 : 64 * 1024);
+    connect(reply, &QNetworkReply::metaDataChanged, this, [this, i, reply] {
+        if (checking() && reply->header(QNetworkRequest::ContentLengthHeader).toLongLong() > responseLimit)
+            sourceFailed(i, networkError);
     });
-    connect(activeReply, &QNetworkReply::finished, this, [this] {
-        const auto &expected = usePatch ? patch : full;
-        if (activeReply->error() != QNetworkReply::NoError ||
-            activeReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200 ||
-            !consumeDownload() || !file.flush() || file.pos() != expected.size ||
-            hash.result().toHex() != expected.digest) {
-            return failedDownload(QStringLiteral("更新包下载或校验失败，请重试。"));
+    connect(reply, &QIODevice::readyRead, this, [this, i, reply] {
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status && (status < 200 || status >= 300)) {
+            reply->readAll();
+            return;
         }
+        if (checking()) {
+            if (reply->bytesAvailable() > responseLimit) sourceFailed(i, networkError);
+        } else if (status == 200 && reply->hasRawHeader("Content-Length") &&
+                   reply->rawHeader("Content-Length").toLongLong() != (usePatch ? patch : full).size) {
+            sourceFailed(i, QStringLiteral("更新文件大小不符。"));
+        } else if (status == 200 && !consumeDownload(i)) {
+            failedDownload(QStringLiteral("更新文件大小不符或磁盘空间不足。"));
+        }
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, i, reply] {
+        if (followRedirect(i)) return;
+        if (checking()) return replyFinished(i);
+        const auto &expected = usePatch ? patch : full;
+        if (reply->error() != QNetworkReply::NoError ||
+            reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200 ||
+            file.pos() + reply->bytesAvailable() != expected.size)
+            return sourceFailed(i, QStringLiteral("更新包下载失败，请重试。"));
+        if (!consumeDownload(i) || !file.flush() || file.pos() != expected.size ||
+            hash.result().toHex() != expected.digest)
+            return failedDownload(QStringLiteral("更新包下载或校验失败，请重试。"));
         file.close();
         clearReply();
         progress = 101;
         emit updateChanged();
         refreshBusy();
     });
-    deadline.start(60000);
 }
 
-bool AuroraMore::consumeDownload()
+bool AuroraMore::followRedirect(int i)
 {
+    auto *activeReply = sources[i].reply;
+    auto &redirects = sources[i].redirects;
+    const int status = activeReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308)
+        return false;
+    const auto location = activeReply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
+    if (location.isEmpty() || !location.isValid() || redirects >= 5 ||
+        activeReply->error() != QNetworkReply::NoError) return false;
+    const auto target = activeReply->url().resolved(location);
+    if (!target.isValid() || target.scheme() != "https" || target.port(443) != 443 ||
+        target.authority().contains('@') || target.hasFragment()) return false;
+    const auto host = target.host();
+    if (i == 1) {
+        if (host != "asset.cnb.cool" && host != "cnb.cool") return false;
+        if (host == "cnb.cool" && !target.path(QUrl::FullyEncoded).startsWith("/Aurora_CNB/Aurora/-/"))
+            return false;
+    } else if (checking() || (host != "release-assets.githubusercontent.com" &&
+                              host != "objects.githubusercontent.com")) {
+        return false;
+    }
+    // All hops share the same deadline.
+    ++redirects;
+    disconnect(activeReply, nullptr, this, nullptr);
+    activeReply->deleteLater();
+    startRequest(i, target);
+    return true;
+}
+
+bool AuroraMore::consumeDownload(int i)
+{
+    auto *activeReply = sources[i].reply;
     const auto size = (usePatch ? patch : full).size;
+    if (winner < 0) {
+        // Compare the same prefix on both connections. Keep the winning response.
+        if (sources[1-i].reply && activeReply->bytesAvailable() < qMin<qint64>(size, 64 * 1024)) {
+            sources[i].timer.start(4000);
+            return true;
+        }
+        winner = i;
+        retryOther = sources[1-i].reply != nullptr;
+        stopSource(1-i);
+        activeReply->setReadBufferSize(512 * 1024);
+    }
     while (activeReply->bytesAvailable() > 0) {
         const auto chunk = activeReply->read(128 * 1024);
         if (chunk.isEmpty() || chunk.size() > size - file.pos() || file.write(chunk) != chunk.size())
             return false;
         hash.addData(chunk);
-        deadline.start(60000);
+        sources[i].timer.start(retryOther ? 4000 : 15000);
     }
     const int percent = int(file.pos() * 100 / size);
     if (percent != progress) {
@@ -267,8 +371,6 @@ void AuroraMore::failedDownload(const QString &message)
     clearReply();
     file.close();
     staging.reset();
-    if (usePatch && !full.digest.isEmpty())
-        return download(false);
     progress = -1;
     emit updateChanged();
     emit notice(message);
@@ -342,7 +444,7 @@ void AuroraMore::request(const QString &action)
         // A background refresh must not swallow an explicit click on the displayed release.
         if (checking()) finish({});
         if (canInstallUpdate()) download(!patch.digest.isEmpty() && patch.size < full.size);
-        else if (!openUrl(QUrl(repository + "/releases/latest")))
+        else if (!openUrl(QUrl(releaseFromCnb ? cnbRepository + "/releases" : repository + "/releases/latest")))
             emit notice(QStringLiteral("无法打开发布页。"));
         return;
     }
@@ -376,41 +478,17 @@ void AuroraMore::checkUpdates(bool manual)
     if (!version)
         return finish(QStringLiteral("无法读取当前版本。"));
 
-    QNetworkRequest request(QUrl(QStringLiteral("https://raw.githubusercontent.com/blowingwind05/Aurora/main/updates/latest.json")));
-    const auto userAgent = QStringLiteral("Aurora/%1.%2.%3.%4")
-        .arg((*version)[0]).arg((*version)[1]).arg((*version)[2]).arg((*version)[3]);
-    request.setRawHeader("User-Agent", userAgent.toLatin1());
-    request.setRawHeader("Accept", "application/json");
-    request.setRawHeader("Accept-Encoding", "identity");
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
-    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
-
-    activeReply = network.get(request);
-    activeReply->setReadBufferSize(responseLimit + 1);
-    connect(activeReply, &QNetworkReply::metaDataChanged, this, [this] {
-        if (activeReply->header(QNetworkRequest::ContentLengthHeader).toLongLong() > responseLimit)
-            finish(networkError);
-    });
-    connect(activeReply, &QIODevice::readyRead, this, [this] {
-        if (!readResponse())
-            finish(networkError);
-    });
-    connect(activeReply, &QNetworkReply::finished, this, &AuroraMore::replyFinished);
-    deadline.start(timeoutMs);
+    startSource(0);
+    startSource(1);
 }
 
-bool AuroraMore::readResponse()
+void AuroraMore::replyFinished(int i)
 {
-    response += activeReply->read(responseLimit + 1 - response.size());
-    return response.size() <= responseLimit;
-}
-
-void AuroraMore::replyFinished()
-{
+    auto *activeReply = sources[i].reply;
     const int status = activeReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (!readResponse() || status == 0)
-        return finish(networkError);
+    const auto response = activeReply->read(responseLimit + 1);
+    if (response.size() > responseLimit || status == 0)
+        return sourceFailed(i, networkError);
     if (status == 403 || status == 429) {
         qWarning("Update HTTP %d host=%s remaining=%s reset=%s retry-after=%s",
                  status, qPrintable(activeReply->url().host()),
@@ -419,11 +497,11 @@ void AuroraMore::replyFinished()
                  activeReply->rawHeader("Retry-After").constData());
     }
     if (status == 404)
-        return finish(QStringLiteral("GitHub 未返回可用的正式版本（HTTP 404）。"));
+        return sourceFailed(i, QStringLiteral("更新服务器未返回可用的正式版本（HTTP 404）。"));
     if (status < 200 || status >= 300)
-        return finish(QStringLiteral("无法检查更新。GitHub 返回 HTTP %1。").arg(status));
+        return sourceFailed(i, QStringLiteral("无法检查更新。更新服务器返回 HTTP %1。").arg(status));
     if (activeReply->error() != QNetworkReply::NoError)
-        return finish(networkError);
+        return sourceFailed(i, networkError);
 
     const auto version = parseVersion(currentVersion);
     QString next;
@@ -438,13 +516,12 @@ void AuroraMore::replyFinished()
             patch = full = {};
             emit updateChanged();
         }
-        return finish(message);
+        return upToDate ? finish(message) : sourceFailed(i, message);
     }
 
     const auto info = QJsonDocument::fromJson(response).object();
     const auto from = displayVersion(*version);
     const auto tag = info.value("tag_name").toString();
-    reminderPending = false;
     const auto asset = [&](const QString &name) -> Package {
         if (tag != next && tag != "v" + next && tag != "V" + next)
             return {};
@@ -455,18 +532,20 @@ void AuroraMore::replyFinished()
                 continue;
             const auto digest = object.value("digest").toString();
             const double size = object.value("size").toDouble();
-            if (!QRegularExpression(QStringLiteral("^sha256:[0-9a-f]{64}$")).match(digest).hasMatch() ||
+            if (!QRegularExpression(QStringLiteral("^sha256:[0-9a-f]{64}\\z")).match(digest).hasMatch() ||
                 size < 1 || size > 1024.0 * 1024 * 1024 || size != qint64(size))
                 return {};
-            return {QUrl(repository + "/releases/download/" + tag + "/" + name),
+            return {"/releases/download/" + tag + "/" + name,
                     digest.mid(7).toLatin1(), qint64(size)};
         }
         return {};
     };
     const auto package = asset(QStringLiteral("Aurora-%1-Setup.exe").arg(next));
     if (installer && package.digest.isEmpty()) {
-        return finish(QStringLiteral("该版本暂未提供可用的 Windows 安装包。"));
+        return sourceFailed(i, QStringLiteral("该版本暂未提供可用的 Windows 安装包。"));
     }
+    reminderPending = false;
+    releaseFromCnb = i == 1;
     full = package;
     latest = next;
     notes = info.value("body").toString().trimmed().left(8192);
@@ -493,7 +572,14 @@ void AuroraMore::replyFinished()
 
 void AuroraMore::clearReply()
 {
-    deadline.stop();
+    stopSource(0);
+    stopSource(1);
+}
+
+void AuroraMore::stopSource(int i)
+{
+    sources[i].timer.stop();
+    auto &activeReply = sources[i].reply;
     if (activeReply) {
         auto reply = activeReply;
         activeReply = nullptr;
@@ -507,7 +593,6 @@ void AuroraMore::clearReply()
 void AuroraMore::finish(const QString &message)
 {
     clearReply();
-    response.clear();
     updateInProgress = false;
     emit checkingChanged();
     if (!message.isEmpty()) {

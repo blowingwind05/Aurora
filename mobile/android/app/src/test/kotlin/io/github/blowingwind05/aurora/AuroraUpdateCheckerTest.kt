@@ -3,6 +3,12 @@ package io.github.blowingwind05.aurora
 
 import com.sun.net.httpserver.HttpServer
 import io.github.blowingwind05.aurora.network.AuroraUpdateChecker
+import io.github.blowingwind05.aurora.update.downloadUrls
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -14,6 +20,77 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class AuroraUpdateCheckerTest {
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun bothManifestsStartImmediatelyAndShareDeadline() = kotlinx.coroutines.test.runTest {
+        val checker = AuroraUpdateChecker
+        val calls = mutableListOf<okhttp3.Call>()
+        val client = checker.updateClient(false).eventListener(object : okhttp3.EventListener() {
+            override fun callStart(call: okhttp3.Call) {
+                calls.add(call)
+            }
+        }).addInterceptor { chain ->
+            while (!chain.call().isCanceled()) Thread.sleep(5)
+            throw java.io.IOException("cancelled")
+        }.build()
+        val request = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            checker.request("0.8.1", checker.LATEST_RELEASE_URL, 8000, true, client)
+        }
+        assertEquals(setOf(checker.LATEST_RELEASE_URL, checker.CNB_RELEASE_URL),
+            calls.map { it.request().url.toString() }.toSet())
+        assertEquals(checker.TIMEOUT_ERROR, request.await().message)
+        assertEquals(8000L, testScheduler.currentTime)
+        assertTrue(calls.all { it.isCanceled() })
+    }
+
+    @Test
+    fun mirrorSelectionAndRedirects() = runBlocking {
+        val checker = AuroraUpdateChecker
+        val name = "Aurora-Android-0.8.2.apk"
+        val suffix = "v0.8.2/$name"
+        val github = checker.GITHUB_DOWNLOAD + suffix
+        val cnb = checker.CNB_DOWNLOAD + suffix
+        val cdn = "https://asset.cnb.cool/assets/t/example"
+        suspend fun query(winner: String?, asset: String): AuroraUpdateChecker.UpdateResult {
+            val started = java.util.concurrent.CountDownLatch(2)
+            val loser = AtomicReference<okhttp3.Call>()
+            val client = checker.updateClient(false).addInterceptor { chain ->
+                val url = chain.request().url.toString()
+                val response = Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).message("test")
+                if (url != cdn) {
+                    if (winner != null && url != winner) loser.set(chain.call())
+                    started.countDown()
+                    if (!started.await(2, java.util.concurrent.TimeUnit.SECONDS)) throw java.io.IOException("serial")
+                    if (winner != null && url != winner) {
+                        while (!chain.call().isCanceled()) Thread.sleep(5)
+                        throw java.io.IOException("cancelled")
+                    }
+                    if (url == checker.CNB_RELEASE_URL) return@addInterceptor response.code(302)
+                        .header("Location", cdn).body("".toResponseBody()).build()
+                }
+                val json = """{"draft":false,"prerelease":false,"tag_name":"v0.8.2","assets":[
+                    {"name":"$name","size":123,"digest":"sha256:${"a".repeat(64)}","browser_download_url":"$asset"}]}"""
+                response.code(200).body(json.toResponseBody()).build()
+            }.build()
+            val result = checker.request("0.8.1", checker.LATEST_RELEASE_URL, 3000, true, client)
+            if (winner != null) assertTrue(loser.get().isCanceled())
+            return result
+        }
+        for ((source, asset) in listOf(checker.CNB_RELEASE_URL to cnb, checker.LATEST_RELEASE_URL to github)) {
+            val release = requireNotNull(query(source, asset).release)
+            assertEquals(asset, release.url)
+            assertEquals(listOf(github, cnb), downloadUrls(release))
+        }
+        assertNull(query(null, "https://invalid.example").release)
+        assertEquals(cnb, query(null, cnb).release?.url)
+        for (bad in listOf("http://asset.cnb.cool", "https://asset.cnb.cool.evil.org",
+            "https://asset.cnb.cool:444", "https://user@asset.cnb.cool", "https://cnb.cool/other")) {
+            assertTrue(!checker.trustedRedirect(bad.toHttpUrl(), true, true))
+        }
+        assertTrue(checker.trustedRedirect(cdn.toHttpUrl(), true, true))
+        assertTrue(!checker.trustedRedirect(cdn.toHttpUrl(), false, true))
+    }
 
     @Test
     fun query_validatesReleaseInOneRequestAndSupportsCaching() = runBlocking {
@@ -44,6 +121,18 @@ class AuroraUpdateCheckerTest {
                 val result = AuroraUpdateChecker.query(current, "http://127.0.0.1:${server.address.port}/latest")
                 assertEquals(before + 1, requests.get())
                 return result
+            }
+            val patchName = "Aurora-Android-0.8.0-to-0.8.1.apk.zst"
+            val patch = apk.replace(name, patchName).dropLast(1) + ""","base_digest":"sha256:$hash"}"""
+            val patched = requireNotNull(query(release("$apk,$patch")).release)
+            assertEquals(url.replace(name, patchName), patched.patch?.url)
+            assertEquals(hash.lowercase(), patched.patch?.baseSha256)
+            assertEquals(patched, Json.decodeFromString<AuroraUpdateChecker.ReleaseInfo>(Json.encodeToString(patched)))
+            assertNull(query(release("$apk,$patch"), "0.7.0").release?.patch)
+            for (bad in listOf("$patch,$patch", patch.replace("base_digest", "missing"),
+                patch.replace("github.com", "github.com.invalid"), patch.replace("12345", "0"),
+                patch.replace("sha256:", "sha1:"))) {
+                assertNull(query(release("$apk,$bad")).release)
             }
             val temp = apk.replace(".apk", "-debug.apk")
             val result = query(release("$temp,$apk"))
@@ -79,7 +168,7 @@ class AuroraUpdateCheckerTest {
                 val blocked = query(release(apk).replace("\"$flag\":false", "\"$flag\":true"))
                 assertEquals(AuroraUpdateChecker.UpdateResult(AuroraUpdateChecker.NO_STABLE_RELEASE), blocked)
             }
-            assertEquals(AuroraUpdateChecker.UpdateResult(AuroraUpdateChecker.UP_TO_DATE), query(release(""), "0.8.1"))
+            assertEquals(AuroraUpdateChecker.UpdateResult(AuroraUpdateChecker.UP_TO_DATE, valid = true), query(release(""), "0.8.1"))
             assertNull(query(release(apk), "0.8.2").release)
         } finally {
             server.stop(0)
@@ -126,8 +215,8 @@ class AuroraUpdateCheckerTest {
             Triple("true".toByteArray(), 200, AuroraUpdateChecker.NO_STABLE_RELEASE),
             Triple("{".toByteArray(), 200, AuroraUpdateChecker.INVALID_JSON_ERROR),
             Triple(ByteArray(0), 404, AuroraUpdateChecker.NOT_FOUND_RELEASE),
-            Triple(ByteArray(0), 429, "无法检查更新。GitHub 返回 HTTP 429。"),
-            Triple(releaseJson("99.9"), 302, "无法检查更新。GitHub 返回 HTTP 302。"),
+            Triple(ByteArray(0), 429, "无法检查更新。更新源返回 HTTP 429。"),
+            Triple(releaseJson("99.9"), 302, "无法检查更新。更新源返回 HTTP 302。"),
             Triple(releaseJson("0.8"), 201, AuroraUpdateChecker.UP_TO_DATE),
         )
 
@@ -190,7 +279,7 @@ class AuroraUpdateCheckerTest {
             assertNull(capturedApiVersion.get())
             assertEquals("identity", capturedEncoding.get())
 
-            assertEquals("无法检查更新。GitHub 返回 HTTP 302。", AuroraUpdateChecker.checkLatestRelease("0.8.0", "$base/redirect"))
+            assertEquals("无法检查更新。更新源返回 HTTP 302。", AuroraUpdateChecker.checkLatestRelease("0.8.0", "$base/redirect"))
             assertEquals(AuroraUpdateChecker.NOT_FOUND_RELEASE, AuroraUpdateChecker.checkLatestRelease("0.8.0", "$base/not-found"))
             assertEquals(AuroraUpdateChecker.NETWORK_ERROR, AuroraUpdateChecker.checkLatestRelease("0.8.0", "$base/too-large"))
             assertEquals(AuroraUpdateChecker.TIMEOUT_ERROR, AuroraUpdateChecker.checkLatestRelease("0.8.0", "$base/slow", timeoutMs = 300))
