@@ -328,6 +328,7 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: cryptography==46.0.5
           python tests/Check-Mac-Appcast.py
+          echo "AURORA_SPARKLE_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
 
       - name: Install DMG layout dependencies
         run: |
@@ -643,7 +644,7 @@ jobs:
           if [[ -n "${SPARKLE_BASE:-}" ]]; then
             options+=(--previous "$SPARKLE_BASE" --previous-version "${PREVIOUS_TAG#v}")
           fi
-          python desktop/packaging/Generate-Mac-Appcast.py "$AURORA_ARCHITECTURE" "dist/$archive" \
+          "$AURORA_SPARKLE_PYTHON" desktop/packaging/Generate-Mac-Appcast.py "$AURORA_ARCHITECTURE" "dist/$archive" \
             "$PREFIX" desktop/obj/sparkle-output "${options[@]}"
 
       - name: Keep verified Sparkle update artifacts
