@@ -18,7 +18,7 @@ import kotlinx.coroutines.isActive
 
 private fun ipv4(value: Int) = InetAddress.getByAddress(ByteBuffer.allocate(4).putInt(value).array())
 
-internal class LanProbe private constructor(val local: InetAddress?, val target: InetAddress, private val mask: Int) {
+internal class LanProbe private constructor(val local: InetAddress?, val target: InetAddress, val mask: Int) {
     fun accepts(peer: InetAddress): Boolean {
         if (peer !is Inet4Address) return false
         // Limited broadcast is only used when Android exposes no usable subnet.

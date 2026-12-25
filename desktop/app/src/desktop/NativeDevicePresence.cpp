@@ -33,7 +33,7 @@ QList<LanSubnet> localLinks()
             continue;
         for (const auto &entry : link.addressEntries()) {
             if (!Aurora::DirectNetwork::current(entry)) continue;
-            const LanSubnet subnet{entry.ip(), entry.netmask()};
+            const LanSubnet subnet{entry.ip(), entry.netmask(), link.index()};
             if (subnet.isUsable() && !result.contains(subnet))
                 result.append(subnet);
         }

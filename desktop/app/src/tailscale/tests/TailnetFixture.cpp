@@ -206,6 +206,11 @@ int main(int argc, char **argv)
         return 1;
 
     const auto scenario = QFileInfo(args.at(2)).fileName();
+    if (scenario == "check-proxy-environment") {
+        if (qgetenv("AURORA_FIXTURE_INHERIT") != "keep") return 31;
+        for (auto name : {"HTTP_PROXY", "https_proxy", "All_Proxy", "SOCKS_PROXY", "no_proxy"})
+            if (qEnvironmentVariableIsSet(name)) return 32;
+    }
     if (scenario.startsWith("rpc-"))
         return runRpcFixture(scenario);
     QString previousId;

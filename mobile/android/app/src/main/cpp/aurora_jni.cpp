@@ -62,7 +62,12 @@ bool                    g_touchInit = false;
 
 /* --- Moonlight Session JNI Bridge State --- */
 std::mutex g_mlMutex;
-std::atomic<net_handle_t> g_allowedNetwork{0}, g_streamNetwork{0};
+// A new VPN or subnet may reuse the same Android Network handle. Match the
+// particular routing decision made by the authenticated launch/resume instead.
+std::mutex g_pathMutex;
+net_handle_t g_allowedNetwork = 0;
+jlong g_allowedPath = 0;
+std::atomic<jlong> g_streamPath{0};
 std::atomic<int> g_streamBindings{0};
 jobject    g_mlListener = nullptr;
 jmethodID  g_midVideoSetup  = nullptr;
@@ -155,7 +160,7 @@ void jni_on_stage(void*, int stage, const char* stage_name, int error_code, bool
 }
 
 void jni_on_terminated(void*, int error_code) {
-    g_streamNetwork.store(0);
+    g_streamPath.store(0);
     ScopedEnv se;
     if (!se.env || !g_mlListener || !g_midTerminated) return;
     se.env->CallVoidMethod(g_mlListener, g_midTerminated, (jint)error_code);
@@ -348,17 +353,32 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeStreamBindings(JNIEn
 }
 
 JNIEXPORT void JNICALL
-Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeAllowNetwork(JNIEnv*, jobject, jlong handle) {
-    g_allowedNetwork.store(static_cast<net_handle_t>(handle));
+Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeAllowNetwork(JNIEnv*, jobject, jlong path, jlong handle) {
+    std::lock_guard<std::mutex> lock(g_pathMutex);
+    g_allowedPath = path;
+    g_allowedNetwork = static_cast<net_handle_t>(handle);
 }
+
+static bool bindMediaSocket(jlong path, int fd) {
+    std::lock_guard<std::mutex> lock(g_pathMutex);
+    return path && path == g_allowedPath && g_allowedNetwork && android_setsocknetwork(g_allowedNetwork, fd) == 0;
+}
+
+#ifndef NDEBUG
+// Instrumentation supplies a fresh, unconnected UDP descriptor. Never starts a session.
+JNIEXPORT jboolean JNICALL
+Java_io_github_blowingwind05_aurora_NetworkEgressTest_bindMediaProbe(JNIEnv*, jobject, jlong path, jint fd) {
+    return bindMediaSocket(path, fd);
+}
+#endif
 
 // Called only by the Android Moonlight and ENet targets before bind/connect.
 // No process binding, no DNS changes and no retargeting an old session to a new network.
 void aurora_android_bind_stream_socket(int fd, int family) {
-    const auto network = g_streamNetwork.load();
-    if (!network || fd < 0 || (family != AF_INET && family != AF_INET6)) return;
+    const auto path = g_streamPath.load();
+    if (!path || fd < 0 || (family != AF_INET && family != AF_INET6)) return;
     const int saved = errno;
-    const bool bound = network == g_allowedNetwork.load() && android_setsocknetwork(network, fd) == 0;
+    const bool bound = bindMediaSocket(path, fd);
     g_streamBindings.fetch_or(bound ? 1 : 2);
     errno = saved;
 }
@@ -372,7 +392,7 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeStartMoonlightSessio
     jstring rtspUrl,
     jint serverCodecSupport,
     jint relayBasePort,
-    jlong directNetwork,
+    jlong mediaPath,
     jint width,
     jint height,
     jint fps,
@@ -462,9 +482,9 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeStartMoonlightSessio
     cbs.on_motion_state = jni_on_motion_state;
 
     g_streamBindings.store(0);
-    g_streamNetwork.store(relayBasePort == 0 ? static_cast<net_handle_t>(directNetwork) : 0);
+    g_streamPath.store(relayBasePort == 0 ? mediaPath : 0);
     const int result = aurora_ml_start_session(&cfg, &cbs, nullptr);
-    if (result != 0) g_streamNetwork.store(0);
+    if (result != 0) g_streamPath.store(0);
     return result;
 }
 
@@ -474,7 +494,7 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeStopMoonlightSession
 ) {
     aurora_ml_stop_session();
     std::lock_guard<std::mutex> lock(g_mlMutex);
-    g_streamNetwork.store(0);
+    g_streamPath.store(0);
     if (g_mlListener) {
         env->DeleteGlobalRef(g_mlListener);
         g_mlListener = nullptr;

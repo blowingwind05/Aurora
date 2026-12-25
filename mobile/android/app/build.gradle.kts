@@ -35,10 +35,11 @@ android {
     minSdk = 26
     targetSdk = 37
     manifestPlaceholders["auroraLabel"] = "@string/app_name"
-    versionCode = 807
-    versionName = "0.8.7"
+    versionCode = 900
+    versionName = "0.9.0"
 
-    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    testInstrumentationRunner = if (providers.gradleProperty("auroraEgressTests").orNull == "true")
+        "io.github.blowingwind05.aurora.NetworkEgressRunner" else "androidx.test.runner.AndroidJUnitRunner"
 
     ndk {
       abiFilters += listOf("arm64-v8a", "x86_64")

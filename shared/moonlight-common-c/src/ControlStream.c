@@ -1661,6 +1661,14 @@ int startControlStream(void) {
             stopping = true;
             return -1;
         }
+#ifdef AURORA_PHYSICAL_MEDIA
+        if (!bindStreamInterface(client->socket, &RemoteAddr)) {
+            stopping = true;
+            enet_host_destroy(client);
+            client = NULL;
+            return -1;
+        }
+#endif
 
         client->intercept = ignoreDisconnectIntercept;
 

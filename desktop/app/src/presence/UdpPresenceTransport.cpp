@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "UdpPresenceTransport.h"
 #include "PresenceAddress.h"
+#include "../platform/DirectNetwork.h"
 #include "../../../../shared/protocol/aurora_presence.h"
 
 #include <QNetworkDatagram>
@@ -62,7 +63,7 @@ bool LanSubnet::contains(const QHostAddress &remote) const
 
 bool LanSubnet::operator==(const LanSubnet &other) const
 {
-    return address == other.address && mask == other.mask;
+    return address == other.address && mask == other.mask && interfaceIndex == other.interfaceIndex;
 }
 
 struct UdpPresenceTransport::Plan
@@ -289,14 +290,15 @@ void UdpPresenceTransport::beginScan(Scan *scan, const QList<Plan> &plans)
 
         auto probe = plan.subnet
             ? DatagramProbe::lan(local_.id, [subnet = *plan.subnet](const QHostAddress &source) {
-                return subnet.contains(source);
+                return subnet.contains(source) && DirectNetwork::routeAvailable(source);
             }, remaining)
             : DatagramProbe::unicast(local_.id, plan.destinations, remaining);
         if (!probe.remainingMilliseconds())
             continue;
 
         auto *group = new ProbeSocket(std::move(probe), scan);
-        if (!group->socket.bind(plan.source, 0, QUdpSocket::DontShareAddress)) {
+        if (!group->socket.bind(plan.source, 0, QUdpSocket::DontShareAddress) ||
+            (plan.subnet && !DirectNetwork::bindLanProbe(group->socket.socketDescriptor(), plan.subnet->interfaceIndex))) {
             scan->socketError = true;
             delete group;
             continue;

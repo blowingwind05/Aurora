@@ -174,6 +174,8 @@ private:
     bool handleConnectAction(const QString &action, const QJsonObject &request);
     void requestConnectionStatus();
     void connectionAccountReady(bool statusUnavailable);
+    bool routeAvailable(const Aurora::Discovery::StreamHost &route) const;
+    QString noDirectRouteMessage() const;
     void prepareNextRoute();
     void initializeRouteQuality();
     void updateRouteQuality();
@@ -237,6 +239,7 @@ private:
         bool waitingForEncoder = false;
         bool launched = false;
         bool streamingConfirmed = false;
+        bool networkRescan = false;
         bool peerMissingInLastStatus = false;
         bool unlockHandedOff = false;
         bool retryRoute = false;

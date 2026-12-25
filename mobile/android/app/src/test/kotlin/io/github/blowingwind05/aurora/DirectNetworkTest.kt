@@ -5,6 +5,7 @@ import io.github.blowingwind05.aurora.core.RoutePolicy
 import io.github.blowingwind05.aurora.network.*
 import io.github.blowingwind05.aurora.network.PhysicalTransport.*
 import io.github.blowingwind05.aurora.protocol.LanProbe
+import java.io.IOException
 import java.net.InetAddress
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -96,6 +97,71 @@ class DirectNetworkTest {
             assertFalse(host, wifi.accepts(host))
         assertFalse(RoutePolicy.hasIpv6Route("[::1]"))
         assertEquals(0L, DirectSockets.streamHandle("10.10.10.7", 0))
+    }
+
+    @Test fun udpSourceChecksArePerPeerAndPerFamily() {
+        val lan = "10.10.10.7"
+        val peer6 = "2001:db8::8"
+        fun route(destination: InetAddress): InetAddress {
+            if (destination.address.size == 16) throw IOException("IPv6 unavailable")
+            return local
+        }
+        assertFalse(wifi.canReach(peer6, 0, ::route))
+        assertTrue(wifi.canReach(lan, 0, ::route))
+        assertFalse(wifi.canReach(lan, 0) { v6 })
+        assertFalse(wifi.canReach(peer6, 0) { local })
+        assertFalse(wifi.canReach(lan, 0) { throw SecurityException() })
+        assertTrue(wifi.canReach("[$peer6]", 0) { v6 })
+        assertFalse(wifi.canReach(peer6, 0) { InetAddress.getByName("2001:db8::1") })
+        val other = InetAddress.getByName("192.168.100.1")
+        val dual = DirectLink(wifi.handle, wifi.name, wifi.gateway, Wifi,
+            wifi.lan + LanProbe.plans(listOf(other to 24)), wifi.sources + other)
+        assertFalse(dual.canReach(lan, 0) { other })
+        assertTrue(dual.canReach("192.168.100.7", 0) { other })
+        for (excluded in listOf("127.0.0.1", "::1", "example.org", "100.64.0.1",
+            "198.18.1.1", "fd7a:115c:a1e0::1", "10.10.11.1", "2001::1::2")) {
+            assertFalse(wifi.canReach(excluded, 0) { fail("unexpected probe"); local })
+        }
+        assertFalse(wifi.canReach(lan, 5555) { fail("relay was probed"); local })
+    }
+
+    @Test fun sameHandleDoesNotImplySameRoute() {
+        val ip = InetAddress.getByName("10.10.10.200")
+        fun link(prefix: Int, handle: Long = wifi.handle, gateway: String = wifi.gateway,
+                 sources: Set<InetAddress> = setOf(ip, v6)) =
+            DirectLink(handle, wifi.name, gateway, Wifi, LanProbe.plans(listOf(ip to prefix)), sources)
+        val first = link(24)
+        assertTrue(first.samePath(link(24, sources = setOf(v6, ip))))
+        assertFalse(first.samePath(link(24, handle = 37)))
+        assertFalse(first.samePath(link(24, gateway = "10.10.10.2")))
+        assertFalse(first.samePath(link(24, sources = setOf(ip))))
+        // Both networks have the same source and broadcast; the peer range changed.
+        assertFalse(first.samePath(link(25)))
+        assertTrue(first.accepts("10.10.10.7"))
+        assertFalse(link(25).accepts("10.10.10.7"))
+    }
+
+    @Test fun lanOnlyWifiAndCellularPublicV6AreIndependent() {
+        val onlyLan = DirectLink(83, "local", "", Wifi, wifi.lan, emptySet())
+        val paths = listOf(cell, onlyLan)
+        assertSame(onlyLan, paths.forPeer("10.10.10.8", 0, cell.handle))
+        assertSame(cell, paths.forPeer("2001:db8::7", 0, cell.handle))
+        assertNull(paths.forPeer("2001:db8::7", 0, onlyLan.handle))
+        assertNull(paths.forPeer("10.10.10.8", 4567, cell.handle))
+        assertNull(paths.forPeer("10.10.11.8", 0, cell.handle))
+        assertNull((paths + wired).forPeer("10.10.10.8", 0, cell.handle))
+        assertNull(paths.forPeer("2001:db8::7", 0, null))
+        assertTrue(onlyLan.canReach("10.10.10.8", 0) { local })
+        assertFalse(onlyLan.canReach("10.10.10.8", 0) { throw SecurityException() })
+        assertFalse(onlyLan.canReach("2001:db8::7", 0) { v6 })
+    }
+
+    @Test fun mediaBindingReportsActualSocketOutcomes() {
+        assertEquals("system", mediaBinding(false, 0))
+        assertEquals("unobserved", mediaBinding(true, 0))
+        assertEquals("physical", mediaBinding(true, 1))
+        assertEquals("system_fallback", mediaBinding(true, 2))
+        assertEquals("mixed", mediaBinding(true, 3))
     }
 
     @Test fun tunnelAndFakeDnsSubnetsCannotSupplyLanProbes() {

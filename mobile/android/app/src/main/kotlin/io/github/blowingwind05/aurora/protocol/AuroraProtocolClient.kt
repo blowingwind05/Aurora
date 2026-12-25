@@ -371,6 +371,7 @@ class AuroraProtocolClient(
         val sessionUrl0: String, val riKey16: ByteArray, val riKeyId: Int, val riIv16: ByteArray,
         // Sunshine does not echo the ID. Only the subsequent paired status POST confirms ownership.
         val safetySessionId: String? = null,
+        val mediaPath: Long = 0L,
     )
 
     data class GrantExchangeResult(
@@ -716,14 +717,15 @@ class AuroraProtocolClient(
                 "&rikey=${riKey16.toHexLower()}&rikeyid=$riKeyId" +
                 safetySessionId?.let(SafetyWire::launchField).orEmpty() +
                 launchExtensions(AuroraNative.getLaunchQueryParams(), rtspBatchAdvertised)
-            val root = sunshineRequest(
-                host = host,
-                port = httpsPort,
-                pin = expectedCertSha256Hex,
-                path = if (resume) "resume" else "launch",
-                query = query,
-                timeoutMs = 30_000, launchTls = launchTls,
-            ) ?: return@runCatching null
+            // A handoff has no initial probe pool. It must still carry the actual
+            // HTTPS egress choice into the new media session, including fallback.
+            val tls = launchTls ?: LaunchTls(identityStore.loadOrCreate(), expectedCertSha256Hex)
+            val root = try {
+                sunshineRequest(host, httpsPort, expectedCertSha256Hex,
+                    if (resume) "resume" else "launch", query, timeoutMs = 30_000, launchTls = tls)
+            } finally {
+                if (launchTls == null) tls.close()
+            } ?: return@runCatching null
             if (root.tagName != "root" || root.getAttribute("xmlns").isNotEmpty()) return@runCatching null
             val children = ArrayList<String>()
             val nodes = root.childNodes
@@ -736,7 +738,7 @@ class AuroraProtocolClient(
             }
             val sessionUrl = AuroraNative.launchUrl(root.getAttribute("status_code"), resume, children.toTypedArray())
                 ?: return@runCatching null
-            StreamLaunchResult(sessionUrl, riKey16, riKeyId, riIv16, safetySessionId)
+            StreamLaunchResult(sessionUrl, riKey16, riKeyId, riIv16, safetySessionId, tls.mediaPath)
         }.onFailure { TraceLog.fault("stream", "launchResult", it) }.getOrNull().also {
             TraceLog.event("stream", "launchResult", "peer" to TraceLog.peer(host),
                 "resume" to resume, "ok" to (it != null))

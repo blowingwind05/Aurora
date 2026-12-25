@@ -7,6 +7,7 @@
 #include "../AuroraStreamSessionProtocol.h"
 #include "../AuroraStreamSessionSafety.h"
 #include "aurora-bitrate.h"
+#include "DirectHttp.h"
 #include "aurora_video.h"
 #include "aurora_session.h"
 #include "aurora_presence.h"
@@ -1002,6 +1003,11 @@ NvHTTP::openConnection(QUrl baseUrl,
         throw QtNetworkReplyException(QNetworkReply::TimeoutError, "Aurora paired control deadline expired");
     if (remainingMs > 0 && (!timeoutMs || remainingMs < timeoutMs))
         timeoutMs = static_cast<int>((std::min)(remainingMs, qint64((std::numeric_limits<int>::max)())));
+#endif
+#ifdef AURORA_STREAM_RUNTIME
+    Aurora::DirectNetwork::DirectHttp route;
+    if (!route.prepare(request))
+        throw QtNetworkReplyException(QNetworkReply::NetworkSessionFailedError, "No physical route to Aurora host");
 #endif
     QNetworkReply* reply = pinnedPostIdentity && !pairedGet ? m_Nam.post(request, postData) : m_Nam.get(request);
     if (pinnedPostIdentity) {

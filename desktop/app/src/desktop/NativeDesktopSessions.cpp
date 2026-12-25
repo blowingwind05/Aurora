@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NativeDesktop.h"
+#include "platform/DirectNetwork.h"
 #include "StreamIdentity.h"
 #include "ui/StreamSessionWindow.h"
 
@@ -293,10 +294,11 @@ void NativeDesktop::connectionAccountReady(bool statusUnavailable)
         cancelConnection(tr("暂时没有可用的连接路径，请刷新设备列表后重试。"));
         return;
     }
-    connection->preferredLan = selected->lan;
+    if (selected->lan && routeAvailable(*selected->lan))
+        connection->preferredLan = selected->lan;
     connection->tailnetFallback = selected->tailnet;
     for (unsigned i = 0; i < 2; ++i) {
-        const int kind = aurora_route_initial(bool(selected->lan), bool(selected->tailnet), i);
+        const int kind = aurora_route_initial(bool(connection->preferredLan), bool(selected->tailnet), i);
         if (kind == AURORA_ROUTE_NONE) break;
         connection->routes.enqueue(kind == AURORA_ROUTE_LAN ? *selected->lan : *selected->tailnet);
     }
@@ -336,6 +338,13 @@ void NativeDesktop::connectionAccountReady(bool statusUnavailable)
         }
         auto *socket = new QTcpSocket(race);
         socket->setProxy(QNetworkProxy::NoProxy);
+        if (!Aurora::DirectNetwork::prepareTcp(*socket, route.endpoint.address)) {
+            // Remove the failed leg before ending the race. The timeout must
+            // not put it back in front of the remaining candidate.
+            connection->routes.removeAt(index);
+            choose(0);
+            return;
+        }
         connect(socket, &QTcpSocket::connected, race, [choose, index] { choose(index); });
         connect(socket, &QTcpSocket::errorOccurred, race, [choose, index](QAbstractSocket::SocketError) {
             if (index == 0) choose(1);
@@ -348,17 +357,31 @@ void NativeDesktop::connectionAccountReady(bool statusUnavailable)
     dial(0);
 }
 
+bool NativeDesktop::routeAvailable(const StreamHost &route) const
+{
+    return route.viaEmbeddedTailnet || Aurora::DirectNetwork::routeAvailable(route.endpoint.address);
+}
+
+QString NativeDesktop::noDirectRouteMessage() const
+{
+    return tr("当前 Wi-Fi 或有线网络无法直连这台设备，也没有可用的备用路径。");
+}
+
 void NativeDesktop::prepareNextRoute()
 {
-    while (ownsConnection() && !connection->routes.isEmpty() && connection->routes.head().publicIpv6) {
-        const auto &address = connection->routes.head().endpoint.address;
-        if (connection->publicRetryAfter.value(address).hasExpired() &&
-            aurora_route_ipv6_egress(address.toString().toLatin1().constData())) break;
+    if (!ownsConnection()) {
+        cancelConnection(tr("连接信息已变化，请重试。"));
+        return;
+    }
+    while (!connection->routes.isEmpty()) {
+        const auto &route = connection->routes.head();
+        if ((!route.publicIpv6 || connection->publicRetryAfter.value(route.endpoint.address).hasExpired()) &&
+            routeAvailable(route)) break;
         connection->routes.dequeue();
     }
-    if (!ownsConnection() || connection->routes.isEmpty()) {
+    if (connection->routes.isEmpty()) {
         diagnostics.stream("SelectRoute", "NoRoute");
-        cancelConnection(tr("暂时没有可用的连接路径。"));
+        cancelConnection(noDirectRouteMessage());
         return;
     }
     endRouteQuality();
@@ -366,6 +389,7 @@ void NativeDesktop::prepareNextRoute()
     releaseWallpaperPreview();
     next.launched = false;
     next.streamingConfirmed = false;
+    next.networkRescan = false;
     next.peerMissingInLastStatus = false;
     next.selected = next.routes.dequeue();
     next.prepared.reset();
@@ -477,6 +501,8 @@ void NativeDesktop::routeChecked(quint64 request, const ServerInfo::CheckResult 
     if (result.status != ServerInfo::Status::Complete || !result.current) {
         diagnostics.stream(connection->waitingForEncoder ? "WaitForEncoder" : "VerifyRoute",
                            result.status == ServerInfo::Status::Timeout ? "Timeout" : "Failed", int(result.status));
+        if (result.status == ServerInfo::Status::NoPhysicalRoute)
+            return failRoute(noDirectRouteMessage(), true);
         failRoute(connection->waitingForEncoder ? tr("被控端的编码器尚未准备好。")
                                                 : tr("无法验证被控端的串流地址。"), true);
         return;
@@ -571,6 +597,10 @@ void NativeDesktop::cancelTrustCheck()
 
 void NativeDesktop::launchPreparedSession()
 {
+    // Authorization and worker preparation may outlive the network that
+    // supplied the candidate. Never carry an interface index across them.
+    if (!routeAvailable(*connection->selected))
+        return failRoute(noDirectRouteMessage(), true);
     const auto &attempt = *connection->prepared;
     SessionView view;
     auto defaults = streamPreferences.read();
@@ -733,6 +763,14 @@ void NativeDesktop::sessionFinished(const QUuid &attempt, quint64, const Session
         return;
 
     const bool failedRelay = result.reason == SessionEnd::RelayUnavailable || result.reason == SessionEnd::RelayLost;
+    if (!connection->streamingConfirmed && connection->launched && connection->selected &&
+        (result.reason == SessionEnd::TransportLost ||
+         (result.reason == SessionEnd::Exited && result.exitCode && *result.exitCode != 0 &&
+          *result.exitCode != Aurora::StreamSession::AuthorizationExpired)) &&
+        !routeAvailable(*connection->selected)) {
+        connection->failure = noDirectRouteMessage();
+        connection->retryRoute = true;
+    }
     const bool resumeFailed = !connection->resumeCertificateSha256.isEmpty() &&
         result.reason != SessionEnd::Cancelled &&
         !(result.reason == SessionEnd::Exited && result.exitCode == 0);

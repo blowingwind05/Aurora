@@ -1,5 +1,7 @@
 #include "aurora-cursor-sync.h"
 #include "backend/identitymanager.h"
+#include "DirectHttp.h"
+#include <memory>
 
 #include <QHash>
 #include <QNetworkAccessManager>
@@ -80,6 +82,13 @@ public:
         request.setRawHeader("X-Aurora-Cursor-Version", "2");
         request.setTransferTimeout(6000);
 
+        if (!m_Route || m_Route->closed())
+            m_Route = std::make_unique<Aurora::DirectNetwork::DirectHttp>();
+        if (!m_Route->prepare(request)) {
+            m_Route.reset();
+            QTimer::singleShot(1000, this, &CursorPoller::poll);
+            return;
+        }
         auto* reply = m_Reply = m_Network.get(request);
         reply->setReadBufferSize(AuroraCursor::MaxReplyBytes + 1);
         connect(reply, &QNetworkReply::readyRead, this, [reply] {
@@ -151,6 +160,7 @@ private:
     const QSslConfiguration& m_Ssl;
     const QSslCertificate& m_ServerCert;
     const AuroraCursorSync::UpdateCallback& m_OnUpdate;
+    std::unique_ptr<Aurora::DirectNetwork::DirectHttp> m_Route;
     QNetworkAccessManager m_Network;
     QNetworkReply* m_Reply = nullptr;
     QHash<QString, AuroraCursor::Shape> m_Cache;

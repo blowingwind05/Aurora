@@ -116,6 +116,7 @@ class SessionSafetyTransportTest {
                         resume = resume, safetySessionId = id, rtspBatchAdvertised = !resume)
                     assertEquals("rtspenc://127.0.0.1:49010" + if (resume) "?auroraBatch=1" else "", result?.sessionUrl0)
                     assertEquals(id, result?.safetySessionId)
+                    assertEquals(0L, result?.mediaPath)
                 }
                 val route = SessionSafetyTransport(client, address, port, pin)
                 for ((i, action) in actions.withIndex()) {

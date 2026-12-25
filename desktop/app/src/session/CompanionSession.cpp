@@ -14,7 +14,7 @@ const char *safeConnectionError(const QString &error)
     // TLS backends can include arbitrary text. Only emit known, fixed diagnostics.
     for (const char *reason : {"TLS handshake timed out", "Host certificate pin mismatch",
              "Missing companion endpoint, certificate pin or client identity", "Companion disconnected",
-             "Companion request timed out", "Companion write failed", "Invalid companion response",
+             "No physical route to companion", "Companion request timed out", "Companion write failed", "Invalid companion response",
              "Oversized companion response", "Too many companion requests", "Companion request exceeds buffer limit",
              "Invalid clipboard response", "Clipboard write failed", "Connection refused", "Host not found",
              "The remote host closed the connection", "Network operation timed out"}) {
@@ -102,7 +102,8 @@ CompanionSession::CompanionSession(QString address, quint16 port, QByteArray pin
         if (!loggedConnectionErrors_.contains(reason)) {
             loggedConnectionErrors_.insert(reason);
             qWarning() << "Companion connection failed:" << reason;
-            reportConnectionFailure(tr("无法连接到被控端辅助服务"));
+            reportConnectionFailure(error == QLatin1String("No physical route to companion")
+                ? tr("当前 Wi-Fi 或有线网络无法直连被控端辅助服务") : tr("无法连接到被控端辅助服务"));
         }
     });
     for (auto *timer : {&connectionMessageTimer_, &clipboardStatusTimer_, &unlockStatusTimer_}) {

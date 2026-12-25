@@ -16,7 +16,8 @@ struct Candidate
 };
 
 enum class Status {
-    Complete, RejectedTarget, Unavailable, Timeout, IdentityChanged, PowerUnavailable, Cancelled, AccessChanged
+    Complete, RejectedTarget, Unavailable, Timeout, IdentityChanged, PowerUnavailable, Cancelled, AccessChanged,
+    NoPhysicalRoute
 };
 
 struct BatchResult

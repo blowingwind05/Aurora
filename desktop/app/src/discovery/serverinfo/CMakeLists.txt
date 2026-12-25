@@ -16,7 +16,9 @@ add_library(aurora_native_serverinfo STATIC HttpBody.cpp ServerInfo.cpp ServerIn
 set_target_properties(aurora_native_serverinfo PROPERTIES AUTOMOC ON)
 target_compile_features(aurora_native_serverinfo PUBLIC cxx_std_17)
 target_include_directories(aurora_native_serverinfo PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(aurora_native_serverinfo PUBLIC aurora_native_discovery Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Network)
+include(../../platform/DirectNetwork.cmake)
+target_link_libraries(aurora_native_serverinfo PUBLIC aurora_native_discovery Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Network
+    PRIVATE aurora_direct_network)
 
 if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR))
     add_executable(AuroraServerInfoFixtures ServerInfoFixtures.cpp)

@@ -22,11 +22,25 @@ class LaunchTls internal constructor(
 ) {
     @Volatile var mismatch = false
         private set
-    private val pool = ConnectionPool(3, 10, TimeUnit.SECONDS)
-    private val client by lazy {
+    @Volatile internal var mediaPath = 0L
+        private set
+
+    // A click can race LAN, IPv6 and loopback. A different SocketFactory alone
+    // does not isolate OkHttp's idle connections, or the TLS context's session cache.
+    private val clients = mutableMapOf<DirectSockets.PeerSockets, OkHttpClient>()
+    private fun client(path: DirectSockets.PeerSockets) = synchronized(clients) {
+        clients.getOrPut(path) { newClient(path) }
+    }
+
+    private fun newClient(path: DirectSockets.PeerSockets): OkHttpClient {
         val tls = AuroraProtocolClient.pinnedTls(identity, requireNotNull(AuroraNative.certificatePin(pin)),
             onPinMismatch = { mismatch = true })
-        OkHttpClient.Builder().connectionPool(pool).proxy(Proxy.NO_PROXY)
+        return OkHttpClient.Builder().connectionPool(ConnectionPool(3, 10, TimeUnit.SECONDS))
+            .socketFactory(path).proxy(Proxy.NO_PROXY)
+            .addNetworkInterceptor { chain ->
+                if (!DirectSockets.isCurrent(path)) throw IOException("Network changed before request")
+                chain.proceed(chain.request())
+            }
             .protocols(listOf(Protocol.HTTP_1_1))
             .sslSocketFactory(tls.context.socketFactory, tls.trust)
             .hostnameVerifier { _, _ -> !mismatch } // Exact leaf verified by the pinned trust manager.
@@ -40,9 +54,27 @@ class LaunchTls internal constructor(
         timeout: Int, limit: Int, unauthorized: (() -> Unit)?,
     ): ByteArray? {
         require(bound === identity && pin.equals(expected, true) && !mismatch && url.protocol == "https")
+        var path = DirectSockets.sockets(url.host)
+        val bytes = try {
+            getOn(path, url, timeout, limit, unauthorized)
+        } catch (_: DirectSockets.BindDenied) {
+            // No HTTP request has been sent. Keep fallback out of the bound pool.
+            path = DirectSockets.systemSockets
+            getOn(path, url, timeout, limit, unauthorized)
+        }
+        if (bytes != null && (url.path == "/launch" || url.path == "/resume")) {
+            mediaPath = path.id
+            TraceLog.event("network", "launch", "resume" to (url.path == "/resume"),
+                "binding" to if (path.id == 0L) "system" else "physical")
+        }
+        return bytes
+    }
+
+    private suspend fun getOn(
+        path: DirectSockets.PeerSockets, url: URL, timeout: Int, limit: Int, unauthorized: (() -> Unit)?,
+    ): ByteArray? {
         val request = Request.Builder().url(url).header("Accept-Encoding", "identity").build()
-        val call = client.newBuilder()
-            .apply { DirectSockets.configure(this, url.host) }
+        val call = client(path).newBuilder()
             .connectTimeout(minOf(timeout, 5000).toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
             .callTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
@@ -74,6 +106,7 @@ class LaunchTls internal constructor(
     // Closing idle TLS sockets can write close_notify. Both launch and
     // cancellation clean up here, including when the caller is on Main.
     internal suspend fun close() = withContext(NonCancellable + Dispatchers.IO) {
-        pool.evictAll()
+        val retired = synchronized(clients) { clients.values.toList().also { clients.clear() } }
+        retired.forEach { it.connectionPool.evictAll() }
     }
 }

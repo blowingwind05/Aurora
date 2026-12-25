@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "CompanionClient.h"
+#include "../platform/DirectNetwork.h"
 #include "aurora_clipboard.h"
 #include "aurora_session.h"
 #include <QCryptographicHash>
@@ -136,6 +137,8 @@ void CompanionClient::connectSocket()
         const auto header = QByteArray::fromStdString(ws::upgradeRequest(authority(), key));
         if (header.isEmpty() || socket_->write(header) != header.size()) dropSocket("Companion write failed");
     }, [this](QString error) { dropSocket(error); });
+    if (!DirectNetwork::prepareTcp(*socket_, QHostAddress(host_)))
+        return dropSocket("No physical route to companion");
     connect(socket_, &QSslSocket::readyRead, this, &CompanionClient::readReplies);
     handshake_.start(timeoutMs_);
     socket_->connectToHostEncrypted(host_, port_);
@@ -390,6 +393,8 @@ void CompanionClient::transferClipboard(const QString &session, const QString &i
         if (t->readBlock) t->resume.start(0);
     }, [this](QString) { failTransfer(); });
     t->socket->setParent(t);
+    if (!DirectNetwork::prepareTcp(*t->socket, QHostAddress(host_)))
+        return failTransfer();
     connect(t->socket, &QSslSocket::readyRead, this, &CompanionClient::readTransfer);
     connect(t->socket, &QSslSocket::encryptedBytesWritten, this, [t](qint64 count) {
         if (count <= 0 || !t->socket->isEncrypted() || !t->readBlock) return;

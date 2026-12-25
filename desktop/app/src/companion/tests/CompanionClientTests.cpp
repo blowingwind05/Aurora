@@ -83,6 +83,17 @@ private slots:
         QString error;
         QVERIFY2(server.start(error, QHostAddress::LocalHost, 0, pin), qPrintable(error));
     }
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    void unavailableRouteDoesNotDial() {
+        CompanionClient client("2001:2::7", server.serverPort(), pin, identity);
+        QSignalSpy failed(&client, &CompanionClient::connectionError);
+        client.start();
+        QCOMPARE(failed.size(), 1);
+        QCOMPARE(failed.first().first().toString(), QStringLiteral("No physical route to companion"));
+        QVERIFY(!client.isReady());
+        client.stop();
+    }
+#endif
     void bypassesApplicationProxy() {
         const auto previousProxy = QNetworkProxy::applicationProxy();
         const bool usedSystemProxy = QNetworkProxyFactory::usesSystemConfiguration();

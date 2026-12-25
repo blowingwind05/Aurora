@@ -322,6 +322,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
         watchOnly: Boolean = false,
         riAesKey16: ByteArray,
         riAesIv16: ByteArray,
+        mediaPath: Long,
         remoteStream: Boolean = relayBasePort > 0,
         onFirstRendered: (() -> Unit)? = null,
     ) {
@@ -358,6 +359,7 @@ class AuroraStreamEngine(context: Context? = null) : AuroraNative.MoonlightSessi
                 rtspUrl = rtspUrl,
                 serverCodecSupport = serverCodecSupport,
                 relayBasePort = relayBasePort,
+                mediaPath = mediaPath,
                 width = width,
                 height = height,
                 fps = fps,

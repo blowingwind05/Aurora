@@ -639,7 +639,11 @@ static void test_route_planning(void) {
     assert(!aurora_route_check_flags(1, true, true, false, 29999, false, false));
     assert(aurora_route_check_flags(1, true, true, false, 30000, false, false) == (2 | 4));
     assert(aurora_route_check_flags(2, true, true, true, 0, false, false) == (1 | 4));
-    assert(!aurora_route_check_flags(2, true, true, true, 100, false, true));
+    assert(!aurora_route_check_flags(2, true, true, false, 29999, false, true));
+    assert(aurora_route_check_flags(2, true, true, true, 100, false, true) == (1 | 4));
+    assert(aurora_route_check_flags(1, false, false, true, 0, false, true) == AURORA_CHECK_LAN);
+    assert(!aurora_route_check_flags(1, false, false, false, 30000, false, false));
+    assert(!aurora_route_check_flags(0, true, true, true, 0, false, true));
     assert(aurora_route_check_flags(2, true, true, false, 30000, false, true) == (1 | 4));
     assert(aurora_route_check_flags(3, true, false, false, 30000, false, false) == (1 | 2));
     assert(aurora_route_check_flags(3, true, false, false, 0, true, true) == (1 | 2));

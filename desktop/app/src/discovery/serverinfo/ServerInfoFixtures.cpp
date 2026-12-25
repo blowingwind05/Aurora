@@ -316,6 +316,16 @@ void lifecycle()
     CHECK(results.check(client.revalidate(badPort)).status == Status::RejectedTarget);
     CHECK(server.requests.isEmpty());
 
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    // A stale synthetic address must not use the default route or enter
+    // the long encoder retry loop. The next allowed operation still works.
+    const StreamHost blocked{{QHostAddress("198.18.0.1"), server.port()}, "host-a", "Studio"};
+    client.updateDiscovery(1, account(), {present(blocked.endpoint.address)}, {}, false);
+    CHECK(results.check(client.revalidate(blocked)).status == Status::NoPhysicalRoute);
+    CHECK(results.check(client.waitForEncoder(blocked)).status == Status::NoPhysicalRoute);
+    allowLoopback(client);
+#endif
+
     batch = client.probeBatch({{Loop, {}}}, 200);
     CHECK(waitFor([&] { return server.requests.size() == 1; }));
     const auto deadline = results.batch(batch);

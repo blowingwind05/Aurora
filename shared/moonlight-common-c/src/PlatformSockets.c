@@ -1,5 +1,49 @@
 #include "Limelight-internal.h"
 
+#ifdef AURORA_PHYSICAL_MEDIA
+#include "AuroraPhysicalRoute.h"
+
+// One immutable interface per LiStartConnection, selected before starting
+// stream workers. Temporary TCP probes run before RemoteAddr is resolved.
+static uint32_t streamInterface;
+
+static bool interfaceFor(const struct sockaddr_storage* destination, uint32_t* index) {
+    int family = destination->ss_family;
+    const void* ip = family == AF_INET ?
+        (const void*)&((const struct sockaddr_in*)destination)->sin_addr :
+        (const void*)&((const struct sockaddr_in6*)destination)->sin6_addr;
+    *index = 0;
+    if (!aurora_direct_target(family, ip)) {
+        // Permit unscoped sockets only for local relay and tailnet endpoints.
+        const uint8_t* bytes = (const uint8_t*)ip;
+        if (family == AF_INET)
+            return bytes[0] == 127 || (bytes[0] == 100 && (bytes[1] & 0xc0) == 64);
+        return family == AF_INET6 &&
+            (IN6_IS_ADDR_LOOPBACK((const struct in6_addr*)ip) ||
+             memcmp(bytes, "\xfd\x7a\x11\x5c\xa1\xe0", 6) == 0);
+    }
+    *index = aurora_physical_index(family, ip);
+    if (!*index) Limelog("Direct stream: no physical route for IPv%d\n", family == AF_INET ? 4 : 6);
+    return *index != 0;
+}
+
+bool selectStreamInterface(void) {
+    if (!interfaceFor(&RemoteAddr, &streamInterface)) return false;
+    if (streamInterface) Limelog("Direct stream: IPv%d interface %u\n",
+        RemoteAddr.ss_family == AF_INET ? 4 : 6, (unsigned)streamInterface);
+    return true;
+}
+
+bool bindStreamInterface(SOCKET fd, const struct sockaddr_storage* destination) {
+    uint32_t index;
+    if (destination == &RemoteAddr) index = streamInterface;
+    else if (!interfaceFor(destination, &index)) return false;
+    if (!index || aurora_bind_physical((uintptr_t)fd, destination->ss_family, index)) return true;
+    Limelog("Direct stream: cannot bind interface %u\n", (unsigned)index);
+    return false;
+}
+#endif
+
 #ifdef AURORA_ANDROID_STREAM_BIND
 extern void aurora_android_bind_stream_socket(int fd, int family);
 #endif
@@ -300,6 +344,17 @@ SOCKET bindUdpSocket(int addressFamily, struct sockaddr_storage* localAddr, SOCK
     if (s == INVALID_SOCKET) {
         return INVALID_SOCKET;
     }
+#ifdef AURORA_PHYSICAL_MEDIA
+    if (localAddr == &LocalAddr && !bindStreamInterface(s, &RemoteAddr)) {
+        closeSocket(s);
+#ifdef LC_WINDOWS
+        SetLastSocketError(WSAENETUNREACH);
+#else
+        SetLastSocketError(ENETUNREACH);
+#endif
+        return INVALID_SOCKET;
+    }
+#endif
 
     // Use localAddr to bind if it was provided
     if (localAddr && localAddr->ss_family != 0) {
@@ -467,6 +522,17 @@ SOCKET connectTcpSocket(struct sockaddr_storage* dstaddr, SOCKADDR_LEN addrlen, 
     if (s == INVALID_SOCKET) {
         return INVALID_SOCKET;
     }
+#ifdef AURORA_PHYSICAL_MEDIA
+    if (!bindStreamInterface(s, dstaddr)) {
+        closeSocket(s);
+#ifdef LC_WINDOWS
+        SetLastSocketError(WSAENETUNREACH);
+#else
+        SetLastSocketError(ENETUNREACH);
+#endif
+        return INVALID_SOCKET;
+    }
+#endif
 
     // Some broken routers/firewalls (or routes with multiple broken routers) may result in TCP packets
     // being dropped without without us receiving an ICMP Fragmentation Needed packet. For example,

@@ -107,6 +107,22 @@ final class PlaybackRoutesTests: XCTestCase {
         XCTAssertEqual(available, .init(address: publicIP, kind: 3))
     }
 
+    func testHandoffNetworkChangeWakesOnce() async {
+        let f = RouteFixture()
+        let routes = f.make(first: false, lan: nil)
+        f.ms = 500
+        let early = await routes.survey(isCurrent: { true })
+        XCTAssertNil(early)
+        XCTAssertTrue(f.hosts.isEmpty)
+        let winner = await routes.survey(networkChanged: true, lanHint: { localIP }, isCurrent: { true })
+        XCTAssertEqual(winner, .init(address: localIP, kind: 1))
+        XCTAssertEqual(f.hosts, [tail, tail, tail, localIP, localIP, localIP])
+        f.ms += 500
+        let repeated = await routes.survey(isCurrent: { true })
+        XCTAssertNil(repeated)
+        XCTAssertEqual(f.hosts.count, 6)
+    }
+
     func testHandoffCooldownAndRecoveryPlaceholder() async {
         let f = RouteFixture()
         let routes = f.make(first: false, lan: nil, active: publicIP)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NativeDesktop.h"
+#include "../platform/DirectNetwork.h"
 
 #include <algorithm>
 #include <utility>
@@ -21,6 +22,16 @@ constexpr int maxNearbyRoutes = 4;
 
 void NativeDesktop::initializeRouteQuality()
 {
+    connect(Aurora::DirectNetwork::watchRouteChanges(this), &QTimer::timeout, this, [this] {
+        if (!connection || sessionSupervisor->phase() != Supervisor::Phase::Streaming ||
+            !connection->selected || connection->recoveringRoute || connection->pendingRouteSwitch)
+            return;
+        // Discard only measurements from the old network, never the active stream.
+        endRouteQuality();
+        connection->publicRetryAfter.clear();
+        connection->networkRescan = true;
+        updateRouteQuality();
+    });
     routeQualityDelay.setSingleShot(true);
     routeQualityDelay.setTimerType(Qt::PreciseTimer);
     routeQualityDeadline.setSingleShot(true);
@@ -97,19 +108,24 @@ aurora_route_plan_t NativeDesktop::routePlan(bool recovering) const
         std::any_of(connection->publicRoutes.cbegin(), connection->publicRoutes.cend(), [&selected](const auto &route) {
             return route.endpoint.address != selected.endpoint.address;
         });
-    return aurora_route_plan_build(active, mesh, publicRoute,
+    auto plan = aurora_route_plan_build(active, mesh, publicRoute,
         int(connection->routeSwitchCooldown.remainingTime()), recovering);
+    if (!recovering && connection->networkRescan) {
+        // Even on LAN the peer may now be reachable at a different address.
+        plan.enabled = plan.discover_lan = true;
+        plan.delay_ms = 0;
+    }
+    return plan;
 }
 
 void NativeDesktop::queueRouteCandidates(const aurora_route_plan_t &plan)
 {
     const auto &selected = *connection->selected;
     const auto add = [&](const StreamHost &route) {
-        if (route.publicIpv6 && (!connection->publicRetryAfter.value(route.endpoint.address).hasExpired() ||
-            !aurora_route_ipv6_egress(route.endpoint.address.toString().toLatin1().constData()))) return;
+        if (route.publicIpv6 && !connection->publicRetryAfter.value(route.endpoint.address).hasExpired()) return;
         if ((route.endpoint.address != selected.endpoint.address || route.endpoint.port != selected.endpoint.port ||
              route.viaEmbeddedTailnet != selected.viaEmbeddedTailnet) &&
-            Aurora::Discovery::sameHostIdentity(route.id, selected.id))
+            Aurora::Discovery::sameHostIdentity(route.id, selected.id) && routeAvailable(route))
             routeQuality->remaining.enqueue(route);
     };
     if (plan.discover_lan && connection->preferredLan) add(*connection->preferredLan);
@@ -236,7 +252,9 @@ void NativeDesktop::routeLanProbed(quint64 request, const QList<QHostAddress> &a
             })) {
             continue;
         }
-        remaining.insert(nearby, StreamHost{{address, candidatePort}, selected.id, selected.name});
+        const StreamHost candidate{{address, candidatePort}, selected.id, selected.name};
+        if (!routeAvailable(candidate)) continue;
+        remaining.insert(nearby, candidate);
         if (++nearby == maxNearbyRoutes)
             break;
     }
@@ -255,8 +273,7 @@ void NativeDesktop::startRouteComparison()
     }
     auto current = connection->prepared->route;
     current.certificateSha256 = connection->certificateSha256;
-    if (connection->selected->publicIpv6 &&
-        !aurora_route_ipv6_egress(current.address.toString().toLatin1().constData())) {
+    if (!routeAvailable(*connection->selected)) {
         routeProbeFinished(Stream::RouteQuality{});
         return;
     }
@@ -324,7 +341,8 @@ void NativeDesktop::routeProbeFinished(std::optional<Stream::RouteQuality> sampl
     if (check.candidate && check.candidate->publicIpv6 && (!sample || !sample->successfulChecks))
         connection->publicRetryAfter.insert(check.candidate->endpoint.address, QDeadlineTimer(60000));
     if (!check.candidate) {
-        if (!sample && connection->selected->publicIpv6 && check.mode == RouteCheckMode::Playing)
+        if (!sample && check.mode == RouteCheckMode::Playing &&
+            (connection->networkRescan || connection->selected->publicIpv6))
             sample = Stream::RouteQuality{};
         if (!sample) {
             const bool recovering = check.mode == RouteCheckMode::Recovery;
@@ -354,7 +372,7 @@ void NativeDesktop::probeNextRoute()
     auto &check = *routeQuality;
     while (!check.remaining.isEmpty()) {
         auto candidate = check.remaining.dequeue();
-        if (!Aurora::Discovery::sameHostIdentity(candidate.id, connection->selected->id))
+        if (!Aurora::Discovery::sameHostIdentity(candidate.id, connection->selected->id) || !routeAvailable(candidate))
             continue;
         check.testingLan = !candidate.publicIpv6 && !canPairOverRoute(candidate);
 
@@ -372,7 +390,10 @@ void NativeDesktop::probeNextRoute()
         }
     }
 
-    const auto candidate = check.best;
+    // A successful sample may predate an interface change. Keep playback
+    // running unless the target is still usable at the point of the switch.
+    auto candidate = check.best;
+    if (candidate && !routeAvailable(*candidate)) candidate.reset();
     const auto attempt = check.attempt;
     const auto mode = check.mode;
     if (candidate && !candidate->publicIpv6 && !canPairOverRoute(*candidate))
@@ -380,7 +401,7 @@ void NativeDesktop::probeNextRoute()
     endRouteQuality(true);
     if (!candidate) {
         if (mode == RouteCheckMode::Recovery)
-            cancelConnection(tr("没有能通过验证的备用串流路径。"));
+            cancelConnection(tr("没有可用的备用路径。请检查 Wi-Fi、有线网络或 Tailscale 连接。"));
         else
             updateRouteQuality();
         return;
@@ -413,6 +434,7 @@ void NativeDesktop::endRouteQuality(bool comparisonFinished)
         return;
     if (comparisonFinished && check->mode == RouteCheckMode::Playing && connection &&
         connection->attempt == check->attempt) {
+        connection->networkRescan = false;
         connection->routeSwitchCooldown.setRemainingTime(switchCooldownMs);
     }
     if (check->lanProbe)

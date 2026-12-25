@@ -9,7 +9,8 @@ CONFIG(debug, debug|release) {
 INCLUDEPATH += $$PWD/../shared/moonlight-common-c/src
 aurora_stream_engine {
     macx: HEADERS += $$PWD/qt-session/AuroraPrivacyEditor.h
-    INCLUDEPATH += $$PWD/shared/protocol $$PWD/shared/session
+    INCLUDEPATH += $$PWD/shared/protocol $$PWD/shared/session $$PWD/../desktop/app/src/platform
+    SOURCES += $$PWD/../desktop/app/src/platform/DirectNetwork.cpp
     # Keep the source list explicit so an incremental build notices new units.
     SOURCES += $$PWD/shared/protocol/aurora_bitrate.c \
                $$PWD/shared/protocol/aurora_display_wire.c \
@@ -42,4 +43,5 @@ aurora_stream_engine {
     else: aurora_engine_archive = $$aurora_engine_dir/libAuroraMoonlightEngine.a
     PRE_TARGETDEPS += $$quote($$aurora_engine_archive)
     LIBS = $$quote($$aurora_engine_archive) $$LIBS
+    win32: LIBS += -liphlpapi -lws2_32
 }

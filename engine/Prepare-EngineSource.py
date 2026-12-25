@@ -64,6 +64,10 @@ def stage_runtime(component, source):
     runtime = REPOSITORY / "desktop/runtime"
     if component == "moonlight":
         base = runtime / "stream"
+        platform = "desktop/app/src/platform"
+        (source / platform).mkdir(parents=True, exist_ok=True)
+        for name in ("DirectNetwork.h", "DirectNetwork.cpp", "DirectHttp.h"):
+            shutil.copyfile(REPOSITORY / platform / name, source / platform / name)
         project = source / "moonlight-common-c"
         project.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(base / "moonlight-common-c.pro", project / "moonlight-common-c.pro")

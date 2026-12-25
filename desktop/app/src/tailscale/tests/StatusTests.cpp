@@ -220,6 +220,33 @@ private slots:
         QCOMPARE(decodeStatusReply(atLimit + ' ', "fixture").error, StatusError::ResponseTooLarge);
     }
 
+    void embeddedProxyEnvironment()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QList<QByteArray> names{"HTTP_PROXY", "https_proxy", "All_Proxy", "SOCKS_PROXY",
+                                      "no_proxy", "AURORA_FIXTURE_INHERIT"};
+        struct Restore {
+            QList<QPair<QByteArray, QByteArray>> saved;
+            ~Restore() {
+                for (const auto &entry : saved) {
+                    if (entry.second.isNull()) qunsetenv(entry.first.constData());
+                    else qputenv(entry.first.constData(), entry.second);
+                }
+            }
+        } restore;
+        for (const auto &name : names) {
+            restore.saved.append(qMakePair(name, qgetenv(name.constData())));
+            QVERIFY(qputenv(name.constData(), "keep"));
+        }
+        EmbeddedStatusClient client(fixtureExecutable(), temp.filePath("check-proxy-environment"));
+        QSignalSpy completions(&client, &EmbeddedStatusClient::statusFinished);
+        QVERIFY(client.requestStatus(91));
+        QTRY_COMPARE_WITH_TIMEOUT(completions.size(), 1, 3000);
+        QVERIFY(result(completions).status);
+        for (const auto &name : names) QVERIFY(qgetenv(name.constData()) == "keep");
+    }
+
     void processReuseAndGeneration()
     {
         QTemporaryDir temp;

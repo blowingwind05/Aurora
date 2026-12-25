@@ -1758,6 +1758,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             watchOnly = watchOnly,
             riAesKey16 = launch.riKey16,
             riAesIv16 = launch.riIv16,
+            mediaPath = launch.mediaPath,
             remoteStream = routeKind != RouteKindLabel.LanDirect,
             onFirstRendered = {
                 _uiState.update { state ->
@@ -2242,6 +2243,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                                     snapshot.serverCodecModeSupport, target.relayPort, m.width, m.height,
                                     m.fps, m.bitrateKbps, resumeVideo, watchOnly = before.watchOnly,
                                     riAesKey16 = launch.riKey16, riAesIv16 = launch.riIv16,
+                                mediaPath = launch.mediaPath,
                                     remoteStream = target.route.kind != 1,
                                 )
                                 withTimeoutOrNull(10_000L) {

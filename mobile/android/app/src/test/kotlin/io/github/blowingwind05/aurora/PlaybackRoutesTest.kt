@@ -3,6 +3,7 @@ package io.github.blowingwind05.aurora
 
 import io.github.blowingwind05.aurora.core.RoutePolicy
 import io.github.blowingwind05.aurora.network.AuroraTailnetClient.StreamRelayLease
+import io.github.blowingwind05.aurora.network.DirectSockets
 import io.github.blowingwind05.aurora.protocol.AuroraProtocolClient
 import io.github.blowingwind05.aurora.protocol.PlaybackRoute
 import io.github.blowingwind05.aurora.protocol.LaunchTls
@@ -49,10 +50,25 @@ class PlaybackRoutesTest {
         assertEquals(0, flags(29999, false, false))
         assertEquals(5, flags(30000, false, false))
         assertEquals(5, flags(0, true, false))
-        assertEquals(0, flags(29999, true, true))
+        assertEquals(0, flags(29999, false, true))
+        assertEquals(5, flags(0, true, true))
         assertEquals(5, flags(30000, false, true))
         assertEquals(0, RoutePolicy.pick(IntArray(44), true))
         assertEquals(0, RoutePolicy.pick(IntArray(9), true))
+    }
+
+    @Test fun changedNetworkWakesHandoffOnce() = runBlocking {
+        val starts = mutableListOf<Long>()
+        val routes = routes(null) { ok }
+        revision++
+        routes.awaitBetter(mesh, 52000, false, { live }) {
+            starts += clock
+            if (starts.size == 2) live = false
+            emptyList()
+        }
+        assertEquals(2, starts.size)
+        assertTrue(starts.first() < 1000)
+        assertTrue(starts.last() - starts.first() >= 30000)
     }
 
     @Test fun currentThenDynamicLanStopsBeforePublic() = runBlocking {
@@ -189,7 +205,7 @@ class PlaybackRoutesTest {
 
     @get:Rule val files = TemporaryFolder()
 
-    @Test fun launchUsesOneAuthenticatedSocketAndRejectsWrongPin() = runBlocking {
+    @Test fun launchReusesOnlyTheCurrentNetworkAndRejectsWrongPin() = runBlocking {
         val identity = AuroraIdentityStore(files.newFolder("original")).loadOrCreate()
         val other = files.newFolder("after-switch")
         val client = AuroraProtocolClient(AuroraIdentityStore(other))
@@ -235,6 +251,29 @@ class PlaybackRoutesTest {
                     socket.outputStream.flush()
                 }
                 assertEquals("Host", result.await()?.uniqueId)
+                val before = DirectSockets.sockets("127.0.0.1")
+                DirectSockets.publish(emptyMap(), null)
+                assertSame(before, DirectSockets.sockets("127.0.0.1"))
+                DirectSockets.invalidate()
+                assertFalse(DirectSockets.isCurrent(before))
+                // Hold the previous connection open. A pool keyed only by host, pin and port
+                // would reuse it and the second accept would time out.
+                val next = async(Dispatchers.IO) {
+                    client.probePairedServerInfo("127.0.0.1", server.localPort, pin,
+                        boundIdentity = identity, launchTls = pool)
+                }
+                (server.accept() as SSLSocket).use { fresh ->
+                    fresh.soTimeout = 5000
+                    fresh.startHandshake()
+                    assertEquals(identity.certificate, fresh.session.peerCertificates.first())
+                    val reader = fresh.inputStream.bufferedReader()
+                    assertTrue(reader.readLine().startsWith("GET /serverinfo?uniqueid=$id&uuid="))
+                    while (!reader.readLine().isNullOrEmpty()) Unit
+                    val body = "<root status_code='200'><uniqueid>New</uniqueid><hostname>PC</hostname><PairStatus>1</PairStatus><appversion/></root>"
+                    fresh.outputStream.write(("HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\n\r\n$body").encodeToByteArray())
+                    fresh.outputStream.flush()
+                    assertEquals("New", next.await()?.uniqueId)
+                }
                 pool.close()
             }
             val bad = "00".repeat(32)

@@ -3,6 +3,7 @@ package io.github.blowingwind05.aurora.core
 
 import io.github.blowingwind05.aurora.diagnostics.TraceLog
 import io.github.blowingwind05.aurora.network.DirectSockets
+import io.github.blowingwind05.aurora.network.mediaBinding
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
@@ -311,7 +312,7 @@ object AuroraNative {
         hwHevc: Boolean,
     ): Int
     private external fun nativeBuildOpusHead(channels: Int, sampleRate: Int): ByteArray?
-    external fun nativeAllowNetwork(handle: Long)
+    external fun nativeAllowNetwork(path: Long, handle: Long)
     private external fun nativeStreamBindings(): Int
     private external fun nativeStartMoonlightSession(
         address: String,
@@ -320,7 +321,7 @@ object AuroraNative {
         rtspUrl: String,
         serverCodecSupport: Int,
         relayBasePort: Int,
-        directNetwork: Long,
+        mediaPath: Long,
         width: Int,
         height: Int,
         fps: Int,
@@ -596,21 +597,19 @@ object AuroraNative {
         remoteStream: Boolean = false,
         riAesKey16: ByteArray,
         riAesIv16: ByteArray,
+        mediaPath: Long,
         listener: MoonlightSessionListener,
     ): Int {
         if (!jniLoaded) return -1
-        val direct = DirectSockets.streamHandle(address, relayBasePort)
+        val direct = if (relayBasePort == 0) mediaPath else 0L
+        DirectSockets.prepareMedia(direct, address, relayBasePort)
         val result = nativeStartMoonlightSession(
             address, appVersion, gfeVersion, rtspUrl, serverCodecSupport, relayBasePort, direct,
             width, height, fps, bitrateKbps, clientRefreshX100, supportedFormats,
             hdrEnabled, yuv444Enabled, fullColorRange, surround51, remoteStream,
             riAesKey16, riAesIv16, listener
         )
-        if (direct != 0L) {
-            val bindings = nativeStreamBindings()
-            TraceLog.event("network", "media", "bound" to (bindings and 1 != 0),
-                "fallback" to (bindings and 2 != 0))
-        }
+        TraceLog.event("network", "media", "binding" to mediaBinding(direct != 0L, nativeStreamBindings()))
         return result
     }
 

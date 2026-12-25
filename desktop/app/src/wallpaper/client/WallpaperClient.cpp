@@ -2,6 +2,7 @@
 #include "WallpaperClient.h"
 
 #include "StreamIdentity.h"
+#include "../../platform/DirectHttp.h"
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -241,6 +242,7 @@ struct PreviewClient::Attempt : QObject
     QDeadlineTimer deadline{TimeoutMs, Qt::PreciseTimer};
     QTimer timer;
     // Never reuse a TLS connection across hosts, pins or relay leases.
+    DirectNetwork::DirectHttp transport;
     QNetworkAccessManager network;
     QPointer<QNetworkReply> reply;
     QUrl url;
@@ -362,6 +364,11 @@ void PreviewClient::launch(Attempt *attempt, const Stream::Route &route)
         return;
     }
     attempt->timer.start(qMin<int>(AURORA_WALLPAPER_TIMEOUT_MS, int(attempt->deadline.remainingTime())));
+    if (!attempt->transport.prepare(request)) {
+        complete(attempt, FetchResult::Unavailable);
+        return;
+    }
+    attempt->url = request.url();
     auto *reply = attempt->network.get(request);
     attempt->reply = reply;
     reply->setReadBufferSize(MaxPreviewBytes + 1);

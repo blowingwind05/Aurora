@@ -14,6 +14,7 @@ struct LanSubnet
 {
     QHostAddress address;
     QHostAddress mask;
+    int interfaceIndex = 0;
 
     bool isUsable() const;
     QHostAddress broadcastAddress() const;

@@ -86,12 +86,20 @@ if(WIN32)
 endif()
 target_link_libraries(Aurora PRIVATE Aurora::Shared Qt${QT_VERSION_MAJOR}::Quick Qt${QT_VERSION_MAJOR}::QuickControls2
     Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Widgets
-    aurora_companion_client aurora_security
+    aurora_direct_network aurora_companion_client aurora_security
     aurora_native_platform aurora_native_discovery aurora_native_serverinfo aurora_native_pairing_client aurora_native_presence aurora_native_session
     Aurora::HostLifecycle Aurora::EmbeddedPairingHost Aurora::HostWallpaper
     aurora_native_stream AuroraNativeTailscale AuroraAvatarLoader aurora_native_wallpaper_client)
 
 if(AURORA_BUILD_DESKTOP_TESTS AND BUILD_TESTING)
+    if(WIN32 OR APPLE)
+        add_executable(AuroraDirectNetworkTests src/platform/tests/DirectNetworkTests.cpp)
+        target_link_libraries(AuroraDirectNetworkTests PRIVATE aurora_direct_network)
+        add_test(NAME desktop-direct-network COMMAND AuroraDirectNetworkTests)
+        add_executable(AuroraDirectHttpTests src/platform/tests/DirectHttpTests.cpp)
+        target_link_libraries(AuroraDirectHttpTests PRIVATE Aurora::Shared Qt${QT_VERSION_MAJOR}::Network)
+        add_test(NAME desktop-direct-http COMMAND AuroraDirectHttpTests "${CMAKE_CURRENT_SOURCE_DIR}/src/host/tests/tls")
+    endif()
     add_executable(AuroraPrivacyLibraryTests ../../tests/privacy-library/main.cpp)
     target_link_libraries(AuroraPrivacyLibraryTests PRIVATE Aurora::Shared Qt${QT_VERSION_MAJOR}::Gui)
     add_test(NAME AuroraPrivacyLibraryTests COMMAND AuroraPrivacyLibraryTests)
@@ -107,7 +115,7 @@ if(AURORA_BUILD_DESKTOP_TESTS AND BUILD_TESTING)
         src/desktop/NativeDevicePresence.cpp src/desktop/NativeDevicePresence.h src/desktop/DesktopLog.cpp)
     set_target_properties(AuroraDevicePresenceFixtures PROPERTIES AUTOMOC ON)
     target_include_directories(AuroraDevicePresenceFixtures PRIVATE src)
-    target_link_libraries(AuroraDevicePresenceFixtures PRIVATE aurora_native_pairing aurora_native_presence aurora_native_serverinfo
+    target_link_libraries(AuroraDevicePresenceFixtures PRIVATE aurora_direct_network aurora_native_presence aurora_native_serverinfo
         AuroraNativeTailscale Aurora::HostLifecycle)
     add_test(NAME discovery-desktop-cold-lan COMMAND AuroraDevicePresenceFixtures)
     add_test(NAME AuroraNativeUi COMMAND Aurora --check-native "${CMAKE_CURRENT_SOURCE_DIR}/qml/Main.qml")

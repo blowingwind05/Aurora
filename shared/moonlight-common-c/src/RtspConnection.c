@@ -1092,6 +1092,13 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
         if (client == NULL) {
             return -1;
         }
+#ifdef AURORA_PHYSICAL_MEDIA
+        if (!bindStreamInterface(client->socket, &RemoteAddr)) {
+            enet_host_destroy(client);
+            client = NULL;
+            return -1;
+        }
+#endif
     
         // Connect to the host
         peer = enet_host_connect(client, &address, 1, 0);

@@ -5,15 +5,24 @@
 #include <QDeadlineTimer>
 #include <QNetworkInterface>
 
+class QTcpSocket;
+class QTimer;
+
 namespace Aurora::DirectNetwork {
 
-// Only order discovery and advertisement candidates. The OS still chooses
-// the route for all unicast sockets.
+// Discovery order is a hint. Resolve the actual destination again on every dial.
 enum class Priority { Excluded, Preferred, Fallback };
 Priority linkPriority(QNetworkInterface::InterfaceType type, QNetworkInterface::InterfaceFlags flags, bool hardware);
 QList<QNetworkInterface> orderedLinks(const QList<QNetworkInterface> &links);
 bool globalIpv6(const QHostAddress &address);
 QList<QHostAddress> publicIpv6Addresses(const QList<QNetworkInterface> &links);
+bool routeAvailable(const QHostAddress &address);
+// Single-shot timer coalescing notifications from the platform network stack.
+QTimer *watchRouteChanges(QObject *owner);
+// Call on a fresh socket before connectToHost[Encrypted]. Loopback and
+// Tailscale succeed without allocating a descriptor. Discard on failure.
+bool prepareTcp(QTcpSocket &socket, const QHostAddress &address);
+bool bindLanProbe(qintptr descriptor, int interfaceIndex);
 
 inline bool current(const QNetworkAddressEntry &entry)
 {

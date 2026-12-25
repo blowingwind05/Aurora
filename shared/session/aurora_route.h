@@ -93,7 +93,7 @@ aurora_route_decision_t aurora_route_consider(aurora_route_survey_t *survey,
 aurora_route_quality_t aurora_route_measure(const int32_t times[3]);
 enum { AURORA_CHECK_LAN = 1, AURORA_CHECK_TAILNET = 2, AURORA_CHECK_PUBLIC = 4,
        AURORA_ROUTE_SAMPLE_LIMIT = 10 };
-// Network changes wake a survey; only transport loss bypasses the handoff cooldown.
+// A new network or transport loss bypasses both timers. Ordinary ticks still honor cooldown.
 int aurora_route_check_flags(int active, bool has_tailnet, bool has_public,
     bool network_changed, int64_t since_last_ms, bool recovery, bool cooling);
 // Rows contain kind plus three timings. Row zero is the current route.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ServerInfoClient.h"
 #include "HttpBody.h"
+#include "../../platform/DirectNetwork.h"
 
 #include <QDeadlineTimer>
 #include <QNetworkProxy>
@@ -65,8 +66,10 @@ public:
         alarm_.start(static_cast<int>(deadline_.remainingTime()));
         // Defer connectToHost so an immediate failure cannot complete before the caller stores this exchange.
         QTimer::singleShot(0, this, [this, target] {
-            if (completion_)
-                socket_.connectToHost(target.address, target.port);
+            if (!completion_) return;
+            if (!DirectNetwork::prepareTcp(socket_, target.address))
+                return finish(Status::NoPhysicalRoute);
+            socket_.connectToHost(target.address, target.port);
         });
     }
 
@@ -362,6 +365,8 @@ void Client::pollCheck(Check *check)
         check->running = nullptr;
         if (check->deadline.hasExpired()) {
             finishCheck(check, Status::Timeout);
+        } else if (result.status == Status::NoPhysicalRoute) {
+            finishCheck(check, result.status);
         } else if (result.current && !sameHostIdentity(check->expected.id, result.current->id)) {
             finishCheck(check, Status::IdentityChanged);
         } else if (check->wait && (!result.current || result.current->encoderProbePending)) {

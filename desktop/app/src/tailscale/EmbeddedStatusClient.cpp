@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QThread>
+#include <QProcessEnvironment>
 
 #include <algorithm>
 #include <utility>
@@ -498,6 +499,16 @@ void EmbeddedStatusClient::pump()
         }
         if (!QDir::isAbsolutePath(stateDirectory) || QDir(stateDirectory).isRoot())
             return fail(StatusError::InvalidStateDirectory);
+        // A shell or IDE may have proxy variables that would also reroute DERP
+        // and control traffic. Only the embedded node gets a clean proxy scope.
+        auto environment = QProcessEnvironment::systemEnvironment();
+        for (const auto &key : environment.keys()) {
+            const auto name = key.toUpper();
+            if (name == "HTTP_PROXY" || name == "HTTPS_PROXY" || name == "ALL_PROXY" ||
+                name == "SOCKS_PROXY" || name == "NO_PROXY")
+                environment.remove(key);
+        }
+        process.setProcessEnvironment(environment);
         process.start(executable, {QStringLiteral("--state-dir"), stateDirectory});
         return;
     }

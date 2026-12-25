@@ -188,11 +188,13 @@ aurora_route_quality_t aurora_route_measure(const int32_t times[3]) {
 int aurora_route_check_flags(int active, bool has_tailnet, bool has_public,
     bool network_changed, int64_t since_last_ms, bool recovery, bool cooling) {
     if (since_last_ms < 0) return 0;
-    if (!recovery && ((cooling && since_last_ms < AURORA_ROUTE_COOLDOWN_MS) ||
-        (!network_changed && since_last_ms < AURORA_ROUTE_RECHECK_MS))) return 0;
+    if (!recovery && !network_changed &&
+        (since_last_ms < AURORA_ROUTE_RECHECK_MS ||
+         (cooling && since_last_ms < AURORA_ROUTE_COOLDOWN_MS))) return 0;
     const aurora_route_plan_t plan = aurora_route_plan_build((aurora_route_kind_t)active,
         has_tailnet, has_public, 0, recovery);
-    return (plan.discover_lan ? AURORA_CHECK_LAN : 0) | (plan.try_tailnet ? AURORA_CHECK_TAILNET : 0) |
+    // After a subnet change the active LAN address itself can be stale.
+    return ((plan.discover_lan || (network_changed && active == AURORA_ROUTE_LAN)) ? AURORA_CHECK_LAN : 0) | (plan.try_tailnet ? AURORA_CHECK_TAILNET : 0) |
            (plan.try_public ? AURORA_CHECK_PUBLIC : 0);
 }
 

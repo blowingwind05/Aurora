@@ -131,6 +131,13 @@ void subnet()
     const auto skipped = transport.probeLan();
     CHECK(waitFor([&] { return results.contains(skipped); }));
     CHECK(results.value(skipped).status == ScanStatus::Complete && results.value(skipped).replies.isEmpty());
+
+    // A replacement adapter can receive exactly the same DHCP lease.
+    transport.updateAccess({{link.address, link.mask, 4}}, nullptr, 1);
+    const auto stale = transport.probeLan();
+    transport.updateAccess({{link.address, link.mask, 7}}, nullptr, 1);
+    CHECK(waitFor([&] { return results.contains(stale); }));
+    CHECK(results.value(stale).status == ScanStatus::AccessChanged && results.value(stale).replies.isEmpty());
 }
 
 void responder()

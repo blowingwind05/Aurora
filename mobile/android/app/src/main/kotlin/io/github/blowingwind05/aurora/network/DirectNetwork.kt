@@ -3,6 +3,7 @@ package io.github.blowingwind05.aurora.network
 
 import io.github.blowingwind05.aurora.core.AuroraNative
 import io.github.blowingwind05.aurora.protocol.LanProbe
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.Inet6Address
 import kotlinx.serialization.json.JsonElement
@@ -18,28 +19,65 @@ internal class DirectLink(
 ) {
     val publicV6 = sources.any { it is Inet6Address }
 
+    // LinkProperties may be delivered repeatedly with fresh objects and a different order.
+    private val subnets = lan.mapTo(mutableSetOf()) { it.local to it.mask }
+    fun samePath(other: DirectLink) = handle == other.handle && transport == other.transport &&
+        name == other.name && gateway == other.gateway && sources == other.sources && subnets == other.subnets
+
     // Only literals from Aurora's host protocols. Never resolve a name to decide how to route it.
-    fun accepts(host: String, relayPort: Int = 0): Boolean {
-        if (relayPort != 0) return false
+    fun destination(host: String, relayPort: Int = 0): InetAddress? {
+        if (relayPort != 0) return null
         if (':' in host) {
             val literal = host.removeSurrounding("[", "]")
-            return publicV6 && '\u0000' !in literal && AuroraNative.isPublicIpv6(literal)
+            // isPublicIpv6 uses inet_pton. Only a validated numeric literal reaches getByName.
+            if (!publicV6 || !AuroraNative.isPublicIpv6(literal)) return null
+            return InetAddress.getByName(literal).takeUnless { it in sources }
         }
-        if (transport == PhysicalTransport.Cellular || lan.isEmpty()) return false
+        if (transport == PhysicalTransport.Cellular || lan.isEmpty()) return null
         val parts = host.split('.')
-        if (parts.size != 4) return false
+        if (parts.size != 4) return null
         val bytes = ByteArray(4)
         parts.forEachIndexed { i, part ->
-            val octet = part.toIntOrNull() ?: return false
-            if (octet !in 0..255 || octet.toString() != part) return false
+            val octet = part.toIntOrNull() ?: return null
+            if (octet !in 0..255 || octet.toString() != part) return null
             bytes[i] = octet.toByte()
         }
         val peer = InetAddress.getByAddress(bytes)
-        return lan.none { it.local == peer } && lan.any { it.local != null && it.accepts(peer) }
+        return peer.takeIf { lan.none { it.local == peer } && lan.any { it.local != null && it.accepts(peer) } }
+    }
+
+    fun accepts(host: String, relayPort: Int = 0) = destination(host, relayPort) != null
+
+    fun canReach(host: String, relayPort: Int, sourceFor: (InetAddress) -> InetAddress): Boolean {
+        val peer = destination(host, relayPort) ?: return false
+        return runCatching { matchesSource(peer, sourceFor(peer)) }.getOrDefault(false)
+    }
+
+    fun matchesSource(peer: InetAddress, source: InetAddress) = when (peer) {
+        is Inet4Address -> lan.any { it.local == source && (it.accepts(peer) || it.target == peer) }
+        is Inet6Address -> source is Inet6Address && source in sources
+        else -> false
     }
 }
 
 internal enum class DirectDecision { Default, Blocked, NoMatch, Ambiguous, BindFailed, Selected }
+
+// Only the verified Internet candidate can carry public IPv6. A separate
+// local-only Wi-Fi may own the LAN subnet even when the VPN uses cellular.
+internal fun Collection<DirectLink>.forPeer(host: String, relay: Int, preferred: Long?): DirectLink? {
+    if (relay != 0) return null
+    val matches = filter { it.accepts(host) }
+    return matches.firstOrNull { it.handle == preferred }
+        ?: if (':' !in host) matches.singleOrNull() else null
+}
+
+internal fun mediaBinding(requested: Boolean, flags: Int): String = when {
+    !requested -> "system"
+    flags == 3 -> "mixed"
+    flags == 2 -> "system_fallback"
+    flags == 1 -> "physical"
+    else -> "unobserved"
+}
 
 internal fun cellularDiscovery(systemCellular: Boolean, direct: DirectLink?, hasLan: Boolean) =
     systemCellular || (direct?.transport == PhysicalTransport.Cellular && !hasLan)
