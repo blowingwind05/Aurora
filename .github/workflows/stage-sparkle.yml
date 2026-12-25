@@ -1,0 +1,68 @@
+name: Stage Sparkle from signed macOS DMG
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Trusted main build-macos run ID
+        required: true
+      architecture:
+        type: choice
+        options: [arm64, x64]
+        required: true
+      version:
+        description: Target version without v
+        required: true
+      previous:
+        description: Previous version without v
+        required: true
+      notes:
+        description: Update notes
+permissions:
+  contents: read
+  actions: read
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    env:
+      ARCH: ${{ inputs.architecture }}
+      VERSION: ${{ inputs.version }}
+      BASE: ${{ inputs.previous }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify source build and fetch signed disks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.build_run }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          for v in "$VERSION" "$BASE"; do [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; done
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .head_repository.full_name == $repo and .head_branch == "main" and
+            .path == ".github/workflows/build-macos.yml" and .event == "workflow_dispatch"'
+          gh run download "$RUN_ID" -n "Aurora-macOS-$ARCH-integrated-dmg" -D dist
+          gh release download "v$BASE" -p "Aurora-$BASE-macOS-$ARCH.dmg" -D dist
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: 'python -m pip install --only-binary=:all: cryptography==46.0.5'
+      - name: Verify application signatures and generate Sparkle feed
+        env:
+          AURORA_MAC_SIGNING_CERT_SHA1: ${{ vars.AURORA_MAC_SIGNING_CERT_SHA1 }}
+          AURORA_SPARKLE_PRIVATE_KEY: ${{ secrets.AURORA_SPARKLE_PRIVATE_KEY }}
+          AURORA_SPARKLE_NOTES: ${{ inputs.notes }}
+        run: |
+          python desktop/packaging/Generate-Mac-Appcast.py "$ARCH" "dist/Aurora-macOS-$ARCH-integrated.dmg" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/" desktop/obj/sparkle-output \
+            --previous "dist/Aurora-$BASE-macOS-$ARCH.dmg" --previous-version "$BASE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-macOS-${{ inputs.architecture }}-sparkle
+          path: desktop/obj/sparkle-output/
+          if-no-files-found: error
+          compression-level: 0
+
