@@ -53,6 +53,13 @@ class UpdateManifestTests(unittest.TestCase):
         self.assertEqual(len(result["assets"]), 4)
         self.assertEqual(sum("base_digest" in a for a in result["assets"]), 1)
 
+    def test_dialog_notes_are_independent_of_release_body(self):
+        self.new["body"] = "首次安装请下载 `Setup.exe`"
+        notes = "更新检查更快。\n下载中断后可换源重试。"
+        self.assertEqual(manifest(self.new, self.old, notes=notes)["body"], notes)
+        self.assertEqual(manifest(self.new, self.old)["body"], "")
+        self.assertEqual(self.new["body"], "首次安装请下载 `Setup.exe`")
+
     def test_invalid_delta(self):
         self.patch["browser_download_url"] = "https://example.com/file"
         with self.assertRaises(ValueError):

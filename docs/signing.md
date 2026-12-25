@@ -41,7 +41,7 @@ Mac 客户端通过 Sparkle 检查更新。Apple Silicon 和 Intel 分别使用 
 
 Windows、Android 和 iOS 从 `updates/latest.json` 读取版本，macOS 使用分架构的 Sparkle 清单。客户端检查更新无需访问 GitHub REST API。
 
-正式发布且附件上传完毕后，保存该 Release 的 JSON 响应为 `published.json`，运行 `python desktop/packaging/Write-UpdateManifest.py published.json`。核对版本及文件名，将 `updates/latest.json` 和对应的 Sparkle 清单一同提交到 main。草稿、预发布版及不完整的附件不会写入清单。
+正式发布且附件上传完毕后，保存该 Release 的 JSON 响应为 `published.json`，将 Windows 和 Android 更新弹窗文案单独写入 UTF-8 纯文本文件 `notes.txt`，每行一条。运行 `python desktop/packaging/Write-UpdateManifest.py published.json --notes-file notes.txt`。核对版本及文件名，将 `updates/latest.json` 和对应的 Sparkle 清单一同提交到 main。草稿、预发布版及不完整的附件不会写入清单。
 
 ## Android 增量更新
 
@@ -57,7 +57,7 @@ Windows、Android 和 iOS 从 `updates/latest.json` 读取版本，macOS 使用�
 
 1. 递增 `desktop/CMakeLists.txt` 的项目版本。运行 Build Aurora for Windows，首次构建不填 `base_run_id`。后续可填上个已发布 Windows 版本对应的 Actions 运行编号。若旧产物已过期则留空生成完整包。
 2. Windows 构建从此前的便携目录获取基线并校验。没有 `AuroraWindows.json` 的老版本使用完整安装包。本地构建可给 `Build-Windows.ps1 -Setup` 传 `-PatchBaseDirectory` 指向原始解压目录。
-3. 发布正式 GitHub Release，版本标签使用三段数字，可加 v。以 0.9.0 为例，上传单独的 `Aurora-0.9.0-Setup.exe`，如有增量包，一起上传 `Aurora-0.8.0-to-0.9.0-Patch.exe`，保留原始文件名。更新说明来自发布清单中的 Release 正文。客户端启动 12 秒后首次检查，串流期间推迟到会话结束。
+3. 发布正式 GitHub Release，版本标签使用三段数字，可加 v。以 0.9.0 为例，上传单独的 `Aurora-0.9.0-Setup.exe`，如有增量包，一起上传 `Aurora-0.8.0-to-0.9.0-Patch.exe`，保留原始文件名。首次安装说明、文件名和测试版标注仅放在 Release 页面。客户端启动 12 秒后首次检查，串流期间推迟到会话结束。
 4. 安装版要求完整包可用，并核对 静态清单中的文件大小和 SHA-256。只有精确匹配的较小增量包才优先下载。校验基线失败时安装器以 42 退出，应用重启后核对之前确认的完整包摘要再回退。用户取消管理员授权不会触发自动重试。校验摘要依赖上游发布账号和 HTTPS，不能替代 Authenticode 签名。
 5. 安装期间只临时释放一个非管理员重启程序，负责等旧进程退出、校验安装文件、启动 Inno、按普通用户身份重启并回收缓存。增量包按文件替换，按组件部署被控服务、隐私屏保和驱动。0.8.1 及更早的基线只保存组合摘要，摘要变化时一起部署服务和屏保。0.8.2 起分别记录服务与屏保摘要。已有的手柄驱动沿用原安装器的归属规则。不得把打包的 SHA256SUMS.txt 当成允许删除用户文件的列表。
 

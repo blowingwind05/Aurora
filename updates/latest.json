@@ -2,7 +2,7 @@
   "tag_name": "v0.8.3",
   "draft": false,
   "prerelease": false,
-  "body": "- 支持 GitHub 和 CNB 双源检查更新，Windows 和 Android 下载时自动选择更快的源。\n- Android 新增增量更新。从 0.8.2 升到本版仍需下载完整 APK，后续版本可使用增量包。\n- Windows 下载增量包失败时，不再自动改下完整安装包。\n\n首次安装 Windows 版请下载 `Aurora-0.8.3-Setup.exe`。Intel Mac 和 iOS 仍为测试版，iOS 需自行签名。",
+  "body": "同时检查两个更新源，更快发现新版本。\n下载时自动选择速度更快的源，连接中断后可换源重试。",
   "assets": [
     {
       "name": "Aurora-0.8.2-to-0.8.3-Patch.exe",

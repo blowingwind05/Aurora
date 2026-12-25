@@ -30,7 +30,10 @@ def android_base(previous, version, delta, previous_delta_digest):
     return digest
 
 
-def manifest(release, previous=None):
+def manifest(release, previous=None, *, notes=""):
+    # The in-app dialog only displays plain text. Never import the Release page.
+    notes = notes.strip()
+
     tag = release["tag_name"]
     if release["draft"] is not False or release["prerelease"] is not False or not re.fullmatch(r"v?\d+\.\d+\.\d+", tag):
         raise ValueError("Expected a published stable release")
@@ -58,17 +61,22 @@ def manifest(release, previous=None):
     if not required.issubset(files):
         raise ValueError(f"Missing release files: {required - files.keys()}")
     return {"tag_name": tag, "draft": False, "prerelease": False,
-            "body": release.get("body") or "", "assets": [files[k] for k in sorted(files)]}
+            "body": notes, "assets": [files[k] for k in sorted(files)]}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path, help="GitHub release JSON saved after publishing")
     parser.add_argument("--base-release", type=Path, help="Previous release JSON or its update manifest")
+    parser.add_argument("--notes-file", type=Path, required=True,
+                        help="UTF-8 plain text shown in the Windows and Android update dialogs")
     args = parser.parse_args()
+    notes = args.notes_file.read_text(encoding="utf-8-sig").strip()
+    if not notes:
+        parser.error("Provide in-app update notes")
     target = ROOT / "updates/latest.json"
     base = args.base_release or target
     previous = json.loads(base.read_text(encoding="utf-8-sig")) if base.exists() else None
-    data = manifest(json.loads(args.release.read_text(encoding="utf-8-sig")), previous)
+    data = manifest(json.loads(args.release.read_text(encoding="utf-8-sig")), previous, notes=notes)
     target.write_bytes((json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode())
     print(target, data["tag_name"])
