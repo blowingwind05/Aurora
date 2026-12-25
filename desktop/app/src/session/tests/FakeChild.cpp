@@ -43,6 +43,11 @@ int fakeMacFloatingBall()
         if (!std::fgets(frame, sizeof frame, stdin))
             return 71;
         const QByteArray line(frame);
+        if (i == 1 && line.startsWith(SystemKeys)) {
+            if (log.write(line) != line.size() || !log.flush()) return 73;
+            --i;
+            continue;
+        }
         if (!line.startsWith(CompanionUiState) || !line.endsWith('\n'))
             return 72;
         const auto json = line.mid(sizeof CompanionUiState - 1);

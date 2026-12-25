@@ -123,6 +123,9 @@ public:
     bool isCaptureActive();
 
     bool isSystemKeyCaptureActive();
+#ifdef AURORA_STREAM_RUNTIME
+    void setCaptureSystemKeysMode(StreamingPreferences::CaptureSysKeysMode mode);
+#endif
 
     void setCaptureActive(bool active);
 

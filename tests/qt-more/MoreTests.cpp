@@ -757,8 +757,13 @@ private slots:
 
     void fasterPrefixWinsAndRetriesSamePatch()
     {
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        DesktopLog log;
+        log.start(data.path(), "0.8.4");
         OfflineNetwork network;
         AuroraMore more(network, fakeOpen);
+        more.setLogExport(log, [](const QString &) { return QString(); });
         more.setApplicationVersion("0.8.0");
         more.watchSessions([] { return true; });
         more.setInstaller([](const QString &, const QByteArray &, const QByteArray &) { return false; });
@@ -782,6 +787,15 @@ private slots:
         network.reply->push(patch.mid(32768));
         network.reply->complete(200);
         QCOMPARE(more.updateProgress(), 101);
+        QFile report(data.filePath("report.txt"));
+        QVERIFY(log.save(report.fileName()));
+        QVERIFY(report.open(QIODevice::ReadOnly));
+        const auto lines = report.readAll();
+        QVERIFY(lines.contains("stage=patch source=cnb event=switch"));
+        QVERIFY(lines.contains("stage=patch source=github event=restart"));
+        QVERIFY(lines.contains("reason=range-ignored offset=65536 totalMs="));
+        QVERIFY(lines.contains("stage=patch source=github event=downloaded"));
+        QVERIFY(!lines.contains("reason=resume"));
     }
 
     void resumeAcrossHosts_data()
@@ -824,6 +838,7 @@ private slots:
         network.mirror->complete(200);
         more.request("installUpdate");
         network.reply->push(prefix);
+        if (success) QTest::qSleep(15); // Distinguish the total from the final request.
         network.reply->complete(0, QNetworkReply::RemoteHostClosedError);
         QCOMPARE(more.updateProgress(), 50);
         QVERIFY(network.mirror->url().path().endsWith("-Patch.exe"));
@@ -850,7 +865,16 @@ private slots:
         QVERIFY(lines.contains("stage=patch source=github event=selected elapsedMs="));
         QVERIFY(lines.contains("stage=patch source=github event=switch elapsedMs="));
         QVERIFY(lines.contains("reason=network offset=65536"));
-        if (success) QVERIFY(lines.contains("reason=resume offset=65536"));
+        QCOMPARE(lines.count("event=downloaded"), success ? 1 : 0);
+        if (success) {
+            QVERIFY(lines.contains("reason=resume offset=65536"));
+            const auto completed = QRegularExpression(
+                "stage=patch source=cnb event=downloaded elapsedMs=([0-9]+) reason=verified offset=131072 totalMs=([0-9]+)")
+                .match(QString::fromUtf8(lines));
+            QVERIFY(completed.hasMatch());
+            QVERIFY(completed.captured(2).toLongLong() > completed.captured(1).toLongLong());
+        }
+        if (corrupt) QVERIFY(lines.contains("reason=digest offset=131072 totalMs="));
         QVERIFY(!lines.contains("private-fixture"));
     }
 
@@ -867,8 +891,13 @@ private slots:
     {
         QFETCH(bool, manifestFailed);
         QFETCH(bool, full);
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        DesktopLog log;
+        log.start(data.path(), "0.8.4");
         OfflineNetwork network;
         AuroraMore more(network, fakeOpen);
+        more.setLogExport(log, [](const QString &) { return QString(); });
         more.setApplicationVersion(full ? "0.8.1" : "0.8.0");
         more.watchSessions([] { return true; });
         more.setInstaller([](const QString &, const QByteArray &, const QByteArray &) { return false; });
@@ -900,6 +929,13 @@ private slots:
         network.mirror->complete(200);
         QCOMPARE(more.updateProgress(), 101);
         QVERIFY(notices.isEmpty());
+        QFile report(data.filePath("report.txt"));
+        QVERIFY(log.save(report.fileName()));
+        QVERIFY(report.open(QIODevice::ReadOnly));
+        const auto lines = report.readAll();
+        QVERIFY(lines.contains(full ? "stage=setup source=cnb event=downloaded" :
+                                      "stage=patch source=cnb event=downloaded"));
+        QVERIFY(!lines.contains("test=2"));
     }
 
     void rejectMirrorRedirects()

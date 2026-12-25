@@ -7,7 +7,6 @@
   <title>Aurora Windows</title>
   <link rel="stylesheet" href="source/aurora-desktop.css">
   <link rel="stylesheet" href="source/aurora-settings-select.css">
-  <script src="source/aurora-frame-rates.js" defer></script>
   <script src="source/aurora-preview-preferences.js" defer></script>
   <script src="source/aurora-desktop.js" defer></script>
   <script src="source/aurora-desktop-tooltip.js" defer></script>
@@ -537,95 +536,45 @@
           </div>
         </section>
         <section class="stream-settings" data-screen="settings" aria-labelledby="aurora-unified-app-settings" hidden>
-          <div class="page-head"><h2 id="aurora-unified-app-settings">设置</h2><p data-settings-reset-notice role="status"></p></div>
-          <div class="settings-tab-row">
+          <div class="page-head"><h2 id="aurora-unified-app-settings">设置</h2></div>
           <div class="stream-tabs" role="tablist" aria-label="设置板块">
-            <button type="button" role="tab" id="aurora-tab-quality" aria-controls="aurora-panel-quality" aria-selected="true">画质</button>
-            <button type="button" role="tab" id="aurora-tab-audio" aria-controls="aurora-panel-audio" aria-selected="false" tabindex="-1">音频</button>
-            <button type="button" role="tab" id="aurora-tab-interface" aria-controls="aurora-panel-interface" aria-selected="false" tabindex="-1">界面</button>
+            <button type="button" role="tab" id="aurora-tab-general" aria-controls="aurora-panel-general" aria-selected="true">通用</button>
             <button type="button" role="tab" id="aurora-tab-input" aria-controls="aurora-panel-input" aria-selected="false" tabindex="-1">输入</button>
-            <button type="button" role="tab" id="aurora-tab-advanced" aria-controls="aurora-panel-advanced" aria-selected="false" tabindex="-1">高级</button>
           </div>
-            <button type="button" class="button quiet-button" data-reset-settings>恢复默认设置</button>
-          </div>
-          <div class="stream-settings-list" role="tabpanel" id="aurora-panel-quality" aria-labelledby="aurora-tab-quality">
-            <section class="panel stream-section" aria-labelledby="aurora-stream-group-video-quality">
-              <div class="group-head"><h3 id="aurora-stream-group-video-quality">视频质量</h3></div>
-              <label class="setting-row"><span>分辨率</span><select class="field"><option selected>720p · 1280 × 720</option><option>1080p · 1920 × 1080</option><option>1440p · 2560 × 1440</option><option>4K · 3840 × 2160</option></select></label>
-              <label class="setting-row"><span>帧率</span><select class="field" data-frame-rate-select></select></label>
-              <div class="setting-row">
-                <label for="aurora-unified-bitrate">视频码率</label>
-                <div class="bitrate-control"><input id="aurora-unified-bitrate" type="range" min="0.5" max="150" step="0.5" value="10" aria-valuetext="10 Mbps"><output for="aurora-unified-bitrate">10 Mbps</output></div>
-              </div>
-            </section>
-            <section class="panel stream-section" aria-labelledby="aurora-stream-group-stream-display">
-              <div class="group-head"><h3 id="aurora-stream-group-stream-display">串流显示</h3></div>
-              <label class="setting-row"><span>串流窗口模式</span><select class="field" data-session-mode><option value="fullscreen">全屏（推荐）</option><option value="borderless">无边框窗口</option><option value="windowed" selected>窗口</option></select></label>
-              <label class="setting-row"><span>垂直同步</span><input class="switch" type="checkbox" role="switch" data-vsync checked></label>
-              <label class="setting-row"><span>帧速调节</span><input class="switch" type="checkbox" role="switch" data-frame-pacing></label>
-            </section>
-          </div>
-          <div class="stream-settings-list" role="tabpanel" id="aurora-panel-audio" aria-labelledby="aurora-tab-audio" hidden>
-            <section class="panel stream-section" aria-labelledby="aurora-stream-group-playback">
-              <div class="group-head"><h3 id="aurora-stream-group-playback">音频播放</h3></div>
-              <label class="setting-row"><span>串流时将目标电脑的扬声器静音</span><input class="switch" type="checkbox" role="switch" checked></label>
-            </section>
-          </div>
-          <div class="stream-settings-list" role="tabpanel" id="aurora-panel-interface" aria-labelledby="aurora-tab-interface" hidden>
+          <div class="stream-settings-list" role="tabpanel" id="aurora-panel-general" aria-labelledby="aurora-tab-general">
             <section class="panel stream-section" aria-labelledby="aurora-stream-window">
               <div class="group-head"><h3 id="aurora-stream-window">Aurora 窗口</h3></div>
-              <label class="setting-row"><span>关闭窗口时</span><select class="field" data-window-close-mode><option value="resident" selected>最小化到托盘</option><option value="exit">退出极光</option></select></label>
-              <label class="setting-row" data-windows-only><span>全屏时顶边呼出顶栏</span><input class="switch" type="checkbox" role="switch" data-fullscreen-top-bar checked></label>
+              <label class="setting-row"><span>开机自启动</span><input class="switch" type="checkbox" role="switch" data-general="startup"></label>
+              <label class="setting-row"><span>关闭窗口时</span>
+                <select class="field" data-window-close-mode data-general="close">
+                  <option value="resident" selected>最小化到托盘</option>
+                  <option value="exit">退出 Aurora</option>
+                </select>
+              </label>
+              <label class="setting-row"><span>全屏时显示悬浮球</span><input class="switch" type="checkbox" role="switch" data-fullscreen-orb checked></label>
+              <label class="setting-row"><span>全屏时顶边呼出顶栏</span><input class="switch" type="checkbox" role="switch" data-fullscreen-top-bar checked></label>
             </section>
-            <section class="panel stream-section" aria-labelledby="aurora-stream-group-language-window">
-              <div class="group-head"><h3 id="aurora-stream-group-language-window">语言与窗口</h3></div>
-              <label class="setting-row"><span>Moonlight 界面语言</span><select class="field"><option selected>自动</option><option>简体中文</option><option>English</option><option>日本語</option></select></label>
-              <label class="setting-row"><span>Moonlight 主界面窗口模式</span><select class="field"><option selected>窗口</option><option>最大化</option><option>全屏</option></select></label>
-            </section>
-            <section class="panel stream-section" aria-labelledby="aurora-stream-group-stream-experience">
-              <div class="group-head"><h3 id="aurora-stream-group-stream-experience">串流体验</h3></div>
-              <label class="setting-row"><span>显示连接质量警告</span><input class="switch" type="checkbox" role="switch" checked></label>
-              <label class="setting-row"><span>启用 Discord Rich Presence</span><input class="switch" type="checkbox" role="switch" checked></label>
-              <label class="setting-row"><span>串流时保持屏幕开启</span><input class="switch" type="checkbox" role="switch" checked></label>
+            <section class="panel stream-section" aria-labelledby="aurora-power">
+              <div class="group-head"><h3 id="aurora-power">电源</h3></div>
+              <label class="setting-row"><span>防止电脑自动休眠</span>
+                <select class="field" data-general="sleep">
+                  <option value="System" selected>关闭</option>
+                  <option value="OnAc">仅接通电源时</option>
+                  <option value="Always">始终</option>
+                </select>
+              </label>
             </section>
           </div>
           <div class="stream-settings-list" role="tabpanel" id="aurora-panel-input" aria-labelledby="aurora-tab-input" hidden>
             <section class="panel stream-section" aria-labelledby="aurora-stream-input">
-              <div class="group-head"><h3 id="aurora-stream-input">键盘、鼠标与触屏</h3></div>
-              <label class="setting-row"><span>为远程桌面优化鼠标</span><input class="switch" type="checkbox" role="switch"></label>
-              <div class="setting-row">
-                <label for="aurora-stream-shortcuts">捕获系统快捷键</label>
-                <div class="shortcut-controls">
-                  <select class="field" aria-label="系统快捷键捕获范围" data-shortcut-scope disabled><option selected>仅全屏时</option><option>始终</option></select>
-                  <input id="aurora-stream-shortcuts" class="switch" type="checkbox" role="switch">
-                </div>
-              </div>
-              <label class="setting-row"><span>将触摸屏用作虚拟触控板</span><input class="switch" type="checkbox" role="switch"></label>
-              <label class="setting-row"><span>交换鼠标左右键</span><input class="switch" type="checkbox" role="switch"></label>
-              <label class="setting-row"><span>反转鼠标滚动方向</span><input class="switch" type="checkbox" role="switch"></label>
-            </section>
-            <section class="panel stream-section" aria-labelledby="aurora-stream-gamepad">
-              <div class="group-head"><h3 id="aurora-stream-gamepad">手柄</h3></div>
-              <label class="setting-row"><span>交换手柄的 A/B 和 X/Y 键</span><input class="switch" type="checkbox" role="switch"></label>
-              <label class="setting-row"><span>保持 1 号手柄连接</span><input class="switch" type="checkbox" role="switch"></label>
-              <label class="setting-row"><span>按住手柄 Start 键控制鼠标</span><input class="switch" type="checkbox" role="switch" checked></label>
-              <label class="setting-row"><span>Moonlight 在后台时接收手柄输入</span><input class="switch" type="checkbox" role="switch"></label>
-            </section>
-          </div>
-          <div class="stream-settings-list" role="tabpanel" id="aurora-panel-advanced" aria-labelledby="aurora-tab-advanced" hidden>
-            <section class="panel stream-section" aria-labelledby="aurora-stream-advanced">
-              <div class="group-head"><h3 id="aurora-stream-advanced">视频与性能</h3></div>
-              <label class="setting-row"><span>串流时显示性能统计</span><input class="switch" type="checkbox" role="switch"></label>
-            </section>
-            <section class="panel stream-section" aria-labelledby="aurora-stream-group-network">
-              <div class="group-head"><h3 id="aurora-stream-group-network">网络</h3></div>
-              <label class="setting-row"><span>自动发现局域网电脑</span><input class="switch" type="checkbox" role="switch" checked></label>
-              <label class="setting-row"><span>自动检测连接是否受阻</span><input class="switch" type="checkbox" role="switch" checked></label>
-            </section>
-            <section class="panel stream-section" aria-labelledby="aurora-stream-target">
-              <div class="group-head"><h3 id="aurora-stream-target">目标电脑</h3></div>
-              <label class="setting-row"><span>为串流优化目标电脑上的游戏设置</span><input class="switch" type="checkbox" role="switch" checked></label>
-              <label class="setting-row"><span>串流结束后退出目标电脑上的应用</span><input class="switch" type="checkbox" role="switch"></label>
+              <div class="group-head"><h3 id="aurora-stream-input">键盘</h3></div>
+              <label class="setting-row"><span>发送系统快捷键到被控端</span>
+                <select class="field" data-shortcut-scope data-general="capture-system-keys">
+                  <option value="always" selected>始终</option>
+                  <option value="fullscreen">仅全屏时</option>
+                  <option value="never">从不</option>
+                </select>
+              </label>
             </section>
           </div>
         </section>

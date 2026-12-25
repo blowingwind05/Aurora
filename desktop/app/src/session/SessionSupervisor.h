@@ -151,6 +151,7 @@ public:
     bool sendUnlockWake();
     bool sendUnlockInput(const QByteArray &passwordUtf8, UnlockInputMode mode = UnlockInputMode::Generic);
     quint16 companionPort() const;
+    void setSystemKeyMode(const QString &mode);
     void publishCompanionState(const QVariantMap &state);
     const Stream::Route &activeRoute() const { return resolved_; }
     bool canChangeRoute() const;

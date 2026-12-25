@@ -34,7 +34,7 @@ inline QString releaseBase(bool cnb)
                : "https://github.com/blowingwind05/Aurora/releases/download/";
 }
 
-using Report = std::function<void(const char *, const char *, const char *, qint64, const char *)>;
+using Report = std::function<void(const char *, const char *, const char *, qint64, const char *, qint64)>;
 inline const char *source(bool cnb) { return cnb ? "cnb" : "github"; }
 inline const char *stage(bool delta) { return delta ? "delta" : "full"; }
 
@@ -157,7 +157,7 @@ class FeedSelection final : public QObject {
         }
         if (report)
             report("manifest", url.isEmpty() ? "none" : source(url.startsWith("https://cnb.cool/")),
-                   url.isEmpty() ? "failed" : "selected", clock.elapsed(), url.isEmpty() ? "unavailable" : "valid");
+                   url.isEmpty() ? "failed" : "selected", clock.elapsed(), url.isEmpty() ? "unavailable" : "valid", -1);
         callback(url);
     }
 
@@ -230,6 +230,7 @@ struct DownloadPlan {
     bool firstCNB = false;
     bool retrying = false;
     bool pending = false;
+    QElapsedTimer total; // Spans Sparkle fallback and the approved retry, excluding the offer dialog.
 
     bool cnb() const { return active && offered.delta && !active.delta ? !firstCNB : firstCNB; }
 
@@ -241,6 +242,7 @@ struct DownloadPlan {
                               active.path.section('/', 0, 0) == next.path.section('/', 0, 0);
         if (!fallback && (next.path != offered.path || next.length != offered.length))
             return false;
+        if (!total.isValid()) total.start();
         active = next;
         return true;
     }
@@ -296,7 +298,7 @@ class PackageRace final : public QObject {
         if (!reason)
             return;
         if (report)
-            report(stage(target.delta), source(cnb), "selected", clock.elapsed(), reason);
+            report(stage(target.delta), source(cnb), "selected", clock.elapsed(), reason, -1);
         callback(cnb);
     }
 
@@ -346,7 +348,7 @@ public:
                     return;
                 if (report)
                     report(stage(target.delta), source(cnb), "rejected", clock.elapsed(),
-                           reply->error() != QNetworkReply::NoError ? "network" : valid ? "short" : "response");
+                           reply->error() != QNetworkReply::NoError ? "network" : valid ? "short" : "response", -1);
                 pending.removeOne(reply);
                 reply->disconnect(this);
                 if (!ended && !reply->isFinished())

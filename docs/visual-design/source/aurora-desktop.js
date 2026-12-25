@@ -23,8 +23,6 @@
     const commonSettings = hostSettings.querySelector(".settings");
     commonSettings.setAttribute("data-host-settings", "");
     hostSettings.replaceWith(commonSettings);
-    find('[data-session-mode] option[value="fullscreen"]').textContent = "全屏";
-    find('[data-session-mode] option[value="borderless"]').textContent = "无边框窗口（推荐）";
     find('[data-window-close-mode] option[value="resident"]').textContent = "隐藏到菜单栏";
     if (macBuiltInPreview) {
       find('[data-provider-mode] option[value="system"]').remove();
@@ -640,23 +638,6 @@
     });
   });
 
-  const bitrate = find("#aurora-unified-bitrate");
-  const bitrateValue = find(".bitrate-control output");
-  bitrate.addEventListener("input", () => {
-    const value = `${bitrate.value} Mbps`;
-    bitrateValue.value = value;
-    bitrate.setAttribute("aria-valuetext", value);
-  });
-  const vsync = find("[data-vsync]");
-  const framePacing = find("[data-frame-pacing]");
-  vsync.addEventListener("change", () => {
-    framePacing.disabled = !vsync.checked;
-    if (!vsync.checked) framePacing.checked = false;
-  });
-  const shortcuts = find("#aurora-stream-shortcuts");
-  const shortcutScope = find("[data-shortcut-scope]");
-  shortcuts.addEventListener("change", () => { shortcutScope.disabled = !shortcuts.checked; });
-
   const refreshActions = {
     device: {
       label: "正在刷新设备列表",
@@ -721,7 +702,7 @@
     sessionPicture.hidden = true;
     find("[data-session-metrics]").hidden = true;
     sessionStats?.setAttribute("aria-pressed", "false");
-    displaySessionFullscreen(find("[data-session-mode]").value === "fullscreen");
+    displaySessionFullscreen(false);
     session.hidden = false;
     fullSession.focus({preventScroll:true});
     sessionTimer = setTimeout(() => {
@@ -914,28 +895,28 @@ document.querySelector('[data-export-logs]').addEventListener('click', () => {
     }, 550);
   });
 
-  const topBarSetting = find("[data-fullscreen-top-bar]");
-  if (topBarSetting) {
-    fullScreenTopBarPreference.subscribe(enabled => { topBarSetting.checked = enabled; });
-    topBarSetting.addEventListener("change", () => fullScreenTopBarPreference.set(topBarSetting.checked));
+  for (const [selector, preference] of [
+    ["[data-fullscreen-top-bar]", fullScreenTopBarPreference],
+    ["[data-fullscreen-orb]", fullScreenOrbPreference],
+  ]) {
+    const setting = find(selector);
+    preference.subscribe(enabled => { setting.checked = enabled; });
+    setting.addEventListener("change", () => preference.set(setting.checked));
   }
 
-  find("[data-reset-settings]").addEventListener("click", () => {
-    for (const control of collect('[data-screen="settings"] :is(input,select)')) {
-      if (control instanceof HTMLSelectElement) {
-        control.selectedIndex = Math.max(0, [...control.options].findIndex((option) => option.defaultSelected));
-      } else if (control.type === "checkbox") control.checked = control.defaultChecked;
-      else control.value = control.defaultValue;
-    }
-    if (topBarSetting) fullScreenTopBarPreference.set(topBarSetting.checked);
-    bitrate.dispatchEvent(new Event("input"));
-    framePacing.disabled = !vsync.checked;
-    shortcutScope.disabled = !shortcuts.checked;
-    const feedback = find("[data-settings-reset-notice]");
-    clearTimeout(feedbackTimers.get(feedback));
-    feedback.textContent = "已恢复默认设置";
-    feedbackTimers.set(feedback, setTimeout(() => { feedback.textContent = ""; }, refreshNoticeMs));
-  });
+  // The preview stores the controller preference once, independently of the remote device.
+  for (const control of collect("[data-general]")) {
+    const key = "aurora.preview." + root.dataset.providerPlatform + "." + control.dataset.general;
+    const toggle = control.type === "checkbox";
+    try {
+      const saved = localStorage.getItem(key);
+      if (toggle) control.checked = saved === "true";
+      else if (Array.from(control.options).some(option => option.value === saved)) control.value = saved;
+    } catch { /* Storage is optional for local previews. */ }
+    control.addEventListener("change", () => {
+      try { localStorage.setItem(key, toggle ? String(control.checked) : control.value); } catch {}
+    });
+  }
 
   const hostSetupPanel = find("[data-project-host-setup]");
   const hostDetailsPanel = find("[data-host-settings]");
@@ -1331,6 +1312,13 @@ document.querySelector('[data-export-logs]').addEventListener('click', () => {
       else if (command === "open" && !accountConfirm.hidden) find("[data-account-cancel]").focus({preventScroll:true});
       else if (command === "open") find(".side [aria-current=page]").focus({preventScroll:true});
     });
+  }
+
+  if (scene === "window" && scenario.get("page") === "settings") {
+    navigate("settings");
+    activateStreamTab(scenario.get("tab") === "input" ? 1 : 0);
+    find(".icon-sheet")?.remove();
+    document.activeElement?.blur();
   }
 
   if (globalThis.Tweak) {

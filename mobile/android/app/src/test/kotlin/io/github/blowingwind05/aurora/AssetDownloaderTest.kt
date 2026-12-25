@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.update
 
+import io.github.blowingwind05.aurora.diagnostics.TraceArchive
+import io.github.blowingwind05.aurora.diagnostics.TraceFields
 import io.github.blowingwind05.aurora.network.AuroraUpdateChecker
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
@@ -86,20 +88,46 @@ class AssetDownloaderTest {
         val consumed = java.io.ByteArrayOutputStream()
         val transfer = ApkTransfer(size.toLong(), hash)
         val offsets = mutableListOf<Long>()
-        runBlocking {
-            val downloader = AssetDownloader(client, if (awaitTimeout) 100 else 2000)
-            if (patch) {
-                withVerifiedPatch(temp.root, release, {}, {}, downloader::fetch) { consumed.write(it.readBytes()) }
-            } else {
-                downloader.fetch(release, {}) { input ->
-                    assertTrue(calls.first { it.request().url.host == "github.com" }.isCanceled())
-                    offsets.add(input.resumeOffset)
-                    if (input.resumeOffset == 0L) consumed.reset()
-                    transfer.copy(input, consumed, {}) {}
+        val events = mutableListOf<String>()
+        try {
+            runBlocking {
+                val downloader = AssetDownloader(client, if (awaitTimeout) 100 else 2000) { step, fields ->
+                    events += step + TraceFields.encode(fields)
+                }
+                if (patch) {
+                    withVerifiedPatch(temp.root, release, {}, {}, downloader::fetch) { consumed.write(it.readBytes()) }
+                } else {
+                    downloader.fetch(release, {}) { input ->
+                        assertTrue(calls.first { it.request().url.host == "github.com" }.isCanceled())
+                        offsets.add(input.resumeOffset)
+                        if (input.resumeOffset == 0L) consumed.reset()
+                        transfer.copy(input, consumed, {}) {}
+                    }
                 }
             }
+        } catch (error: InvalidApk) {
+            assertFalse(events.any { it.startsWith("downloaded") })
+            assertTrue(events.last().contains("source=github"))
+            throw error
         }
+        val exported = java.io.ByteArrayOutputStream()
+        val archive = TraceArchive(temp.root)
+        archive.append(events.map { "update.$it" })
+        archive.export(exported, "")
+        archive.clear()
+        val done = exported.toString("UTF-8").lineSequence()
+            .single { it.startsWith("update.downloaded ") }.removePrefix("update.")
+        val kind = if (patch) "patch" else "apk"
+        val winner = if (failWinner) "github" else "cnb"
+        assertTrue(done.startsWith("downloaded asset=$kind source=$winner bytes=$size "))
+        val total = done.substringAfter(" ms=").substringBefore(" ").toLong()
+        assertTrue(done.substringAfter(" attemptMs=").substringBefore(" ").toLong() in 0..total)
+        assertFalse(events.any { it.contains("https") || it.contains("unknown") })
         if (failWinner) {
+            val cause = if (cleanEof) "EOFException" else "IOException"
+            assertTrue(events.single { it.startsWith("switch ") }
+                .contains("from=cnb to=github offset=65536 cause=$cause ms="))
+            assertTrue(done.endsWith("requestedOffset=65536 offset=" + if (range == null) 0 else 65536))
             assertEquals("bytes=65536-", calls.last().request().header("Range"))
             if (!patch) assertEquals(listOf(0L, if (range == null) 0L else 65536L), offsets)
         }

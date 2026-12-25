@@ -398,6 +398,14 @@ void deviceVideoSettings(const QString &directory)
     const auto sameDevice = StreamPreferences::forDevice(directory, "tailnet", 25, "host-a");
     const auto anotherOwner = StreamPreferences::forDevice(directory, "tailnet", 26, "host-a");
     const auto anotherTailnet = StreamPreferences::forDevice(directory, "other-tailnet", 25, "host-a");
+    CHECK(global.read().value("capture-system-keys") == "always");
+    for (const auto *mode : {"never", "fullscreen", "always"}) {
+        CHECK(global.set("capture-system-keys", mode));
+        const auto restored = StreamPreferences(directory).read().withHostOverrides({{"capture-system-keys", "fullscreen"}});
+        CHECK(restored.launchOptions().value("capture-system-keys").toString() == mode);
+    }
+    CHECK(!global.set("capture-system-keys", "sometimes"));
+    CHECK(global.read().value("capture-system-keys") == "always");
     CHECK(global.set("bitrate", "25000"));
     CHECK(first.applySessionControlChange({"bitrate", "16000"}) == SessionControlSaveResult::Saved);
     CHECK(first.applySessionControlChange({"hdr", "on"}) == SessionControlSaveResult::Saved);

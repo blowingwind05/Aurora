@@ -336,6 +336,16 @@ void SessionSupervisor::launchPlayback()
     launchWorker(*command.command, false, embed);
 }
 
+void SessionSupervisor::setSystemKeyMode(const QString &mode)
+{
+    if (mode != "always" && mode != "fullscreen" && mode != "never") return;
+    view_.launchOptions.insert("capture-system-keys", mode);
+    if (!probing_ && worker_ && worker_->state() != QProcess::NotRunning &&
+        phase_ != Phase::Stopping && phase_ != Phase::Idle) {
+        worker_->write(QByteArray(StreamSession::SystemKeys) + mode.toLatin1() + '\n');
+    }
+}
+
 void SessionSupervisor::publishCompanionState(const QVariantMap &state)
 {
     const bool adaptive = state.value("adaptiveBitrateEnabled", true).toBool();

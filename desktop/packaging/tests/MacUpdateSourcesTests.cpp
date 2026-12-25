@@ -108,7 +108,7 @@ int main(int argc, char **argv)
                 QEventLoop loop;
                 bool passed = false;
                 new PackageRace(network, item, [&](bool) { loop.quit(); }, 15000,
-                                [&](auto stage, auto source, auto event, qint64 ms, auto reason) {
+                                [&](auto stage, auto source, auto event, qint64 ms, auto reason, qint64) {
                     qInfo() << arch << stage << source << event << ms << reason;
                     if (!qstrcmp(reason, "range"))
                         passed = true;
@@ -175,7 +175,10 @@ int main(int argc, char **argv)
                 DownloadPlan plan;
                 plan.offered = offered;
                 plan.firstCNB = first;
+                assert(!plan.total.isValid());
                 assert(plan.begin(offered) && plan.cnb() == first);
+                assert(plan.total.isValid());
+                const auto started = plan.total;
                 if (offered.delta) {
                     assert(!plan.failed(patch, true, true));
                     assert(plan.begin(full) && plan.cnb() != first);
@@ -187,6 +190,7 @@ int main(int argc, char **argv)
                 assert(plan.failed(full, true, true) && plan.retry());
                 assert(plan.begin(offered) && plan.cnb() != first);
                 assert(plan.begin(full) && plan.cnb() != previous);
+                assert(plan.total == started);
                 assert(!plan.failed(full, true, true) && !plan.retry());
             }
         }
@@ -207,7 +211,8 @@ int main(int argc, char **argv)
                 ++calls;
                 assert(winner == expected);
                 loop.quit();
-            }, 100, [&](auto kind, auto origin, auto event, qint64 ms, auto reason) {
+            }, 100, [&](auto kind, auto origin, auto event, qint64 ms, auto reason, qint64 totalMs) {
+                assert(totalMs == -1);
                 assert(!qstrcmp(kind, stage(target.delta)) && ms >= 0 && reason);
                 if (!qstrcmp(event, "selected")) {
                     assert(!qstrcmp(origin, source(expected)));

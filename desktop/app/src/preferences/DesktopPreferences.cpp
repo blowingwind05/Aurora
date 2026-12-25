@@ -281,7 +281,8 @@ StreamPreferenceSnapshot StreamPreferenceSnapshot::withHostOverrides(const QMap<
 {
     auto snapshot = *this;
     for (auto entry = hostOverrides.cbegin(); entry != hostOverrides.cend(); ++entry) {
-        if (validStreamValue(entry.key(), entry.value()))
+        // Keyboard routing belongs to this controller, even with an older per-device profile.
+        if (entry.key() != QLatin1String("capture-system-keys") && validStreamValue(entry.key(), entry.value()))
             snapshot.overrides.insert(entry.key(), entry.value());
     }
     return snapshot;

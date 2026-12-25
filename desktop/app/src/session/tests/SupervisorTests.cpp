@@ -592,13 +592,20 @@ void SupervisorTests::macFloatingBallPreference()
     QCOMPARE(settings.first(), QVariantList({QString("fullscreen-floating-ball"), QString("off")}));
     QCOMPARE(settings.last(), QVariantList({QString("fullscreen-top-bar-reveal"), QString("off")}));
 
+    session.setSystemKeyMode("never");
+    session.setSystemKeyMode("bad\nvalue");
+    session.setSystemKeyMode("fullscreen");
+    session.setSystemKeyMode("always");
     const auto feedback = QStringLiteral("无法保存悬浮球设置。");
     session.publishCompanionState({{"fullScreenFloatingBall", false}, {"floatingBallFeedback", feedback},
         {"fullScreenTopBarReveal", false}, {"topBarRevealFeedback", "error"},
         {"autoUnlockMessage", QString(40, QChar(0x4e00))}, {"clipboardSyncMessage", QString(40, QChar(1))}});
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
     const auto records = Fixture::records(fixture.videoLog);
-    QCOMPARE(records.size(), 2);
+    QCOMPARE(records.size(), 5);
+    QCOMPARE(records.at(1), QByteArray("aurora-system-keys/1 never"));
+    QCOMPARE(records.at(2), QByteArray("aurora-system-keys/1 fullscreen"));
+    QCOMPARE(records.at(3), QByteArray("aurora-system-keys/1 always"));
     const auto initial = QJsonDocument::fromJson(records.first()).object();
     QCOMPARE(initial.value("fullScreenFloatingBall"), QJsonValue(true));
     QCOMPARE(initial.value("fullScreenTopBarReveal"), QJsonValue(true));

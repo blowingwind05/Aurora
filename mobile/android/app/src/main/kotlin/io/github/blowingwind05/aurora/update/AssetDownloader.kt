@@ -25,7 +25,8 @@ private class InterruptedDownload(val position: Long, val failure: IOException) 
 
 internal class DownloadInput(input: InputStream, val offset: Long, private val size: Long) :
     java.io.FilterInputStream(input) {
-    private var position = offset
+    var position = offset
+        private set
 
     private inline fun readCount(block: () -> Int): Int {
         try {
@@ -51,14 +52,20 @@ internal class AssetDownloader(
     client: OkHttpClient = AuroraUpdateChecker.updateClient(apk = true)
         .connectTimeout(4, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build(),
     private val firstByteMs: Long = 2000,
+    private val trace: (String, Array<out Pair<String, Any?>>) -> Unit =
+        { step, fields -> TraceLog.event("update", step, *fields) },
 ) {
+    private fun log(step: String, vararg fields: Pair<String, Any?>) = trace(step, fields)
+
     private val cnb = client
     private val github = client.newBuilder().readTimeout(4, TimeUnit.SECONDS).build()
     private val calls = ConcurrentHashMap.newKeySet<Call>()
 
     fun cancel() = calls.forEach { it.cancel() }
 
-    private data class Candidate(val call: Call, val response: Response? = null, val error: IOException? = null)
+    private data class Candidate(
+        val call: Call, val response: Response? = null, val error: IOException? = null, val status: Int? = null,
+    )
 
     suspend fun fetch(release: ReleaseInfo, active: () -> Unit, consume: (InputStream) -> Unit) {
         val size = release.patch?.size ?: release.size
@@ -68,19 +75,35 @@ internal class AssetDownloader(
         var selected: String? = null
         suspend fun attempt(sources: List<String>, offset: Long) {
             val begin = TraceLog.now()
-            race(sources, size, offset, active) { url, response ->
+            var acceptedOffset = 0L
+            race(sources, size, offset, active, asset) { url, response ->
                 selected = url
                 val resume = response.code == 206
                 val input = DownloadInput(requireNotNull(response.body).byteStream(), if (resume) offset else 0, size)
-                TraceLog.event("update", "selected", "asset" to asset, "source" to sourceName(url),
+                acceptedOffset = input.offset
+                log("selected", "asset" to asset, "source" to sourceName(url),
                     "ms" to TraceLog.now() - begin, "status" to response.code, "offset" to input.offset,
                     "mode" to when {
                         resume -> "resume"
                         offset > 0 -> "restart"
                         else -> "race"
                     })
-                consume(input)
+                try {
+                    consume(input)
+                } catch (error: IOException) {
+                    val interrupted = error as? InterruptedDownload
+                    if (interrupted == null || sources.size == 1 || error.suppressed.isNotEmpty()) {
+                        log("failed", "asset" to asset, "source" to sourceName(url),
+                            "error" to (interrupted?.failure ?: error).javaClass.simpleName,
+                            "offset" to input.position, "ms" to TraceLog.now() - start)
+                    }
+                    throw error
+                }
             }
+            val end = TraceLog.now()
+            log("downloaded", "asset" to asset, "source" to sourceName(requireNotNull(selected)),
+                "bytes" to size, "ms" to end - start, "attemptMs" to end - begin,
+                "requestedOffset" to offset, "offset" to acceptedOffset)
         }
         try {
             attempt(urls, 0)
@@ -88,19 +111,17 @@ internal class AssetDownloader(
             active()
             if (error.suppressed.isNotEmpty()) throw error
             val other = urls.single { it != selected }
-            TraceLog.event("update", "switch", "asset" to asset, "from" to sourceName(requireNotNull(selected)),
+            log("switch", "asset" to asset, "from" to sourceName(requireNotNull(selected)),
                 "to" to sourceName(other), "offset" to error.position, "cause" to error.failure.javaClass.simpleName,
                 "ms" to TraceLog.now() - start)
             attempt(listOf(other), error.position)
         }
-        TraceLog.event("update", "downloaded", "asset" to asset, "source" to sourceName(requireNotNull(selected)),
-            "bytes" to size, "ms" to TraceLog.now() - start)
     }
 
     private fun sourceName(url: String) = if (url.startsWith(AuroraUpdateChecker.GITHUB_DOWNLOAD)) "github" else "cnb"
 
     private suspend fun race(
-        urls: List<String>, size: Long, offset: Long, active: () -> Unit, consume: (String, Response) -> Unit,
+        urls: List<String>, size: Long, offset: Long, active: () -> Unit, asset: String, consume: (String, Response) -> Unit,
     ) = coroutineScope {
         val started = TraceLog.now()
         val results = Channel<Candidate>(Channel.UNLIMITED, onUndeliveredElement = { it.response?.close() })
@@ -158,7 +179,7 @@ internal class AssetDownloader(
                             if (results.trySend(Candidate(call, response)).isFailure) response.close()
                         } catch (e: IOException) {
                             response.close()
-                            onFailure(call, e)
+                            results.trySend(Candidate(call, error = e, status = response.code))
                         }
                     }
                 })
@@ -172,9 +193,9 @@ internal class AssetDownloader(
                 }
                 if (result.error != null) {
                     active()
-                    TraceLog.event("update", "candidateRejected",
+                    log("candidateRejected", "asset" to asset,
                         "source" to sourceName(result.call.request().url.toString()),
-                        "cause" to result.error.javaClass.simpleName, "offset" to offset,
+                        "cause" to result.error.javaClass.simpleName, "status" to result.status, "offset" to offset,
                         "ms" to TraceLog.now() - started)
                     if (remaining.isEmpty()) throw result.error
                     continue

@@ -1768,12 +1768,21 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
     QString closeFeedback;
     QString startupFeedback;
     QString sleepFeedback;
+    QString captureSystemKeysFeedback;
     QString floatingBallFeedback;
     QString fullScreenTopBarRevealFeedback;
     QString adaptiveFeedback;
     if (action == QLatin1String("set-close-to-tray")) {
         if (!trayAvailable || !value.isBool() || !preferences.setCloseToTray(value.toBool()))
             closeFeedback = tr("无法更改关闭窗口的设置。");
+    } else if (action == QLatin1String("set-capture-system-keys")) {
+        const auto mode = value.toString();
+        if (!streamPreferences.set("capture-system-keys", mode)) {
+            captureSystemKeysFeedback = tr("无法保存系统快捷键设置。");
+        } else if (connection && connection->launched && sessionSupervisor) {
+            connection->playbackPreferences.overrides.insert("capture-system-keys", mode);
+            sessionSupervisor->setSystemKeyMode(mode);
+        }
     } else if (action == QLatin1String("set-fullscreen-floating-ball")) {
         if (!value.isBool() || !preferences.setFullScreenFloatingBall(value.toBool()))
             floatingBallFeedback = tr("无法保存悬浮球设置。");
@@ -1828,6 +1837,8 @@ void NativeDesktop::refreshPreferences(const QJsonObject &request)
     snapshot.insert(QStringLiteral("generalSettings"), QVariantMap{
         {QStringLiteral("acknowledgedRequestId"), id},
         {QStringLiteral("closeToTray"), tray.isVisible()},
+        {QStringLiteral("captureSystemKeys"), streamPreferences.read().value("capture-system-keys")},
+        {QStringLiteral("captureSystemKeysFeedback"), captureSystemKeysFeedback},
         {QStringLiteral("fullScreenFloatingBall"), preferences.fullScreenFloatingBall()},
         {QStringLiteral("floatingBallFeedback"), floatingBallFeedback},
         {QStringLiteral("fullScreenTopBarReveal"), preferences.fullScreenTopBarReveal()},

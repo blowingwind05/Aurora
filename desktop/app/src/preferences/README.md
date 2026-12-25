@@ -42,8 +42,14 @@ wants a session-only change after a failed save can keep that value in memory.
 
 Take one snapshot for both launch outputs. Pass coordinator-owned per-host
 values to `withHostOverrides()`. Valid host values take precedence over
-persisted values. Invalid entries leave the base value in effect, and the
-merge takes place in memory.
+persisted values except for `capture-system-keys`, which belongs to the
+controller across all devices. Invalid entries leave the base value in effect.
+
+The Input tab stores `always` (default), `fullscreen` or `never`. Only the
+focused video surface can forward system shortcuts. During playback the
+launcher also sends `aurora-system-keys/1 <mode>` over the existing worker
+input channel. The player releases held keys before applying a different
+mode. Ordinary text input remains available in all three modes.
 
 ```cpp
 const auto playback = streamPreferences.read().withHostOverrides(hostOverrides);

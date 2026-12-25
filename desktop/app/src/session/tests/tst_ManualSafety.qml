@@ -7,11 +7,17 @@ Item {
     width: 760
     height: 520
 
+    Stream.StreamControlPreferences {
+        id: inputs
+        values: ({"mouse-buttons-swap": "off", "reverse-scroll-direction": "off"})
+        writable: true
+    }
     Stream.StreamSessionChrome {
         id: chrome
         anchors.fill: parent
         phase: Stream.StreamSessionChrome.Connected
         reduceMotion: true
+        preferences: inputs.settings
     }
     Stream.MacStreamControls { id: mac; visible: false }
     SignalSpy { id: winCalls; target: chrome; signalName: "sessionSafetyRequested" }
@@ -31,31 +37,24 @@ Item {
             chrome.visible = !data.cocoa
             mac.visible = data.cocoa
             function state(safety) {
-                if (data.cocoa) mac.controlState = {sessionSafety: safety}
+                if (data.cocoa) mac.controlState = {sessionSafety: safety, preferences: inputs.values,
+                                                    inputWritable: true, settingsWritable: true}
                 else chrome.sessionSafety = safety
             }
             state({})
             if (!data.cocoa) mouseClick(findChild(chrome, "controlCenter"))
             tryVerify(() => !!findChild(root, "controlPage:input"))
             mouseClick(findChild(root, "controlPage:input"))
-            const button = findChild(root, "sendCtrlAltDel")
-            verify(button && !button.visible)
-            state({sasAvailable: true, busy: true})
-            tryVerify(() => button.visible && !button.enabled)
-            compare(calls.count, 0)
-            state({sasAvailable: true})
-            tryVerify(() => button.enabled)
-            waitForRendering(button)
-            mouseClick(button)
-            compare(calls.count, 1)
-            compare(Array.from(calls.signalArguments[0]), ["sas", true])
-            const note = findChild(root, "sasMessage")
-            verify(!note.visible)
-            state({sasAvailable: true, sasMessage: "被控电脑的系统策略未允许发送 Ctrl+Alt+Del。"})
-            tryVerify(() => note.visible)
-            state({sasAvailable: false})
-            verify(!button.visible && !note.visible)
-            compare(calls.count, 1)
+            tryVerify(() => !!findChild(root, "clipboardSync"))
+            for (const safety of [{}, {sasAvailable: true, busy: true},
+                                  {sasAvailable: true, sasMessage: "发送失败"}, {sasAvailable: false}]) {
+                state(safety)
+                for (const name of ["clipboardSync", "swapMouseButtons", "reverseScroll"])
+                    verify(findChild(root, name).visible, name)
+                verify(!findChild(root, "sendCtrlAltDel"))
+                verify(!findChild(root, "sasMessage"))
+                compare(calls.count, 0)
+            }
             chrome.closePanel(false)
             mac.visible = false
         }

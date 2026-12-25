@@ -241,20 +241,21 @@ a:is(:hover, :focus-visible) { text-decoration-line: underline; text-decoration-
   #aurora-unified .field { width:min(48%,235px); min-width:0; min-height:30px; padding:4px 7px; border:1px solid #cdd7e6; border-radius:6px; color:var(--ink); background:#fff; font:inherit; }
   #aurora-unified .stream-settings { display:grid; grid-template-rows:auto auto minmax(0,1fr); block-size:calc(var(--shell-height) - 2 * var(--workspace-block-padding) - var(--workspace-edge-gap)); }
   #aurora-unified :is(.stream-settings,[data-screen="advanced"]) .page-head { margin-bottom:6px; }
-  #aurora-unified .stream-tabs { display:flex; flex-wrap:wrap; column-gap:clamp(6px,2.5cqi,24px); margin-bottom:11px; }
-  #aurora-unified .stream-tabs button { position:relative; min-width:40px; min-height:40px; padding:3px 6px 9px; border:0; border-radius:4px; background:transparent; color:var(--muted); font:inherit; font-size:15px; white-space:nowrap; }
+  #aurora-unified .stream-tabs { display:flex; flex-wrap:wrap; column-gap:16px; margin-bottom:11px; }
+  #aurora-unified .stream-tabs button { position:relative; min-width:40px; min-height:40px; padding:0 6px; border:0; border-radius:4px; background:transparent; color:var(--muted); font:inherit; font-size:15px; white-space:nowrap; }
   #aurora-unified .stream-tabs button:is(:hover,[aria-selected="true"],[aria-pressed="true"]) { color:var(--ink); }
   #aurora-unified .stream-tabs button:is([aria-selected="true"],[aria-pressed="true"]) { font-weight:650; }
   #aurora-unified .stream-tabs button:is([aria-selected="true"],[aria-pressed="true"])::after { content:""; position:absolute; inset-inline:0; bottom:2px; width:18px; height:3px; margin-inline:auto; border-radius:2px; background:var(--accent); }
   #aurora-unified .options-head { align-items:center; row-gap:6px; }
   #aurora-unified .options-head .field { margin-inline-start:auto; }
   #aurora-unified :is(.stream-settings-list,.about-content) { min-block-size:0; margin-inline-end:calc(-1 * var(--workspace-inline-padding)); padding-inline-end:max(0px,calc(var(--workspace-inline-padding) - 8px)); overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; scrollbar-width:thin; scrollbar-color:#a1aec2 #f2f5f9; }
-  #aurora-unified .stream-section { padding-block:4px; }
+  #aurora-unified .stream-section { padding-block:0; }
+  #aurora-unified .stream-section .field { width:min(50%,235px); min-height:34px; }
+  #aurora-unified .stream-section .setting-row { padding-block:4px; }
+  #aurora-unified .stream-section .group-head h3 { font-size:15px; }
+  #aurora-unified .stream-section [data-shortcut-scope] { width:clamp(108px, calc(100% - 158px), min(50%,235px)); flex-shrink:0; }
+  #aurora-unified .stream-section .setting-row > span { text-wrap:balance; }
   #aurora-unified .stream-section + .stream-section { margin-top:12px; }
-  #aurora-unified .bitrate-control, #aurora-unified .shortcut-controls { display:flex; align-items:center; gap:8px; width:min(48%,235px); }
-  #aurora-unified .shortcut-controls .field { width:100%; }
-  #aurora-unified .bitrate-control input { min-width:0; width:100%; margin:0; accent-color:var(--accent); }
-  #aurora-unified .bitrate-control output { flex:none; min-width:65px; text-align:right; font-variant-numeric:tabular-nums; }
   #aurora-unified .stream-settings-list .field:disabled { background:#f3f5f8; color:var(--muted); }
   #aurora-unified .stream-settings-list .switch:disabled { opacity:.55; }
   #aurora-unified .switch { position:relative; display:block; appearance:none; flex:none; width:32px; height:18px; border:1px solid #8e9bb0; border-radius:12px; background:#f0f3f7; margin:0; }
@@ -508,9 +509,6 @@ a:is(:hover, :focus-visible) { text-decoration-line: underline; text-decoration-
     #aurora-unified .about-link > span { grid-template-columns:minmax(0,1fr); gap:2px; }
   }
   #aurora-unified .status.account-pending { color:#835616; }
-  #aurora-unified .settings-tab-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0 8px; margin-block-end:11px; }
-  #aurora-unified .settings-tab-row .stream-tabs { margin-block-end:0; }
-  #aurora-unified .settings-tab-row > button { margin-inline-start:auto; }
   #aurora-unified [data-settings-reset-notice]:not(:empty) { font-size:12px; color:var(--muted); }
   #aurora-unified [data-host-settings] > .settings + .settings { margin-top:10px; }
   #aurora-unified .host-display-settings p { padding:0 14px 10px; color:var(--muted); font-size:12px; }

@@ -79,10 +79,7 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
                             SDL_HINT_OVERRIDE);
 #endif
 
-#if defined(AURORA_STREAM_RUNTIME) && defined(Q_OS_WIN32)
-    // Leave the task switcher with the local desktop.
-    SDL_SetHint("SDL_ALLOW_ALT_TAB_WHILE_GRABBED", "1");
-#else
+#if !defined(AURORA_STREAM_RUNTIME) || !defined(Q_OS_WIN32)
     SDL_SetHint("SDL_ALLOW_ALT_TAB_WHILE_GRABBED", "0");
 #endif
 
@@ -419,19 +416,32 @@ bool SdlInputHandler::systemKeysEnabled() const
 #endif
     return (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_FULLSCREEN) != 0;
 }
+
+void SdlInputHandler::setCaptureSystemKeysMode(StreamingPreferences::CaptureSysKeysMode mode)
+{
+    if (mode != m_CaptureSystemKeysMode) {
+        // Finish the old chord before the new policy can consume its key-ups.
+        raiseAllKeys();
+        m_CaptureSystemKeysMode = mode;
+    }
+    updateKeyboardGrabState();
+}
 #endif
 
 void SdlInputHandler::updateKeyboardGrabState()
 {
+#ifdef AURORA_STREAM_RUNTIME
+    if (!m_Window) return;
+    const bool captureSystem = isSystemKeyCaptureActive();
+    const bool shouldGrab = isCaptureActive() && captureSystem;
+    if (!captureSystem && (m_KeysDown.contains(0x5B) || m_KeysDown.contains(0x5C))) raiseAllKeys();
+#ifdef Q_OS_WIN32
+    SDL_SetHint("SDL_ALLOW_ALT_TAB_WHILE_GRABBED", shouldGrab ? "0" : "1");
+#endif
+#else
     if (m_CaptureSystemKeysMode == StreamingPreferences::CSK_OFF) {
         return;
     }
-
-#ifdef AURORA_STREAM_RUNTIME
-    if (!m_Window) return;
-    const bool shouldGrab = isCaptureActive() && systemKeysEnabled() && videoHasKeyboardFocus();
-    if (!isSystemKeyCaptureActive() && (m_KeysDown.contains(0x5B) || m_KeysDown.contains(0x5C))) raiseAllKeys();
-#else
     bool shouldGrab = isCaptureActive();
     Uint32 windowFlags = SDL_GetWindowFlags(m_Window);
     if (m_CaptureSystemKeysMode == StreamingPreferences::CSK_FULLSCREEN &&

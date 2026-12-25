@@ -110,6 +110,7 @@ private:
     DesktopLog *desktopLog = nullptr;
     SaveDialog saveDialog;
     Source sources[2]; // GitHub and CNB
+    QElapsedTimer downloadClock;
     int winner = -1;
     bool retryOther = false;
     QTimer periodic, idle;

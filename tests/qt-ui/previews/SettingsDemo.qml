@@ -20,6 +20,7 @@ AuroraMainWindow {
         property bool startupEnabled: true
         property bool startupAvailable: true
         property string sleepMode: "System"
+        property string captureSystemKeys: "always"
     }
 
     Component {
@@ -46,6 +47,11 @@ AuroraMainWindow {
                 shell.lastRequest = "sleep:" + mode
                 if (shell.acceptEdits)
                     preferences.sleepMode = mode
+            }
+            onCaptureSystemKeysRequested: function(mode) {
+                shell.lastRequest = "set-capture-system-keys:" + mode
+                if (shell.acceptEdits)
+                    preferences.captureSystemKeys = mode
             }
         }
     }

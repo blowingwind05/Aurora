@@ -35,4 +35,4 @@
 
 左键点按状态项恢复主窗口。右键、按住 Control 点按或用键盘激活状态项时打开菜单。打开后用 ↑ / ↓ 选择、Return 执行、Esc 关闭。Esc 关闭后焦点回到状态项。点击菜单外也可关闭。三项在未登录时仍可使用。浏览器原型用隐藏主窗口演示退出，可以点菜单栏图标重新打开。正式实现沿用系统状态项和原生菜单的可访问性，系统绘制实际的菜单外观。[Apple NSStatusItem](https://developer.apple.com/documentation/appkit/nsstatusitem) · [Apple 菜单栏指南](https://developer.apple.com/design/human-interface-guidelines/the-menu-bar)
 
-默认关闭主窗口时隐藏到菜单栏。用户可在「设置 → 界面 → 关闭窗口时」改为「退出极光」。普通窗口通过标题栏空白区域拖动。主窗口最大化或全屏时，外框四角为直角，工作区遵循[统一的圆角与边距](layout.md#窗口与导航)。
+默认关闭主窗口时隐藏到菜单栏。用户可在「设置 → 通用 → 关闭窗口时」改为「退出 Aurora」。普通窗口通过标题栏空白区域拖动。主窗口最大化或全屏时，外框四角为直角，工作区遵循[统一的圆角与边距](layout.md#窗口与导航)。

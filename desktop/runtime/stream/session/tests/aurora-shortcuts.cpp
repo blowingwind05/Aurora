@@ -28,11 +28,14 @@ static int sendTestKey(short key, char action, char mods)
 }
 #include "settings/mappingmanager.h"
 struct NoGamepadMappings { void applyMappings() {} };
+static bool grabbed = false;
+#define SDL_SetWindowKeyboardGrab(window, value) (grabbed = ((value) == SDL_TRUE))
 #define MappingManager NoGamepadMappings
 #define AuroraEmbeddedSession Surface
 #define LiSendKeyboardEvent sendTestKey
 #include "streaming/input/input.cpp"
 #include "streaming/input/keyboard.cpp"
+#undef SDL_SetWindowKeyboardGrab
 #undef LiSendKeyboardEvent
 #undef AuroraEmbeddedSession
 #undef MappingManager
@@ -119,7 +122,53 @@ int main(int argc, char** argv)
         key(SDL_SCANCODE_V,false,0);
         key(SDL_SCANCODE_C,false,0);
         CHECK(sent.size()==4);
-        std::printf("PASS %s -> --capture-system-keys %s, Ctrl/Alt/Meta, Tab, untagged, focus cleanup\n",
+
+        surface.fullscreen = false;
+        handler.setCaptureActive(true);
+        auto grabMatches = [&](bool expected) {
+            return grabbed == expected &&
+                SDL_GetHintBoolean("SDL_ALLOW_ALT_TAB_WHILE_GRABBED", SDL_FALSE) == (expected ? SDL_FALSE : SDL_TRUE) &&
+                SDL_GetHintBoolean(SDL_HINT_WINDOWS_NO_CLOSE_ON_ALT_F4, SDL_FALSE) == (expected ? SDL_TRUE : SDL_FALSE);
+        };
+        CHECK(grabMatches(always));
+        handler.setCaptureSystemKeysMode(StreamingPreferences::CSK_ALWAYS);
+        CHECK(grabMatches(true));
+        chord(SDL_SCANCODE_LGUI,SDL_SCANCODE_L,KMOD_LGUI);
+        CHECK(sent.size()==2 && sent.front().key==0x805b && sent.back().key==0x805b);
+        sent.clear();
+        key(SDL_SCANCODE_LALT,true,KMOD_LALT);
+        key(SDL_SCANCODE_TAB,true,KMOD_LALT);
+        handler.setCaptureSystemKeysMode(StreamingPreferences::CSK_ALWAYS);
+        CHECK(sent.size()==2);
+        handler.setCaptureSystemKeysMode(StreamingPreferences::CSK_FULLSCREEN);
+        CHECK(grabMatches(false));
+        CHECK(sent.size()==4 && sent[2].key==0x8009 && sent[2].action==KEY_ACTION_UP &&
+              sent[3].key==0x80a4 && sent[3].action==KEY_ACTION_UP);
+        key(SDL_SCANCODE_TAB,false,KMOD_LALT);
+        key(SDL_SCANCODE_LALT,false,0);
+        CHECK(sent.size()==4);
+        surface.fullscreen = true;
+        handler.updateKeyboardGrabState();
+        CHECK(grabMatches(true));
+        sent.clear();
+        key(SDL_SCANCODE_LGUI,true,KMOD_LGUI);
+        handler.setCaptureSystemKeysMode(StreamingPreferences::CSK_OFF);
+        CHECK(grabMatches(false));
+        key(SDL_SCANCODE_LGUI,false,0);
+        CHECK(sent.size()==2 && sent.back().key==0x805b && sent.back().action==KEY_ACTION_UP);
+        chord(SDL_SCANCODE_LALT,SDL_SCANCODE_TAB,KMOD_LALT);
+        CHECK(sent.size()==2);
+        surface.focused = false;
+        handler.setCaptureSystemKeysMode(StreamingPreferences::CSK_ALWAYS);
+        CHECK(grabMatches(false));
+        surface.focused = true;
+        handler.updateKeyboardGrabState();
+        CHECK(grabMatches(true));
+        chord(SDL_SCANCODE_LALT,SDL_SCANCODE_TAB,KMOD_LALT);
+        CHECK(sent.size()==4 && sent[1].key==0x8009);
+        handler.setCaptureActive(false);
+        CHECK(grabMatches(false));
+        std::printf("PASS %s -> --capture-system-keys %s, Ctrl/Alt/Meta, Tab, untagged, focus cleanup, live modes\n",
                     *option ? option : "default",expected);
     }
     SDL_DestroyWindow(video);

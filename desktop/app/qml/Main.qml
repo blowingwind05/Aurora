@@ -112,12 +112,14 @@ AuroraMainWindow {
             closeFeedback: preferences ? preferences.closeFeedback : ""
             startupFeedback: preferences ? preferences.startupFeedback : ""
             sleepFeedback: preferences ? preferences.sleepFeedback : ""
+            captureSystemKeysFeedback: preferences ? (preferences.captureSystemKeysFeedback || "") : ""
             floatingBallFeedback: preferences ? (preferences.floatingBallFeedback || "") : ""
             fullScreenTopBarRevealFeedback: preferences ? (preferences.fullScreenTopBarRevealFeedback || "") : ""
 
             onCloseToTrayRequested: function(enabled) { shell.requestPreference("set-close-to-tray", enabled) }
             onStartupEnabledRequested: function(enabled) { shell.requestPreference("set-startup-enabled", enabled) }
             onSleepModeRequested: function(mode) { shell.requestPreference("set-sleep-mode", mode) }
+            onCaptureSystemKeysRequested: function(mode) { shell.requestPreference("set-capture-system-keys", mode) }
             onFullScreenFloatingBallRequested: function(enabled) { shell.requestPreference("set-fullscreen-floating-ball", enabled) }
             onFullScreenTopBarRevealRequested: function(enabled) { shell.requestPreference("set-fullscreen-top-bar-reveal", enabled) }
         }

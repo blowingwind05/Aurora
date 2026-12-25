@@ -208,6 +208,7 @@ void AuroraMore::startChecks(const QByteArray &retryFullDigest, int initialDelay
 
 void AuroraMore::download(bool delta)
 {
+    downloadClock.start();
     usePatch = delta;
     progress = 0;
     emit updateChanged();
@@ -241,7 +242,7 @@ void AuroraMore::logSource(int i, const char *event, const char *reason)
     if (desktopLog)
         desktopLog->updateSource(checking() ? "manifest" : (usePatch ? "patch" : "setup"),
                                  i ? "cnb" : "github", event, sources[i].elapsed.elapsed(),
-                                 reason, checking() ? 0 : file.pos());
+                                 reason, checking() ? 0 : file.pos(), checking() ? -1 : downloadClock.elapsed());
 }
 
 void AuroraMore::sourceFailed(int i, const QString &message, const char *reason)
@@ -304,6 +305,7 @@ void AuroraMore::startRequest(int i, const QUrl &url)
         if (checking()) {
             if (reply->bytesAvailable() > responseLimit) sourceFailed(i, networkError);
         } else if (status && validateDownload(i) && !consumeDownload(i)) {
+            logSource(i, "failed", "write-or-size");
             failedDownload(QStringLiteral("更新文件大小不符或磁盘空间不足。"));
         }
     });
@@ -320,9 +322,12 @@ void AuroraMore::startRequest(int i, const QUrl &url)
         if (!validateDownload(i)) return;
         if (file.pos() + reply->bytesAvailable() != expected.size)
             return sourceFailed(i, failure, "size");
-        if (!consumeDownload(i) || !file.flush() || file.pos() != expected.size ||
-            hash.result().toHex() != expected.digest)
+        const bool written = consumeDownload(i) && file.flush() && file.pos() == expected.size;
+        if (!written || hash.result().toHex() != expected.digest) {
+            logSource(i, "failed", written ? "digest" : "write-or-size");
             return failedDownload(QStringLiteral("更新包下载或校验失败，请重试。"));
+        }
+        logSource(i, "downloaded", "verified");
         file.close();
         clearReply();
         progress = 101;

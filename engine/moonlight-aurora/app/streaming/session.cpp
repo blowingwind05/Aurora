@@ -2516,6 +2516,15 @@ void Session::execInternal()
         std::fflush(stdout);
     });
     const auto inputActive = [this] { return m_StreamConfig.requireEncryption && !m_TransportLost.load(); };
+    const auto applySystemKeys = [this](const QByteArray &frame) {
+        using Aurora::StreamSession::SystemKeys;
+        if (!frame.startsWith(SystemKeys)) return false;
+        const auto mode = frame.mid(sizeof(SystemKeys) - 1);
+        if (mode == "always") m_InputHandler->setCaptureSystemKeysMode(StreamingPreferences::CSK_ALWAYS);
+        else if (mode == "fullscreen") m_InputHandler->setCaptureSystemKeysMode(StreamingPreferences::CSK_FULLSCREEN);
+        else if (mode == "never") m_InputHandler->setCaptureSystemKeysMode(StreamingPreferences::CSK_OFF);
+        return true;
+    };
 #endif
     m_AuroraDisplayThread = SDL_ThreadID();
 #if defined(Q_OS_DARWIN)
@@ -2696,6 +2705,7 @@ void Session::execInternal()
             }
             for (ssize_t i = 0; i < count && routeSwitchInput.fd >= 0; ++i) {
                 unlockInput.feed(bytes[i], inputActive() && !waitingForAuroraVideo, [&](const QByteArray &frame) {
+                    if (applySystemKeys(frame)) return;
                     const auto line = frame + '\n';
                     if (line == SwitchRequest) {
                         SDL_Event request{};
@@ -2760,6 +2770,7 @@ void Session::execInternal()
                 };
                 for (DWORD index = 0; index < size; ++index) {
                     unlockInput.feed(bytes[index], inputActive() && embedded.videoRevealed(), [&](const QByteArray &frame) {
+                        if (applySystemKeys(frame)) return;
                         if (frame.startsWith(Aurora::StreamSession::PairedControlRequest)) {
                             runPairedControl(frame);
                         } else {

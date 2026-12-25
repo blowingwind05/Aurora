@@ -129,6 +129,7 @@ static MacUpdate::Package packageFor(id<AuroraSparkleItem> item, const QString &
     }
 
     hooks->approvedManifest = hooks->approvedItem = nil;
+    hooks->plan.total.invalidate();
     hooks->plan.offered = target;
     hooks->race = new MacUpdate::PackageRace(*hooks->network, target, [hooks](bool cnb) {
         hooks->plan.firstCNB = cnb;
@@ -176,18 +177,18 @@ static MacUpdate::Package packageFor(id<AuroraSparkleItem> item, const QString &
         return;
     // Sparkle falls back immediately, without another offer callback.
     if (plan.offered.delta && !next.delta)
-        report("full", MacUpdate::source(plan.cnb()), "switch", downloadClock.elapsed(), "delta-fallback");
+        report("full", MacUpdate::source(plan.cnb()), "switch", downloadClock.elapsed(), "delta-fallback", plan.total.elapsed());
     request.URL = [NSURL URLWithString:next.url(plan.cnb()).toNSString()];
     downloadClock.start();
     report(MacUpdate::stage(next.delta), MacUpdate::source(plan.cnb()), "download", 0,
-           plan.retrying ? "retry" : "sparkle");
+           plan.retrying ? "retry" : "sparkle", plan.total.elapsed());
 }
 
 - (void)updater:(id)updater didDownloadUpdate:(id)item
 {
     if (plan.active)
         report(MacUpdate::stage(plan.active.delta), MacUpdate::source(plan.cnb()), "downloaded",
-               downloadClock.elapsed(), "sparkle");
+               downloadClock.elapsed(), "sparkle", plan.total.elapsed());
 }
 
 - (void)updater:(id)updater failedToDownloadUpdate:(id<AuroraSparkleItem>)item error:(NSError *)error
@@ -203,7 +204,7 @@ static MacUpdate::Package packageFor(id<AuroraSparkleItem> item, const QString &
     plan.failed(packageFor(item, architecture), transport, approvedManifest != nil);
     if (plan.active)
         report(MacUpdate::stage(plan.active.delta), MacUpdate::source(plan.cnb()), "failed",
-               downloadClock.elapsed(), failureReason);
+               downloadClock.elapsed(), failureReason, plan.total.elapsed());
 }
 
 - (void)userDidCancelDownload:(id)updater
@@ -255,7 +256,7 @@ static MacUpdate::Package packageFor(id<AuroraSparkleItem> item, const QString &
     currentManifest = nil;
     if (plan.retry()) {
         report(MacUpdate::stage(plan.offered.delta), MacUpdate::source(plan.cnb()), "switch",
-               downloadClock.elapsed(), failureReason);
+               downloadClock.elapsed(), failureReason, plan.total.elapsed());
         // Sparkle has dismissed the failed session. Re-fetch the same feed,
         // retaining the original approval only for identical item metadata.
         [(id<AuroraSparkleUpdater>)updater checkForUpdates];
@@ -373,9 +374,9 @@ bool startMacUpdater(std::function<bool()> busy, std::function<void(QString, boo
         if (configured != MacUpdate::feed(arch, false))
             return false;
         hooks->report = [log](const char *stage, const char *source, const char *event,
-                              qint64 elapsed, const char *reason) {
+                              qint64 elapsed, const char *reason, qint64 totalMs) {
             if (log)
-                log->updateSource(stage, source, event, elapsed, reason, 0);
+                log->updateSource(stage, source, event, elapsed, reason, 0, totalMs);
         };
         hooks->architecture = arch;
         hooks->busy = std::move(busy);

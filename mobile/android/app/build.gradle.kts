@@ -35,8 +35,8 @@ android {
     minSdk = 26
     targetSdk = 37
     manifestPlaceholders["auroraLabel"] = "@string/app_name"
-    versionCode = 804
-    versionName = "0.8.4"
+    versionCode = 805
+    versionName = "0.8.5"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

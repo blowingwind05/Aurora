@@ -15,12 +15,15 @@ Item {
     property string closeFeedback: ""
     property string startupFeedback: ""
     property string sleepFeedback: ""
+    property string captureSystemKeysFeedback: ""
+    property bool inputSelected: false
     property string floatingBallFeedback: ""
     property string fullScreenTopBarRevealFeedback: ""
 
     signal closeToTrayRequested(bool enabled)
     signal startupEnabledRequested(bool enabled)
     signal sleepModeRequested(string mode)
+    signal captureSystemKeysRequested(string mode)
     signal fullScreenFloatingBallRequested(bool enabled)
     signal fullScreenTopBarRevealRequested(bool enabled)
 
@@ -33,6 +36,64 @@ Item {
     readonly property bool fullScreenFloatingBall: !preferences || preferences.fullScreenFloatingBall !== false
     readonly property bool fullScreenTopBarReveal: !preferences || preferences.fullScreenTopBarReveal !== false
     readonly property var sleepModes: ["System", "OnAc", "Always"]
+    readonly property var captureModes: ["always", "fullscreen", "never"]
+
+    function selectTab(input, reason) {
+        const tab = input ? inputTab : generalTab
+        tab.forceActiveFocus(reason)
+        if (inputSelected !== input) {
+            settingsScroll.cancelFlick()
+            settingsScroll.contentY = 0
+            inputSelected = input
+        }
+    }
+
+    component SettingsTab: T.Button {
+        id: tab
+        property bool input: false
+        readonly property bool selected: page.inputSelected === input
+        width: Math.max(40, implicitContentWidth + (page.compact ? 8 : 12))
+        height: 40
+        hoverEnabled: true
+        focusPolicy: selected ? Qt.StrongFocus : Qt.ClickFocus
+        Accessible.role: Accessible.PageTab
+        Accessible.selected: selected
+        onClicked: page.selectTab(input, Qt.MouseFocusReason)
+        Keys.onLeftPressed: page.selectTab(!input, Qt.TabFocusReason)
+        Keys.onRightPressed: page.selectTab(!input, Qt.TabFocusReason)
+        Keys.onPressed: function(event) {
+            if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+                page.selectTab(event.key === Qt.Key_End, Qt.TabFocusReason)
+                event.accepted = true
+            }
+        }
+
+        contentItem: Text {
+            text: tab.text
+            font.family: AuroraTheme.font
+            font.pixelSize: 15
+            font.weight: tab.selected ? AuroraTheme.headingWeight : Font.Normal
+            color: tab.selected || tab.hovered ? AuroraTheme.ink : AuroraTheme.muted
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 4
+            color: AuroraTheme.clear
+            border.width: tab.visualFocus ? 2 : 0
+            border.color: AuroraTheme.blue
+            Rectangle {
+                visible: tab.selected
+                width: 18
+                height: 3
+                radius: 2
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 2
+                color: AuroraTheme.blue
+            }
+        }
+    }
 
     function revealControl(control) {
         if (!control.activeFocus)
@@ -170,27 +231,20 @@ Item {
             Accessible.role: Accessible.Heading
         }
 
-        Item {
-            width: Math.max(40, tab.implicitWidth)
-            height: 40
-            Text {
-                id: tab
-                anchors.centerIn: parent
+        Row {
+            spacing: page.compact ? 5 : 16
+            Accessible.role: Accessible.PageTabList
+            Accessible.name: qsTr("设置板块")
+            SettingsTab {
+                id: generalTab
+                objectName: "generalTab"
                 text: qsTr("通用")
-                font.family: AuroraTheme.font
-                font.pixelSize: 15
-                font.weight: AuroraTheme.headingWeight
-                color: AuroraTheme.ink
-                Accessible.role: Accessible.Heading
             }
-            Rectangle {
-                width: 18
-                height: 3
-                radius: 2
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: 2
-                color: AuroraTheme.blue
+            SettingsTab {
+                id: inputTab
+                objectName: "inputTab"
+                input: true
+                text: qsTr("输入")
             }
         }
     }
@@ -225,6 +279,7 @@ Item {
             spacing: 12
 
             SettingsCard {
+                visible: !page.inputSelected
                 title: qsTr("Aurora 窗口")
 
                 SettingRow {
@@ -312,6 +367,7 @@ Item {
             }
 
             SettingsCard {
+                visible: !page.inputSelected
                 title: qsTr("电源")
 
                 SettingRow {
@@ -332,6 +388,34 @@ Item {
                     }
                 }
                 FieldNote { message: page.sleepFeedback }
+            }
+
+            SettingsCard {
+                visible: page.inputSelected
+                title: qsTr("键盘")
+
+                SettingRow {
+                    id: captureRow
+                    label: qsTr("发送系统快捷键到被控端")
+
+                    AuroraSettingChoice {
+                        id: capture
+                        objectName: "captureSystemKeysChoice"
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.preferredWidth: page.fieldWidth
+                        onActiveFocusChanged: page.revealControl(capture)
+                        Accessible.name: captureRow.label
+                        enabled: !page.updating && selectedIndex >= 0
+                        model: [qsTr("始终"), qsTr("仅全屏时"), qsTr("从不")]
+                        selectedIndex: page.preferences === null ? -1
+                            : page.captureModes.indexOf(page.preferences.captureSystemKeys || "always")
+                        onSelectionRequested: function(index) { page.captureSystemKeysRequested(page.captureModes[index]) }
+                    }
+                }
+                FieldNote {
+                    objectName: "captureSystemKeysFeedback"
+                    message: page.captureSystemKeysFeedback
+                }
             }
         }
     }

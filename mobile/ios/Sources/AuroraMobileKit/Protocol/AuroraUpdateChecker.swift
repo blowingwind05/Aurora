@@ -7,7 +7,7 @@ public enum AuroraUpdateChecker {
 
     public static let latestReleaseURL = "https://raw.githubusercontent.com/blowingwind05/Aurora/main/updates/latest.json"
     static let mirrorURL = "https://cnb.cool/Aurora_CNB/Aurora/-/git/raw/main/updates/latest.json"
-    public static let fallbackAppVersion = "0.8.4"
+    public static let fallbackAppVersion = "0.8.5"
     public static let responseLimit = 1024 * 1024
     public static let timeoutSeconds: TimeInterval = 8.0
 

@@ -20,7 +20,7 @@ Windows 全屏支持可拖动的悬浮球，控制中心与连接详情跟随球
 | 2 | 设置 | [Settings](assets/icons/fluent/ic_fluent_settings_16_regular.svg) | 恢复主窗口并直接打开左下「设置」对应的页面。 |
 | 3 | 退出 Aurora | [Dismiss](assets/icons/fluent/ic_fluent_dismiss_16_regular.svg) | 结束应用并移除托盘图标。 |
 
-左键点托盘图标恢复主窗口。进入通知区域后可用键盘打开快捷菜单，↑ / ↓ 切换命令，Enter 执行，Esc 收起。点击菜单外也能收起。默认关闭主窗口时最小化到托盘，可在「设置 → 界面 → 关闭窗口时」改为退出。三条菜单命令在 Tailscale 未登录时仍可使用。[Microsoft 任务栏文档](https://learn.microsoft.com/en-us/windows/win32/shell/taskbar)
+左键点托盘图标恢复主窗口。进入通知区域后可用键盘打开快捷菜单，↑ / ↓ 切换命令，Enter 执行，Esc 收起。点击菜单外也能收起。默认关闭主窗口时最小化到托盘，可在「设置 → 通用 → 关闭窗口时」改为退出。三条菜单命令在 Tailscale 未登录时仍可使用。[Microsoft 任务栏文档](https://learn.microsoft.com/en-us/windows/win32/shell/taskbar)
 
 浏览器原型默认展开菜单，方便直接检查外观。点菜单外关闭后可右键重开，也可聚焦托盘图标后按 Shift+F10。退出演示会隐藏主窗口，托盘入口保留以便重复预览。
 
