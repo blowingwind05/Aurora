@@ -413,6 +413,7 @@ object AuroraNative {
         val platform: String,
         val hosting: Boolean,
         val name: String,
+        val wallpaperRevision: String,
     )
 
     fun encodePresenceRequest(nonce16: ByteArray): ByteArray {
@@ -427,9 +428,10 @@ object AuroraNative {
         fallbackAddress: String,
     ): DecodedPresence? {
         val raw = nativeDecodePresenceReply(replyPacket, requestPacket, localUuid, fallbackAddress) ?: return null
-        val parts = raw.decodeToString().split('|', limit = 4)
-        if (parts.size != 4) return null
-        return DecodedPresence(parts[0], parts[1], parts[2] == "1", parts[3])
+        // Name is last because it can itself contain '|'.
+        val parts = raw.decodeToString().split('|', limit = 5)
+        if (parts.size != 5) return null
+        return DecodedPresence(parts[0], parts[1], parts[2] == "1", parts[4], parts[3])
     }
 
     external fun dialProofMessage(nonce: ByteArray): ByteArray?

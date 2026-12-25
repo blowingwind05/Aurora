@@ -73,14 +73,15 @@ private:
     void hostProvisionerFinished(bool success, bool cancelled, const QString &message);
     void finishHostProvisioning(const QString &message, HostProvisionFailure failure);
 #endif
-    void refreshHostWallpaper();
     void initializeDeviceWallpapers(const QString &runtime);
     QString cachedDeviceWallpaper(const Aurora::Discovery::Device &device) const;
     void refreshDeviceWallpapers();
+    void fetchFirstSessionWallpaper();
     void tryWallpaperRoute();
     void checkWallpaperRoute();
     void releaseWallpaperPreview();
     void finishWallpaperPreview(Aurora::Wallpaper::FetchResult result);
+    bool wallpaperEnabled() const;
     bool wallpaperRouteCurrent() const;
     void initializePairingHost();
     void refreshPairingHost(bool confirmed = false, bool retryDue = false);
@@ -297,15 +298,9 @@ private:
     HostProvisionFailure hostProvisionFailure = HostProvisionFailure::None;
 #endif
     std::unique_ptr<Aurora::Wallpaper::HostWallpaperUpdater> hostWallpaper;
-#ifdef Q_OS_WIN
-    QTimer serviceWallpaperPoll;
-    QString serviceWallpaperSession;
-#elif defined(Q_OS_MACOS)
-    QTimer hostWallpaperPoll;
-#endif
-    bool devicesForeground = false;
     std::unique_ptr<NativeDevicePresence> localPresence;
     QString hostSettingsSession;
+    QByteArray publishedWallpaperRevision;
     std::optional<Aurora::Host::SettingsSnapshot> hostSettings;
     QJsonObject hostSettingsReceipt;
     QString hostSettingsFeedback;
@@ -360,9 +355,11 @@ private:
         std::optional<aurora::tailscale::AccountIdentity> account;
         bool hosting = false;
         bool bindRelay = false;
+        QByteArray wallpaperRevision;
         bool operator==(const EmbeddedAdvertisement &other) const
         {
-            return account == other.account && hosting == other.hosting && bindRelay == other.bindRelay;
+            return account == other.account && hosting == other.hosting && bindRelay == other.bindRelay
+                && wallpaperRevision == other.wallpaperRevision;
         }
     };
     EmbeddedAdvertisement advertisedHost;
@@ -482,12 +479,16 @@ private:
         quint64 fetch = 0;
         std::shared_ptr<aurora::tailscale::StreamLease> relay;
         std::unique_ptr<QObject> leaseLifetime;
+        QUuid playback;
     };
     std::unique_ptr<Aurora::Wallpaper::PreviewClient> wallpaperClient;
     QString wallpaperStream;
+    // Connection setup and preview revalidation must never compete for one check slot.
+    Aurora::Discovery::ServerInfo::Client wallpaperRoutes;
     QElapsedTimer wallpaperClock;
     QTimer wallpaperWake;
-    QHash<QString, qint64> wallpaperChecked;
+    Aurora::Wallpaper::PreviewSchedule wallpaperSchedule;
+    bool stoppingWallpapers = false;
     std::optional<WallpaperAttempt> wallpaperAttempt;
     bool exitAfterSession = false;
 };

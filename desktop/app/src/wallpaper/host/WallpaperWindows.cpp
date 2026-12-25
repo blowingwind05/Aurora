@@ -1,14 +1,52 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "HostWallpaper.h"
 
+#include <QAbstractNativeEventFilter>
+#include <QCoreApplication>
+
 #include <windows.h>
 #include <shobjidl.h>
 
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace Aurora::Wallpaper {
 namespace {
+
+class WallpaperFilter final : public QObject, public QAbstractNativeEventFilter
+{
+public:
+    WallpaperFilter(QObject *parent, std::function<void()> changed)
+        : QObject(parent), changed_(std::move(changed))
+    {
+        QCoreApplication::instance()->installNativeEventFilter(this);
+    }
+
+    ~WallpaperFilter() override
+    {
+        if (auto *app = QCoreApplication::instance())
+            app->removeNativeEventFilter(this);
+    }
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    using NativeResult = qintptr;
+#else
+    using NativeResult = long;
+#endif
+    bool nativeEventFilter(const QByteArray &type, void *message, NativeResult *) override
+    {
+        if (type == "windows_generic_MSG" && message) {
+            const auto &msg = *static_cast<const MSG *>(message);
+            if (msg.message == WM_SETTINGCHANGE && msg.wParam == SPI_SETDESKWALLPAPER)
+                changed_();
+        }
+        return false;
+    }
+
+private:
+    std::function<void()> changed_;
+};
 
 struct Apartment
 {
@@ -64,6 +102,11 @@ QString primaryMonitorImage()
 }
 
 } // namespace
+
+void HostWallpaperUpdater::watchDesktopWallpaper()
+{
+    new WallpaperFilter(&debounce_, [this] { wallpaperChanged(); });
+}
 
 QString currentDesktopWallpaperFile()
 {

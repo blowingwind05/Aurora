@@ -35,7 +35,7 @@ struct Route
     QByteArray certificateSha256;
 };
 
-enum class Operation { Stream, Pair, BackgroundPair, List, Wallpaper, Restart, Shutdown,
+enum class Operation { Stream, Pair, BackgroundPair, List, Restart, Shutdown,
                        PrivacyStatus, PrivacyOn, PrivacyOff, PrivacyDisplayOff, AppearanceRead, AppearanceSave, AppearanceReset,
                        BitrateStatus, BitrateSet, DisplayControl, RouteProbe, SessionSafety };
 enum class Probe { Runtime, EmbeddedWindow, GameStreamRelay, BackgroundPair, HostIdentity };
@@ -54,7 +54,6 @@ struct Request
     Route route;
     QString pairingId;
     QString pin;
-    QString wallpaperRevision;
 
     // Playback options supplied by the preference and session owners.
     QJsonObject launchOptions;

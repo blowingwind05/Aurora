@@ -36,6 +36,8 @@ internal fun mergedDevice(
         lanAddress = lan?.lanAddress, tailscaleAddress = mesh?.tailscaleAddress, tailnetPeerId = peer,
         certSha256Hex = lan?.certSha256Hex ?: mesh?.certSha256Hex,
         serverUuid = lan?.serverUuid ?: mesh?.serverUuid,
+        wallpaperRevision = mesh?.wallpaperRevision?.takeIf { peer != null && it.isNotEmpty() }
+            ?: lan?.wallpaperRevision.orEmpty(),
         online = row.online, canStream = row.canStream,
     )
 }

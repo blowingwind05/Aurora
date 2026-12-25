@@ -107,7 +107,11 @@ typedef struct aurora_presence_info_s {
     aurora_platform_t platform;
     bool              hosting;
     char              name[AURORA_PRESENCE_NAME_MAX + 1];
+    char wallpaper_revision[17]; /* lower-case SHA-256 prefix, or empty */
 } aurora_presence_info_t;
+
+void aurora_presence_write_revision(uint8_t *packet, const char *revision);
+void aurora_presence_read_revision(const uint8_t *packet, char revision[17]);
 
 const char* aurora_platform_name(aurora_platform_t platform);
 

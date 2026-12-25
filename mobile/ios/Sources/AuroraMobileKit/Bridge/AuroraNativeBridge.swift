@@ -9,6 +9,13 @@ public struct DecodedPresencePacket: Equatable, Sendable {
     public let platform: String
     public let hosting: Bool
     public let name: String
+    public internal(set) var wallpaperRevision = ""
+
+    var withoutWallpaper: Self {
+        var value = self
+        value.wallpaperRevision = ""
+        return value
+    }
 }
 
 public protocol AuroraMoonlightSessionDelegate: AnyObject {
@@ -264,7 +271,14 @@ public final class AuroraNativeBridge: @unchecked Sendable {
                 String(cString: $0)
             }
         }
-        return DecodedPresencePacket(uuid: uuidStr, platform: platStr, hosting: info.hosting, name: nameStr)
+        let revision = withUnsafeBytes(of: info.wallpaper_revision) { bytes -> String in
+            let hex = bytes.prefix(16)
+            guard bytes.count == 17, bytes.last == 0,
+                  hex.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return "" }
+            return String(decoding: hex, as: UTF8.self)
+        }
+        return DecodedPresencePacket(uuid: uuidStr, platform: platStr, hosting: info.hosting,
+                                     name: nameStr, wallpaperRevision: revision)
     }
 
     public func buildClientProofTranscript(challenge96: Data, clientCertSha256: Data) -> Data? {

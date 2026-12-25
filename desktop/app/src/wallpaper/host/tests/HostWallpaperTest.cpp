@@ -64,6 +64,8 @@ private slots:
     void sourceAndPreviewLimitsKeepExistingCache();
     void unsafeDestinationLeavesSourceIntact();
     void updaterChecksGateAndRunsSingleFlight();
+    void changesDebounceAndRespectSession();
+    void changeDuringLookupRunsOnceMore();
 };
 
 void HostWallpaperTest::writesJpegAndRefreshesChangedSource()
@@ -205,14 +207,14 @@ void HostWallpaperTest::updaterChecksGateAndRunsSingleFlight()
     });
     QSignalSpy finished(&updater, &HostWallpaperUpdater::finished);
 
-    QVERIFY(!updater.refreshIfAllowed(false));
+    updater.setHostReady(false, {});
     QCOMPARE(lookups, 0);
     QVERIFY(!QFileInfo::exists(profile(temp)));
-    QVERIFY(updater.refreshIfAllowed(true));
+    updater.setHostReady(true, "first");
     QCOMPARE(lookups, 1);
     QCOMPARE(lookupThread, QThread::currentThread());
     QVERIFY(finished.isEmpty());
-    QVERIFY(!updater.refreshIfAllowed(true));
+    updater.setHostReady(true, "first");
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
     QCOMPARE(finished.first().first().value<HostWallpaperResult>(), HostWallpaperResult::Updated);
     QCOMPARE(QImage(updater.wallpaperPath()).size(), QSize(500, 180));
@@ -221,16 +223,87 @@ void HostWallpaperTest::updaterChecksGateAndRunsSingleFlight()
     QCOMPARE(*updater.preview(), readFile(updater.wallpaperPath()));
     HostWallpaperUpdater cached(profile(temp), [] { return QString{}; });
     QVERIFY(!cached.preview());
-    QVERIFY(cached.refreshIfAllowed(true));
+    cached.setHostReady(true, {});
     QTRY_VERIFY_WITH_TIMEOUT(cached.preview().has_value(), 3000);
     QCOMPARE(*cached.preview(), *updater.preview());
     HostWallpaperUpdater other(temp.filePath("other"), [] { return QString{}; });
-    QVERIFY(other.refreshIfAllowed(true));
+    other.setHostReady(true, {});
     QTRY_VERIFY_WITH_TIMEOUT(other.preview().has_value(), 3000);
     QVERIFY(other.preview()->isEmpty());
 #endif
-    QVERIFY(!updater.refreshIfAllowed(true));
+    updater.setHostReady(true, "first");
     QCOMPARE(lookups, 1);
+    updater.setHostReady(true, "second");
+    QCOMPARE(lookups, 2);
+    updater.setHostReady(false, {});
+    updater.setHostReady(true, "third");
+    updater.setHostReady(true, "third");
+    QCOMPARE(lookups, 2);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 2, 3000);
+    QCOMPARE(lookups, 3);
+    updater.setHostReady(false, {});
+    updater.setHostReady(true, "third");
+    QCOMPARE(lookups, 4);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 3, 3000);
+}
+
+void HostWallpaperTest::changesDebounceAndRespectSession()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    int lookups = 0;
+    HostWallpaperUpdater updater(profile(temp), [&] {
+        ++lookups;
+        return QString{};
+    });
+    QSignalSpy finished(&updater, &HostWallpaperUpdater::finished);
+    const auto notify = [&] { return QMetaObject::invokeMethod(&updater, "wallpaperChanged"); };
+
+    QVERIFY(notify());
+    QTest::qWait(500);
+    QCOMPARE(lookups, 0);
+    updater.setHostReady(true, "first");
+    QCOMPARE(lookups, 1);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+
+    QVERIFY(notify());
+    QTest::qWait(200);
+    QVERIFY(notify());
+    QVERIFY(notify());
+    QTest::qWait(200);
+    QCOMPARE(lookups, 1);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 2, 3000);
+    QCOMPARE(lookups, 2);
+
+    QVERIFY(notify());
+    updater.setHostReady(true, "second");
+    QCOMPARE(lookups, 3);
+    QTest::qWait(500);
+    QCOMPARE(lookups, 3);
+    QVERIFY(notify());
+    updater.setHostReady(false, {});
+    QTest::qWait(500);
+    QCOMPARE(lookups, 3);
+}
+
+void HostWallpaperTest::changeDuringLookupRunsOnceMore()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    int lookups = 0;
+    HostWallpaperUpdater updater(profile(temp), [&] {
+        if (++lookups == 1) {
+            // Simulate a native lookup pumping events before submission.
+            QMetaObject::invokeMethod(&updater, "wallpaperChanged");
+            QTest::qWait(500);
+        }
+        return QString{};
+    });
+    QSignalSpy finished(&updater, &HostWallpaperUpdater::finished);
+    updater.setHostReady(true, "first");
+    QCOMPARE(lookups, 1);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+    QCOMPARE(lookups, 2);
 }
 
 QTEST_GUILESS_MAIN(HostWallpaperTest)

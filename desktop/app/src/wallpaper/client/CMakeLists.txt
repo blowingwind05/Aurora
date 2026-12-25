@@ -20,7 +20,7 @@ set_target_properties(aurora_native_wallpaper_client PROPERTIES AUTOMOC ON)
 target_compile_features(aurora_native_wallpaper_client PUBLIC cxx_std_17)
 target_include_directories(aurora_native_wallpaper_client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(aurora_native_wallpaper_client PUBLIC aurora_native_discovery aurora_native_stream
-    PRIVATE Qt${QT_VERSION_MAJOR}::Gui)
+    PRIVATE Qt${QT_VERSION_MAJOR}::Gui Qt${QT_VERSION_MAJOR}::Network)
 
 if(BUILD_TESTING AND (AURORA_BUILD_DESKTOP_TESTS OR CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR))
     add_subdirectory(tests)

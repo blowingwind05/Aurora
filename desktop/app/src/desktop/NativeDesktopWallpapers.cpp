@@ -52,7 +52,7 @@ void NativeDesktop::initializeDeviceWallpapers(const QString &runtime)
         if (wallpaperAttempt && wallpaperAttempt->relay && !wallpaperAttempt->relay->isValid())
             finishWallpaperPreview(FetchResult::Unavailable);
     });
-    connect(&localPresence->routeClient(), &ServerInfo::Client::checkFinished, this,
+    connect(&wallpaperRoutes, &ServerInfo::Client::checkFinished, this,
             [this](quint64 id, const ServerInfo::CheckResult &result) {
         if (!wallpaperAttempt || wallpaperAttempt->check != id)
             return;
@@ -88,7 +88,7 @@ void NativeDesktop::initializeDeviceWallpapers(const QString &runtime)
         if (!wallpaperAttempt || wallpaperAttempt->fetch != id)
             return;
         wallpaperAttempt->fetch = 0;
-        if (result == FetchResult::Unavailable || result == FetchResult::TimedOut)
+        if (wallpaperAttempt->playback.isNull() && (result == FetchResult::Unavailable || result == FetchResult::TimedOut))
             tryWallpaperRoute();
         else
             finishWallpaperPreview(result);
@@ -105,53 +105,110 @@ QString NativeDesktop::cachedDeviceWallpaper(const Device &device) const
     return url.toString(QUrl::FullyEncoded);
 }
 
+bool NativeDesktop::wallpaperEnabled() const
+{
+    return snapshot.value(QStringLiteral("windowVisible")).toBool() && !connection &&
+        !stoppingWallpapers && !exitAfterSession && !tailnetSwitch && !devicePower && tailnetStatus.account;
+}
+
+void NativeDesktop::fetchFirstSessionWallpaper()
+{
+    if (!wallpaperClient || wallpaperAttempt || !ownsConnection() || !connection->launched ||
+        !connection->prepared || !connection->selected || stoppingWallpapers || exitAfterSession)
+        return;
+    const auto &session = *connection->prepared;
+    if (session.generation != tailnetGeneration || session.attempt != connection->attempt) return;
+    const auto devices = visible(*localPresence);
+    const auto peer = std::find_if(devices.cbegin(), devices.cend(), [this](const Device &device) {
+        return device.id == connection->peerId;
+    });
+    if (peer == devices.cend()) return;
+    const auto &network = localPresence->network();
+    const auto path = Aurora::Wallpaper::previewCachePath(directory, *peer, &network);
+    if (path.isEmpty() || !Aurora::Wallpaper::existingPreviewPath(directory, *peer, &network).isEmpty()) return;
+
+    // Only this verified session's endpoint and pin may be used, including public IPv6.
+    auto route = session.route;
+    route.certificateSha256 = connection->certificateSha256;
+    auto device = *peer;
+    if (connection->selected->publicIpv6) device.lan = *connection->selected;
+    const auto authorization = wallpaperClient->setContext(quint64(deviceEpoch), true);
+    wallpaperSchedule.started(path, wallpaperClock.elapsed(), peer->wallpaperRevision, true);
+    wallpaperAttempt.emplace(WallpaperAttempt{peer->id, path, deviceEpoch, authorization});
+    auto &attempt = *wallpaperAttempt;
+    attempt.playback = session.attempt;
+    attempt.leaseLifetime = std::make_unique<QObject>();
+    attempt.fetch = wallpaperClient->start(device, &network,
+        {authorization, route, attempt.leaseLifetime.get(), connection->clientGranted});
+    if (!attempt.fetch) {
+        wallpaperSchedule.cancel(path);
+        releaseWallpaperPreview();
+    }
+}
+
 void NativeDesktop::refreshDeviceWallpapers()
 {
     if (!wallpaperClient)
         return;
-    const bool foreground = devicesForeground && !connection && !devicePower && !exitAfterSession && !tailnetSwitch &&
-        tailnetStatus.account && snapshot.value(QStringLiteral("windowVisible")).toBool();
+    if (wallpaperAttempt && !wallpaperAttempt->playback.isNull()) {
+        if (!stoppingWallpapers && !exitAfterSession && ownsConnection() && connection->launched &&
+            connection->attempt == wallpaperAttempt->playback && deviceEpoch == wallpaperAttempt->epoch)
+            return;
+        releaseWallpaperPreview();
+    }
+    const bool enabled = wallpaperEnabled();
     wallpaperWake.stop();
     // Detach before setContext(), which can synchronously emit finished(Cancelled).
-    if (wallpaperAttempt && (!foreground || !wallpaperRouteCurrent()))
+    if (wallpaperAttempt && !wallpaperRouteCurrent()) {
+        wallpaperSchedule.cancel(wallpaperAttempt->cachePath);
         releaseWallpaperPreview();
-    const auto authorization = wallpaperClient->setContext(quint64(deviceEpoch), foreground);
-    if (!foreground || wallpaperAttempt)
+    }
+    const auto authorization = wallpaperClient->setContext(quint64(deviceEpoch), enabled);
+    if (wallpaperAttempt || stoppingWallpapers || exitAfterSession)
         return;
-    if (localPresence->scanning() || tailnetBusy) {
+    if (!enabled) {
+        if (devicePower) wallpaperWake.start(1000);
+        return;
+    }
+    if (tailnetBusy) {
         wallpaperWake.start(1000);
         return;
     }
 
     const auto now = wallpaperClock.elapsed();
-    // Serve the oldest deadline first so slow failures cannot starve later peers.
+    // Give missing covers priority over refreshes, without delaying device cards.
     const auto devices = visible(*localPresence);
     const Device *next = nullptr;
     QString nextPath;
-    qint64 nextDue = 0;
-    QHash<QString, qint64> pending;
+    bool needsFirstImage = false;
+    wallpaperSchedule.expire(now);
     for (const auto &device : devices) {
         if (!device.online || !device.canConnect())
             continue;
         const auto path = Aurora::Wallpaper::previewCachePath(directory, device, &localPresence->network());
         if (path.isEmpty())
             continue;
-        const auto due = wallpaperChecked.value(path);
-        if (due)
-            pending.insert(path, due);
-        if (!next || due < nextDue) {
-            next = &device;
-            nextPath = path;
-            nextDue = due;
+        if (wallpaperSchedule.matches(directory, path, device.wallpaperRevision)) {
+            wallpaperSchedule.cancel(path);
+            continue;
         }
+        if (wallpaperSchedule.due(path, device.wallpaperRevision) > now)
+            continue;
+        const bool missing = !QFileInfo::exists(path);
+        if (next && !missing) continue;
+        // Discovery can precede the first pairing. Never consume the retry window
+        // for a host whose certificate has not been saved yet.
+        const auto paired = [this](const auto &route) {
+            return route && !Aurora::Stream::readPin(wallpaperStream, route->id).isEmpty();
+        };
+        if (!paired(device.lan) && !paired(device.tailnet)) continue;
+        next = &device;
+        nextPath = path;
+        needsFirstImage = missing;
+        if (missing) break;
     }
-    wallpaperChecked.swap(pending);
-    if (!next)
-        return;
-    if (nextDue > now) {
-        wallpaperWake.start(int(nextDue - now));
-        return;
-    }
+    if (!next) return;
+    wallpaperSchedule.started(nextPath, now, next->wallpaperRevision, needsFirstImage && !next->wallpaperRevision.isEmpty());
     wallpaperAttempt.emplace(WallpaperAttempt{next->id, nextPath, deviceEpoch, authorization});
     if (next->lan)
         wallpaperAttempt->routes.enqueue(*next->lan);
@@ -163,8 +220,7 @@ void NativeDesktop::refreshDeviceWallpapers()
 bool NativeDesktop::wallpaperRouteCurrent() const
 {
     if (!wallpaperAttempt || !wallpaperAttempt->selected || wallpaperAttempt->epoch != deviceEpoch ||
-        connection || tailnetSwitch || !tailnetStatus.account || !devicesForeground ||
-        !snapshot.value(QStringLiteral("windowVisible")).toBool())
+        !wallpaperEnabled())
         return false;
     const auto devices = visible(*localPresence);
     const auto &attempt = *wallpaperAttempt;
@@ -210,7 +266,9 @@ void NativeDesktop::checkWallpaperRoute()
     auto &attempt = *wallpaperAttempt;
     const auto relay = attempt.relay;
     const auto endpoint = relay ? std::optional<Endpoint>({relay->address(), relay->port()}) : std::nullopt;
-    attempt.check = localPresence->routeClient().revalidate(*attempt.selected, endpoint);
+    wallpaperRoutes.updateDiscovery(quint64(deviceEpoch), localPresence->network(),
+                                    localPresence->lan().devices, localPresence->tailnet().devices, embeddedSelected);
+    attempt.check = wallpaperRoutes.revalidate(*attempt.selected, endpoint);
     if (!attempt.check)
         tryWallpaperRoute();
 }
@@ -221,7 +279,7 @@ void NativeDesktop::releaseWallpaperPreview()
     if (!prior)
         return;
     if (prior->check)
-        localPresence->routeClient().cancel(prior->check);
+        wallpaperRoutes.cancel(prior->check);
     if (prior->relayRequest)
         tailnet->cancelOpen(prior->relayRequest);
     if (prior->fetch)
@@ -230,9 +288,10 @@ void NativeDesktop::releaseWallpaperPreview()
 
 void NativeDesktop::finishWallpaperPreview(FetchResult result)
 {
-    const int delay = Aurora::Wallpaper::refreshDelayMs(result);
-    if (delay && wallpaperAttempt->epoch == deviceEpoch)
-        wallpaperChecked.insert(wallpaperAttempt->cachePath, wallpaperClock.elapsed() + delay);
+    if (wallpaperAttempt && result == FetchResult::Updated) {
+        wallpaperSchedule.updated(wallpaperAttempt->cachePath);
+        wallpaperSchedule.succeeded(wallpaperAttempt->cachePath);
+    }
     releaseWallpaperPreview();
     wallpaperWake.start(0);
     if (result == FetchResult::Updated) {

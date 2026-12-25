@@ -113,15 +113,6 @@ QStringList operationArguments(const Request &request, const QString &endpoint)
     }
     case Operation::List:
         return {QStringLiteral("list"), endpoint};
-    case Operation::Wallpaper: {
-        static const QRegularExpression revision(QStringLiteral(R"(\A[A-F0-9]{64}\z)"));
-        if (!validHostId(request.route.hostId)
-            || (!request.wallpaperRevision.isEmpty() && !revision.match(request.wallpaperRevision).hasMatch())) {
-            return {};
-        }
-        return {QStringLiteral("wallpaper"), endpoint, request.route.hostId,
-                request.wallpaperRevision.isEmpty() ? QStringLiteral("-") : request.wallpaperRevision};
-    }
     case Operation::Restart:
     case Operation::Shutdown:
     case Operation::PrivacyStatus:

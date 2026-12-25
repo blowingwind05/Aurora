@@ -7,6 +7,7 @@ import io.github.blowingwind05.aurora.protocol.AuroraAgentClient.LockState
 import io.github.blowingwind05.aurora.protocol.AuroraIdentityStore
 import io.github.blowingwind05.aurora.protocol.AuroraProtocolClient
 import io.github.blowingwind05.aurora.protocol.DesktopCoverCache
+import io.github.blowingwind05.aurora.viewmodel.CoverPoller
 import io.github.blowingwind05.aurora.core.AuroraNative
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -522,6 +523,33 @@ class AuroraAgentTlsTest {
     private fun jpeg(width: Int) = ByteArrayOutputStream().also {
         ImageIO.write(BufferedImage(width, 8, BufferedImage.TYPE_INT_RGB), "jpeg", it)
     }.toByteArray()
+
+    @Test
+    fun discoveryChecksOriginalJpegBeforeOpeningAnyRoute() = runBlocking {
+        val dir = files.newFolder("presence-covers")
+        var decodes = 0
+        fun cache() = DesktopCoverCache(dir, "owner", "pc", pin) {
+            decodes++
+            ImageIO.read(it.inputStream())?.width
+        }
+        val jpeg = jpeg(48)
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(jpeg)
+            .joinToString("") { "%02x".format(it) }
+        val hint = digest.take(16)
+        val poller = CoverPoller(this, { 0L }, 120_000) {}
+        val first = cache()
+        assertTrue(poller.needsFetch(first, hint, null, true) { fail() })
+        assertEquals(48, first.refresh(listOf({ jpeg })))
+        val cold = cache()
+        val images = mutableListOf<Int>()
+        assertFalse(poller.needsFetch(cold, hint, null, true) { images.add(it) })
+        assertEquals(listOf(48), images)
+        assertFalse(poller.needsFetch(cache(), hint, cold.revision, true) { fail() })
+        assertEquals(2, decodes)
+        assertTrue(poller.needsFetch(cache(), "0".repeat(16), cold.revision, true) { fail() })
+        assertTrue(dir.listFiles()!!.single().delete())
+        assertTrue(poller.needsFetch(cache(), hint, cold.revision, true) { fail() })
+    }
 
     @Test
     fun desktopCoverIsolatedAtomicCacheAndRouteFallback() = runBlocking {

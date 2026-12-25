@@ -157,6 +157,13 @@ class AuroraMobileProtocolAndTouchTest {
         assertEquals("windows", decoded.platform)
         assertTrue(decoded.hosting)
         assertEquals("书房主机", decoded.name)
+        assertEquals("", decoded.wallpaperRevision)
+        assertEquals("AWP1", String(req, 34, 4, Charsets.US_ASCII))
+        "AWP1".encodeToByteArray().copyInto(reply, 180)
+        ByteBuffer.wrap(reply).putLong(184, 0x00112233abcdef89L)
+        val versioned = requireNotNull(AuroraNative.decodePresenceReply(reply, req, "", "192.168.1.36"))
+        assertEquals("00112233abcdef89", versioned.wallpaperRevision)
+        assertEquals(decoded.name, versioned.name)
         fun readName(name: String): String? {
             reply.fill(0, 52)
             name.encodeToByteArray().copyInto(reply, 52)

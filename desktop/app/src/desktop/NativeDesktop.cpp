@@ -9,6 +9,7 @@
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -193,6 +194,7 @@ void NativeDesktop::start(bool packaged)
                         embeddedHostBound = next.bindRelay;
                     next.hosting = next.bindRelay && embeddedSelected && next.account == tailnetStatus.account &&
                         pairingHostReady();
+                    next.wallpaperRevision = next.hosting ? publishedWallpaperRevision : QByteArray{};
                     if (error != StatusError::None || generation != tailnetGeneration ||
                         !tailnet->requestPublish(generation, next.account.has_value(), next.account,
                             next.account && localPresence ? localPresence->announcementPacket(next.hosting) : QByteArray{})) {
@@ -221,7 +223,6 @@ void NativeDesktop::start(bool packaged)
         deviceRefreshPoll.setInterval(80);
         connect(&deviceRefreshPoll, &QTimer::timeout, this, &NativeDesktop::checkDeviceRefresh);
         connect(&tailnetPoll, &QTimer::timeout, this, [this] {
-            // Poll only while the desktop is visible. Never restart an in-flight probe.
             const bool warming = !discoveryWarmup.hasExpired() && !connection && localPresence &&
                 (localPresence->network().devices.isEmpty() ||
                  (localPresence->lan().devices.isEmpty() && localPresence->tailnet().devices.isEmpty())) &&
@@ -285,8 +286,6 @@ void NativeDesktop::initializeHost()
         connect(host.get(), &LifecycleController::stateChanged, this, &NativeDesktop::publishHostState);
         connect(host.get(), &LifecycleController::shutdownFinished, this, &quitDesktop);
 #ifdef Q_OS_MACOS
-        hostWallpaperPoll.setTimerType(Qt::PreciseTimer);
-        connect(&hostWallpaperPoll, &QTimer::timeout, this, &NativeDesktop::refreshHostWallpaper);
         connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
             if (state == Qt::ApplicationActive)
                 publishHostState();
@@ -303,56 +302,29 @@ void NativeDesktop::initializeHost()
             publishHostState();
         });
         initializePairingHost();
-#ifdef Q_OS_WIN
         if (hostWallpaper) {
-            serviceWallpaperPoll.setTimerType(Qt::PreciseTimer);
-            connect(&serviceWallpaperPoll, &QTimer::timeout, this, &NativeDesktop::refreshHostWallpaper);
-            connect(hostWallpaper.get(), &Aurora::Wallpaper::HostWallpaperUpdater::finished, this, [this] {
-                if (hostWallpaper->preview())
+            const auto advertise = [this](const QByteArray &jpeg) {
+                const auto revision = jpeg.isEmpty() ? QByteArray{} :
+                    QCryptographicHash::hash(jpeg, QCryptographicHash::Sha256).left(8).toHex();
+                if (publishedWallpaperRevision != revision) {
+                    publishedWallpaperRevision = revision;
+                    publishHostState();
+                }
+            };
+            connect(host.get(), &LifecycleController::wallpaperPublished, this, advertise);
+            connect(hostWallpaper.get(), &Aurora::Wallpaper::HostWallpaperUpdater::finished, this, [this, advertise] {
+                if (!hostWallpaper->preview()) return;
+                if (host->state().backend == LifecycleController::Backend::WindowsService)
                     host->publishWallpaper(*hostWallpaper->preview());
+                else
+                    advertise(*hostWallpaper->preview());
             });
         }
+#ifdef Q_OS_WIN
         initializeHostProvisioning();
 #endif
     }
     publishHostState();
-}
-
-void NativeDesktop::refreshHostWallpaper()
-{
-    if (!hostWallpaper || !host)
-        return;
-    const auto state = host->state();
-    const bool ready = state.phase == LifecycleController::Phase::Ready;
-#ifdef Q_OS_WIN
-    const bool service = state.backend == LifecycleController::Backend::WindowsService;
-    if (service && ready && !state.settingsSession.isEmpty()) {
-        const bool newSession = serviceWallpaperSession != state.settingsSession;
-        serviceWallpaperSession = state.settingsSession;
-        if (newSession)
-            serviceWallpaperPoll.start(46000);
-        // A service restart can fall inside the updater's 45-second cooldown.
-        if (!hostWallpaper->refreshIfAllowed(true) && newSession && hostWallpaper->preview())
-            host->publishWallpaper(*hostWallpaper->preview());
-        return;
-    }
-    serviceWallpaperPoll.stop();
-    serviceWallpaperSession.clear();
-    if (service)
-        return;
-#endif
-#ifdef Q_OS_MACOS
-    // The bundled host keeps serving paired peers while the UI is in the tray.
-    if (!ready) {
-        hostWallpaperPoll.stop();
-        return;
-    }
-    if (hostWallpaper->refreshIfAllowed(true) || !hostWallpaperPoll.isActive())
-        hostWallpaperPoll.start(46000);
-#else
-    if (devicesForeground && snapshot.value(QStringLiteral("windowVisible")).toBool())
-        hostWallpaper->refreshIfAllowed(ready);
-#endif
 }
 
 void NativeDesktop::publishHostState()
@@ -509,9 +481,12 @@ void NativeDesktop::publishHostState()
     }
     snapshot.insert(QStringLiteral("host"), hostState);
     sleepPrevention.setHostActive(ready);
+    if (!ready || settingsSessionChanged)
+        publishedWallpaperRevision.clear();
     if (localPresence)
-        localPresence->setHosting(ready && pairingHostReady());
-    refreshHostWallpaper();
+        localPresence->setHosting(ready && pairingHostReady(), publishedWallpaperRevision);
+    if (hostWallpaper)
+        hostWallpaper->setHostReady(ready, current.settingsSession);
     syncEmbeddedHost();
     emit stateChanged(snapshot);
 }
@@ -779,9 +754,9 @@ bool NativeDesktop::updateBusy() const
 
 void NativeDesktop::requestExit()
 {
+    stoppingWallpapers = true;
     cancelPublicIpv6Probe();
     settleDevicePower();
-    devicesForeground = false;
     refreshDeviceWallpapers();
     // The installed service keeps its grants until their normal expiry when only the GUI exits.
     retirePairingHost(!host || host->state().backend != LifecycleController::Backend::WindowsService);
@@ -1033,9 +1008,10 @@ void NativeDesktop::applyTailnetStatus(quint64 generation, const aurora::tailsca
             tailnetSwitchRetryAvailable = false;
     }
     if (localPresence) {
-        const bool visible = snapshot.value(QStringLiteral("windowVisible")).toBool() && !connection;
-        localPresence->update(tailnetStatus, embeddedSelected, visible);
-        if (visible && embeddedSelected && tailnet && tailnetStatus.account)
+        const bool scan = !connection && !stoppingWallpapers &&
+            snapshot.value(QStringLiteral("windowVisible")).toBool();
+        localPresence->update(tailnetStatus, embeddedSelected, scan);
+        if (scan && embeddedSelected && tailnet && tailnetStatus.account)
             localPresence->scanEmbedded(*tailnet, tailnetStatus, generation);
     }
     if (manualRefresh && manualRefresh->generation == generation && !manualRefresh->deviceDeadline) {
@@ -1080,6 +1056,7 @@ void NativeDesktop::syncEmbeddedHost()
         next.account = tailnetStatus.account;
         next.bindRelay = host && host->state().phase == LifecycleController::Phase::Ready;
         next.hosting = next.bindRelay && pairingHostReady();
+        if (next.hosting) next.wallpaperRevision = publishedWallpaperRevision;
     }
     if (next == advertisedHost && embeddedHostBound == next.bindRelay) {
         advertisementRetry.stop();
@@ -1703,12 +1680,6 @@ void NativeDesktop::handleRequest(const QJsonObject &request)
     if (action == QLatin1String("avatar-visible") || action == QLatin1String("avatar-hidden")) {
         avatarVisible = action == QLatin1String("avatar-visible");
         refreshAccountAvatar(tailnetStatus);
-        return;
-    }
-    if (action == QLatin1String("devices-foreground") || action == QLatin1String("devices-background")) {
-        devicesForeground = action == QLatin1String("devices-foreground");
-        refreshHostWallpaper();
-        refreshDeviceWallpapers();
         return;
     }
     if (handleTailnetAction(action, request))

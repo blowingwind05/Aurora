@@ -12,7 +12,8 @@ add_library(aurora_host_wallpaper STATIC HostWallpaper.cpp HostWallpaper.h)
 add_library(Aurora::HostWallpaper ALIAS aurora_host_wallpaper)
 set_target_properties(aurora_host_wallpaper PROPERTIES AUTOMOC ON)
 target_compile_features(aurora_host_wallpaper PUBLIC cxx_std_17)
-target_include_directories(aurora_host_wallpaper PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(aurora_host_wallpaper PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../shared/protocol")
 target_link_libraries(aurora_host_wallpaper PUBLIC Qt${QT_VERSION_MAJOR}::Gui)
 
 if(WIN32)

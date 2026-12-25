@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "HostWallpaper.h"
+#include "aurora_presence.h"
 
 #include <QBuffer>
 #include <QColorSpace>
@@ -32,7 +33,6 @@ namespace {
 
 using Cache = HostWallpaperCache;
 using Result = HostWallpaperResult;
-constexpr int updateIntervalMs = 45 * 1000;
 
 QString localAbsolutePath(const QString &path)
 {
@@ -163,7 +163,6 @@ bool sameFilePath(const QString &left, const QString &right)
 #endif
 }
 
-#ifdef Q_OS_WIN
 QByteArray cachedPreview(const QString &output)
 {
     const QFileInfo info(output);
@@ -190,7 +189,6 @@ QByteArray cachedPreview(const QString &output)
         return {};
     return bytes;
 }
-#endif
 
 } // namespace
 
@@ -255,6 +253,9 @@ HostWallpaperResult HostWallpaperCache::refreshFromFile(const QString &sourceFil
 HostWallpaperUpdater::HostWallpaperUpdater(const QString &bundledProfileDirectory, QObject *parent)
     : HostWallpaperUpdater(bundledProfileDirectory, currentDesktopWallpaperFile, parent)
 {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    watchDesktopWallpaper();
+#endif
 }
 
 HostWallpaperUpdater::HostWallpaperUpdater(const QString &bundledProfileDirectory, SourceFile source, QObject *parent)
@@ -262,6 +263,12 @@ HostWallpaperUpdater::HostWallpaperUpdater(const QString &bundledProfileDirector
 {
     qRegisterMetaType<HostWallpaperResult>();
     worker_.setMaxThreadCount(1);
+    debounce_.setSingleShot(true);
+    debounce_.setInterval(350);
+    connect(&debounce_, &QTimer::timeout, this, &HostWallpaperUpdater::refresh);
+    poll_.setInterval(AURORA_WALLPAPER_REFRESH_MS);
+    poll_.setTimerType(Qt::PreciseTimer);
+    connect(&poll_, &QTimer::timeout, this, &HostWallpaperUpdater::refresh);
 }
 
 HostWallpaperUpdater::~HostWallpaperUpdater()
@@ -269,31 +276,55 @@ HostWallpaperUpdater::~HostWallpaperUpdater()
     worker_.waitForDone();
 }
 
-bool HostWallpaperUpdater::refreshIfAllowed(bool hostRunning)
+void HostWallpaperUpdater::setHostReady(bool ready, const QString &session)
 {
     Q_ASSERT(thread() == QThread::currentThread());
-    if (!hostRunning || !source_ || busy_ ||
-        (lastAttempt_.isValid() && lastAttempt_.elapsed() < updateIntervalMs)) {
-        return false;
+    if (!ready) {
+        debounce_.stop();
+        poll_.stop();
+        session_.clear();
+        pendingRefresh_ = false;
+        return;
     }
+    if (poll_.isActive() && session_ == session)
+        return;
+    debounce_.stop();
+    session_ = session;
+    poll_.start();
+    refresh();
+}
 
-    lastAttempt_.start();
+void HostWallpaperUpdater::wallpaperChanged()
+{
+    if (poll_.isActive())
+        debounce_.start();
+}
+
+void HostWallpaperUpdater::refresh()
+{
+    if (!source_ || !poll_.isActive())
+        return;
+    // A restart or a settled change during conversion needs one fresh lookup.
+    if (busy_) {
+        pendingRefresh_ = true;
+        return;
+    }
     busy_ = true;
     const auto path = source_();
     worker_.start(QRunnable::create([this, path] {
         const auto result = cache_.refreshFromFile(path);
-#ifdef Q_OS_WIN
         const auto jpeg = cachedPreview(cache_.wallpaperPath());
         QMetaObject::invokeMethod(this, [this, result, jpeg] {
             preview_ = jpeg;
-#else
-        QMetaObject::invokeMethod(this, [this, result] {
-#endif
             busy_ = false;
-            emit finished(result);
+            if (pendingRefresh_) {
+                pendingRefresh_ = false;
+                refresh();
+            } else if (poll_.isActive()) {
+                emit finished(result);
+            }
         }, Qt::QueuedConnection);
     }));
-    return true;
 }
 
 } // namespace Aurora::Wallpaper

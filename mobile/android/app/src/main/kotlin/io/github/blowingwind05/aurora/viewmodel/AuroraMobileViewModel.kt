@@ -67,8 +67,6 @@ import io.github.blowingwind05.aurora.protocol.AuroraIdentityStore
 import io.github.blowingwind05.aurora.protocol.AuroraProtocolClient
 import io.github.blowingwind05.aurora.protocol.BitrateSession
 import io.github.blowingwind05.aurora.protocol.DesktopCoverCache
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import io.github.blowingwind05.aurora.protocol.DisplaySession
 import io.github.blowingwind05.aurora.protocol.DisplayTransport
 import io.github.blowingwind05.aurora.protocol.SafetyOption
@@ -201,6 +199,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
 
     class DeviceCover(
         private val account: AccountProfile, private val source: AuroraDevice, val bitmap: Bitmap,
+        val revision: String,
     ) {
         fun matches(owner: AccountProfile?, device: AuroraDevice) = owner?.id == account.id &&
             owner.login == account.login && owner.network == account.network && source.id == device.id &&
@@ -210,9 +209,15 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
 
     private val covers = MutableStateFlow<Map<String, DeviceCover>>(emptyMap())
     val deviceCovers = covers.asStateFlow()
-    private val coverLock = Mutex()
-    private val nextCoverCheck = mutableMapOf<String, Long>()
-    private var coverJob: Job? = null
+    private val coverPoller = CoverPoller(viewModelScope, SystemClock::elapsedRealtime,
+        AuroraNative.wallpaperLimits[2].toLong()) { firstImageFor ->
+        val state = _uiState.value
+        val account = state.coverAccount(accountAction?.isActive == true) ?: return@CoverPoller
+        val owner = accountBinding(account) ?: return@CoverPoller
+        val devices = state.devices.associateBy { it.id }
+        covers.update { old -> old.filter { (id, cover) -> devices[id]?.let { cover.matches(account, it) } == true } }
+        withContext(Dispatchers.IO) { checkCovers(state, account, owner, this@CoverPoller, firstImageFor) }
+    }
 
     private fun coverTarget(device: AuroraDevice, owner: String, saved: Map<String, *>): CoverTarget? {
         val pin = device.certSha256Hex?.takeIf { AuroraProtocolClient.isCertificatePin(it) } ?: return null
@@ -229,7 +234,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         val device: AuroraDevice, val uuid: String, val pin: String, val cache: DesktopCoverCache<Bitmap>,
     )
 
-    private suspend fun fetchCover(target: CoverTarget, owner: String): Bitmap? {
+    private suspend fun fetchCover(target: CoverTarget, owner: String, meshAvailable: Boolean): Bitmap? {
         val (device, uuid, pin, cache) = target
         val peer = GrantPeer.from(device, owner)
         val job = kotlin.coroutines.coroutineContext[Job]
@@ -239,8 +244,10 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 return false
             fun current(): Boolean {
                 val state = _uiState.value
-                return job?.isActive == true && state.signedIn && state.activeSession == null &&
-                    state.connectingDesktop == null && accountBinding(state.activeAccount) == owner &&
+                // Only reached after failed authentication. Leave the stream's own grant to playback.
+                return job?.isActive == true && state.signedIn && state.connectingDesktop == null &&
+                    !state.activeSession?.device?.serverUuid.equals(uuid, true) &&
+                    accountBinding(state.activeAccount) == owner &&
                     savedCertFor(uuid, null).equals(pin, true) && state.devices.any {
                         it.id == device.id && it.hostUuid == device.hostUuid && GrantPeer.from(it, owner) == peer
                     }
@@ -250,27 +257,20 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 host, port, http, ::current) is GrantResult.Verified && current()
         }
         val routes = mutableListOf<suspend (String) -> ByteArray?>()
-        device.lanAddress?.let { host ->
+        device.lanAddress?.takeIf { it.isNotBlank() && device.httpsPort in 1..65535 }?.let { host ->
             routes.add { revision ->
                 protocolClient.fetchAuroraWallpaper(host, device.httpsPort, pin, uuid, revision) {
                     renew(host, device.httpsPort, device.httpPort)
                 }
             }
         }
-        device.tailscaleAddress?.let { peer ->
+        device.tailscaleAddress?.takeIf { meshAvailable }?.let { peer ->
             routes.add { revision ->
-                // Keep lease acquisition and cleanup paired even if playback starts during open.
-                val lease = withContext(kotlinx.coroutines.NonCancellable) {
-                    tailnetClient.openStreamRelay(peer)
-                } ?: return@add null
-                try {
-                    kotlin.coroutines.coroutineContext.ensureActive()
-                    protocolClient.fetchAuroraWallpaper("127.0.0.1", lease.localBasePort - 5, pin, uuid, revision) {
-                        renew("127.0.0.1", lease.localBasePort - 5, lease.localBasePort)
-                    }
-                } finally {
-                    withContext(kotlinx.coroutines.NonCancellable) {
-                        tailnetClient.closeStreamLease(lease.leaseId)
+                withCoverForward(peer, open = { id, port ->
+                    tailnetClient.startPortForward(id, "Aurora", device.name, peer, port, localPort = 0)
+                }, close = tailnetClient::stopPortForward) { port ->
+                    protocolClient.fetchAuroraWallpaper("127.0.0.1", port, pin, uuid, revision) {
+                        renew("127.0.0.1", port, AuroraNative.GAMESTREAM_HTTP_PORT)
                     }
                 }
             }
@@ -278,59 +278,79 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         return cache.refresh(routes)
     }
 
-    private fun refreshCovers() {
-        // A normal device refresh must not abort a slower in-flight JPEG request.
-        if (coverJob?.isActive == true) return
-        val state = _uiState.value
-        val account = state.activeAccount ?: return
-        val owner = accountBinding(account) ?: return
-        if (!resumed || !state.signedIn || state.currentView != MobileView.Devices || state.activeSession != null ||
-            accountAction?.isActive == true || streamLaunchJob?.isActive == true) return
-        val devices = state.devices.associateBy { it.id }
-        covers.update { old -> old.filter { (id, cover) -> devices[id]?.let { cover.matches(account, it) } == true } }
-        coverJob = viewModelScope.launch(Dispatchers.IO) {
-            fun publish(device: AuroraDevice, image: Bitmap) {
-                val cover = DeviceCover(account, device, image)
-                val current = _uiState.value
-                if (current.devices.none { cover.matches(current.activeAccount, it) }) return
-                covers.update {
-                    ensureActive()
-                    it + (device.id to cover)
-                }
+    private suspend fun checkCovers(
+        state: AuroraUiState, account: AccountProfile, owner: String, poller: CoverPoller, firstImageFor: String?,
+    ) {
+        val context = kotlin.coroutines.coroutineContext
+        fun publish(target: CoverTarget, image: Bitmap) {
+            val device = target.device
+            val cover = DeviceCover(account, device, image, target.cache.revision)
+            val current = _uiState.value
+            if (!current.signedIn || current.devices.none { cover.matches(current.activeAccount, it) }) return
+            covers.update {
+                context.ensureActive()
+                it + (device.id to cover)
             }
-            coverLock.withLock {
-                val saved = prefs.all.filterKeys { it.startsWith("paired_cert_uuid_") }
-                nextCoverCheck.entries.removeAll { it.value <= SystemClock.elapsedRealtime() }
-                val pending = mutableListOf<CoverTarget>()
-                // Load all available covers before spending time on any network request.
-                for (device in state.devices) {
-                    ensureActive()
-                    val target = coverTarget(device, owner, saved) ?: continue
-                    val cache = target.cache
-                    val existing = covers.value[device.id]
-                    val allowed = device.online && device.canStream && cache.key !in nextCoverCheck
-                    if (existing == null || allowed) cache.read()?.let { if (existing == null) publish(device, it) }
-                    if (allowed) pending += target
-                }
-                if (pending.isEmpty() || runCatching { identityStore.loadExisting() }.getOrNull() == null) return@withLock
-                for (target in pending) {
-                    ensureActive()
-                    if (target.cache.key in nextCoverCheck) continue
-                    try {
-                        fetchCover(target, owner)?.let { publish(target.device, it) }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        TraceLog.fault("cover", "fetch_failed", e)
-                    }
-                    ensureActive()
-                    val retry = if (target.cache.confirmed) AuroraNative.wallpaperLimits[2] else 5000
-                    TraceLog.event("cover", "complete", "ok" to target.cache.confirmed, "retryMs" to retry)
-                    nextCoverCheck[target.cache.key] = SystemClock.elapsedRealtime() + retry
-                }
+        }
+
+        val saved = prefs.all.filterKeys { it.startsWith("paired_cert_uuid_") }
+        val pending = linkedMapOf<String, CoverTarget>()
+        // Load all available covers before spending time on any network request.
+        for (device in state.devices) {
+            context.ensureActive()
+            val target = coverTarget(device, owner, saved) ?: continue
+            val existing = covers.value[device.id]
+            val reachable = device.online && device.canStream &&
+                ((!device.lanAddress.isNullOrBlank() && device.httpsPort in 1..65535) ||
+                    GrantPeer.from(device, owner) != null)
+            val needed = poller.needsFetch(target.cache, device.wallpaperRevision, existing?.revision, reachable,
+                afterAuthorization = device.id == firstImageFor) {
+                publish(target, it)
+            }
+            if (needed) pending.putIfAbsent(target.cache.key, target)
+        }
+        if (pending.isEmpty() || runCatching { identityStore.loadExisting() }.getOrNull() == null) return
+        // The foreground account observer may be stopped. Check the local node once per due batch.
+        val node = try {
+            tailnetClient.readStatus()?.takeIf { status ->
+                status.running && accountBinding(status.profiles.singleOrNull { it.id == status.activeId }) == owner
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            TraceLog.fault("cover", "status_failed", e)
+            null
+        }
+        // Download first covers before refreshing devices that already have an image.
+        for (target in pending.values.sortedBy { if (it.device.id == firstImageFor) 0 else if (it.cache.revision.isEmpty()) 1 else 2 }) {
+            context.ensureActive()
+            val device = target.device
+            val current = _uiState.value
+            // Discovery may have merged LAN and mesh while we waited. Its queued pass owns the new route.
+            if (!current.signedIn || accountBinding(current.activeAccount) != owner ||
+                !savedCertFor(target.uuid, null).equals(target.pin, true) ||
+                current.devices.none { it.sameCoverTarget(device) }) continue
+            if (!poller.begin(target.cache.key, device.wallpaperRevision)) continue
+            try {
+                if (node == null) continue
+                val mesh = GrantPeer.from(device, owner)?.let { it.unavailable(node) == null } == true
+                fetchCover(target, owner, mesh)?.let { publish(target, it) }
+                TraceLog.event("cover", "complete", "ok" to target.cache.confirmed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                TraceLog.fault("cover", "fetch_failed", e)
+            } finally {
+                poller.finish(target.cache.key, target.cache.revision)
             }
         }
     }
+
+    private fun AuroraDevice.sameCoverTarget(other: AuroraDevice) =
+        online && canStream && id == other.id && hostUuid == other.hostUuid && serverUuid == other.serverUuid &&
+            certSha256Hex.equals(other.certSha256Hex, true) && lanAddress == other.lanAddress &&
+            httpsPort == other.httpsPort && httpPort == other.httpPort && wallpaperRevision == other.wallpaperRevision &&
+            tailnetPeerId == other.tailnetPeerId && tailscaleAddress == other.tailscaleAddress
 
     private fun loadInitialState(app: Application): AuroraUiState {
         val defaultInput = TouchInputMode.fromLabel(prefs.getString("default_input_mode", null))
@@ -504,7 +524,6 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     fun navigate(view: MobileView, deviceId: String? = null) {
         TraceLog.event("ui", "navigate", "view" to view)
         if (!view.enabled) return
-        if (view != MobileView.Devices) coverJob?.cancel()
         _uiState.update { state ->
             state.copy(
                 selectedDeviceId = deviceId ?: state.selectedDeviceId,
@@ -515,7 +534,6 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         }
         when (view) {
             MobileView.Devices -> {
-                refreshCovers()
                 if (discoveryJob?.isActive != true) observeAccount()
             }
             MobileView.Terminal -> connectOrResumeTerminal()
@@ -780,7 +798,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             TraceLog.event("discovery", "publish", "scan" to scan, "lan" to lan.size, "mesh" to mesh.size,
                 "count" to results.size, "online" to results.count { it.online },
                 "awaitingPeers" to provisional, "ready" to (startup.phase == HomePhase.Ready && state.signedIn), "complete" to final, "ms" to (TraceLog.now() - scan))
-            if (final) refreshCovers()
+            coverPoller.refresh()
             return results
         }
         // Publish first-login results immediately. A routine refresh keeps the
@@ -815,7 +833,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                         certSha256Hex = savedCertFor(hit.presenceUuid, hit.address),
                         wallpaperId = WallpaperChoice.BuiltInPresets[idx % WallpaperChoice.BuiltInPresets.size].id,
                     )
-                    device to hit.presenceUuid
+                    device.copy(wallpaperRevision = hit.wallpaperRevision) to hit.presenceUuid
                 }) { idx, entry ->
                     lan[idx] = entry
                     if (initial) publish(false)
@@ -840,6 +858,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                     AuroraDevice(
                         id = peer.id, name = hit.name, platform = hit.platform,
                         online = true, canStream = hit.hosting,
+                        wallpaperRevision = hit.wallpaperRevision,
                         tailscaleAddress = peer.ipv4, tailnetPeerId = peer.id,
                         hostUuid = hit.uuid, certSha256Hex = savedCertFor(hit.uuid, peer.ipv4),
                         wallpaperId = WallpaperChoice.BuiltInPresets[idx % WallpaperChoice.BuiltInPresets.size].id,
@@ -874,6 +893,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     fun onAppResumed() {
         updates.resume()
         resumed = true
+        coverPoller.refresh()
         refreshClipboard()
         observeAccount()
     }
@@ -889,7 +909,6 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     fun onAppPaused() {
         updates.pause()
         onStreamWindowFocus(false)
-        coverJob?.cancel()
         resumed = false
         stopClipboard()
         accountObserver?.cancel()
@@ -969,7 +988,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                             stopUnlockMonitor()
                         }
                         invalidateClipboard()
-                        coverJob?.cancel()
+                        coverPoller.pause()
                         covers.value = emptyMap()
                     }
                     val url = status.authUrl.takeIf { it.isNotBlank() && !running }
@@ -1060,7 +1079,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         if (_uiState.value.activeSession != null) closeStream(finish = false)
         streamLaunchJob?.cancel()
         invalidateClipboard()
-        coverJob?.cancel()
+        coverPoller.pause()
         covers.value = emptyMap()
         pendingSwitch = null
         accountObserver?.cancel()
@@ -1407,7 +1426,6 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         activeRelayLease?.let { tailnetClient.releaseViewModelLeases(null, it) }
         activeRelayLease = null
 
-        coverJob?.cancel()
         _uiState.update { it.copy(activeSheet = null, toastMessage = null,
             connectingDesktop = ConnectingDesktop(device.name)) }
         discoveryJob?.cancel()
@@ -1641,6 +1659,9 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 activeSheet = null,
             )
         }
+
+        // Pairing can supply a new authenticated target while discovery is stopped.
+        coverPoller.refresh(firstImageFor = enrichedDevice.id)
 
         // Do not delay playback while the authenticated companion advertises its tools.
         refreshPairedCapabilities(enrichedDevice, probed.supportsPower)
@@ -2276,7 +2297,6 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 currentView = MobileView.Devices,
             )
         }
-        refreshCovers()
     }
 
     // =========================================================================
@@ -2920,7 +2940,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         if (!MobileView.PortForward.enabled) return
         viewModelScope.launch {
             val active = tailnetClient.listPortForwards()
-            val mapped = active.map { f ->
+            val mapped = active.filterNot { it.id.startsWith(COVER_FORWARD_PREFIX) }.map { f ->
                 PortForwardRuleItem(
                     id = f.id,
                     label = f.label,

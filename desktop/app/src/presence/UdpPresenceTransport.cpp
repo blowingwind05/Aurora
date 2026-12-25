@@ -128,11 +128,12 @@ void UdpPresenceTransport::stopResponding()
     ipv6_->close();
 }
 
-void UdpPresenceTransport::updateAnnouncement(const QString &name, Platform platform, bool hosting)
+void UdpPresenceTransport::updateAnnouncement(const QString &name, Platform platform, bool hosting, const QByteArray &revision)
 {
     local_.name = name;
     local_.platform = platform;
     local_.hosting = hosting;
+    local_.wallpaperRevision = revision;
 }
 
 void UdpPresenceTransport::updateAccess(const QList<LanSubnet> &lan, const aurora::tailscale::Status *systemTailnet,

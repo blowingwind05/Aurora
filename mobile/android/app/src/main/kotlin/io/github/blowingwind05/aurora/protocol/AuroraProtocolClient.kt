@@ -89,13 +89,18 @@ internal class DesktopCoverCache<T : Any>(
     val key = digest(listOf(account, server.lowercase(), pin.lowercase())
         .joinToString("") { "${it.length}:$it" }.encodeToByteArray())
     private val file = File(directory, "$key.jpg")
+    fun exists() = Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+        file.length() in 1L..AuroraNative.wallpaperLimits[0].toLong()
     var revision = ""
         private set
 
-    fun read(): T? = runCatching {
-        val bytes = readCoverBytes(file) ?: return null
-        decode(bytes)?.also { revision = digest(bytes) }
-    }.getOrNull()
+    fun read(): T? {
+        revision = ""
+        return runCatching {
+            val bytes = readCoverBytes(file) ?: return null
+            decode(bytes)?.also { revision = digest(bytes) }
+        }.getOrNull()
+    }
 
     var confirmed = false
         private set
@@ -330,6 +335,7 @@ class AuroraProtocolClient(
         val name: String,
         val platform: String,
         val hosting: Boolean,
+        val wallpaperRevision: String,
     )
 
     data class ServerInfoSnapshot(
@@ -391,6 +397,7 @@ class AuroraProtocolClient(
                 name = decoded.name,
                 platform = decoded.platform,
                 hosting = decoded.hosting,
+                wallpaperRevision = decoded.wallpaperRevision,
             )
         }.distinctBy { it.address }.take(128)
     }

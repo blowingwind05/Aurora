@@ -172,12 +172,6 @@ void checkCommands(const QDir &root)
     request.pin = QStringLiteral("12345");
     CHECK(makeCommand(program, request, windows).error == CommandError::InvalidArguments);
 
-    request.operation = Operation::Wallpaper;
-    result = makeCommand(program, request, windows);
-    CHECK(result.command && result.command->arguments.join('|') ==
-          "--aurora-runtime|wallpaper|[fd7a:115c:a1e0::123]:48989|" + uuid + "|-");
-    request.wallpaperRevision = QStringLiteral("--wrong");
-    CHECK(makeCommand(program, request, windows).error == CommandError::InvalidArguments);
     for (auto operation : {Operation::Restart, Operation::Shutdown, Operation::PrivacyStatus,
                            Operation::PrivacyOn, Operation::PrivacyDisplayOff, Operation::PrivacyOff}) {
         request.operation = operation;

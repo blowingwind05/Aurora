@@ -718,56 +718,7 @@ static int runAuroraPairedCommand(int argc, char** argv)
     return checkOutput && (!written || std::fflush(stdout) != 0) ? 4 : 0;
 }
 
-static int runAuroraWallpaper(int argc, char** argv)
-{
-    if (argc != 5) {
-        return 2;
-    }
-#ifdef Q_OS_MACOS
-    qputenv("QT_SSL_USE_TEMPORARY_KEYCHAIN", "1");
-#endif
-    QCoreApplication app(argc, argv);
-    const auto args = app.arguments();
-    const QUrl url("http://" + args[2]);
-    const auto port = url.port();
-    const QHostAddress address(url.host());
-    if (!url.isValid() || address.isNull() || port <= 5 || port > 65535 || args[3].isEmpty()) {
-        return 2;
-    }
-    const NvAddress target(address, static_cast<uint16_t>(port));
-    const auto relay = NvHTTP::gameStreamRelayAddress();
-    const auto relayHostKey = "AURORA_GAMESTREAM_HOST_UUID";
-    const bool validEndpoint = relay.isNull()
-        ? port == 48989 && !qEnvironmentVariableIsSet(relayHostKey)
-        : target == relay && args[3].compare(qEnvironmentVariable(relayHostKey), Qt::CaseInsensitive) == 0;
-    if (!validEndpoint) {
-        return 2;
-    }
-    const auto revision = args[4] == "-" ? QString() : args[4];
-    if (!revision.isEmpty() && !QRegularExpression("^[A-F0-9]{64}$").match(revision).hasMatch()) {
-        return 2;
-    }
 
-    const auto certificate = ComputerManager::readSavedCertificate(args[3]);
-    if (certificate.isNull()) {
-        return 3;
-    }
-    try {
-        NvHTTP http(target, port + DEFAULT_HTTPS_PORT - DEFAULT_HTTP_PORT, certificate, true);
-        const auto preview = http.getAuroraWallpaper(revision);
-        puts(preview.isEmpty() ? "=" : preview.toBase64().constData());
-        fflush(stdout);
-        return 0;
-    }
-    catch (const GfeHttpResponseException& error) {
-        fprintf(stderr, "%s\n", qUtf8Printable(error.toQString()));
-        return 4;
-    }
-    catch (const QtNetworkReplyException& error) {
-        fprintf(stderr, "%s\n", qUtf8Printable(error.toQString()));
-        return 4;
-    }
-}
 #endif
 
 #ifdef AURORA_STREAM_RUNTIME
@@ -817,9 +768,6 @@ int main(int argc, char *argv[])
         operation == AuroraStreamOperation::PrivacyAppearance || operation == AuroraStreamOperation::DisplayControl ||
         operation == AuroraStreamOperation::SessionSafety) {
         return runAuroraPairedCommand(argc, argv);
-    }
-    if (argc > 1 && std::strcmp(argv[1], "wallpaper") == 0) {
-        return runAuroraWallpaper(argc, argv);
     }
 #endif
 

@@ -104,6 +104,10 @@ final class AuroraMobileTests: XCTestCase {
             }
         }
 
+        let hint = "0123456789abcdef"
+        withUnsafeMutableBytes(of: &hostInfo.wallpaper_revision) { bytes in
+            bytes.copyBytes(from: Array(hint.utf8) + [0])
+        }
         var reply = Data(count: 192)
         let ok = req.withUnsafeBytes { qBuf in
             reply.withUnsafeMutableBytes { rBuf in
@@ -126,6 +130,8 @@ final class AuroraMobileTests: XCTestCase {
         XCTAssertEqual(decoded?.platform, "macOS")
         XCTAssertEqual(decoded?.hosting, true)
         XCTAssertEqual(decoded?.name, "书房 Mac")
+        XCTAssertEqual(decoded?.wallpaperRevision, hint)
+        XCTAssertEqual(decoded?.withoutWallpaper.wallpaperRevision, "")
     }
 
     func testDesktopViewportAndLocalPencilCoordinates() {

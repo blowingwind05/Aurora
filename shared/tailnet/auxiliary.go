@@ -258,6 +258,11 @@ func (n *embeddedNode) publishPresence(snapshot *nodeSnapshot, template []byte, 
 				}
 				reply := *pub.template.Load()
 				copy(reply[presenceKind+1:presenceNonceEnd], request[presenceKind+1:presenceNonceEnd])
+				// Older readers require strictly zero-padded names.
+				if string(request[presenceNonceEnd:presenceNonceEnd+4]) != "AWP1" &&
+					reply[presenceSize-13] == 0 && string(reply[presenceSize-12:presenceSize-8]) == "AWP1" {
+					clear(reply[presenceSize-12:])
+				}
 				_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
 				_, _ = conn.WriteTo(reply[:], source)
 				// A busy desktop must never stall the responder. Dropped

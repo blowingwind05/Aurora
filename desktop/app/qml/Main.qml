@@ -55,7 +55,6 @@ AuroraMainWindow {
             auroraBridge.send(avatarVisible ? "avatar-visible" : "avatar-hidden", "", 0)
     }
 
-    readonly property bool devicesForeground: snapshot.managedWindow === true && visible && active && visibility !== Window.Minimized && currentPage === "devices"
 
     destinationPage: currentPage === "settings" ? generalPage : currentPage === "account" ? tailscalePage : null
 
@@ -90,11 +89,6 @@ AuroraMainWindow {
                 auroraBridge.sendTailscale(action, target, shell.tailscaleAccount.revision || 0)
             }
         }
-    }
-
-    onDevicesForegroundChanged: {
-        if (snapshot.managedWindow)
-            auroraBridge.send(devicesForeground ? "devices-foreground" : "devices-background", "", 0)
     }
 
     managedClose: snapshot.managedWindow === true

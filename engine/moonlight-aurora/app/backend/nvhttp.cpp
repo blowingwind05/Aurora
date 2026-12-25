@@ -593,31 +593,6 @@ NvHTTP::getBoxArt(int appId)
     return image;
 }
 
-QByteArray NvHTTP::getAuroraWallpaper(const QString& revision)
-{
-#ifdef AURORA_STREAM_RUNTIME
-    constexpr qint64 maxBytes = AURORA_WALLPAPER_MAX_BYTES;
-    char query[AURORA_WALLPAPER_QUERY_SIZE];
-    if (revision.contains(QChar::Null) || !aurora_wallpaper_query(revision.toLatin1().constData(), query, sizeof(query)))
-        throw GfeHttpResponseException(400, "Invalid wallpaper revision");
-    QScopedPointer<QNetworkReply> reply(openConnection(m_BaseUrlHttps, "aurora-wallpaper",
-        QString::fromLatin1(query), AURORA_WALLPAPER_TIMEOUT_MS, NvLogLevel::NVLL_ERROR, maxBytes));
-#else
-    constexpr qint64 maxBytes = 512 * 1024;
-    QScopedPointer<QNetworkReply> reply(openConnection(m_BaseUrlHttps, "aurora-wallpaper",
-        "revision=" + revision, 3500, NvLogLevel::NVLL_ERROR, maxBytes));
-#endif
-    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (status == 204) {
-        return {};
-    }
-    if (status != 200 || reply->header(QNetworkRequest::ContentTypeHeader).toString() != "image/jpeg" ||
-        reply->bytesAvailable() <= 0 || reply->bytesAvailable() > maxBytes) {
-        throw GfeHttpResponseException(400, "Invalid wallpaper preview");
-    }
-    return reply->readAll();
-}
-
 QNetworkReply* NvHTTP::openAuroraPairedPost(const QString& command, const QString& query,
                                            const QSslConfiguration& clientIdentity, qint64 maxBytes,
                                            bool* pairedNotFound)

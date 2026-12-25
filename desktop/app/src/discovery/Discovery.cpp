@@ -229,6 +229,13 @@ QList<Device> merge(const QList<Device> &peers, const LanSnapshot *lan, const Ta
             device.alternateAddress = peer.alternateAddress;
             device.ipv6Address = peer.ipv6Address;
             device.tailnetVisible = true;
+            for (const auto &item : tailnet->devices) {
+                if (item.id == tailnet->known.value(peer.id) && tailnetAddresses(peer).contains(item.address)
+                    && !item.wallpaperRevision.isEmpty()) {
+                    device.wallpaperRevision = item.wallpaperRevision;
+                    break;
+                }
+            }
             if (const auto *route = routes.at(row.mesh)) device.tailnet = *route;
         }
         if (row.lan >= 0) {
@@ -240,6 +247,7 @@ QList<Device> merge(const QList<Device> &peers, const LanSnapshot *lan, const Ta
                 device.address = nearby.address;
             }
             device.lanAddress = nearby.address;
+            if (!nearby.wallpaperRevision.isEmpty()) device.wallpaperRevision = nearby.wallpaperRevision;
             if (const auto *route = routes.at(row.lan)) device.lan = *route;
         }
         device.online = row.online;

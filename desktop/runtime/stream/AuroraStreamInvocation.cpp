@@ -18,7 +18,6 @@ constexpr Command Commands[] = {
     {"pair", Operation::Pair},
     {"list", Operation::List},
     {"stream", Operation::Stream},
-    {"wallpaper", Operation::Wallpaper},
     {"power", Operation::Power},
     {"privacy", Operation::Privacy},
     {"privacy-appearance", Operation::PrivacyAppearance},

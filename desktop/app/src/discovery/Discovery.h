@@ -53,6 +53,7 @@ struct PresentDevice
     QString name;
     QString platform;
     bool hosting = false;
+    QByteArray wallpaperRevision;
 };
 
 struct Device
@@ -68,6 +69,7 @@ struct Device
     bool tailnetVisible = false;
     std::optional<StreamHost> lan;
     std::optional<StreamHost> tailnet;
+    QByteArray wallpaperRevision;
 
     bool canConnect() const;
     bool supportsPower() const;

@@ -11,13 +11,22 @@ The legacy path is `Aurora/Sunshine/Bundled/config/aurora-wallpaper.jpg`
 under the per-user data directory. `wallpaperPath()` exposes the full
 destination.
 
-On macOS, call `refreshIfAllowed(true)` when the bundled host becomes
-ready and poll every 46 seconds while ready, including in the tray.
-Stop polling when the host leaves the ready state. Windows uses its
-service session publisher or the foreground gate for a local host. A true return
-schedules one `finished(HostWallpaperResult)` signal. The updater acquires
-the source path on the GUI thread, limits requests to one attempt every
-45 seconds, and runs conversion and atomic replacement on a private
+Call `setHostReady(ready, settingsSession)` when the host reports its state.
+The updater reads the current wallpaper immediately when the host becomes
+ready or a new service session replaces the previous one. It polls every
+120 seconds in the foreground, tray and during playback. Repeated status
+notifications do not reset the timer.
+
+Windows listens for WM_SETTINGCHANGE with SPI_SETDESKWALLPAPER. macOS
+observes active Space changes and filesystem notifications for the wallpaper
+store and legacy desktop picture database. These paths are OS-dependent
+hints only. Missed events still have the independent 120-second poll.
+A burst settles for 350 ms before lookup. A busy worker gets one follow-up
+check, and stopping or replacing a session cancels its pending debounce.
+The injected source constructor skips native observers for offline tests.
+
+The updater reads the source path on
+the GUI thread and runs conversion and atomic replacement on a private
 worker. Keep the updater across refreshes so it can skip a source with
 the same resolved path, modification time, and length while its cache
 file exists. Destroying the updater waits for its worker to finish.

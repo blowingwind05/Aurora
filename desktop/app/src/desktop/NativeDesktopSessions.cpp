@@ -363,6 +363,7 @@ void NativeDesktop::prepareNextRoute()
     }
     endRouteQuality();
     auto &next = *connection;
+    releaseWallpaperPreview();
     next.launched = false;
     next.streamingConfirmed = false;
     next.peerMissingInLastStatus = false;
@@ -608,6 +609,10 @@ void NativeDesktop::launchPreparedSession()
         return;
     }
     connection->launched = true;
+    // Playback owns its lease. Start a separate HTTPS request on the next event turn.
+    QTimer::singleShot(0, this, [this, id = attempt.attempt] {
+        if (connection && connection->attempt == id) fetchFirstSessionWallpaper();
+    });
     attachCompanion();
 #ifdef Q_OS_WIN
     sessionWindow.show();
@@ -686,6 +691,7 @@ void NativeDesktop::sessionFinished(const QUuid &attempt, quint64, const Session
     }
     if (!connection || connection->attempt != attempt)
         return;
+    releaseWallpaperPreview();
 
     clientGrantRenewal.stop();
     if (!connection->streamingConfirmed && result.reason == SessionEnd::Exited &&
@@ -799,6 +805,9 @@ void NativeDesktop::cancelConnection(const QString &reason)
     cancelTrustCheck();
     sessionSupervisor->cancel(prior->attempt);
     reportConnection(reason, !reason.isEmpty());
+    releaseWallpaperPreview();
+    if (prior->launched || prior->streamingConfirmed || prior->pairingAttempted)
+        wallpaperWake.start(0);
     schedulePublicIpv6Probe();
 }
 

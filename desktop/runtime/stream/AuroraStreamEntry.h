@@ -6,7 +6,6 @@ enum class AuroraStreamOperation {
     Pair,
     List,
     Stream,
-    Wallpaper,
     Power,
     Privacy,
     PrivacyAppearance,

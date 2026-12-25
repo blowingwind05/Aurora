@@ -27,7 +27,7 @@ void wire()
     const auto request = encodeRequest(Nonce);
     const QByteArray requestHeader = QByteArray::fromHex("4155524f52412f50524553454e43452f3101"
                                                         "000102030405060708090a0b0c0d0e0f");
-    CHECK(request == requestHeader + QByteArray(158, '\0'));
+    CHECK(request == requestHeader + "AWP1" + QByteArray(154, '\0'));
     CHECK(encodeRequest(Nonce.left(15)).isEmpty());
     CHECK(encodeRequest(Nonce + 'x').isEmpty());
 
@@ -40,6 +40,15 @@ void wire()
     CHECK(legacyReply.size() == PacketSize);
     CHECK(legacyReply.mid(34, 16).toHex() == "33221100554477668899aabbccddeeff");
     CHECK(encodeReply(request, Remote) == legacyReply);
+    auto tagged = Remote;
+    tagged.wallpaperRevision = "0123456789abcdef";
+    const auto extended = decodeReply(encodeReply(request, tagged), request, Source, LocalId);
+    CHECK(extended && extended->announcement.name == Remote.name);
+    CHECK(extended->announcement.wallpaperRevision == tagged.wallpaperRevision);
+    CHECK(encodeReply(requestHeader + QByteArray(158, 0), tagged) == legacyReply);
+    tagged.name = QString(140, 'x');
+    const auto full = decodeReply(encodeReply(request, tagged), request, Source, LocalId);
+    CHECK(full && full->announcement.name == tagged.name && full->announcement.wallpaperRevision.isEmpty());
     const auto decoded = decodeReply(legacyReply, request, Source, LocalId);
     CHECK(decoded && decoded->address == Source && decoded->announcement.id == RemoteId);
     CHECK(decoded->announcement.hosting && decoded->announcement.name == Remote.name);
@@ -83,7 +92,7 @@ void wire()
     const auto second = createRequest();
     CHECK(first.size() == PacketSize && second.size() == PacketSize);
     CHECK(first.mid(18, 16) != second.mid(18, 16));
-    CHECK(first.mid(34) == QByteArray(158, '\0'));
+    CHECK(first.mid(34) == encodeRequest(Nonce).mid(34));
 }
 
 void names()

@@ -25,7 +25,7 @@ public:
     virtual AdminIdentity identity() const { return {}; }
     // Completions belong to the worker thread. Destruction cancels pending work.
     virtual bool readConfig(HostAdminClient::Completion completion) = 0;
-    virtual bool publishWallpaper(const QByteArray &, HostAdminClient::ApprovalStillCurrent) { return false; }
+    virtual bool publishWallpaper(const QByteArray &, HostAdminClient::ApprovalStillCurrent, std::function<void()>) { return false; }
     virtual bool saveConfig(HostAdminClient::PreparePayload, HostAdminClient::VerifyReadback, HostAdminClient::Completion)
     {
         return false;
@@ -111,6 +111,7 @@ public:
 
 signals:
     void stateChanged();
+    void wallpaperPublished(const QByteArray &jpeg);
     void shutdownFinished();
     void serviceRefreshed();
 

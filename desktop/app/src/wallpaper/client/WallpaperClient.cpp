@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "WallpaperClient.h"
 
-#include "StreamProcess.h"
+#include "StreamIdentity.h"
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -9,7 +9,14 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QNetworkReply>
+#include <QSslError>
+#include <QSslSocket>
 #include <QTemporaryFile>
+#include <QUrl>
+#include <QUuid>
 #include <QThread>
 #include <QTimer>
 
@@ -26,8 +33,6 @@ namespace Aurora::Wallpaper {
 namespace {
 
 constexpr int TimeoutMs = 5000;
-constexpr int MaxBase64Bytes = ((MaxPreviewBytes + 2) / 3) * 4;
-constexpr int MaxStdoutBytes = MaxBase64Bytes + 2; // CRLF from the Windows runtime.
 
 QString localDataDirectory(const QString &path)
 {
@@ -72,19 +77,6 @@ bool usableEntry(const QString &dataDirectory, const QString &path)
     const QFileInfo entry(path);
     return !path.isEmpty() && usableDirectory(dataDirectory) && usableDirectory(entry.absolutePath()) &&
         entry.isFile() && !redirected(entry) && entry.size() > 0 && entry.size() <= MaxPreviewBytes;
-}
-
-QString cachedRevision(const QString &dataDirectory, const QString &path)
-{
-    if (!usableEntry(dataDirectory, path))
-        return {};
-
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return {};
-    const auto bytes = file.read(MaxPreviewBytes + 1);
-    return bytes.isEmpty() || bytes.size() > MaxPreviewBytes || file.error() != QFileDevice::NoError
-        ? QString() : digest(bytes);
 }
 
 bool prepareCacheDirectory(const QString &dataDirectory, const QString &cacheDirectory)
@@ -162,6 +154,20 @@ bool validJpeg(const QByteArray &bytes)
 
 bool matchesDevice(const Discovery::Device &device, const Stream::Route &route)
 {
+    const auto &address = route.address;
+    if (route.hostId.trimmed().isEmpty() || route.hostId.size() > 128 || route.hostId.contains(QChar::Null)
+        || address.isNull() || !address.scopeId().isEmpty() || address.isMulticast() || address.isBroadcast()
+        || address == QHostAddress::AnyIPv4 || address == QHostAddress::AnyIPv6 || address == QHostAddress::Any)
+        return false;
+    if (route.viaEmbeddedTailnet) {
+        // The GameStream lease reserves loopback ports base - 5 through base + 21.
+        if (address.protocol() != QAbstractSocket::IPv4Protocol || address != QHostAddress::LocalHost
+            || route.port <= 5 || route.port > 65535 - 21)
+            return false;
+    } else if (route.port != Discovery::BundledSunshinePort) {
+        return false;
+    }
+
     for (const auto *candidate : {&device.lan, &device.tailnet}) {
         if (!*candidate)
             continue;
@@ -175,6 +181,21 @@ bool matchesDevice(const Discovery::Device &device, const Stream::Route &route)
 }
 
 } // namespace
+
+QByteArray cachedRevision(const QString &directory, const QString &path)
+{
+    const auto root = localDataDirectory(directory);
+    if (root.isEmpty() || QFileInfo(path).absolutePath() != QDir(root).filePath(QStringLiteral("Wallpapers"))
+        || !usableEntry(root, path))
+        return {};
+
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const auto bytes = file.read(MaxPreviewBytes + 1);
+    return bytes.isEmpty() || bytes.size() > MaxPreviewBytes || file.error() != QFileDevice::NoError
+        ? QByteArray() : QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+}
 
 QString previewCachePath(const QString &dataDirectory, const Discovery::Device &device,
                          const Discovery::NetworkSnapshot *network)
@@ -208,13 +229,32 @@ struct PreviewClient::Attempt : QObject
         timer.setTimerType(Qt::PreciseTimer);
     }
 
+    ~Attempt() override
+    {
+        if (reply)
+            disconnect(reply, nullptr, this, nullptr);
+    }
+
+    bool sessionGrant = false;
     const quint64 id;
     const QString path;
     QDeadlineTimer deadline{TimeoutMs, Qt::PreciseTimer};
     QTimer timer;
-    Stream::StreamProcess process;
+    // Never reuse a TLS connection across hosts, pins or relay leases.
+    QNetworkAccessManager network;
+    QPointer<QNetworkReply> reply;
+    QUrl url;
+    QByteArray pin;
+    QByteArray revision;
+    bool authenticated = false;
     QByteArray output;
     QMetaObject::Connection leaseClosed;
+
+    bool verifiedPeer() const
+    {
+        return reply->url() == url
+            && reply->sslConfiguration().peerCertificate().digest(QCryptographicHash::Sha256) == pin;
+    }
 };
 
 PreviewClient::PreviewClient(QString dataDirectory, QString streamProgram, QObject *parent)
@@ -222,25 +262,25 @@ PreviewClient::PreviewClient(QString dataDirectory, QString streamProgram, QObje
 {
 }
 
-quint64 PreviewClient::setContext(quint64 epoch, bool foreground)
+quint64 PreviewClient::setContext(quint64 epoch, bool enabled)
 {
     Q_ASSERT(QThread::currentThread() == thread());
-    if (epoch == epoch_ && foreground == foreground_)
-        return foreground ? authorization_ : 0;
+    if (epoch == epoch_ && enabled == enabled_)
+        return enabled ? authorization_ : 0;
 
     epoch_ = epoch;
-    foreground_ = foreground;
+    enabled_ = enabled;
     const auto authorization = ++authorization_;
     if (active_)
         complete(active_, FetchResult::Cancelled);
-    return foreground ? authorization : 0;
+    return enabled ? authorization : 0;
 }
 
 quint64 PreviewClient::start(const Discovery::Device &device, const Discovery::NetworkSnapshot *network,
                              const FetchRequest &request)
 {
     Q_ASSERT(QThread::currentThread() == thread());
-    if (!foreground_ || request.authorization != authorization_ || active_
+    if (!enabled_ || request.authorization != authorization_ || active_
         || !matchesDevice(device, request.pinnedRoute)
         || (request.pinnedRoute.viaEmbeddedTailnet && !request.routeLifetime)
         || (request.routeLifetime && request.routeLifetime->thread() != thread())) {
@@ -254,29 +294,16 @@ quint64 PreviewClient::start(const Discovery::Device &device, const Discovery::N
     const auto id = ++nextRequest_;
     auto *attempt = new Attempt(this, id, path);
     active_ = attempt;
+    attempt->sessionGrant = request.sessionGrant && request.routeLifetime && request.pinnedRoute.certificateSha256.size() == 32;
     if (request.routeLifetime) {
         attempt->leaseClosed = connect(request.routeLifetime, &QObject::destroyed, this, [this, attempt] {
             complete(attempt, FetchResult::Cancelled);
         });
     }
 
-    auto &process = attempt->process;
-    connect(&process, &QProcess::readyReadStandardOutput, this, [this, attempt] { collect(attempt); });
-    connect(&process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-            [this, attempt](int code, QProcess::ExitStatus status) {
-        processFinished(attempt, status == QProcess::NormalExit && code == 0);
-    });
-    connect(&process, &QProcess::errorOccurred, this, [this, attempt](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart || error == QProcess::ReadError)
-            complete(attempt, FetchResult::Unavailable);
-    });
     connect(&attempt->timer, &QTimer::timeout, this, [this, attempt] { complete(attempt, FetchResult::TimedOut); });
     attempt->timer.start(TimeoutMs);
-
-    Stream::Request command;
-    command.operation = Stream::Operation::Wallpaper;
-    command.route = request.pinnedRoute;
-    QTimer::singleShot(0, attempt, [this, attempt, command] { launch(attempt, command); });
+    QTimer::singleShot(0, attempt, [this, attempt, route = request.pinnedRoute] { launch(attempt, route); });
     return id;
 }
 
@@ -287,34 +314,92 @@ void PreviewClient::cancel(quint64 request)
         complete(active_, FetchResult::Cancelled);
 }
 
-void PreviewClient::launch(Attempt *attempt, Stream::Request request)
+void PreviewClient::launch(Attempt *attempt, const Stream::Route &route)
 {
     if (active_ != attempt)
         return;
-    request.wallpaperRevision = cachedRevision(dataDirectory_, attempt->path);
-    const auto command = Stream::makeCommand(streamProgram_, request);
-    if (attempt->deadline.hasExpired())
-        complete(attempt, FetchResult::TimedOut);
-    else if (!command.command || !attempt->process.launch(*command.command))
+
+    auto tls = Stream::readControllerIdentity(streamProgram_);
+    attempt->pin = Stream::readPin(streamProgram_, route.hostId);
+    if (attempt->sessionGrant && attempt->pin.isEmpty())
+        attempt->pin = route.certificateSha256;
+    if (!tls || attempt->pin.size() != 32
+        || (!route.certificateSha256.isEmpty() && route.certificateSha256 != attempt->pin)) {
         complete(attempt, FetchResult::Unavailable);
+        return;
+    }
+
+    attempt->revision = cachedRevision(dataDirectory_, attempt->path);
+    char query[AURORA_WALLPAPER_QUERY_SIZE];
+    if (!aurora_wallpaper_query(attempt->revision.toUpper().constData(), query, sizeof(query))) {
+        complete(attempt, FetchResult::Unavailable);
+        return;
+    }
+    auto &url = attempt->url;
+    url.setScheme(QStringLiteral("https"));
+    url.setHost(route.address.toString());
+    url.setPort(route.port - 5);
+    url.setPath(QStringLiteral("/aurora-wallpaper"));
+    url.setQuery(QStringLiteral("uniqueid=0123456789ABCDEF&uuid=%1&%2")
+                     .arg(QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex()), QString::fromLatin1(query)));
+
+    tls->setProtocol(QSsl::TlsV1_2OrLater);
+    tls->setPeerVerifyMode(QSslSocket::VerifyPeer);
+    tls->setCaCertificates({});
+    tls->setSessionTicket({});
+    tls->setSslOption(QSsl::SslOptionDisableSessionSharing, true);
+    tls->setSslOption(QSsl::SslOptionDisableSessionPersistence, true);
+    tls->setSslOption(QSsl::SslOptionDisableSessionTickets, true);
+    QNetworkRequest request(url);
+    request.setSslConfiguration(*tls);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+    request.setRawHeader("Accept-Encoding", "identity");
+    request.setRawHeader("Connection", "close");
+    attempt->network.setProxy(QNetworkProxy::NoProxy);
+    if (attempt->deadline.hasExpired()) {
+        complete(attempt, FetchResult::TimedOut);
+        return;
+    }
+    attempt->timer.start(qMin<int>(AURORA_WALLPAPER_TIMEOUT_MS, int(attempt->deadline.remainingTime())));
+    auto *reply = attempt->network.get(request);
+    attempt->reply = reply;
+    reply->setReadBufferSize(MaxPreviewBytes + 1);
+    connect(reply, &QNetworkReply::sslErrors, attempt, [this, attempt](const QList<QSslError> &errors) {
+        if (attempt->verifiedPeer())
+            attempt->reply->ignoreSslErrors(errors);
+        else
+            complete(attempt, FetchResult::Unavailable);
+    });
+    connect(reply, &QNetworkReply::encrypted, attempt, [this, attempt] {
+        // Check even a CA-valid peer before Qt sends any HTTP data.
+        attempt->authenticated = attempt->verifiedPeer();
+        if (!attempt->authenticated)
+            complete(attempt, FetchResult::Unavailable);
+    });
+    connect(reply, &QNetworkReply::metaDataChanged, attempt, [this, attempt] {
+        if (attempt->reply->header(QNetworkRequest::ContentLengthHeader).toLongLong() > MaxPreviewBytes)
+            complete(attempt, FetchResult::InvalidResponse);
+    });
+    connect(reply, &QIODevice::readyRead, attempt, [this, attempt] { collect(attempt); });
+    connect(reply, &QNetworkReply::finished, attempt, [this, attempt] { responseFinished(attempt); });
 }
 
 bool PreviewClient::collect(Attempt *attempt)
 {
     if (active_ != attempt)
         return false;
-
-    const auto remaining = MaxStdoutBytes - attempt->output.size();
-    if (attempt->process.bytesAvailable() > remaining) {
+    const auto remaining = MaxPreviewBytes - attempt->output.size();
+    if (attempt->reply->bytesAvailable() > remaining) {
         complete(attempt, FetchResult::InvalidResponse);
         return false;
     }
-
-    attempt->output += attempt->process.read(remaining);
+    if (attempt->reply->bytesAvailable())
+        attempt->output += attempt->reply->read(remaining);
     return true;
 }
 
-void PreviewClient::processFinished(Attempt *attempt, bool success)
+void PreviewClient::responseFinished(Attempt *attempt)
 {
     if (!collect(attempt))
         return;
@@ -322,23 +407,27 @@ void PreviewClient::processFinished(Attempt *attempt, bool success)
         complete(attempt, FetchResult::TimedOut);
         return;
     }
-    if (!success) {
+    const auto *reply = attempt->reply.data();
+    const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (reply->error() != QNetworkReply::NoError || !attempt->authenticated || !attempt->verifiedPeer()
+        || (status != 200 && status != 204)) {
         complete(attempt, FetchResult::Unavailable);
         return;
     }
 
-    const auto payload = attempt->output.trimmed();
-    if (payload == "=") {
-        complete(attempt, FetchResult::Unchanged);
-        return;
-    }
-
-    if (payload.size() > MaxBase64Bytes) {
+    const auto &jpeg = attempt->output;
+    const auto length = reply->header(QNetworkRequest::ContentLengthHeader);
+    if (length.isValid() && length.toLongLong() != jpeg.size()) {
         complete(attempt, FetchResult::InvalidResponse);
         return;
     }
-    const auto jpeg = QByteArray::fromBase64(payload, QByteArray::AbortOnBase64DecodingErrors);
-    if (!validJpeg(jpeg) || jpeg.toBase64() != payload) {
+    if (status == 204) {
+        const bool unchanged = jpeg.isEmpty() && !attempt->revision.isEmpty()
+            && cachedRevision(dataDirectory_, attempt->path) == attempt->revision;
+        complete(attempt, unchanged ? FetchResult::Unchanged : FetchResult::InvalidResponse);
+        return;
+    }
+    if (reply->rawHeader("Content-Type") != "image/jpeg" || !validJpeg(jpeg)) {
         complete(attempt, FetchResult::InvalidResponse);
         return;
     }
@@ -360,7 +449,11 @@ void PreviewClient::complete(Attempt *attempt, FetchResult result)
     active_ = nullptr;
     disconnect(attempt->leaseClosed);
     attempt->timer.stop();
-    attempt->process.cancel();
+    if (auto *reply = attempt->reply.data()) {
+        disconnect(reply, nullptr, attempt, nullptr);
+        if (reply->isRunning())
+            reply->abort();
+    }
     attempt->deleteLater();
     emit finished(attempt->id, result);
 }

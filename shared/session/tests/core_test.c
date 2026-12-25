@@ -153,6 +153,7 @@ static void test_presence_roundtrip_and_dotnet_guid(void) {
     assert(aurora_presence_encode_request(nonce, req));
     assert(memcmp(req, "AURORA/PRESENCE/1", 17) == 0);
     assert(req[17] == 1);
+    assert(!memcmp(req + 34, "AWP1", 4));
 
     aurora_presence_info_t host_info;
     memset(&host_info, 0, sizeof(host_info));
@@ -162,6 +163,8 @@ static void test_presence_roundtrip_and_dotnet_guid(void) {
     strcpy(host_info.name, "书房主机");
 
     uint8_t reply[AURORA_PRESENCE_PACKET_SIZE];
+    assert(aurora_presence_encode_reply(req, &host_info, reply));
+    strcpy(host_info.wallpaper_revision, "0123456789abcdef");
     assert(aurora_presence_encode_reply(req, &host_info, reply));
     /* Verify .NET little-endian first 3 GUID fields at offset 34 */
     const uint8_t expected_wire_guid[16] = {
@@ -177,6 +180,7 @@ static void test_presence_roundtrip_and_dotnet_guid(void) {
 
     aurora_presence_info_t decoded;
     assert(aurora_presence_decode_reply(reply, sizeof(reply), req, local_uuid, "192.168.1.36", &decoded));
+    assert(strcmp(decoded.wallpaper_revision, "0123456789abcdef") == 0);
     char uuid_str[37];
     aurora_uuid_format(decoded.uuid_rfc4122, uuid_str);
     assert(strcmp(uuid_str, "00112233-4455-6677-8899-aabbccddeeff") == 0);

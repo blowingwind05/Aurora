@@ -200,7 +200,6 @@ public:
     QImage
     getBoxArt(int appId);
 
-    QByteArray getAuroraWallpaper(const QString& revision);
     void sendAuroraPower(const QString& action, const QSslConfiguration& clientIdentity);
     QByteArray sendAuroraPrivacy(const QString& action, const QSslConfiguration& clientIdentity);
 #ifdef AURORA_STREAM_RUNTIME

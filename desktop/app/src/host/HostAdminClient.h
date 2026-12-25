@@ -126,7 +126,8 @@ public:
     // could not be started and no callback will run. Destroy this object to cancel pending work.
     bool readConfig(Completion completion);
     // Independent of settings/pairing. An empty preview clears the service copy.
-    bool publishWallpaper(const QByteArray &jpeg, ApprovalStillCurrent stillCurrent);
+    bool publishWallpaper(const QByteArray &jpeg, ApprovalStillCurrent stillCurrent,
+                          std::function<void()> published = {});
 
     // Fetch fresh config, build and submit a complete payload, then fetch and verify readback.
     // prepare returns nullopt on failure. verify returns an empty string on success.

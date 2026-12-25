@@ -47,13 +47,15 @@ Platform decodePlatform(char value)
     }
 }
 
-QByteArray encodeAnnouncement(const QByteArray &nonce, const Announcement &local)
+QByteArray encodeAnnouncement(const QByteArray &nonce, const Announcement &local, bool withRevision)
 {
     QByteArray packet(PacketSize, '\0');
     if (nonce.size() != NonceSize || !aurora_wire_presence_reply(bytes(nonce), bytes(local.id.toRfc4122()),
             static_cast<uint8_t>(local.platform), local.hosting, reinterpret_cast<uint8_t *>(packet.data())))
         return {};
     encodeName(local.name, packet.data() + NameOffset);
+    if (withRevision)
+        aurora_presence_write_revision(reinterpret_cast<uint8_t *>(packet.data()), local.wallpaperRevision.constData());
     return packet;
 }
 
@@ -87,12 +89,12 @@ QByteArray createRequest()
 QByteArray encodeReply(const QByteArray &request, const Announcement &local)
 {
     if (!aurora_presence_matches(bytes(request), request.size(), 1)) return {};
-    return encodeAnnouncement(request.mid(PRESENCE_NONCE_OFFSET, NonceSize), local);
+    return encodeAnnouncement(request.mid(PRESENCE_NONCE_OFFSET, NonceSize), local, request.mid(PRESENCE_ID_OFFSET, 4) == "AWP1");
 }
 
 QByteArray announcementTemplate(const Announcement &local)
 {
-    return encodeAnnouncement(QByteArray(NonceSize, '\0'), local);
+    return encodeAnnouncement(QByteArray(NonceSize, '\0'), local, true);
 }
 
 std::optional<Response> decodeReply(const QByteArray &packet, const QByteArray &request,
@@ -103,8 +105,10 @@ std::optional<Response> decodeReply(const QByteArray &packet, const QByteArray &
             bytes(request), request.size(), bytes(localId.toRfc4122()), guid))
         return std::nullopt;
     const auto id = QUuid::fromRfc4122(QByteArray(reinterpret_cast<const char *>(guid), sizeof(guid)));
+    char revision[17];
+    aurora_presence_read_revision(bytes(packet), revision);
     return Response{source, {id, decodeName(packet, source), decodePlatform(packet.at(PRESENCE_PLATFORM_OFFSET)),
-                              packet.at(PRESENCE_HOSTING_OFFSET) == 1}};
+                              packet.at(PRESENCE_HOSTING_OFFSET) == 1, QByteArray(revision)}};
 }
 
 } // namespace Aurora::Presence

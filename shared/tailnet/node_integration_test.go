@@ -101,6 +101,7 @@ func TestTsnetPresenceBetweenSameOwnerNodes(t *testing.T) {
 	copy(template[:], presenceMagic)
 	template[presenceKind] = 2
 	template[presenceNonceEnd] = 66
+	copy(template[presenceSize-12:], "AWP1abcdefgh")
 	events := make(chan peerInquiry, 1)
 	if err := host.publishPresence(hostAccount, template[:], events); err != nil {
 		t.Fatal(err)
@@ -109,6 +110,7 @@ func TestTsnetPresenceBetweenSameOwnerNodes(t *testing.T) {
 	request := template
 	request[presenceKind] = 1
 	request[presenceKind+1] = 77
+	clear(request[presenceNonceEnd:])
 	params, err := json.Marshal(map[string]any{
 		"peerId": peerAccount.peers[hostIP], "address": hostIP.String(), "packet": request[:],
 	})
@@ -129,6 +131,20 @@ func TestTsnetPresenceBetweenSameOwnerNodes(t *testing.T) {
 			packet := result.([]byte)
 			if packet[presenceKind+1] != 77 || packet[presenceNonceEnd] != 66 {
 				t.Fatalf("unexpected presence reply: nonce %d, identity %d", packet[presenceKind+1], packet[presenceNonceEnd])
+			}
+			if !bytes.Equal(packet[presenceSize-12:], make([]byte, 12)) {
+				t.Fatal("legacy probe received a wallpaper hint")
+			}
+			copy(request[presenceNonceEnd:], "AWP1")
+			params, err = json.Marshal(map[string]any{
+				"peerId": peerAccount.peers[hostIP], "address": hostIP.String(), "packet": request[:],
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			updated, err := peer.handlePresence(ctx, params)
+			if err != nil || string(updated.([]byte)[presenceSize-12:]) != "AWP1abcdefgh" {
+				t.Fatalf("missing wallpaper hint: %v", err)
 			}
 			return
 		}

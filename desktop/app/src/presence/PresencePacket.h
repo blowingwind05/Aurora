@@ -25,6 +25,7 @@ struct Announcement
     QString name;
     Platform platform = Platform::Unknown;
     bool hosting = false;
+    QByteArray wallpaperRevision;
 };
 
 struct Response

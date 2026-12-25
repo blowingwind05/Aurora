@@ -17,11 +17,12 @@ public final class AuroraMobileStore: ObservableObject {
     let log = AuroraMobileLog.shared
 
     @Published public private(set) var currentView: MobileView = .devices {
-        didSet { if currentView != oldValue { restartCovers(); refreshClipboard() } }
+        didSet { if currentView != oldValue { refreshClipboard() } }
     }
     @Published public var signedIn: Bool = false {
         didSet {
             if !signedIn {
+                restartCovers()
                 clearClipboardSession()
                 stopUnlockPlayback()
                 unlockAccount = nil
@@ -116,6 +117,7 @@ public final class AuroraMobileStore: ObservableObject {
 
     @Published public var activeSession: ActiveStreamSession? = nil {
         didSet {
+            if (oldValue == nil) != (activeSession == nil) { restartCovers() }
             if oldValue?.device != activeSession?.device || oldValue?.watchOnly != activeSession?.watchOnly ||
                 oldValue?.playbackActive != activeSession?.playbackActive ||
                 oldValue?.controlHost != activeSession?.controlHost ||
@@ -152,6 +154,8 @@ public final class AuroraMobileStore: ObservableObject {
             resetDesktopKeyboard()
         }
         didSet {
+            firstCoverTask?.cancel()
+            firstCoverTask = nil
             log.resetStreamPolls()
             failedAV1 = nil
             startupTask?.cancel()
@@ -196,7 +200,9 @@ public final class AuroraMobileStore: ObservableObject {
     private var safetyAccountEpoch: UUID?
     private var sessionSafety: SessionSafetyController?
     private var accountRead: Task<Void, Never>?
-    @Published var home = HomeStartup()
+    @Published var home = HomeStartup() {
+        didSet { if home.phase != oldValue.phase { restartCovers() } }
+    }
     private var tailnetDir = ""
     private let homeStarted = MobileMediaRoute.uptimeMs
     private var discoveryDeadline = ContinuousClock.now
@@ -219,10 +225,16 @@ public final class AuroraMobileStore: ObservableObject {
     private var terminalReadOffset: Int64 = 0
     private var lastWheelMask: UInt8 = 0
 
-    deinit { pathMonitor.cancel() }
+    deinit {
+        firstCoverTask?.cancel()
+        coverTask?.cancel()
+        pathMonitor.cancel()
+    }
 
     private let pathMonitor = NWPathMonitor()
-    private var networkUnavailable = false
+    private var networkUnavailable = false {
+        didSet { if networkUnavailable != oldValue { restartCovers() } }
+    }
     private var networkRevision: UInt64 = 0
 
     public init() {
@@ -474,7 +486,10 @@ public final class AuroraMobileStore: ObservableObject {
     private var discoveryID = UUID()
     private var companionEpoch = UUID()
     private let coverCache = DeviceCoverCache()
+    private var firstCoverTask: Task<Void, Never>?
     private var coverTask: Task<Void, Never>?
+    private var coverWake: ContinuousClock.Instant?
+    private var fetchingCover: DeviceCoverTarget?
     private var coverTargets: [DeviceCoverTarget] = []
     private var coverForeground = false
     @Published private var previews: [String: DeviceCoverCache.Preview] = [:]
@@ -504,37 +519,38 @@ public final class AuroraMobileStore: ObservableObject {
     }
 
     func setCoverForeground(_ foreground: Bool) {
-        guard foreground != coverForeground else { return }
+        // Foreground still gates path-triggered discovery, never the cover clock.
         coverForeground = foreground
-        restartCovers()
+        // The system may not have delivered a sleeping task's timer yet.
+        if foreground, let coverWake, coverWake <= ContinuousClock.now { restartCovers() }
     }
 
+    // Defer cover traffic during playback without resetting per-device deadlines.
     private var canRefreshCovers: Bool {
-        coverForeground && currentView == .devices && activeSession == nil &&
-            signedIn && switchingAccountId == nil && !coverTargets.isEmpty
+        activeSession == nil && !networkUnavailable && switchingAccountId == nil &&
+            home.phase == .ready && confirmedHomeAccount != nil && !coverTargets.isEmpty
     }
 
     private func renewCover(_ target: DeviceCoverTarget) async -> String? {
         guard !Task.isCancelled, canRefreshCovers, coverTargets.contains(target),
               let device = devices.first(where: { $0.id == target.id && $0.online }),
-              let renewal = renewalTarget(device), renewal.peerID == target.binding.peerID,
-              renewal.uuid == target.binding.hostUUID, renewal.pin == target.binding.pin,
-              target.routes.contains(renewal.address),
-              let client = try? AuroraClientIdentity.existing()?.certificateDER,
+              let account = confirmedHomeAccount,
+              let (renewal, client) = await coverCache.renewalCredentials(for: target, device: device, account: account),
+              !Task.isCancelled, canRefreshCovers, confirmedHomeAccount == account, coverTargets.contains(target),
               (try? await renewal.renew(client: client)) != nil,
               !Task.isCancelled, canRefreshCovers, coverTargets.contains(target) else { return nil }
         return renewal.address
     }
 
     private func restartCovers() {
-        guard canRefreshCovers else {
-            coverTask?.cancel()
-            coverTask = nil
-            return
-        }
-        // Discovery can reorder or update peers while a transfer is running.
-        // Keep one foreground worker and take a fresh snapshot each pass.
-        guard coverTask == nil else { return }
+        // Preserve an authenticated transfer on roster reorder, but cancel
+        // stale routes and recompute the next wake for newly online devices.
+        if canRefreshCovers, let fetchingCover, coverTargets.contains(fetchingCover) { return }
+        coverTask?.cancel()
+        coverTask = nil
+        coverWake = nil
+        fetchingCover = nil
+        guard canRefreshCovers else { return }
         coverTask = Task(priority: .utility) { [weak self, coverCache] in
             while !Task.isCancelled, let targets = self?.coverTargets {
                 for target in targets where self?.waitingForCover(target.key) == true {
@@ -544,18 +560,35 @@ public final class AuroraMobileStore: ObservableObject {
                     if let cached { self?.previews[target.key] = cached }
                     else { self?.missingCovers.insert(target.key) }
                 }
-                for target in targets where !target.routes.isEmpty {
+                let firstImages = Set(targets.filter { self?.previews[$0.key] == nil }.map(\.key))
+                let ordered = targets.sorted { firstImages.contains($0.key) && !firstImages.contains($1.key) }
+                for target in ordered where !target.routes.isEmpty {
                     guard !Task.isCancelled, self?.canRefreshCovers == true else { return }
                     guard self?.coverTargets.contains(target) == true else { continue }
                     let revision = self?.previews[target.key]?.revision ?? ""
-                    if let preview = await coverCache.refresh(target, revision: revision, renew: { [weak self] in
+                    self?.fetchingCover = target
+                    let preview = await coverCache.refresh(target, revision: revision, renew: { [weak self] in
                         await self?.renewCover(target)
-                    }), !Task.isCancelled, self?.canRefreshCovers == true,
-                       self?.coverTargets.contains(where: { $0.key == target.key }) == true {
+                    })
+                    guard !Task.isCancelled else { return }
+                    self?.fetchingCover = nil
+                    if let preview, self?.coverTargets.contains(target) == true {
                         self?.previews[target.key] = preview
                     }
                 }
-                do { try await Task.sleep(for: DeviceCoverCache.retryInterval) } catch { return }
+                let revisions = self?.previews.mapValues(\.revision) ?? [:]
+                let deadline = await coverCache.nextCheck(for: targets, revisions: revisions)
+                guard !Task.isCancelled else { return }
+                guard self?.coverTargets == targets else { continue }
+                guard let deadline else {
+                    self?.coverTask = nil
+                    return
+                }
+                // ContinuousClock includes suspended time. Resume with one due pass.
+                self?.coverWake = deadline
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.coverWake = nil
             }
         }
     }
@@ -572,6 +605,8 @@ public final class AuroraMobileStore: ObservableObject {
     }
 
     private func resetCompanions() {
+        firstCoverTask?.cancel()
+        firstCoverTask = nil
         lastGrant = nil
         coverTargets = []
         restartCovers()
@@ -620,6 +655,9 @@ public final class AuroraMobileStore: ObservableObject {
         scoped.attach(address, to: host.binding)
         guard let target = DeviceCoverTarget(host, account: profile, inventory: scoped),
               home.stageLAN(id: host.device.id, coverKey: target.key, for: profile) else { return }
+        // A tap on the early LAN card can precede the full catalog merge.
+        coverTargets.removeAll { $0.id == target.id }
+        coverTargets.append(target)
         var device = host.device
         device.tailscaleAddress = peer.ipv4
         if let cached = home.cards.first(where: { $0.coverKey == target.key }) {
@@ -820,14 +858,27 @@ public final class AuroraMobileStore: ObservableObject {
             guard !Task.isCancelled, revision == networkRevision, currentView == .devices,
                   home.phase == .ready || home.phase == .discovering,
                   activeSession == nil, activeAccount == profile, !devicesRefreshing, !accountRefreshing else { continue }
-            let refresh = previous != peers || announcements != current ||
+            // Wallpaper changes alone must not issue fresh grants or probe capabilities.
+            let routing = current.mapValues(\.withoutWallpaper)
+            let refresh = previous != peers || announcements != routing ||
                 (home.phase == .discovering && ContinuousClock.now >= discoveryDeadline)
             log.poll(.devices, .ok, .init("peers", peers.count), .init("replies", current.count),
                      .init("refresh", refresh ? 1 : 0), .init("elapsed_ms", MobileMediaRoute.uptimeMs - pollStart))
             if refresh {
                 previous = peers
-                announcements = current
+                announcements = routing
                 discover(profile, peers: peers, replies: current)
+            } else if confirmedHomeAccount == profile {
+                var changed = false
+                for index in coverTargets.indices {
+                    let peer = coverTargets[index].binding.peerID
+                    let hint = current[peer]?.wallpaperRevision ?? ""
+                    if coverTargets[index].wallpaperRevision != hint {
+                        coverTargets[index].wallpaperRevision = hint
+                        changed = true
+                    }
+                }
+                if changed { restartCovers() }
             }
         }
     }
@@ -1541,6 +1592,7 @@ public final class AuroraMobileStore: ObservableObject {
         let primaryDisp = device.displays.first ?? RemoteDisplay(id: "primary", name: "主显示器")
         let dims = hp.resolutionMode.resolveDimensions(hostWidth: primaryDisp.width, hostHeight: primaryDisp.height)
         streamEngine.setAudioMuted(!hp.playAudioOnPhone)
+        let previousCoverTask = coverTask
         activeSession = ActiveStreamSession(
             device: device,
             activeApp: targetApp,
@@ -1627,6 +1679,22 @@ public final class AuroraMobileStore: ObservableObject {
                 return
             }
             let host = startup.host
+            if let target = coverTargets.first(where: {
+                $0.id == device.id && $0.binding.hostUUID == device.hostUuid && $0.binding.pin == cert
+            }), previews[target.key] == nil {
+                firstCoverTask = Task(priority: .utility) { [weak self, coverCache] in
+                    // Let any cancelled discovery fetch release its per-device slot.
+                    await previousCoverTask?.value
+                    guard !Task.isCancelled, self?.streamEpoch == epoch,
+                          self?.accountEpoch == companionEpoch, self?.activeAccount?.id == account,
+                          let preview = await coverCache.firstAfterAuthorization(target),
+                          !Task.isCancelled, self?.streamEpoch == epoch,
+                          self?.accountEpoch == companionEpoch, self?.activeAccount?.id == account,
+                          self?.coverTargets.contains(where: { $0.key == target.key }) == true else { return }
+                    self?.previews[target.key] = preview
+                    self?.missingCovers.remove(target.key)
+                }
+            }
             log.record("route.selected", .ok, .route(host), .init("rtt_ms", info.rttMs),
                        .init("elapsed_ms", MobileMediaRoute.uptimeMs - tapTime))
             let launchAppID = info.launchAppID(requested: app.flatMap { $0.id > 0 ? $0.id : nil },

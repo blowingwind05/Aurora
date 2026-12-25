@@ -11,6 +11,12 @@ struct DeviceCoverTarget: Sendable, Equatable {
     let key: String
     let binding: CompanionBinding
     let routes: [String]
+    var wallpaperRevision: String
+
+    func matchesCache(_ revision: String) -> Bool {
+        !wallpaperRevision.isEmpty && revision.count == 64 &&
+            revision.prefix(16).lowercased() == wallpaperRevision
+    }
 
     init?(_ host: CompanionHost, account: AccountProfile, inventory: CompanionInventory) {
         let device = host.device
@@ -20,6 +26,7 @@ struct DeviceCoverTarget: Sendable, Equatable {
               let uuid = UUID(uuidString: saved.hostUUID), UUID(uuidString: device.hostUuid) == uuid,
               let pin = AuroraHostPin(saved.pin) else { return nil }
         id = device.id
+        wallpaperRevision = host.wallpaperRevision
         binding = saved
         let parts = [CompanionInventory.key(account), saved.peerID, uuid.uuidString, pin.hex]
         let scope = parts.map { Data($0.utf8).base64EncodedString() }.joined(separator: ".")
@@ -65,9 +72,13 @@ actor DeviceCoverCache {
     }
 
     private let directory: URL?
-    static let retryInterval: Duration = .seconds(5)
+    static let refreshInterval = Duration.milliseconds(Int(AURORA_WALLPAPER_REFRESH_MS))
     private var inFlight: Set<String> = []
-    private var deadlines: [String: ContinuousClock.Instant] = [:]
+    private struct Check {
+        var revision: String
+        let deadline: ContinuousClock.Instant
+    }
+    private var checks: [String: Check] = [:]
     init(directory: URL? = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
         .first?.appendingPathComponent("AuroraDeviceCovers", isDirectory: true)) {
         self.directory = directory
@@ -89,26 +100,68 @@ actor DeviceCoverCache {
         return Preview(data)
     }
 
+    // Keep inventory and Keychain I/O off the main actor. The cover worker
+    // uses its own pinned HTTPS forwards and never borrows a playback lease.
+    func renewalCredentials(for target: DeviceCoverTarget, device: AuroraDevice,
+                            account: AccountProfile) -> (AuroraTailnetGrant.Renewal, Data)? {
+        guard !Task.isCancelled, device.online, device.id == target.id,
+              let renewal = AuroraTailnetGrant.Renewal(device: device, inventory: CompanionInventory.load(account)),
+              renewal.peerID == target.binding.peerID, renewal.uuid == target.binding.hostUUID,
+              renewal.pin == target.binding.pin, target.routes.contains(renewal.address),
+              let client = try? AuroraClientIdentity.existing()?.certificateDER else { return nil }
+        return (renewal, client)
+    }
+
+    // A newly authorized session can satisfy a previously denied first request.
+    // Never renew a grant here: playback owns authorization during startup.
+    func firstAfterAuthorization(_ target: DeviceCoverTarget,
+        request: @Sendable (String, CompanionBinding, String) async -> (status: Int, data: Data)?
+            = { await AuroraProtocolService.wallpaper(host: $0, binding: $1, query: $2) }) async -> Preview? {
+        guard !Task.isCancelled, !target.routes.isEmpty else { return nil }
+        if let preview = cached(target) { return preview }
+        guard !inFlight.contains(target.key) else { return nil }
+        checks.removeValue(forKey: target.key)
+        return await refresh(target, revision: "", request: request)
+    }
+
+    // Unknown peers keep the last check's deadline even after a missed probe.
+    private func due(_ target: DeviceCoverTarget, revision: String,
+                     now: ContinuousClock.Instant) -> ContinuousClock.Instant? {
+        guard !target.routes.isEmpty, !target.matchesCache(revision) else { return nil }
+        if let check = checks[target.key], check.deadline > now,
+           target.wallpaperRevision.isEmpty || target.wallpaperRevision == check.revision {
+            return check.deadline
+        }
+        // A cancelled worker may still be unwinding its HTTPS request.
+        return inFlight.contains(target.key) ? now + .milliseconds(250) : now
+    }
+
+    // Only live routes need a timer. Keep deadlines across temporary removal.
+    func nextCheck(for targets: [DeviceCoverTarget], revisions: [String: String] = [:],
+                   now: ContinuousClock.Instant = ContinuousClock.now) -> ContinuousClock.Instant? {
+        guard directory != nil else { return nil }
+        checks = checks.filter { $0.value.deadline > now }
+        return targets.compactMap { due($0, revision: revisions[$0.key] ?? "", now: now) }.min()
+    }
+
     // A nil result preserves the displayed image and the previous file, including on 204.
     func refresh(_ target: DeviceCoverTarget, revision: String,
+                 now: ContinuousClock.Instant = ContinuousClock.now,
                  renew: @Sendable () async -> String? = { nil },
                  request: @Sendable (String, CompanionBinding, String) async -> (status: Int, data: Data)?
                      = { await AuroraProtocolService.wallpaper(host: $0, binding: $1, query: $2) }) async -> Preview? {
-        let now = ContinuousClock.now
         guard !Task.isCancelled, !target.routes.isEmpty, let directory,
-              deadlines[target.key].map({ $0 <= now }) ?? true,
+              let deadline = due(target, revision: revision, now: now), deadline <= now,
               inFlight.insert(target.key).inserted else { return nil }
         defer { inFlight.remove(target.key) }
+        // Reserve before the first await. Failure, cancellation and 204 all
+        // consume this check, including any route fallback within it.
+        let interval = revision.isEmpty && !target.wallpaperRevision.isEmpty ? Duration.seconds(15) : Self.refreshInterval
+        checks[target.key] = Check(revision: target.wallpaperRevision, deadline: now + interval)
         var buffer = [CChar](repeating: 0, count: Int(AURORA_WALLPAPER_QUERY_SIZE))
         let capacity = buffer.count
         guard aurora_wallpaper_query(revision, &buffer, capacity) else { return nil }
         let query = String(cString: buffer)
-        var succeeded = false
-        defer {
-            if succeeded && !Task.isCancelled {
-                deadlines[target.key] = ContinuousClock.now + .milliseconds(Int(AURORA_WALLPAPER_REFRESH_MS))
-            }
-        }
         // Try existing routes first. Only a failed pairing probe or an auth
         // rejection warrants one verified renewal, never a malformed JPEG.
         var routes = target.routes[...]
@@ -127,15 +180,9 @@ actor DeviceCoverCache {
             guard !Task.isCancelled else { return nil }
             if reply.status == 401 || reply.status == 403 { continue }
             mayRenew = false
-            if reply.status == 204 {
-                succeeded = !revision.isEmpty && reply.data.isEmpty
-                return nil
-            }
+            if reply.status == 204 { return nil }
             guard reply.status == 200, let preview = Preview(reply.data) else { continue }
-            if preview.revision == revision {
-                succeeded = true
-                return nil
-            }
+            guard preview.revision != revision else { return nil }
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])
@@ -145,7 +192,10 @@ actor DeviceCoverCache {
                 #endif
                 guard !Task.isCancelled else { return nil }
                 try reply.data.write(to: directory.appendingPathComponent(target.key + ".jpg"), options: options)
-                succeeded = true
+                // Once satisfied, only legacy polling needs the deadline. If the
+                // cache is later evicted, the same hint must fetch again immediately.
+                checks[target.key] = Check(revision: target.matchesCache(preview.revision) ? "" : target.wallpaperRevision,
+                                            deadline: now + Self.refreshInterval)
                 return preview
             } catch { return nil }
         }
@@ -188,6 +238,7 @@ struct CompanionHost: Sendable {
     var device: AuroraDevice
     var lockState: AuroraAgentLockState?
     var announced = false
+    var wallpaperRevision = ""
     private(set) var capabilitiesVerified = false
 
     // Only reuse authenticated data from this discovery pass, after the
@@ -283,12 +334,14 @@ enum CompanionDiscovery {
                    let pin = AuroraHostPin(grant.pin), !Task.isCancelled {
                     var found = await capabilities(address: peer.ipv4, pin: pin.hex, peerID: peer.id,
                         platform: announcement.platform, info: grant.info, client: client)
+                    found.wallpaperRevision = announcement.wallpaperRevision
                     found.device.publicIPv6 = grant.publicIPv6
                     return (index, found)
                 }
                 guard let cached else { return (index, nil) }
                 var knownHost = offline(cached, address: peer.ipv4)
                 knownHost.announced = reply != nil
+                knownHost.wallpaperRevision = reply?.wallpaperRevision ?? ""
                 return (index, knownHost)
             }
             for _ in 0..<min(4, candidates.count) {
@@ -518,7 +571,11 @@ struct CompanionInventory: Codable, Sendable {
             result.device.online = row.online
             result.device.canStream = row.can_stream
             if row.mesh >= 0 {
-                let remote = hosts[Int(row.mesh)].device
+                let meshHost = hosts[Int(row.mesh)]
+                if result.binding.matches(meshHost.binding) {
+                    result.wallpaperRevision = meshHost.wallpaperRevision
+                }
+                let remote = meshHost.device
                 result.device.tailscaleAddress = remote.tailscaleAddress
                 result.device.publicIPv6 = remote.publicIPv6
             }

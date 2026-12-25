@@ -172,7 +172,7 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeDecodePresenceReply(
 
     const char* fb = fallbackAddress ? env->GetStringUTFChars(fallbackAddress, nullptr) : "";
     if (!fb) return nullptr;
-    aurora_presence_info_t info;
+    aurora_presence_info_t info{};
     bool ok = aurora_presence_decode_reply(reply, AURORA_PRESENCE_PACKET_SIZE, req, localUuid, fb, &info);
     if (fallbackAddress) env->ReleaseStringUTFChars(fallbackAddress, fb);
     if (!ok) return nullptr;
@@ -183,6 +183,7 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeDecodePresenceReply(
     std::string encoded = std::string(uuidFormatted) + "|" +
                           aurora_platform_name(info.platform) + "|" +
                           (info.hosting ? "1" : "0") + "|" +
+                          info.wallpaper_revision + "|" +
                           info.name;
     // Device names are standard UTF-8, not JNI modified UTF-8.
     const auto size = static_cast<jsize>(encoded.size());

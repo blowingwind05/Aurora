@@ -26,7 +26,7 @@ public:
     void update(const aurora::tailscale::Status &status, bool embedded, bool scan);
     void scanEmbedded(aurora::tailscale::EmbeddedStatusClient &client,
                       const aurora::tailscale::Status &status, quint64 generation);
-    void setHosting(bool hosting);
+    void setHosting(bool hosting, const QByteArray &revision = {});
     QByteArray announcementPacket(bool canHost) const;
     bool scanning() const
     {
@@ -114,6 +114,7 @@ private:
     QQueue<QPair<QString, QHostAddress>> phoneTargets;
     quint64 phoneRequest = 0;
     bool hosting = false;
+    QByteArray wallpaperRevision;
     bool embeddedMode = false;
     bool sessionActive = false;
     QUuid localIdentity;

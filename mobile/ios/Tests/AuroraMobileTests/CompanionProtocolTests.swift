@@ -11,6 +11,65 @@ final class CompanionProtocolTests: XCTestCase {
     private let hostID = "f102146d-58ca-421d-9cd5-e8d0bb81a795"
     private let pin = String(repeating: "a6", count: 32)
 
+    func testDeviceCoverDeadlinesSurviveRediscoveryAndSuspension() async throws {
+        let account = AccountProfile(id: "alice", name: "", login: "a", network: "net", address: "")
+        let binding = CompanionBinding(peerID: "pc", hostUUID: hostID, pin: pin, name: "PC", platform: "windows")
+        let inventory = CompanionInventory(known: ["pc": binding])
+        var host = CompanionDiscovery.offline(binding, address: "100.64.0.2")
+        let offline = try XCTUnwrap(DeviceCoverTarget(host, account: account, inventory: inventory))
+        host.device.online = true
+        host.device.certSha256Hex = pin
+        let live = try XCTUnwrap(DeviceCoverTarget(host, account: account, inventory: inventory))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = DeviceCoverCache(directory: directory)
+        let start = ContinuousClock.now
+        XCTAssertEqual(DeviceCoverCache.refreshInterval, .seconds(120))
+        let idle = await cache.nextCheck(for: [offline], now: start)
+        XCTAssertNil(idle)
+        _ = await cache.refresh(offline, revision: "", now: start) { _, _, _ in
+            XCTFail("Offline cards cannot initiate requests")
+            return nil
+        }
+        let first = await cache.nextCheck(for: [live], now: start)
+        XCTAssertEqual(first, start)
+        actor Requests {
+            var times: [Int] = []
+            func record(_ second: Int) { times.append(second) }
+        }
+        let requests = Requests()
+        _ = await cache.refresh(live, revision: "", now: start) { _, _, _ in
+            await requests.record(0)
+            return nil
+        }
+        let removed = await cache.nextCheck(for: [], now: start + .seconds(5))
+        XCTAssertNil(removed)
+        host.device.tailscaleAddress = "100.64.0.3"
+        let rediscovered = try XCTUnwrap(DeviceCoverTarget(host, account: account, inventory: inventory))
+        XCTAssertEqual(rediscovered.key, live.key)
+        let due = await cache.nextCheck(for: [rediscovered], now: start + .seconds(5))
+        XCTAssertEqual(due, start + .seconds(120))
+        for seconds in [5, 119] {
+            _ = await cache.refresh(rediscovered, revision: "", now: start + .seconds(seconds)) { _, _, _ in
+                XCTFail("Failure or a new route must not shorten the interval")
+                return nil
+            }
+        }
+        // Repeated observations either side of a boundary must not rebase
+        // the clock. Missing several intervals produces a single catch-up.
+        for seconds in [120, 121, 239, 240, 241, 359, 360, 800, 800, 919] {
+            _ = await cache.refresh(rediscovered, revision: "", now: start + .seconds(seconds)) { address, _, _ in
+                XCTAssertEqual(address, "100.64.0.3")
+                await requests.record(seconds)
+                return (200, Data())
+            }
+        }
+        let times = await requests.times
+        XCTAssertEqual(times, [0, 120, 240, 360, 800])
+        let next = await cache.nextCheck(for: [offline, rediscovered], now: start + .seconds(919))
+        XCTAssertEqual(next, start + .seconds(920))
+    }
+
     func testDeviceCoverCacheAndConditionalFallback() async throws {
         let account = AccountProfile(id: "alice", name: "", login: "a", network: "net", address: "")
         let binding = CompanionBinding(peerID: "pc", hostUUID: hostID, pin: pin, name: "PC", platform: "windows")
@@ -57,6 +116,66 @@ final class CompanionProtocolTests: XCTestCase {
             XCTFail("cooldown must skip the request")
             return nil
         }
+        var versioned = target
+        versioned.wallpaperRevision = revision.prefix(16).lowercased()
+        let cold = DeviceCoverCache(directory: directory)
+        let disk = await cold.cached(versioned)
+        let cachedRevision = try XCTUnwrap(disk?.revision)
+        let now = ContinuousClock.now
+        let idle = await cold.nextCheck(for: [versioned], revisions: [target.key: cachedRevision],
+                                        now: now + .seconds(600))
+        XCTAssertNil(idle)
+        _ = await cold.refresh(versioned, revision: cachedRevision, now: now + .seconds(600)) { _, _, _ in
+            XCTFail("A matching disk preview never polls HTTPS")
+            return nil
+        }
+        let retryCold = DeviceCoverCache(directory: directory)
+        _ = await retryCold.refresh(versioned, revision: "", now: now) { _, _, _ in nil }
+        let coldDeadline = await retryCold.nextCheck(for: [versioned], now: now + .seconds(1))
+        XCTAssertEqual(coldDeadline, now + .seconds(15))
+        let firstCache = DeviceCoverCache(directory: directory.appendingPathComponent("authorized"))
+        _ = await firstCache.refresh(versioned, revision: "") { _, _, _ in (403, Data()) }
+        let granted = await firstCache.firstAfterAuthorization(versioned) { _, _, query in
+            XCTAssertEqual(query, "revision=")
+            return (200, jpeg)
+        }
+        XCTAssertEqual(granted?.revision, revision)
+        let retained = await firstCache.firstAfterAuthorization(versioned) { _, _, _ in
+            XCTFail("Session startup must retain a cached first image")
+            return nil
+        }
+        XCTAssertEqual(retained?.revision, revision)
+        let concurrent = versioned
+        let missing = await cold.refresh(versioned, revision: "", now: now + .seconds(601)) { _, _, query in
+            _ = await cold.refresh(concurrent, revision: "", now: now + .seconds(601)) { _, _, _ in
+                XCTFail("Only one request per device may run at once")
+                return nil
+            }
+            XCTAssertEqual(query, "revision=")
+            return (200, jpeg)
+        }
+        XCTAssertEqual(missing?.revision, revision)
+        let evicted = await cold.nextCheck(for: [versioned], now: now + .seconds(602))
+        XCTAssertEqual(evicted, now + .seconds(602))
+        versioned.wallpaperRevision = "0123456789abcdef"
+        let changed = await cold.nextCheck(for: [versioned], revisions: [target.key: revision],
+                                           now: now + .seconds(602))
+        XCTAssertEqual(changed, now + .seconds(602))
+        _ = await cold.refresh(versioned, revision: revision, now: now + .seconds(602)) { _, _, query in
+            XCTAssertEqual(query, "revision=" + revision)
+            return (204, Data())
+        }
+        _ = await cold.refresh(versioned, revision: revision, now: now + .seconds(603)) { _, _, _ in
+            XCTFail("An unchanged stale hint must be rate limited")
+            return nil
+        }
+        let retryAt = await cold.nextCheck(for: [versioned], revisions: [target.key: revision],
+                                           now: now + .seconds(603))
+        XCTAssertEqual(retryAt, now + .seconds(722))
+        versioned.wallpaperRevision = "fedcba9876543210"
+        let newer = await cold.nextCheck(for: [versioned], revisions: [target.key: revision],
+                                         now: now + .seconds(604))
+        XCTAssertEqual(newer, now + .seconds(604))
         let leaked = await cache.cached(isolated)
         XCTAssertNil(leaked)
         let reopened = DeviceCoverCache(directory: directory)
@@ -89,12 +208,14 @@ final class CompanionProtocolTests: XCTestCase {
         let staleFile = await cache.cached(isolated)
         XCTAssertNil(stale)
         XCTAssertNil(staleFile)
-        let afterCancel = await cache.refresh(isolated, revision: "") { _, _, _ in (200, jpeg) }
-        XCTAssertEqual(afterCancel?.revision, revision)
+        _ = await cache.refresh(isolated, revision: "") { _, _, _ in
+            XCTFail("A cancelled transfer already consumed this check")
+            return nil
+        }
 
-        XCTAssertEqual(DeviceCoverCache.retryInterval, .seconds(5))
+        let start = ContinuousClock.now
         let retry = DeviceCoverCache(directory: directory)
-        _ = await retry.refresh(target, revision: revision, renew: {
+        _ = await retry.refresh(target, revision: revision, now: start, renew: {
             XCTFail("Invalid image data must not trigger authorization")
             return nil
         }) { _, _, _ in (200, Data()) }
@@ -109,7 +230,7 @@ final class CompanionProtocolTests: XCTestCase {
             }
         }
         let failed = Attempts()
-        _ = await retry.refresh(target, revision: revision, renew: {
+        _ = await retry.refresh(target, revision: revision, now: start + .seconds(120), renew: {
             _ = await failed.record("renew")
             return nil
         }) { host, _, _ in
@@ -119,7 +240,7 @@ final class CompanionProtocolTests: XCTestCase {
         let failures = await failed.hosts
         XCTAssertEqual(failures, ["192.168.1.20", "100.64.0.2", "renew"])
         let attempts = Attempts()
-        _ = await retry.refresh(target, revision: revision, renew: {
+        _ = await retry.refresh(target, revision: revision, now: start + .seconds(240), renew: {
             _ = await attempts.record("renew")
             return "100.64.0.2"
         }) { host, identity, query in
@@ -130,7 +251,7 @@ final class CompanionProtocolTests: XCTestCase {
         }
         let sequence = await attempts.hosts
         XCTAssertEqual(sequence, ["192.168.1.20", "100.64.0.2", "renew", "100.64.0.2"])
-        _ = await retry.refresh(target, revision: revision) { _, _, _ in
+        _ = await retry.refresh(target, revision: revision, now: start + .seconds(359)) { _, _, _ in
             XCTFail("Confirmed unchanged cover should enter cooldown")
             return nil
         }
@@ -319,13 +440,15 @@ final class CompanionProtocolTests: XCTestCase {
         let binding = CompanionBinding(peerID: "desk", hostUUID: hostID, pin: pin, name: "PC", platform: "windows")
         let alias = CompanionBinding(peerID: "old", hostUUID: hostID, pin: pin, name: "Old", platform: "windows")
         let stale = CompanionDiscovery.offline(alias, address: "100.64.0.9")
-        let mesh = CompanionDiscovery.offline(binding, address: "100.64.0.1")
+        var mesh = CompanionDiscovery.offline(binding, address: "100.64.0.1")
+        mesh.wallpaperRevision = "1234567890abcdef"
         var lan = CompanionDiscovery.offline(binding, address: "192.168.1.10")
         lan.device.online = true
         lan.device.canStream = true
         let hosts = CompanionInventory.catalog(mesh: [stale, mesh], local: [lan])
         XCTAssertEqual(hosts.count, 1)
         XCTAssertEqual(hosts.first?.binding.peerID, "desk")
+        XCTAssertEqual(hosts.first?.wallpaperRevision, mesh.wallpaperRevision)
         XCTAssertEqual(hosts.first?.device.tailscaleAddress, "100.64.0.1")
         XCTAssertEqual(hosts.first?.device.lanAddress, "192.168.1.10")
         XCTAssertEqual(hosts.first?.device.canStream, true)

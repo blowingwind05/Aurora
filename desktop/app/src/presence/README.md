@@ -20,6 +20,12 @@ tsnet helper share this framing.
 | 51 | Hosting flag, true only for `1` |
 | 52–191 | UTF-8 machine name with zero padding and no split character |
 
+New probes put ASCII `AWP1` at bytes 34–37. For these probes only, a hosting
+desktop with at least 13 bytes of name padding may put `AWP1` at 180–183
+and the first eight bytes of the published preview's SHA-256 at 184–191.
+Byte 179 stays zero. Long names take precedence over this optional hint.
+A legacy probe always receives a zero-padded name.
+
 Use `createRequest()` for a system-random nonce and `encodeRequest(nonce)` for
 fixtures. `encodeReply(request, local)` echoes the nonce and rewrites the
 announcement fields. `announcementTemplate(local)` produces the zero-nonce

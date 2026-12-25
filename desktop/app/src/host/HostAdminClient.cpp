@@ -492,25 +492,30 @@ void HostAdminClient::finishOperation(Completion &completion, Result result)
     completion(std::move(result));
 }
 
-bool HostAdminClient::publishWallpaper(const QByteArray &jpeg, ApprovalStillCurrent stillCurrent)
+bool HostAdminClient::publishWallpaper(const QByteArray &jpeg, ApprovalStillCurrent stillCurrent,
+                                       std::function<void()> published)
 {
     if (QThread::currentThread() != thread() || wallpaperBusy_ || jpeg.size() > 512 * 1024 ||
         !stillCurrent || !stillCurrent())
         return false;
 
     const auto digest = QCryptographicHash::hash(jpeg, QCryptographicHash::Sha256);
-    if (digest == publishedDigest_)
+    if (digest == publishedDigest_) {
+        if (published) published();
         return false;
+    }
 
     wallpaperBusy_ = true;
     // If the response is lost, the service may still have applied this write.
     publishedDigest_.clear();
     const QJsonObject payload{{QStringLiteral("jpeg"), QString::fromLatin1(jpeg.toBase64())}};
     send(Endpoint::Wallpaper, QJsonDocument(payload).toJson(QJsonDocument::Compact),
-        [this, digest](Result result) {
+        [this, digest, published = std::move(published)](Result result) {
             wallpaperBusy_ = false;
-            if (result)
+            if (result) {
                 publishedDigest_ = digest;
+                if (published) published();
+            }
         }, std::move(stillCurrent));
     return true;
 }

@@ -2,7 +2,7 @@
 #pragma once
 
 #include <QDateTime>
-#include <QElapsedTimer>
+#include <QTimer>
 #include <QMetaType>
 #include <QObject>
 #include <QString>
@@ -65,26 +65,31 @@ public:
     HostWallpaperUpdater(const QString &bundledProfileDirectory, SourceFile source, QObject *parent = nullptr);
     ~HostWallpaperUpdater() override;
 
-    // A true return schedules one completion. Requests are limited to one
-    // active update and at most one attempt every 45 seconds.
-    bool refreshIfAllowed(bool hostRunning);
-#ifdef Q_OS_WIN
+    // The same ready state can be reported repeatedly during device discovery.
+    void setHostReady(bool ready, const QString &session);
     // Unset until the first check. Empty bytes mean no usable preview.
     const std::optional<QByteArray> &preview() const { return preview_; }
-#endif
     const QString &wallpaperPath() const { return cache_.wallpaperPath(); }
 
 signals:
     void finished(Aurora::Wallpaper::HostWallpaperResult result);
 
+private slots:
+    void wallpaperChanged();
+
 private:
-    HostWallpaperCache cache_;
-#ifdef Q_OS_WIN
-    std::optional<QByteArray> preview_;
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    void watchDesktopWallpaper();
 #endif
+    HostWallpaperCache cache_;
+    std::optional<QByteArray> preview_;
     const SourceFile source_;
     QThreadPool worker_;
-    QElapsedTimer lastAttempt_;
+    void refresh();
+    QTimer poll_;
+    QTimer debounce_;
+    QString session_;
+    bool pendingRefresh_ = false;
     bool busy_ = false;
 };
 

@@ -54,9 +54,10 @@ public:
         return admin_->saveConfig(std::move(prepare), std::move(verify), std::move(completion));
     }
 
-    bool publishWallpaper(const QByteArray &jpeg, HostAdminClient::ApprovalStillCurrent current) override
+    bool publishWallpaper(const QByteArray &jpeg, HostAdminClient::ApprovalStillCurrent current,
+                          std::function<void()> published) override
     {
-        return admin_->publishWallpaper(jpeg, std::move(current));
+        return admin_->publishWallpaper(jpeg, std::move(current), std::move(published));
     }
 
     bool readPendingPairings(HostAdminClient::PendingCompletion completion) override
@@ -286,7 +287,7 @@ public:
         if (admin_ && backend_ == Backend::WindowsService)
             admin_->publishWallpaper(jpeg, [this, request, session] {
                 return backend_ == Backend::WindowsService && settingsCurrent(request, session);
-            });
+            }, [this, request, session, jpeg] { emit wallpaperPublished(request, session, jpeg); });
     }
 
     void readPendingPairings(quint64 request, quint64 operation, const QString &session)
@@ -339,6 +340,7 @@ public:
     }
 
 signals:
+    void wallpaperPublished(quint64 request, const QString &session, const QByteArray &jpeg);
     void progressed(const Aurora::Host::LifecycleController::State &state);
     void serviceRefreshed();
     void settingsReadFinished(quint64 operation, const Aurora::Host::SettingsReadResult &result);
@@ -803,6 +805,11 @@ LifecycleController::LifecycleController(std::optional<HostLayout> layout, Lifec
     qRegisterMetaType<HostAdminClient::PendingResult>();
     qRegisterMetaType<HostAdminClient::ApprovalResult>();
     qRegisterMetaType<State>();
+    connect(worker_, &LifecycleWorker::wallpaperPublished, this,
+        [this](quint64 request, const QString &session, const QByteArray &jpeg) {
+            if (request == state_.request && session == state_.settingsSession && state_.phase == Phase::Ready)
+                emit wallpaperPublished(jpeg);
+        }, Qt::QueuedConnection);
     connect(worker_, &LifecycleWorker::progressed, this, [this](const State &state) {
         if (state.request == state_.request)
             setState(state);

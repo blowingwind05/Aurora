@@ -182,12 +182,48 @@ bool aurora_presence_matches(const uint8_t *packet, size_t size, uint8_t kind) {
            !memcmp(packet, aurora_presence_magic, AURORA_PRESENCE_MAGIC_LEN);
 }
 
+enum { revision_offset = AURORA_PRESENCE_PACKET_SIZE - 12 };
+static const char revision_magic[] = "AWP1";
+static const char hex_digits[] = "0123456789abcdef";
+
+static bool has_revision(const uint8_t *field) {
+    return field[revision_offset - PRESENCE_NAME_OFFSET - 1] == 0 &&
+           !memcmp(field + revision_offset - PRESENCE_NAME_OFFSET, revision_magic, 4);
+}
+
+void aurora_presence_write_revision(uint8_t *packet, const char *revision) {
+    if (!packet || !revision || packet[PRESENCE_HOSTING_OFFSET] != 1 ||
+        !aurora_zero_bytes(packet + revision_offset - 1, 13)) return;
+    uint8_t raw[8] = {0};
+    for (size_t i = 0; i < 16; ++i) {
+        const char *digit = strchr(hex_digits, revision[i]);
+        if (!digit || !revision[i]) return;
+        raw[i / 2] = (uint8_t)((raw[i / 2] << 4) | (digit - hex_digits));
+    }
+    if (revision[16]) return;
+    memcpy(packet + revision_offset, revision_magic, 4);
+    memcpy(packet + revision_offset + 4, raw, sizeof(raw));
+}
+
+void aurora_presence_read_revision(const uint8_t *packet, char revision[17]) {
+    revision[0] = 0;
+    if (!packet || packet[PRESENCE_HOSTING_OFFSET] != 1 ||
+        !has_revision(packet + PRESENCE_NAME_OFFSET)) return;
+    for (int i = 0; i < 8; ++i) {
+        const uint8_t byte = packet[revision_offset + 4 + i];
+        revision[2*i] = hex_digits[byte >> 4];
+        revision[2*i+1] = hex_digits[byte & 15];
+    }
+    revision[16] = 0;
+}
+
 bool aurora_wire_presence_request(const uint8_t *nonce, uint8_t *out_packet) {
     if (!nonce || !out_packet) return false;
     memset(out_packet, 0, AURORA_PRESENCE_PACKET_SIZE);
     memcpy(out_packet, aurora_presence_magic, AURORA_PRESENCE_MAGIC_LEN);
     out_packet[PRESENCE_KIND_OFFSET] = 1;
     memcpy(out_packet + PRESENCE_NONCE_OFFSET, nonce, AURORA_PRESENCE_NONCE_SIZE);
+    memcpy(out_packet + PRESENCE_ID_OFFSET, revision_magic, 4);
     return true;
 }
 
@@ -315,7 +351,7 @@ size_t aurora_presence_name_encode(const char* src, size_t in_len, char* dst, si
 
 const char *aurora_presence_name_decode(const uint8_t *field, char out[AURORA_PRESENCE_DECODED_MAX + 1]) {
     if (!field || !out) return NULL;
-    size_t len = AURORA_PRESENCE_NAME_MAX;
+    size_t len = has_revision(field) ? revision_offset - PRESENCE_NAME_OFFSET : AURORA_PRESENCE_NAME_MAX;
     while (len && !field[len - 1]) --len;
     if (!len || memchr(field, 0, len)) return NULL;
     const size_t bytes = aurora_presence_name_encode((const char *)field, len, out, AURORA_PRESENCE_DECODED_MAX);
@@ -366,6 +402,8 @@ bool aurora_presence_encode_reply(
     while (len < sizeof(local_info->name) && local_info->name[len]) ++len;
     aurora_presence_name_encode(local_info->name, len, (char *)out_packet + PRESENCE_NAME_OFFSET,
                                 AURORA_PRESENCE_NAME_MAX);
+    if (!memcmp(request_packet + PRESENCE_ID_OFFSET, revision_magic, 4))
+        aurora_presence_write_revision(out_packet, local_info->wallpaper_revision);
     return true;
 }
 
@@ -383,6 +421,7 @@ bool aurora_presence_decode_reply(
 
     memset(out_info, 0, sizeof(*out_info));
     memcpy(out_info->uuid_rfc4122, uuid, 16);
+    aurora_presence_read_revision(reply_packet, out_info->wallpaper_revision);
 
     uint8_t raw_plat = reply_packet[PRESENCE_PLATFORM_OFFSET];
     switch (raw_plat) {

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "HostWallpaper.h"
 
+#include <QDir>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
+#include <QPointer>
+
 #import <AppKit/AppKit.h>
 #import <ImageIO/ImageIO.h>
 
@@ -22,6 +27,42 @@ qint64 imageDimension(CFDictionaryRef properties, CFStringRef key)
 }
 
 } // namespace
+
+void HostWallpaperUpdater::watchDesktopWallpaper()
+{
+    // Watch metadata only. Directory events cover atomic replacement, while
+    // file events cover in-place writes. Always resolve the image via AppKit.
+    auto *watcher = new QFileSystemWatcher(&debounce_);
+    const auto rearm = [watcher] {
+        const auto support = QDir::homePath() + QStringLiteral("/Library/Application Support/");
+        const auto store = support + QStringLiteral("com.apple.wallpaper/Store");
+        const auto legacy = support + QStringLiteral("Dock/desktoppicture.db");
+        const QStringList paths{store, store + QStringLiteral("/Index.plist"),
+                                legacy, legacy + QStringLiteral("-wal")};
+        for (const auto &path : paths) {
+            if (!watcher->files().contains(path) && !watcher->directories().contains(path)
+                && QFileInfo::exists(path))
+                watcher->addPath(path);
+        }
+    };
+    rearm();
+    connect(&debounce_, &QTimer::timeout, watcher, rearm);
+    connect(&poll_, &QTimer::timeout, watcher, rearm);
+    connect(watcher, &QFileSystemWatcher::fileChanged, this, &HostWallpaperUpdater::wallpaperChanged);
+    connect(watcher, &QFileSystemWatcher::directoryChanged, this, &HostWallpaperUpdater::wallpaperChanged);
+
+    NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
+    QPointer<HostWallpaperUpdater> target(this);
+    id observer = [center addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
+                                    object:nil queue:NSOperationQueue.mainQueue
+                                usingBlock:^(NSNotification *) {
+        if (target)
+            target->wallpaperChanged();
+    }];
+    connect(&debounce_, &QObject::destroyed, [center, observer] {
+        [center removeObserver:observer];
+    });
+}
 
 QString currentDesktopWallpaperFile()
 {

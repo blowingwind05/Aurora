@@ -5,6 +5,10 @@
 #include "StreamCommand.h"
 #include "aurora_presence.h"
 
+#include <QByteArray>
+#include <QHash>
+#include <QFileInfo>
+#include <QDateTime>
 #include <QObject>
 #include <QPointer>
 
@@ -22,6 +26,9 @@ QString previewCachePath(const QString &dataDirectory, const Discovery::Device &
 QString existingPreviewPath(const QString &dataDirectory, const Discovery::Device &device,
                             const Discovery::NetworkSnapshot *network = nullptr);
 
+// Full lowercase SHA-256 of bounded cache bytes, or empty on a miss.
+QByteArray cachedRevision(const QString &directory, const QString &path);
+
 struct FetchRequest
 {
     quint64 authorization = 0;
@@ -29,18 +36,54 @@ struct FetchRequest
     Stream::Route pinnedRoute;
     // Keep the embedded relay lease alive here. Destroying the token revokes the route.
     QPointer<QObject> routeLifetime;
+    // An authenticated ClientGrant can precede the player's first saved certificate.
+    bool sessionGrant = false;
 };
 
 enum class FetchResult { Updated, Unchanged, Cancelled, TimedOut, Unavailable, InvalidResponse, CacheWriteFailed };
 
-// Only a completed version check earns the full refresh interval.
-constexpr int refreshDelayMs(FetchResult result)
-{
-    if (result == FetchResult::Cancelled)
-        return 0;
-    return result == FetchResult::Updated || result == FetchResult::Unchanged
-        ? int(AURORA_WALLPAPER_REFRESH_MS) : 15000;
-}
+inline constexpr int RefreshIntervalMs = AURORA_WALLPAPER_REFRESH_MS;
+
+// Throttle a failed revision, but let a new announcement bypass the old deadline.
+class PreviewSchedule {
+public:
+    void expire(qint64 now) {
+        for (auto it = deadlines.begin(); it != deadlines.end(); ) {
+            if (it->until <= now) it = deadlines.erase(it);
+            else ++it;
+        }
+    }
+    qint64 due(const QString &path, const QByteArray &revision = {}) const {
+        const auto it = deadlines.constFind(path);
+        return it != deadlines.cend() && (revision.isEmpty() || revision == it->revision) ? it->until : 0;
+    }
+    void started(const QString &path, qint64 now, const QByteArray &revision = {}, bool missing = false) {
+        deadlines.insert(path, {now + (missing ? 15000 : RefreshIntervalMs), now + RefreshIntervalMs, revision});
+    }
+    void succeeded(const QString &path) {
+        auto it = deadlines.find(path);
+        if (it != deadlines.end()) it->until = it->regular;
+    }
+    void cancel(const QString &path) { deadlines.remove(path); }
+    bool matches(const QString &directory, const QString &path, const QByteArray &revision) {
+        if (revision.isEmpty()) return false;
+        const QFileInfo file(path);
+        if (!file.isFile() || file.isSymLink()) {
+            cached.remove(path);
+            return false;
+        }
+        auto &entry = cached[path];
+        if (entry.size != file.size() || entry.modified != file.lastModified())
+            entry = {file.size(), file.lastModified(), cachedRevision(directory, path).left(16)};
+        return entry.revision == revision;
+    }
+    void updated(const QString &path) { cached.remove(path); }
+private:
+    struct Deadline { qint64 until, regular; QByteArray revision; };
+    struct Cached { qint64 size = -1; QDateTime modified; QByteArray revision; };
+    QHash<QString, Deadline> deadlines;
+    QHash<QString, Cached> cached;
+};
 
 // Own and call this object on the coordinator's Qt event-loop thread.
 class PreviewClient final : public QObject
@@ -50,9 +93,9 @@ class PreviewClient final : public QObject
 public:
     explicit PreviewClient(QString dataDirectory, QString streamProgram, QObject *parent = nullptr);
 
-    // Call synchronously on foreground changes. Advance the epoch when provider,
+    // Call synchronously on availability changes. Advance the epoch when provider,
     // account, device catalog or trust changes. Zero means fetching is disabled.
-    quint64 setContext(quint64 epoch, bool foreground);
+    quint64 setContext(quint64 epoch, bool enabled);
 
     // Accepts one fetch at a time. A nonzero request ID gets a finished signal.
     // Retain authorization across async route preparation, then pass it here.
@@ -66,9 +109,9 @@ signals:
 private:
     struct Attempt;
 
-    void launch(Attempt *attempt, Stream::Request request);
+    void launch(Attempt *attempt, const Stream::Route &route);
     bool collect(Attempt *attempt);
-    void processFinished(Attempt *attempt, bool success);
+    void responseFinished(Attempt *attempt);
     void complete(Attempt *attempt, FetchResult result);
 
     const QString dataDirectory_;
@@ -77,7 +120,7 @@ private:
     quint64 epoch_ = 0;
     quint64 authorization_ = 0;
     quint64 nextRequest_ = 0;
-    bool foreground_ = false;
+    bool enabled_ = false;
 };
 
 } // namespace Aurora::Wallpaper

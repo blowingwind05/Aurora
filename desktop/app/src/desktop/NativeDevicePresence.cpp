@@ -110,7 +110,7 @@ void NativeDevicePresence::beginLanScan(const QList<LanSubnet> &links)
                 [this](quint64 request, const Response &reply) {
             if (request != catalogRequest || sessionActive || !lanDevices.devices.isEmpty()) return;
             const auto &a = reply.announcement;
-            receiveLan({{a.id, reply.address, a.name, platformName(a.platform), a.hosting}});
+            receiveLan({{a.id, reply.address, a.name, platformName(a.platform), a.hosting, a.wallpaperRevision}});
         });
         connect(lanScanner.get(), &UdpPresenceTransport::scanFinished, this,
                 [this](quint64 request, const ScanResult &result) {
@@ -121,7 +121,7 @@ void NativeDevicePresence::beginLanScan(const QList<LanSubnet> &links)
             QList<PresentDevice> replies;
             for (const auto &reply : result.replies) {
                 const auto &a = reply.announcement;
-                replies.append({a.id, reply.address, a.name, platformName(a.platform), a.hosting});
+                replies.append({a.id, reply.address, a.name, platformName(a.platform), a.hosting, a.wallpaperRevision});
             }
             receiveLan(std::move(replies));
         });
@@ -233,7 +233,7 @@ void NativeDevicePresence::update(const aurora::tailscale::Status &status, bool 
 
     if (!transport) {
         if (localIdentity.isNull()) localIdentity = readOrCreatePresenceIdentity(directory);
-        const Announcement announce{localIdentity, QHostInfo::localHostName(), localPlatform(), hosting};
+        const Announcement announce{localIdentity, QHostInfo::localHostName(), localPlatform(), hosting, wallpaperRevision};
         transport = std::make_unique<UdpPresenceTransport>(announce);
         connect(transport.get(), &UdpPresenceTransport::probeHandled, this,
             [this](const QByteArray &trace, bool allowed, bool built, bool sent, int error, bool hosting) {
@@ -246,7 +246,7 @@ void NativeDevicePresence::update(const aurora::tailscale::Status &status, bool 
             [this](quint64 request, const Aurora::Presence::Response &reply) {
                 if (sessionActive || !currentNetwork.isAuthenticated() || !sessionLanPeer.isEmpty()) return;
                 const auto &a = reply.announcement;
-                const PresentDevice first{a.id, reply.address, a.name, platformName(a.platform), a.hosting};
+                const PresentDevice first{a.id, reply.address, a.name, platformName(a.platform), a.hosting, a.wallpaperRevision};
                 if (peerRequests.contains(request) && tailnetDevices.devices.isEmpty()) {
                     publishTailnetScan({first});
                 }
@@ -414,7 +414,7 @@ void NativeDevicePresence::scanEmbedded(aurora::tailscale::EmbeddedStatusClient 
                                                     return known.address == response->address;
                                                 })) {
                         const auto &item = response->announcement;
-                        embeddedDevices.append({item.id, response->address, item.name, platformName(item.platform), item.hosting});
+                        embeddedDevices.append({item.id, response->address, item.name, platformName(item.platform), item.hosting, item.wallpaperRevision});
                     }
                 } else {
                     embeddedError = result.error;
@@ -493,11 +493,12 @@ void NativeDevicePresence::clearEmbeddedScan()
     embeddedDevices.clear();
 }
 
-void NativeDevicePresence::setHosting(bool ready)
+void NativeDevicePresence::setHosting(bool ready, const QByteArray &revision)
 {
     hosting = ready;
+    wallpaperRevision = revision;
     if (transport)
-        transport->updateAnnouncement(QHostInfo::localHostName(), localPlatform(), hosting);
+        transport->updateAnnouncement(QHostInfo::localHostName(), localPlatform(), hosting, wallpaperRevision);
 }
 
 void NativeDevicePresence::setSessionActive(bool active)
@@ -539,7 +540,7 @@ void NativeDevicePresence::cancelSessionLanProbe(quint64 request)
 
 QByteArray NativeDevicePresence::announcementPacket(bool canHost) const
 {
-    return announcementTemplate({localIdentity, QHostInfo::localHostName(), localPlatform(), canHost});
+    return announcementTemplate({localIdentity, QHostInfo::localHostName(), localPlatform(), canHost, wallpaperRevision});
 }
 
 void NativeDevicePresence::receiveScan(quint64 request, const Aurora::Presence::ScanResult &result)
@@ -565,7 +566,7 @@ void NativeDevicePresence::receiveScan(quint64 request, const Aurora::Presence::
     replies.reserve(result.replies.size());
     for (const auto &reply : result.replies) {
         const auto &device = reply.announcement;
-        replies.append({device.id, reply.address, device.name, platformName(device.platform), device.hosting});
+        replies.append({device.id, reply.address, device.name, platformName(device.platform), device.hosting, device.wallpaperRevision});
     }
     if (!lan) {
         systemDevices.append(replies);

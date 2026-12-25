@@ -159,7 +159,7 @@ void responder()
     CHECK(response.senderAddress() == Loop4 && response.senderPort() == Port);
     CHECK(response.data() == encodeReply(request, Remote));
     CHECK(inquiries == QStringList{"remote-peer"});
-    CHECK(traces.size() == 2 && traces.first() == "529418e5b5e2:rejected" && traces.last() == "529418e5b5e2:sent");
+    CHECK(traces.size() == 2 && traces.first() == "d488674e1c84:rejected" && traces.last() == "d488674e1c84:sent");
 
     responder.updateAnnouncement("Fresh name", Platform::Windows, false);
     send(sender, request, Loop4, Port);

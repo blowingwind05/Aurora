@@ -221,6 +221,7 @@ data class AuroraDevice(
     val supportsCustomScreensaver: Boolean = false,
     val wallpaperId: String = "mountain-valley",
     val cachedWallpaperPath: String? = null,
+    val wallpaperRevision: String = "",
     val displays: List<RemoteDisplay> = listOf(
         RemoteDisplay(id = "primary", name = "主显示器", width = 1920, height = 1080),
     ),

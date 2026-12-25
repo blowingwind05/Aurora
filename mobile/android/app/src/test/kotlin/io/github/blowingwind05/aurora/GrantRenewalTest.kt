@@ -40,6 +40,11 @@ class GrantRenewalTest {
             return mergedDevice(devices.toList(), candidates, row)
         }
         val merged = merge(lan, mesh)
+        val revision = "0123456789abcdef"
+        val versioned = mesh.copy(wallpaperRevision = revision)
+        assertEquals(revision, merge(lan, versioned).wallpaperRevision)
+        assertEquals(revision, merge(lan.copy(wallpaperRevision = revision), mesh).wallpaperRevision)
+        assertEquals("", merge(lan, versioned.copy(certSha256Hex = "cd".repeat(32))).wallpaperRevision)
         assertEquals(lan.id, merged.id)
         assertEquals(pin, merged.certSha256Hex)
         assertEquals(GrantPeer("user", "n123", "100.64.1.1"), GrantPeer.from(merged, "user"))

@@ -53,7 +53,7 @@ public:
     // A null binding disables that address family. Each successful bind is exclusive.
     ListenerState startResponding();
     void stopResponding();
-    void updateAnnouncement(const QString &name, Platform platform, bool hosting);
+    void updateAnnouncement(const QString &name, Platform platform, bool hosting, const QByteArray &revision = {});
 
     // Pass only the current SYSTEM Tailscale snapshot, or nullptr. Supply an empty LAN list
     // when LAN discovery is disabled. A changed policy invalidates outstanding scan results.
