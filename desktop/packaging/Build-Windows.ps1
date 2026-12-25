@@ -10,6 +10,7 @@ param(
     [switch] $SkipVirtualDisplayDriver,
     [switch] $Setup,
     [string] $PatchBaseDirectory,
+    [string] $PatchContextPath,
     [string] $InnoSetupCompiler,
     [string] $OutputDirectory,
     [string] $OpenSsl3BinDir
@@ -327,14 +328,20 @@ try { $program = $reader.ReadToEnd() } finally { $reader.Dispose() }
         $setupPackage = Join-Path $setupOutput $leaf
         & $checksums -Path $setupPackage | Out-Null
         Get-Item -LiteralPath $setupPackage
-        if ($installer.Key -eq 'AuroraSetup' -and $PatchBaseDirectory) {
-            $from = & "$PSScriptRoot/New-WindowsPatch.ps1" -Base $PatchBaseDirectory -Target $output -Work $build
-            if ($from) {
-                & $InnoSetupCompiler @compilerArgs "/DAuroraPatchFrom=$from" "/DAuroraPatchDir=$build" $script | Out-Host
-                if ($LASTEXITCODE -ne 0) { throw "Patch compilation failed ($LASTEXITCODE)." }
-                $patch = Join-Path $setupOutput "Aurora-$from-to-$auroraVersion-Patch.exe"
-                & $checksums -Path $patch | Out-Null
-                Get-Item -LiteralPath $patch
+        if ($installer.Key -eq 'AuroraSetup') {
+            # Reuse the exact payloads and defines from this Setup in a separate CI step.
+            $context = @{
+                Target = $output
+                Setup = $setupPackage
+                Compiler = $InnoSetupCompiler
+                Defines = @($compilerArgs | Where-Object { $_ -clike '/D*' })
+            }
+            if ($PatchContextPath) {
+                $context | ConvertTo-Json | Set-Content -LiteralPath $PatchContextPath -Encoding utf8
+            }
+            if ($PatchBaseDirectory) {
+                . "$PSScriptRoot/WindowsPatchWindow.ps1"
+                Invoke-WindowsPatchWindow @context -LocalBase $PatchBaseDirectory
             }
         }
     }

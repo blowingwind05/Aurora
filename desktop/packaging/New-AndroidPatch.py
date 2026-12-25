@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Stage the final signed Android APK and a verified Zstandard patch together."""
+"""Stage the final signed Android APK and up to three verified Zstandard patches together."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 MANIFEST = Path(__file__).resolve().parents[2] / "updates/latest.json"
@@ -79,6 +81,75 @@ def make_patch(base, target, patch, restored):
     print(f"Verified {patch.name}: {patch.stat().st_size} bytes, sha256:{sha256(patch)}")
 
 
+def baselines():
+    index = MANIFEST.with_name("baselines.json")
+    try:
+        data = json.loads(index.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return [json.loads(MANIFEST.read_text(encoding="utf-8-sig"))]
+    releases = data.get("releases") if isinstance(data, dict) else None
+    if not isinstance(releases, list) or len(releases) > 3:
+        raise ValueError("Expected a releases array with at most three baselines")
+    return releases
+
+
+def version_key(version):
+    return tuple(map(int, version.split(".")))
+
+
+def prepare_base(asset, work, base_apk=None):
+    if base_apk is None:
+        base_apk = work / asset["name"]
+        fetch(asset["browser_download_url"], base_apk, asset["size"])
+    if base_apk.stat().st_size != asset["size"] or sha256(base_apk) != asset["digest"][7:].lower():
+        raise ValueError("Base APK size or SHA-256 differs from the GitHub release")
+    return base_apk
+
+
+def build_delta(previous, base, signed, target_info, tools, work):
+    old, old_code, old_signer = inspect_apk(base, tools)
+    new, new_code, new_signer = target_info
+    if old != previous or new_code <= old_code or version_key(new) <= version_key(old):
+        raise ValueError(f"Expected an upgrade from {previous}, got {old} -> {new}")
+    if old_signer != new_signer:
+        raise ValueError("Android signing certificate changed")
+    patch = work / f"Aurora-Android-{old}-to-{new}.apk.zst"
+    make_patch(base, signed, patch, work / "restored.apk")
+    if patch.stat().st_size > signed.stat().st_size * 0.8:
+        print(f"Skipping oversized Android delta: {patch.name}")
+        return
+    patch.rename(signed.parent / patch.name)
+
+
+def build_window(releases, signed, target_info, tools, work):
+    # Overlap bounded downloads, but run only one memory-intensive zstd job at a time.
+    pending = {}
+    seen = set()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for position, release in enumerate(releases, 1):
+            try:
+                previous, asset = previous_asset(release)
+                if previous in seen or version_key(previous) >= version_key(target_info[0]):
+                    print(f"Skipping duplicate or non-older Android baseline {previous}")
+                    continue
+                seen.add(previous)
+            except (KeyError, TypeError, ValueError, AttributeError) as exc:
+                print(f"Warning: skipping Android baseline #{position}: {exc}", file=sys.stderr)
+                continue
+            folder = work / str(position)
+            folder.mkdir()
+            pending[pool.submit(prepare_base, asset, folder)] = previous, folder
+
+        for future in as_completed(pending):
+            previous, folder = pending[future]
+            try:
+                build_delta(previous, future.result(), signed, target_info, tools, folder)
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                print(f"Warning: skipping Android baseline {previous}: {exc}", file=sys.stderr)
+            finally:
+                shutil.rmtree(folder)
+
+
 def stage(target, output, tools, release_json=None, base_apk=None):
     if (release_json is None) != (base_apk is None):
         raise ValueError("Offline verification needs both --release-json and --base-apk")
@@ -87,37 +158,27 @@ def stage(target, output, tools, release_json=None, base_apk=None):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         work = Path(tmp)
-        if release_json is None:
-            release_json = MANIFEST
-        previous, asset = previous_asset(json.loads(release_json.read_text(encoding="utf-8-sig")))
-        if base_apk is None:
-            base_apk = work / asset["name"]
-            fetch(asset["browser_download_url"], base_apk, asset["size"])
-        if base_apk.stat().st_size != asset["size"] or sha256(base_apk) != asset["digest"][7:].lower():
-            raise ValueError("Base APK size or SHA-256 differs from the GitHub release")
-        old, old_code, old_signer = inspect_apk(base_apk, tools)
-        # Package the exact bytes used for the delta. No subsequent signing or ZIP alignment.
+        if release_json is not None:
+            previous, asset = previous_asset(json.loads(release_json.read_text(encoding="utf-8-sig")))
+            prepare_base(asset, work, base_apk)
+        # All deltas must reconstruct these exact signed bytes.
         files = work / "release"
         files.mkdir()
         signed = files / "signed.apk"
         shutil.copyfile(target, signed)
-        new, new_code, new_signer = inspect_apk(signed, tools)
-        if old != previous or new_code <= old_code or tuple(map(int, new.split("."))) <= tuple(map(int, old.split("."))):
-            raise ValueError(f"Expected an upgrade from {previous}, got {old} -> {new}")
-        if old_signer != new_signer:
-            raise ValueError("Android signing certificate changed")
-        signed = signed.rename(files / f"Aurora-Android-{new}.apk")
-        patch = files / f"Aurora-Android-{old}-to-{new}.apk.zst"
-        print(f"Verified {asset['name']}: {asset['size']} bytes, {asset['digest']}")
-        make_patch(base_apk, signed, patch, work / "restored.apk")
-        # Create the artifact directory only after the round trip succeeded.
+        target_info = inspect_apk(signed, tools)
+        signed = signed.rename(files / f"Aurora-Android-{target_info[0]}.apk")
+        if release_json is not None:
+            # Keep explicit offline checks strict, including signer and round-trip failures.
+            build_delta(previous, base_apk, signed, target_info, tools, work)
+        else:
+            build_window(baselines(), signed, target_info, tools, work)
         output.mkdir()
         try:
-            signed.rename(output / signed.name)
-            patch.rename(output / patch.name)
+            for artifact in files.iterdir():
+                artifact.rename(output / artifact.name)
         except OSError:
-            (output / signed.name).unlink(missing_ok=True)
-            output.rmdir()
+            shutil.rmtree(output)
             raise
 
 

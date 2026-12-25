@@ -11,7 +11,9 @@ GitHub 是正式发布源。CNB 仓库只存放发布附件和更新清单，不
 
 ## 日常发布
 
-1. 发布前在同一份 GitHub Release 草稿里备齐安装包和增量包。标签用 `vX.Y.Z`。从两个 `Aurora-macOS-<架构>-sparkle` 构建产物中取出 `macos-arm64.xml`、`macos-x64.xml` 原名上传，同时上传 XML 引用的全部 DMG 和 delta。无需上传 latest.json。Android 差分包的基线必须能从 main 当前清单确定。
+使用 [Prepare release](../../docs/signing.md#从-github-准备发布) 时，附件汇总和注释生成都由工作流完成，直接在草稿中核对后发布。以下步骤用于手动组装草稿或修复既有发布。
+
+1. 发布前在同一份 GitHub Release 草稿里备齐安装包和增量包。标签用 `vX.Y.Z`。从两个 `Aurora-macOS-<架构>-sparkle` 构建产物中取出 `macos-arm64.xml`、`macos-x64.xml` 原名上传，同时上传 XML 引用的全部 DMG 和 delta。无需上传 latest.json。各版本的 Android 差分包对应的旧 APK 摘要来自 `updates/baselines.json`。
 2. 在正文里放一段下列注释，标记后换行。注释外可自由写公开 Markdown。注释内写纯文本，避免嵌套注释和结束标记。Windows、Android 的 JSON 和两份 Sparkle 的纯文本描述使用同一段文案，CNB 公开正文移除该注释。隐藏注释在 API 和源码中可见，不要放秘密。
 
 ```markdown
@@ -23,17 +25,17 @@ GitHub 是正式发布源。CNB 仓库只存放发布附件和更新清单，不
 -->
 ```
 
-3. 发布为 GitHub 最新正式版。Sync CNB release 从 main 取脚本，检查附件摘要、XML 版本、架构、链接和长度，用 main Info.plist 的 Ed25519 公钥验证 DMG 和 delta。校验完整后用 GITHUB_TOKEN 一次写入 main 三份清单，需允许 Actions 写入该分支。若保护规则阻止写入，走手动清单流程。配置了 CNB_REPO 时同一次运行继续同步，无需等待机器人提交触发 push。清空 CNB_REPO 只暂停镜像。
+3. 发布为 GitHub 最新正式版。Sync CNB release 从 main 取脚本，检查附件摘要、XML 版本、架构、链接和长度，用 main Info.plist 的 Ed25519 公钥验证 DMG 和 delta。校验完整后用 GITHUB_TOKEN 一次写入 main 三份清单和滚动基线索引，需允许 Actions 写入该分支。若保护规则阻止写入，走手动清单流程。配置了 CNB_REPO 时同一次运行继续同步，无需等待机器人提交触发 push。清空 CNB_REPO 只暂停镜像。
 4. 新版缺注释时等待手动提交清单，空白、重复或未闭合的标记会报错。自动发布失败后修正附件或文案，重跑原 published 任务。单独编辑只能更新 main 当前同版本，不能推进版本或发布 CNB 草稿。公开说明单独修改不会重写应用文案。main 或 Release 在准备期间改变时，检查最新状态后再重跑。
 
-手动流程仍可用 `python desktop/packaging/Write-UpdateManifest.py release.json --notes-file notes.txt`，也可用 `--release-notes` 代替 `--notes-file notes.txt`。需要时加 `--base-release previous.json`。手动准备两份已签名的 Sparkle 清单后，将 updates 下三份文件一起推到 main。普通 push 触发 CNB 校验和同步，不会从 Release 重写 main。
+手动流程仍可用 `python desktop/packaging/Write-UpdateManifest.py release.json --notes-file notes.txt`，也可用 `--release-notes` 代替 `--notes-file notes.txt`。需要时加 `--base-release previous.json`。手动准备两份已签名的 Sparkle 清单后，将 updates 下三份清单和 baselines.json 一起推到 main。普通 push 触发 CNB 校验和同步，不会从 Release 重写 main。
 
 - 所有安装包和增量包逐字节沿用 GitHub 附件。工作流检查文件长度和 SHA-256，清单副本只调整下载地址，保留 Sparkle 签名。
 - 工作流从 CNB 草稿续传缺失的文件。重复执行时核对同名附件，冲突时停止。不会删除或覆盖已发布附件。
 - 发布后匿名读取清单和每个附件的文件头，记录分段下载支持情况。此步失败时版本可能已经公开，可重跑复查。
 - 接口定义见 [CNB Open API](https://docs.cnb.cool/zh/develops/openapi.html)。
 
-删除或撤回 GitHub 正式版时，工作流按 ID 和标签复核，仅在已不存在或原版本已转草稿时撤下 CNB 同名版本。保留 Git 标签，不改清单。回退时先把 main 的三份清单一起还原到仍在发布的版本，待固定地址生效后再下架。推送清单按其中的版本同步，缺少旧版附件时从对应的 GitHub Release 补齐，不把历史版本设为 latest。发布后如 updates 已有更新提交，重跑旧发布事件不会跨版本覆盖回滚。
+删除或撤回 GitHub 正式版时，工作流按 ID 和标签复核，仅在已不存在或原版本已转草稿时撤下 CNB 同名版本。保留 Git 标签，不改清单。回退时先把 main 的三份清单与基线索引一起还原到仍在发布的版本，待固定地址生效后再下架。推送清单按其中的版本同步，缺少旧版附件时从对应的 GitHub Release 补齐，不把历史版本设为 latest。发布后如 updates 已有更新提交，重跑旧发布事件不会跨版本覆盖回滚。
 
 ## 固定地址
 

@@ -70,6 +70,35 @@ class UpdateManifestTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse(invalid)
 
+    def test_three_direct_deltas_and_rollover(self):
+        window = {"releases": []}
+        for v in ("0.8.2", "0.8.3", "0.8.4", "0.8.5"):
+            old = release(v)
+            old["assets"][1]["digest"] = "sha256:" + v[-1] * 64
+            window = module["advance_window"](old, window)
+        rows = window["releases"]
+        self.assertEqual([r["tag_name"] for r in rows], ["v0.8.5", "v0.8.4", "v0.8.3"])
+        self.assertFalse(window["mac_multi_delta_ready"])
+        target = release("0.8.6")
+        for v in ("0.8.3", "0.8.4", "0.8.5"):
+            target["assets"].extend([
+                asset("v0.8.6", f"Aurora-Android-{v}-to-0.8.6.apk.zst", "a"),
+                asset("v0.8.6", f"Aurora-{v}-to-0.8.6-Patch.exe", "b")])
+        published = manifest(target, rows[0], baselines=rows)
+        self.assertEqual(len(published["assets"]), 8)
+        for a in published["assets"]:
+            if a["name"].endswith(".zst"):
+                self.assertEqual(a["base_digest"], "sha256:" + a["name"].split("-")[2][-1] * 64)
+        moved = module["advance_window"](target, window)
+        self.assertTrue(moved["mac_multi_delta_ready"])
+        self.assertEqual([r["tag_name"] for r in moved["releases"]], ["v0.8.6", "v0.8.5", "v0.8.4"])
+        self.assertEqual(len(moved["releases"][0]["assets"]), 2)
+        self.assertEqual(module["advance_window"](target, moved), moved)
+        self.assertEqual(manifest(target, published, baselines=moved["releases"]), published)
+        target["assets"].append(asset("v0.8.6", "Aurora-0.8.2-to-0.8.6-Patch.exe", "c"))
+        with self.assertRaises(ValueError):
+            manifest(target, rows[0], baselines=rows)
+
     def test_invalid_delta(self):
         self.patch["browser_download_url"] = "https://example.com/file"
         with self.assertRaises(ValueError):

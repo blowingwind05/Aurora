@@ -137,6 +137,26 @@ class AuroraUpdateCheckerTest {
             assertEquals(hash.lowercase(), patched.patch?.baseSha256)
             assertEquals(patched, Json.decodeFromString<AuroraUpdateChecker.ReleaseInfo>(Json.encodeToString(patched)))
             assertNull(query(release("$apk,$patch"), "0.7.0").release?.patch)
+            val bases = listOf("0.8.4", "0.8.3", "0.8.2")
+            val deltas = bases.mapIndexed { index, base ->
+                val filename = "Aurora-Android-$base-to-0.8.5.apk.zst"
+                apk.replace(name, filename).replace("v0.8.1/", "v0.8.5/").dropLast(1) +
+                    ""","base_digest":"sha256:${index.toString().repeat(64)}"}"""
+            }
+            val full = apk.replace("0.8.1", "0.8.5")
+            val window = release((deltas + full).joinToString(",")).replace("v0.8.1", "v0.8.5")
+            val fullUrl = url.replace("0.8.1", "0.8.5")
+            for ((index, base) in bases.withIndex()) {
+                val selected = requireNotNull(query(window, base).release)
+                assertEquals(fullUrl, selected.url)
+                val direct = requireNotNull(selected.patch)
+                assertEquals(base, direct.from)
+                assertEquals(index.toString().repeat(64), direct.baseSha256)
+                assertEquals(fullUrl.replace("0.8.5.apk", "$base-to-0.8.5.apk.zst"), direct.url)
+            }
+            val outside = requireNotNull(query(window, "0.8.1").release)
+            assertEquals(fullUrl, outside.url)
+            assertNull(outside.patch)
             for (bad in listOf("$patch,$patch", patch.replace("base_digest", "missing"),
                 patch.replace("github.com", "github.com.invalid"), patch.replace("12345", "0"),
                 patch.replace("sha256:", "sha1:"))) {

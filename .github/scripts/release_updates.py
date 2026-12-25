@@ -23,6 +23,9 @@ REPO = "blowingwind05/Aurora"
 ET.register_namespace("sparkle", NS[1:-1])
 
 
+OUTPUTS = (*FEEDS, "baselines.json")
+
+
 def version(value):
     check(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value), "Invalid version")
     return tuple(map(int, value.split(".")))
@@ -56,8 +59,11 @@ def appcast(raw, arch, tag, notes, packages, key):
 
     full, = item.findall("enclosure")
     deltas = item.findall(NS + "deltas/enclosure")
-    check(len(deltas) <= 1 and len(list(root.iter("enclosure"))) == 1 + len(deltas),
+    check(len(item.findall(NS + "deltas")) <= 1 and len(deltas) <= export["WINDOW_SIZE"]
+          and len(list(root.iter("enclosure"))) == 1 + len(deltas),
           "Unexpected enclosures")
+    bases = set()
+    delta_parent = None
     for entry in [full, *deltas]:
         parent = out
         name = f"Aurora-{target}-macOS-{arch}.dmg"
@@ -66,9 +72,12 @@ def appcast(raw, arch, tag, notes, packages, key):
             check(NS + "deltaFrom" not in entry.attrib, "Expected full DMG")
         else:
             base = entry.attrib[NS + "deltaFrom"]
-            check(version(base) < version(target), "Invalid delta base")
+            check(version(base) < version(target) and version(base) not in bases, "Invalid delta base")
+            bases.add(version(base))
             name = f"Aurora-{base}-to-{target}-macOS-{arch}.delta"
-            parent = ET.SubElement(out, NS + "deltas")
+            if delta_parent is None:
+                delta_parent = ET.SubElement(out, NS + "deltas")
+            parent = delta_parent
             for attr in ("deltaFrom", "deltaFromSparkleExecutableSize", "deltaFromSparkleLocales"):
                 if NS + attr in entry.attrib:
                     extra[NS + attr] = entry.get(NS + attr)
@@ -90,9 +99,10 @@ def public_key():
     return Ed25519PublicKey.from_public_bytes(base64.b64decode(public, validate=True))
 
 
-def generate(release, previous, notes, packages, folder):
+def generate(release, previous, notes, packages, folder, *, local_xml=False):
     tag = release["tag_name"]
-    manifest = export["manifest"](release, previous, notes=notes)
+    window = export["read_window"](ROOT / "updates/baselines.json")
+    manifest = export["manifest"](release, previous, notes=notes, baselines=window["releases"])
     if previous["tag_name"] == tag:
         check(manifest["assets"] == previous["assets"], "Notes edit cannot change existing packages")
     key = public_key()
@@ -104,11 +114,16 @@ def generate(release, previous, notes, packages, folder):
         url = export["DOWNLOADS"] + tag + "/" + name
         check(asset["state"] == "uploaded" and asset["browser_download_url"] == url
               and 0 < asset["size"] <= 262144, f"Invalid {name}")
-        with urlopen(url, timeout=60) as response:
-            raw = response.read(262145)
+        if local_xml:
+            raw = packages[name].read_bytes()
+        else:
+            with urlopen(url, timeout=60) as response:
+                raw = response.read(262145)
         check(len(raw) == asset["size"] and asset["digest"] == "sha256:" + hashlib.sha256(raw).hexdigest(),
               f"Digest mismatch: {name}")
         feeds[name] = appcast(raw, arch, tag, notes, packages, key)
+    advanced = export["advance_window"](release, window)
+    feeds["baselines.json"] = (json.dumps(advanced, indent=2) + "\n").encode()
     for name, data in feeds.items():
         (folder / name).write_bytes(data)
 
@@ -130,7 +145,7 @@ def api(path, payload=None):
 def commit(head, tag, folder):
     additions = [{"path": "updates/" + name,
                   "contents": base64.b64encode((folder / name).read_bytes()).decode()}
-                 for name in FEEDS]
+                 for name in OUTPUTS]
     result = api("graphql", {
         "query": """mutation($input:CreateCommitOnBranchInput!){
           createCommitOnBranch(input:$input){commit{oid}}}""",
@@ -243,7 +258,8 @@ def run(event, kind, head, folder, repo, dry):
         key = public_key()
         for arch in ("arm64", "x64"):
             appcast((feeds / f"macos-{arch}.xml").read_bytes(), arch, tag, "", packages, key)
-    if auto and any((feeds / name).read_bytes() != (updates / name).read_bytes() for name in FEEDS):
+    if auto and any(not (updates / name).is_file() or (feeds / name).read_bytes() != (updates / name).read_bytes()
+                    for name in OUTPUTS):
         guard()
         if not dry:
             head = commit(head, tag, feeds)

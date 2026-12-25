@@ -1,5 +1,14 @@
 # 签名与下载验证
 
+## 从 GitHub 准备发布
+
+1. 在同一提交中更新桌面、Android 和 iOS 版本，将改动推送至 main。版本号应高于 `updates/latest.json`。同一次发布的各平台使用相同的源代码提交。
+2. 在 [Actions → Prepare release](https://github.com/blowingwind05/Aurora/actions/workflows/prepare-release.yml) 选择 main，填写公开说明 `release_notes` 和应用内纯文本 `update_notes`。单行输入框中可以用 `\n` 换行。不必手写隐藏注释。勾选 `dry_run` 只构建和校验。
+3. Windows、两个 Mac 架构、Android、iOS 在云端并行构建。检查 Windows 校验文件、Android 签名和差分还原、iOS 真机包、Mac 签名和 Sparkle 清单。汇总任务仅上传正式安装文件、可用差分和两个 XML，便携 ZIP、模拟器包、调试文件不进入草稿。
+4. 在运行摘要中核对版本、提交、附件大小和 SHA-256，打开草稿。确认后在 GitHub 网页点击 **Publish release**。由 [清单和镜像工作流](../.github/scripts/CNB.md) 更新 main 与 CNB。
+
+单个任务失败时使用 **Re-run failed jobs**，已通过的构建可以复用。草稿上传失败时重新运行汇总任务，已存在且校验一致的附件会跳过。遇到正文、来源提交或附件内容冲突时，先在 GitHub 核对草稿。工作流不会覆盖已发布版本。若构建期间 main 已变化，按新提交重新准备。
+
 ## 桌面构建
 
 Windows 安装器、独立高级屏保安装器和便携 ZIP，以及 macOS DMG 和 ZIP 都附带同名的 `.sha256` 文件。Windows 从源码构建的便携目录另有一份 `SHA256SUMS.txt`，包含目录内每个文件的摘要。摘要可用于确认下载或复制后的文件与发布的版本一致。
@@ -41,13 +50,21 @@ Mac 客户端通过 Sparkle 检查更新。Apple Silicon 和 Intel 分别使用 
 
 Windows、Android 和 iOS 从 `updates/latest.json` 读取版本，macOS 使用分架构的 Sparkle 清单。客户端检查更新无需访问 GitHub REST API。
 
-正式版发布前，上传两个架构的签名 XML、对应的安装包和增量包。在 GitHub Release 正文末尾单独填写应用内更新说明，格式见 [发布与镜像同步](../.github/scripts/CNB.md)。工作流核验安装包与 Sparkle 签名后，将三份清单作为同一次提交写入 main，并直接同步 CNB。修改公开文案不需要重新签名。
+正式版发布前，上传两个架构的签名 XML、对应的安装包和增量包。在 GitHub Release 正文末尾单独填写应用内更新说明，格式见 [发布与镜像同步](../.github/scripts/CNB.md)。工作流核验安装包与 Sparkle 签名后，将三份客户端清单和基线索引作为同一次提交写入 main，并直接同步 CNB。修改公开文案不需要重新签名。
 
 需要手动生成时，保存该 Release 的 JSON 响应为 `published.json`，将 Windows 和 Android 更新弹窗文案单独写入 UTF-8 纯文本文件 `notes.txt`，每行一条。运行 `python desktop/packaging/Write-UpdateManifest.py published.json --notes-file notes.txt`。核对版本及文件名，将 `updates/latest.json` 和对应的 Sparkle 清单一同提交到 main。草稿、预发布版及不完整的附件不会写入清单。
 
+## 三版本滑动窗口
+
+`updates/baselines.json` 只记录最近三个正式版的完整包地址、大小、摘要及可选的 Windows 构建编号。按发布版本从新到旧排列，跳过草稿和预发布。发布新版本会将新基线放到首位并移除最旧一项，修改文案不推动窗口。回退时从同一次历史提交恢复索引和三份清单。索引只供构建使用，无需作为附件发布。
+
+每个平台只编译一次。以 0.8.6 为例，Windows 和 Android 可分别从 0.8.3、0.8.4、0.8.5 直达 0.8.6。每个起始版本生成一个独立补丁，超过完整包大小 80% 的补丁不发布。无匹配补丁时客户端使用完整包。历史安装文件放入任务临时目录，用完清理，不写入 Actions 缓存。
+
+macOS 0.8.5 的预检只接受单差分。首个支持多差分的正式版沿用单差分，发布后索引自动开启三版模式。之后 Sparkle 按当前构建选择一个补丁。跳过过渡版本的旧客户端可能需要手动安装。
+
 ## Android 增量更新
 
-用前后两个正式签名 APK 生成 `Aurora-Android-旧版本-to-新版本.apk.zst`，还原后核对完整 APK 的 SHA-256。将差分包和完整 APK 一起上传。生成更新清单时，脚本从上一版 `updates/latest.json` 读取旧 APK 的摘要，写入差分附件的 `base_digest`。跨版本重新生成时可用 `--base-release 旧版发布记录.json` 指定基线。
+用前后两个正式签名 APK 生成 `Aurora-Android-旧版本-to-新版本.apk.zst`，还原后核对完整 APK 的 SHA-256。将差分包和完整 APK 一起上传。生成更新清单时，脚本从 `updates/baselines.json` 读取每个旧 APK 的摘要，写入差分附件的 `base_digest`。跨版本重新生成时可用 `--base-release 旧版发布记录.json` 指定基线。
 
 从 0.8.3 起，已安装的单 APK 与基线匹配且差分包更小时才使用差分。0.8.2 升级到 0.8.3 仍下载完整 APK。下载失败时只换源重试同一文件，校验完成后由 Android 系统确认安装。
 
@@ -59,7 +76,7 @@ Windows 和 Android 下载时同时请求 GitHub 和 CNB，同一文件先返回
 
 ### Windows
 
-1. 递增 `desktop/CMakeLists.txt` 的项目版本。运行 Build Aurora for Windows，首次构建不填 `base_run_id`。后续可填上个已发布 Windows 版本对应的 Actions 运行编号。若旧产物已过期则留空生成完整包。
+1. 递增 `desktop/CMakeLists.txt` 的项目版本。运行 Build Aurora for Windows，留空 `base_run_id` 会按索引自动选择最多三条基线。优先使用 `windows_run_id`，缺失时按标签提交查找已成功的主分支构建。手动填写编号只覆盖最近一版。历史归档过期时跳过对应补丁。
 2. Windows 构建从此前的便携目录获取基线并校验。没有 `AuroraWindows.json` 的老版本使用完整安装包。本地构建可给 `Build-Windows.ps1 -Setup` 传 `-PatchBaseDirectory` 指向原始解压目录。
 3. 发布正式 GitHub Release，自动同步使用 v 加三段数字作为版本标签。以 0.9.0 为例，上传单独的 `Aurora-0.9.0-Setup.exe`，如有增量包，一起上传 `Aurora-0.8.0-to-0.9.0-Patch.exe`，保留原始文件名。首次安装说明、文件名和测试版标注仅放在 Release 页面。客户端启动 12 秒后首次检查，串流期间推迟到会话结束。
 4. 安装版要求完整包可用，并核对静态清单中的文件大小和 SHA-256。只有精确匹配的较小增量包才优先下载。校验基线失败时安装器以 42 退出，应用重启后核对之前确认的完整包摘要再回退。用户取消管理员授权不会触发自动重试。校验摘要依赖上游发布账号和 HTTPS，不能替代 Authenticode 签名。
@@ -76,9 +93,9 @@ Windows 和 Android 下载时同时请求 GitHub 和 CNB，同一文件先返回
 | `architecture` | `both` |
 | `sparkle_prefix` | `https://github.com/blowingwind05/Aurora/releases/download/v0.8.1/` |
 | `sparkle_notes` | 可选的纯文本更新说明 |
-| `previous_mac_release` | 只准备完整包时留空。需要尝试差分时填 `v0.8.0` |
+| `previous_mac_release` | 留空或 `auto` 自动选择，`full` 只生成完整包，指定标签只用该版本 |
 
-两个架构共用同一目录，保留结尾斜杠，无需 `{arch}`。留空 `sparkle_prefix` 会跳过 Sparkle。指定上一版时按架构查找版本化 DMG、带 `-test` 后缀的旧 DMG（如 0.8.0 Intel）或历史 integrated ZIP。找不到基线或校验失败时停止，可清空上一版参数重新准备完整包。Sparkle 未生成差分时仍保留完整包。
+两个架构共用同一目录，保留结尾斜杠，无需 `{arch}`。留空 `sparkle_prefix` 会跳过 Sparkle。指定上一版时按架构查找版本化 DMG、带 `-test` 后缀的旧 DMG（如 0.8.0 Intel）或历史 integrated ZIP。自动模式会跳过不可用的基线。手动指定的版本不可用时停止，可填写 `full` 重新准备完整包。Sparkle 未生成差分时仍保留完整包。
 
 1. 解开 `Aurora-macOS-arm64-sparkle` 和 `Aurora-macOS-x64-sparkle` 两份 Actions 归档，核对 `macos-arm64.xml` 和 `macos-x64.xml` 分别指向 `Aurora-0.8.1-macOS-arm64.dmg` 和 `Aurora-0.8.1-macOS-x64.dmg`。两份 DMG 与本次构建相应的 integrated DMG 内容相同，可对照原始 SHA-256。
 2. 人工发布时，将这两份 DMG 同时用作手动安装包和 Sparkle 完整包，按原名上传到同一个 `v0.8.1` Release。清单引用的 `Aurora-0.8.0-to-0.8.1-macOS-<架构>.delta` 也一并上传。不要重新打包、重签或改名。

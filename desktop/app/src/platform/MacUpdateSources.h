@@ -5,6 +5,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QRegularExpression>
+#include <QSet>
 #include <QTimer>
 #include <QXmlStreamReader>
 #include <functional>
@@ -49,7 +50,8 @@ inline bool usable(const QByteArray &xml, const QString &arch, bool cnb)
     static const QRegularExpression semver(R"(\A[0-9]+\.[0-9]+\.[0-9]+\z)");
     QXmlStreamReader reader(xml);
     QString version, path;
-    bool item = false, full = false, delta = false;
+    bool item = false, full = false;
+    QSet<QString> baselines;
     while (!reader.atEnd()) {
         reader.readNext();
         if (reader.isDTD() || reader.isEntityReference())
@@ -87,21 +89,21 @@ inline bool usable(const QByteArray &xml, const QString &arch, bool cnb)
         const auto length = attrs.value("length").toLongLong();
         const auto signature = attrs.value(ns, "edSignature").toLatin1();
         if (version.isEmpty() || length <= 0 || length > 1024LL * 1024 * 1024 ||
-            QByteArray::fromBase64(signature, QByteArray::AbortOnBase64DecodingErrors).size() != 64 ||
-            (!from.isEmpty() && !semver.match(from).hasMatch()))
+            QByteArray::fromBase64(signature, QByteArray::AbortOnBase64DecodingErrors).size() != 64)
             return false;
         const auto prefix = base + "v" + version + "/Aurora-";
         const auto suffix = version + "-macOS-" + arch;
-        if (from.isEmpty()) {
+        if (!attrs.hasAttribute(ns, "deltaFrom")) {
             if (full || path != "/rss/channel/item/enclosure" ||
                 (url != prefix + suffix + ".dmg" && url != prefix + suffix + ".zip"))
                 return false;
             full = true;
         } else {
-            if (delta || path != "/rss/channel/item/deltas/enclosure" ||
+            if (!semver.match(from).hasMatch() || baselines.size() >= 3 || baselines.contains(from) ||
+                path != "/rss/channel/item/deltas/enclosure" ||
                 url != prefix + from + "-to-" + suffix + ".delta")
                 return false;
-            delta = true;
+            baselines.insert(from);
         }
     }
     return item && full && !reader.hasError();

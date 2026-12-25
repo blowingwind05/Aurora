@@ -1,0 +1,137 @@
+name: Prepare release
+run-name: Prepare Aurora release · ${{ github.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: 'Release 页面说明（Markdown，可用 \n 换行）'
+        type: string
+        required: true
+      update_notes:
+        description: '客户端更新说明（纯文本，可用 \n 换行）'
+        type: string
+        required: true
+      dry_run:
+        description: '仅构建并校验，不创建或修改草稿'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-aurora-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'blowingwind05/Aurora' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      prefix: ${{ steps.plan.outputs.prefix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify versions and release notes
+        id: plan
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          UPDATE_NOTES: ${{ inputs.update_notes }}
+        run: python3 -B .github/scripts/prepare_release.py plan
+
+  windows:
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/build-windows.yml
+
+  mac:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [arm64, x64]
+    permissions:
+      contents: read
+      actions: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      architecture: ${{ matrix.architecture }}
+      sparkle_prefix: ${{ needs.plan.outputs.prefix }}
+      sparkle_notes: ${{ inputs.update_notes }}
+      previous_mac_release: auto
+    secrets:
+      AURORA_MAC_SIGNING_P12_BASE64: ${{ secrets.AURORA_MAC_SIGNING_P12_BASE64 }}
+      AURORA_MAC_SIGNING_P12_PASSWORD: ${{ secrets.AURORA_MAC_SIGNING_P12_PASSWORD }}
+      AURORA_SPARKLE_PRIVATE_KEY: ${{ secrets.AURORA_SPARKLE_PRIVATE_KEY }}
+
+  mobile:
+    needs: plan
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/build-mobile.yml
+    with:
+      platform: both
+      android_release: true
+      apple_runner: macos-15-intel
+    secrets:
+      AURORA_ANDROID_DEBUG_STORE_BASE64: ${{ secrets.AURORA_ANDROID_DEBUG_STORE_BASE64 }}
+
+  draft:
+    needs: [windows, mac, mobile]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: 'python -m pip install --only-binary=:all: cryptography==46.0.5'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;36.0.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Aurora-Windows-release
+          path: ${{ runner.temp }}/release/Aurora-Windows-release
+      - uses: actions/download-artifact@v4
+        with:
+          name: Aurora-Android-release
+          path: ${{ runner.temp }}/release/Aurora-Android-release
+      - uses: actions/download-artifact@v4
+        with:
+          name: Aurora-iOS-arm64-test-unsigned
+          path: ${{ runner.temp }}/release/Aurora-iOS-arm64-test-unsigned
+      - uses: actions/download-artifact@v4
+        with:
+          name: Aurora-macOS-arm64-sparkle
+          path: ${{ runner.temp }}/release/Aurora-macOS-arm64-sparkle
+      - uses: actions/download-artifact@v4
+        with:
+          name: Aurora-macOS-x64-sparkle
+          path: ${{ runner.temp }}/release/Aurora-macOS-x64-sparkle
+      - name: Verify packages and rehearse feed generation
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          UPDATE_NOTES: ${{ inputs.update_notes }}
+        run: |
+          python -B -m unittest discover -s .github/scripts
+          python -B .github/scripts/prepare_release.py verify "$RUNNER_TEMP/release"
+      - name: Create or complete draft
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -B .github/scripts/prepare_release.py draft "$RUNNER_TEMP/release"

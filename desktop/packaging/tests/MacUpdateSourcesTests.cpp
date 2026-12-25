@@ -237,6 +237,60 @@ int main(int argc, char **argv)
         race(full, "short", "short", false);
         const auto primary = feed(arch, false);
         const auto mirror = feed(arch, true);
+        // Independent of the version and delta count in the published appcast.
+        for (bool cnbSource : {false, true}) {
+            const auto base = releaseBase(cnbSource) + "v0.8.3/Aurora-";
+            const auto suffix = "0.8.3-macOS-" + arch;
+            const auto fullUrl = base + suffix + ".dmg";
+            auto deltaUrl = [&](const QString &from) { return base + from + "-to-" + suffix + ".delta"; };
+            auto enclosure = [](const QString &url, const QString &from) {
+                return "<enclosure url=\"" + url.toUtf8() + "\" length=\"80000\" sparkle:edSignature=\"" +
+                       QByteArray(64, 's').toBase64() + "\"" +
+                       (from.isEmpty() ? QByteArray() : " sparkle:deltaFrom=\"" + from.toUtf8() + "\"") + "/>";
+            };
+            auto manifest = [](const QByteArray &complete, const QByteArray &deltas) {
+                return "<rss xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\">"
+                       "<channel><item><sparkle:version>0.8.3</sparkle:version>" + complete +
+                       (deltas.isEmpty() ? QByteArray() : "<sparkle:deltas>" + deltas + "</sparkle:deltas>") +
+                       "</item></channel></rss>";
+            };
+            const auto complete = enclosure(fullUrl, {});
+            const QStringList baselines = {"0.8.2", "0.8.0", "0.8.1"};
+            QByteArray deltas;
+            assert(usable(manifest(complete, {}), arch, cnbSource));
+            for (const auto &from : baselines) {
+                deltas += enclosure(deltaUrl(from), from);
+                assert(usable(manifest(complete, deltas), arch, cnbSource));
+            }
+            const auto first = enclosure(deltaUrl("0.8.2"), "0.8.2");
+            assert(!usable(manifest(complete, first + first), arch, cnbSource));
+            assert(!usable(manifest(complete, deltas + enclosure(deltaUrl("0.7.9"), "0.7.9")), arch, cnbSource));
+            assert(!usable(manifest({}, deltas), arch, cnbSource));
+            assert(!usable(manifest(complete + complete, deltas), arch, cnbSource));
+            const auto invalid = first + enclosure(deltaUrl("0.8.0"), "0.8.1");
+            assert(!usable(manifest(complete, invalid), arch, cnbSource));
+            const auto valid = manifest(complete, deltas);
+            if (cnbSource)
+                check({"timeout", valid}, mirror, {primary});
+            else
+                check({valid, "timeout"}, primary, {mirror});
+
+            // Simulate Sparkle offers. Only the installed baseline may enter the delta race.
+            for (const auto &installed : baselines + QStringList{"0.7.9"}) {
+                Package match;
+                for (const auto &from : baselines) {
+                    const auto candidate = package(deltaUrl(from), arch, "0.8.3", installed, 80000, true);
+                    assert(bool(candidate) == (installed == from));
+                    if (candidate)
+                        match = candidate;
+                }
+                if (!match)
+                    match = package(fullUrl, arch, "0.8.3", installed, 80000, false);
+                assert(match && match.delta == baselines.contains(installed));
+                assert(match.url(cnbSource) == (match.delta ? deltaUrl(installed) : fullUrl));
+                race(match, bytes, "timeout", false);
+            }
+        }
         check({github, "timeout"}, primary, {mirror});
         check({"timeout", cnb}, mirror, {primary});
         check({"slow:" + github, cnb}, mirror, {primary});

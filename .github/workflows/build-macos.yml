@@ -12,6 +12,26 @@ on:
       - 'tests/Check-Mac-Appcast.py'
       - 'tests/qt-macos-stream-toolbar/**'
       - 'tests/qt-ui/**'
+  workflow_call:
+    inputs:
+      architecture:
+        type: string
+        required: true
+      sparkle_prefix:
+        type: string
+        required: true
+      sparkle_notes:
+        type: string
+      previous_mac_release:
+        type: string
+        default: auto
+    secrets:
+      AURORA_MAC_SIGNING_P12_BASE64:
+        required: true
+      AURORA_MAC_SIGNING_P12_PASSWORD:
+        required: true
+      AURORA_SPARKLE_PRIVATE_KEY:
+        required: true
   workflow_dispatch:
     inputs:
       architecture:
@@ -26,14 +46,14 @@ on:
         description: Optional plain text to display in the Sparkle update dialog
         type: string
       previous_mac_release:
-        description: Optional previous release tag containing a signed DMG or integrated ZIP
+        description: 'Blank or auto uses updates/baselines.json. Use full for no deltas or a tag for one signed DMG/ZIP.'
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: macos-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'push' }}
+  group: macos-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'push' }}-${{ inputs.architecture || 'arm64' }}
   cancel-in-progress: true
 
 jobs:
@@ -55,6 +75,18 @@ jobs:
       CCACHE_COMPILERCHECK: content
 
     steps:
+      - name: Validate release caller before checkout
+        if: github.workflow_ref != format('{0}/.github/workflows/build-macos.yml@{1}', github.repository, github.ref)
+        env:
+          REQUESTED_ARCH: ${{ inputs.architecture }}
+          PREFIX: ${{ inputs.sparkle_prefix }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_WORKFLOW_REF" == 'blowingwind05/Aurora/.github/workflows/prepare-release.yml@refs/heads/main' ]]
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$REQUESTED_ARCH" == arm64 || "$REQUESTED_ARCH" == x64 ]]
+          [[ -n "$PREFIX" ]]
+
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -591,6 +623,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Aurora-macOS-${{ matrix.architecture }}-integrated
+          overwrite: true
           path: |
             dist/Aurora-macOS-${{ matrix.architecture }}-integrated.zip
             dist/Aurora-macOS-${{ matrix.architecture }}-integrated.zip.sha256
@@ -600,6 +633,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Aurora-macOS-${{ matrix.architecture }}-integrated-dmg
+          overwrite: true
           path: |
             dist/Aurora-macOS-${{ matrix.architecture }}-integrated.dmg
             dist/Aurora-macOS-${{ matrix.architecture }}-integrated.dmg.sha256
@@ -670,9 +704,13 @@ jobs:
           done
 
   attest:
-    name: Attest macOS artifacts
+    name: Attest macOS ${{ matrix.architecture }} artifacts
     needs: build
     if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: ${{ fromJSON(inputs.architecture == 'both' && '["arm64","x64"]' || inputs.architecture == 'x64' && '["x64"]' || '["arm64"]') }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -682,12 +720,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: Aurora-macOS-*-integrated*
+          pattern: Aurora-macOS-${{ matrix.architecture }}-integrated*
           path: artifacts
 
       - name: Generate build provenance
         uses: actions/attest@v4
         with:
           subject-path: |
-            artifacts/Aurora-macOS-*-integrated/Aurora-macOS-*-integrated.zip
-            artifacts/Aurora-macOS-*-integrated-dmg/Aurora-macOS-*-integrated.dmg
+            artifacts/Aurora-macOS-${{ matrix.architecture }}-integrated/Aurora-macOS-${{ matrix.architecture }}-integrated.zip
+            artifacts/Aurora-macOS-${{ matrix.architecture }}-integrated-dmg/Aurora-macOS-${{ matrix.architecture }}-integrated.dmg

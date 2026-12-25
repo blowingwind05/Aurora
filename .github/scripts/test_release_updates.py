@@ -95,7 +95,7 @@ class ReleaseTests(unittest.TestCase):
     def test_atomic_and_repeat(self):
         self.reconcile()
         change, = self.writes
-        self.assertEqual(set(change), {"updates/" + f for f in r.FEEDS})
+        self.assertEqual(set(change), {"updates/" + f for f in r.OUTPUTS})
         self.assertEqual(json.loads(change["updates/latest.json"])["body"], "A & B\n第二行")
         for name in r.FEEDS[1:]:
             item = ET.fromstring(change["updates/" + name]).find("channel/item")
@@ -111,6 +111,38 @@ class ReleaseTests(unittest.TestCase):
         self.release["body"] = self.release["body"].replace("第二行", "订正")
         self.reconcile()
         self.assertEqual(len(self.writes), 2)
+
+    def test_three_sparkle_bases_stay_in_one_container(self):
+        for arch in ("arm64", "x64"):
+            xml = next(a for a in self.release["assets"] if a["name"] == f"macos-{arch}.xml")
+            url = xml["browser_download_url"]
+            extra = "".join(self.enclosure(f"Aurora-{v}-to-1.1.0-macOS-{arch}.delta",
+                                           f'sparkle:deltaFrom="{v}"') for v in ("0.9.8", "0.9.9"))
+            data = self.data[url].replace(b"</sparkle:deltas>", extra.encode() + b"</sparkle:deltas>")
+            self.data[url] = data
+            xml.update(size=len(data), digest="sha256:" + hashlib.sha256(data).hexdigest())
+        self.reconcile()
+        for arch in ("arm64", "x64"):
+            root = ET.fromstring(self.writes[0][f"updates/macos-{arch}.xml"])
+            group, = root.findall("channel/item/" + r.NS + "deltas")
+            self.assertEqual({a.get(r.NS + "deltaFrom") for a in group}, {"1.0.0", "0.9.8", "0.9.9"})
+        self.assertNotIn("baselines.json", self.mirror.sync.call_args.args[1])
+
+    def test_duplicate_or_extra_sparkle_bases(self):
+        xml = self.release["assets"][-1]
+        url = xml["browser_download_url"]
+        raw = self.data[url]
+        for versions in (["1.0.0"], ["0.9.7", "0.9.8", "0.9.9"]):
+            extra = "".join(self.enclosure(f"Aurora-{v}-to-1.1.0-macOS-x64.delta",
+                                            f'sparkle:deltaFrom="{v}"') for v in versions)
+            data = raw.replace(b"</sparkle:deltas>", extra.encode() + b"</sparkle:deltas>")
+            packages = {}
+            for url, content in self.data.items():
+                name = url.rsplit("/", 1)[1]
+                packages[name] = self.root / name
+                packages[name].write_bytes(content)
+            with self.assertRaisesRegex(ValueError, "Invalid delta base|Unexpected enclosures"):
+                r.appcast(data, "x64", self.tag, "notes", packages, self.key.public_key())
 
     def test_no_cnb(self):
         self.reconcile(repo="")

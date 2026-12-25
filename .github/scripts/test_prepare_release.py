@@ -1,0 +1,112 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+import prepare_release as p
+
+
+class DraftTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.window = {"releases": [{"tag_name": "v1.0.0"}]}
+        self.enterContext(patch.dict(p.export, read_window=lambda path: self.window))
+        self.items = {
+            "Aurora-Windows-release": ["Aurora-1.0.1-Setup.exe", "Aurora-1.0.0-to-1.0.1-Patch.exe"],
+            "Aurora-Android-release": ["Aurora-Android-1.0.1.apk"],
+            "Aurora-iOS-arm64-test-unsigned": ["Aurora-iOS-arm64-test-unsigned.ipa"],
+            "Aurora-macOS-arm64-sparkle": ["macos-arm64.xml", "Aurora-1.0.1-macOS-arm64.dmg"],
+            "Aurora-macOS-x64-sparkle": ["macos-x64.xml", "Aurora-1.0.1-macOS-x64.dmg"],
+        }
+        for folder, names in self.items.items():
+            (self.root / folder).mkdir()
+            for name in names:
+                file = self.root / folder / name
+                file.write_bytes(b"MZ" + name.encode())
+                if name.endswith(".exe"):
+                    file.with_name(name + ".sha256").write_text(p.sha256(file) + "  " + name)
+        self.files = p.collect(self.root, "1.0.1", self.window)
+        self.plan = dict(tag_name="v1.0.1", body=p.description("Public", "In-app"),
+                         assets=[dict(name=name, size=file.stat().st_size, state="uploaded",
+                                      digest="sha256:" + p.sha256(file)) for name, file in self.files.items()])
+        self.sha = "1" * 40
+        self.drafts = []
+        self.uploaded = []
+        self.interrupt = False
+        self.enterContext(patch.object(p, "gh", side_effect=self.request))
+
+    def request(self, path, *args, data=None):
+        if path.endswith("/git/ref/heads/main"):
+            return {"object": {"sha": self.sha}}
+        if path.endswith("/releases?per_page=100"):
+            return self.drafts
+        if path.endswith("/releases"):
+            self.assertIs(data["draft"], True)
+            self.assertFalse(self.drafts)
+            self.drafts.append(dict(data, id=5, html_url="review", assets=[]))
+            return self.drafts[0]
+        if path.endswith("/releases/5"):
+            return self.drafts[0]
+        self.assertTrue(path.startswith("https://uploads.github.com/repos/" + p.REPO + "/releases/5/assets?"))
+        name, = parse_qs(urlsplit(path).query)["name"]
+        if self.interrupt and len(self.uploaded) == 2:
+            raise OSError("interrupt")
+        self.assertNotIn(name, self.uploaded)
+        self.uploaded.append(name)
+        item = next(a for a in self.plan["assets"] if a["name"] == name)
+        self.drafts[0]["assets"].append(item.copy())
+        return item
+
+    def test_resume_only_missing_assets(self):
+        self.interrupt = True
+        with self.assertRaises(OSError):
+            p.draft(self.root, self.plan, self.sha)
+        self.interrupt = False
+        for _ in range(2):
+            self.assertEqual(p.draft(self.root, self.plan, self.sha), "review")
+        self.assertEqual(len(self.drafts), 1)
+        self.assertEqual(set(self.uploaded), set(self.files))
+        self.assertTrue(self.drafts[0]["draft"])
+
+    def test_no_overwrite_or_published_changes(self):
+        p.draft(self.root, self.plan, self.sha)
+        release = self.drafts[0]
+        for change in (dict(draft=False), dict(target_commitish="2"*40), dict(body="edited"),
+                       dict(assets=[dict(release["assets"][0], digest="bad")])):
+            with self.subTest(change=change), patch.dict(release, change), self.assertRaises(ValueError):
+                p.draft(self.root, self.plan, self.sha)
+
+    def test_wrong_source(self):
+        with self.assertRaises(ValueError):
+            p.draft(self.root, self.plan, "3"*40)
+        self.assertEqual(self.drafts, [])
+
+    def test_missing_unexpected_or_corrupt_package(self):
+        folder = self.root / "Aurora-Windows-release"
+        setup = folder / self.items[folder.name][0]
+        for name in ["AuroraPrivacySetup.exe", "Aurora-0.1.0-to-1.0.1-Patch.exe", "debug.zip"]:
+            (folder / name).write_bytes(b"MZ")
+            with self.assertRaises(ValueError):
+                p.collect(self.root, "1.0.1", self.window)
+            (folder / name).unlink()
+        setup.write_bytes(b"MZbad")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            p.collect(self.root, "1.0.1", self.window)
+        setup.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing packages"):
+            p.collect(self.root, "1.0.1", self.window)
+
+    def test_release_and_dialog_text(self):
+        text = p.description("**Public**", r"line 1\nline 2")
+        self.assertEqual(p.export["release_notes"](text), ("**Public**", "line 1\nline 2"))
+        for notes in [" ", "bad -->", "<!-- aurora-update-notes"]:
+            with self.assertRaises(ValueError):
+                p.description("Public", notes)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,10 +1,16 @@
 name: Build Aurora for Windows
 
 on:
+  workflow_call:
+    inputs:
+      base_run_id:
+        type: string
+        required: false
+        default: ''
   workflow_dispatch:
     inputs:
       base_run_id:
-        description: 'Windows workflow run that produced the installed release (blank for full only)'
+        description: 'Override the newest Windows baseline run ID (blank for automatic selection)'
         required: false
         type: string
 
@@ -41,92 +47,8 @@ jobs:
           if (!(Test-Path -LiteralPath $iscc)) { $iscc = (Get-Command ISCC.exe).Source }
           pwsh -NoProfile -File desktop/packaging/Test-WindowsPatch.ps1 -Compiler $iscc
           if ($LASTEXITCODE) { throw 'Windows patch tests failed.' }
-
-      - name: Identify trusted Windows baseline
-        id: baseline
-        if: inputs.base_run_id != ''
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASE_RUN: ${{ inputs.base_run_id }}
-        run: |
-          if ($env:BASE_RUN -cnotmatch '\A[1-9][0-9]*\z') { throw 'Invalid Windows run ID.' }
-          $api = "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BASE_RUN"
-          $run = gh api $api | ConvertFrom-Json
-          if ($LASTEXITCODE -or $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or
-              $run.head_branch -cne 'main' -or $run.path -cne '.github/workflows/build-windows.yml' -or
-              $run.event -cne 'workflow_dispatch' -or $run.conclusion -cne 'success') {
-            throw 'Expected a successful Windows build on main in this repository.'
-          }
-          $name = 'Aurora-Windows-x64-integrated'
-          $list = gh api "$api/artifacts?name=$name" | ConvertFrom-Json
-          $item = $list.artifacts[0]
-          if ($LASTEXITCODE -or $list.total_count -ne 1 -or $item.name -cne $name -or
-              $item.expired -or $item.id -notmatch '^[0-9]+$' -or
-              $item.digest -cnotmatch '\Asha256:([0-9a-f]{64})\z') {
-            throw 'Expected one live Windows artifact with a GitHub SHA-256 digest.'
-          }
-          "id=$($item.id)" >> $env:GITHUB_OUTPUT
-          "sha256=$($item.digest.Substring(7))" >> $env:GITHUB_OUTPUT
-
-      # Cache only the immutable GitHub archive. Never trust a cached checksum
-      # or use a prefix fallback to select the previous installed version.
-      - name: Restore exact previous Windows stage
-        id: base-cache
-        if: inputs.base_run_id != ''
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/windows-baseline.zip
-          key: windows-base-v1-${{ steps.baseline.outputs.id }}-${{ steps.baseline.outputs.sha256 }}
-
-      - name: Fetch missing or damaged Windows baseline
-        if: inputs.base_run_id != ''
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ARTIFACT_ID: ${{ steps.baseline.outputs.id }}
-          EXPECTED: ${{ steps.baseline.outputs.sha256 }}
-        run: |
-          # PowerShell 7.4+ preserves native stdout bytes on redirection.
-          #Requires -Version 7.4
-          $bundle = Join-Path $env:RUNNER_TEMP 'windows-baseline.zip'
-          if (!(Test-Path -LiteralPath $bundle -PathType Leaf) -or
-              (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash -ne $env:EXPECTED) {
-            gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT_ID/zip" > $bundle
-            if ($LASTEXITCODE) { throw 'Windows baseline download failed.' }
-          }
-          if ((Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash -ne $env:EXPECTED) {
-            throw 'Windows baseline digest mismatch.'
-          }
-
-      - name: Verify previous Windows stage
-        if: inputs.base_run_id != ''
-        shell: pwsh
-        run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'Aurora-Windows-x64-portable.zip'
-          $zip = [IO.Compression.ZipFile]::OpenRead("$env:RUNNER_TEMP/windows-baseline.zip")
-          try {
-            foreach ($file in $archive, "$archive.sha256") {
-              $entry = $zip.GetEntry([IO.Path]::GetFileName($file))
-              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $file)
-            }
-          } finally { $zip.Dispose() }
-          ./desktop/packaging/Artifact-Checksums.ps1 -Path $archive -Verify
-          $base = Join-Path $env:RUNNER_TEMP 'windows-base'
-          [IO.Compression.ZipFile]::ExtractToDirectory($archive, $base)
-          if (Test-Path -LiteralPath "$base/AuroraWindows.json" -PathType Leaf) {
-            ./desktop/packaging/Artifact-Checksums.ps1 -Path $base -Verify
-            "AURORA_PATCH_BASE=$base" >> $env:GITHUB_ENV
-          } else {
-            Write-Warning 'The previous release predates Windows patch metadata. Building full Setup only.'
-          }
-
-      - name: Save verified baseline for independent retries
-        if: github.ref == 'refs/heads/main' && inputs.base_run_id != '' && steps.base-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/windows-baseline.zip
-          key: ${{ steps.base-cache.outputs.cache-primary-key }}
+          pwsh -NoProfile -File desktop/packaging/Test-WindowsPatchWindow.ps1 -Compiler $iscc
+          if ($LASTEXITCODE) { throw 'Windows patch window tests failed.' }
 
       - name: Identify Windows runtime cache inputs
         id: runtime-keys
@@ -394,7 +316,19 @@ jobs:
           }
 
           $tailnet = if ($env:AURORA_TAILNET_REBUILT) { $env:AURORA_TAILNET_REBUILT } else { Join-Path $cache 'Tailscale' }
-          ./desktop/packaging/Build-Windows.ps1 -StreamerDirectory $streamer -SunshineDirectory $hostRuntime -TailscaleDirectory $tailnet -Qmake $qmake -Setup -PatchBaseDirectory $env:AURORA_PATCH_BASE
+          ./desktop/packaging/Build-Windows.ps1 -StreamerDirectory $streamer -SunshineDirectory $hostRuntime -TailscaleDirectory $tailnet -Qmake $qmake -Setup -PatchContextPath "$env:RUNNER_TEMP/windows-patch.json"
+
+      - name: Build direct Windows patches from release baselines
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_RUN: ${{ inputs.base_run_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./desktop/packaging/WindowsPatchWindow.ps1
+          $context = Get-Content -Raw -LiteralPath "$env:RUNNER_TEMP/windows-patch.json" | ConvertFrom-Json -AsHashtable
+          $patches = @(Invoke-WindowsPatchWindow @context -Manifest 'updates/baselines.json' -BaseRunId $env:BASE_RUN)
+          Copy-WindowsReleaseFiles -Setup $context.Setup -Patches $patches -Destination "$env:RUNNER_TEMP/windows-release"
 
       - name: Create and verify Windows downloads
         shell: pwsh
@@ -469,6 +403,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
+          overwrite: true
           name: Aurora-Windows-x64-integrated
           path: |
             dist/Aurora-Windows-x64-portable.zip
@@ -477,6 +412,14 @@ jobs:
             dist/Aurora-0.8-source-integrated-setup/Aurora-*-Patch.exe*
             dist/Aurora-0.8-source-integrated-setup/AuroraPrivacySetup.exe
             dist/Aurora-0.8-source-integrated-setup/AuroraPrivacySetup.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: Aurora-Windows-release
+          path: ${{ runner.temp }}/windows-release
           if-no-files-found: error
           compression-level: 0
 
