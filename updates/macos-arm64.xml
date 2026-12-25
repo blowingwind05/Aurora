@@ -3,18 +3,21 @@
     <channel>
         <title>Aurora</title>
         <item>
-            <title>0.8.6</title>
-            <pubDate>Fri, 25 Dec 2026 10:17:54 +0000</pubDate>
-            <sparkle:version>0.8.6</sparkle:version>
-            <sparkle:shortVersionString>0.8.6</sparkle:shortVersionString>
+            <title>0.9.0</title>
+            <pubDate>Fri, 25 Dec 2026 16:37:05 +0000</pubDate>
+            <sparkle:version>0.9.0</sparkle:version>
+            <sparkle:shortVersionString>0.9.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-0.8.6-macOS-arm64.dmg" length="110152311" type="application/octet-stream" sparkle:edSignature="5R882WZAW9iAom4ZC1KL5cC4EHsHGQtbfOZB01mOltUAmOZ3ZFYXBSWOpstuAJXS3nPDpkP53bDsOM4ZLIeTCw==" />
+            <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.9.0/Aurora-0.9.0-macOS-arm64.dmg" length="110205024" type="application/octet-stream" sparkle:edSignature="6pLSk38LA8sdrtbIWPwFiuCVxgPBWBBNvnf+Q0TWabfPV0Rp59wNIqQ9TxRnMIgnLRtgyfEwhyZh1xVskmszBg==" />
             <sparkle:deltas>
-                <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-0.8.5-to-0.8.6-macOS-arm64.delta" length="691446" type="application/octet-stream" sparkle:edSignature="GKO4t5cE8w4hnY8lyA6tw+OM8IrIPNjjW38I9cNVCYO+Z4QxPh8EV6yxFA3qOGbfPODF2xFOJ/SxwTmtTRkWAw==" sparkle:deltaFrom="0.8.5" sparkle:deltaFromSparkleExecutableSize="979024" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" />
+                <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.9.0/Aurora-0.8.6-to-0.9.0-macOS-arm64.delta" length="862470" type="application/octet-stream" sparkle:edSignature="5u8yMutlQQ3fz7vODpUqqVngnOCxMAfgk/+evMr67rok/95QkBrmfYjXp18amwBDOpCVgAGtO6GctJFLvMm9CA==" sparkle:deltaFrom="0.8.6" sparkle:deltaFromSparkleExecutableSize="979024" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" />
+                <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.9.0/Aurora-0.8.5-to-0.9.0-macOS-arm64.delta" length="1145438" type="application/octet-stream" sparkle:edSignature="jpFjYW+2Xsp1wk/x2TckfwgcnRdheZpzfuVt9B2ATI5YsWSVpLchVL7m7HB9HTKKMmlktGR/5+c5hkQvAIdEBg==" sparkle:deltaFrom="0.8.5" sparkle:deltaFromSparkleExecutableSize="979024" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" />
+                <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.9.0/Aurora-0.8.4-to-0.9.0-macOS-arm64.delta" length="1156042" type="application/octet-stream" sparkle:edSignature="/qhNtC5ps8b/B8rAyHhzhZJWgOlKYAsK00PPAysct7rI3sOzGxWmjL79MjX+PJWNaqClh97hUcS2Zx2KHU7nAw==" sparkle:deltaFrom="0.8.4" sparkle:deltaFromSparkleExecutableSize="979024" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" />
             </sparkle:deltas>
-            <description sparkle:format="plain-text">首次连接新电脑时，后台加载真实壁纸，不耽误进入远程桌面。
-电脑更换壁纸后，设备卡片会更快显示新图。已有的壁纸不会重复下载。</description>
+            <description sparkle:format="plain-text">可以从列表移除离线设备，设备重新上线后会再次出现。
+切换网络后，Aurora 会更快寻找可用的连接路径。
+改善同时使用代理或 VPN 时的直连体验。</description>
         </item>
     </channel>
 </rss>
