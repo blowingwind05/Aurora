@@ -9,6 +9,22 @@ import prepare_release as p
 
 
 class DraftTests(unittest.TestCase):
+    def test_android_verifier_uses_staging_sdk(self):
+        import os
+        import verify_mobile
+        for version in ("36.0.0", "37.0.0"):
+            folder = self.root / "build-tools" / version
+            (folder / "lib").mkdir(parents=True)
+            (folder / "lib/apksigner.jar").touch()
+            (folder / ("aapt.exe" if os.name == "nt" else "aapt")).touch()
+        apk = self.root / "app.apk"
+        with patch.dict(os.environ, ANDROID_HOME=str(self.root)), patch.object(
+                verify_mobile.runpy, "run_path") as loader:
+            inspect = loader.return_value.__getitem__.return_value
+            inspect.return_value = ("0.8.6", 806, "ab" * 32)
+            verify_mobile.verify_android(apk, "0.8.6")
+            inspect.assert_called_once_with(apk, self.root / "build-tools" / "36.0.0")
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

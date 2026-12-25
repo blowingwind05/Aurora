@@ -14,13 +14,11 @@ def verify_android(apk: Path, version: str) -> None:
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
     if not sdk:
         raise ValueError("Set ANDROID_HOME or ANDROID_SDK_ROOT")
-    root = Path(sdk) / "build-tools"
-    versions = sorted((p for p in root.glob("*") if re.fullmatch(r"\d+\.\d+\.\d+", p.name)),
-                      key=lambda p: tuple(map(int, p.name.split("."))), reverse=True)
+    # Match both Android staging and prepare-release, even on images with newer SDKs.
+    tools = Path(sdk) / "build-tools" / "36.0.0"
     aapt = "aapt.exe" if os.name == "nt" else "aapt"
-    tools = next((p for p in versions if (p / aapt).is_file() and (p / "lib/apksigner.jar").is_file()), None)
-    if not tools:
-        raise ValueError(f"Missing Android SDK aapt or apksigner under {root}")
+    if not (tools / aapt).is_file() or not (tools / "lib/apksigner.jar").is_file():
+        raise ValueError(f"Missing Android SDK aapt or apksigner under {tools}")
     # Share patch staging's package, stable version and single verified signer checks.
     patch = Path(__file__).resolve().parents[2] / "desktop/packaging/New-AndroidPatch.py"
     actual, code, _ = runpy.run_path(str(patch))["inspect_apk"](apk, tools)
