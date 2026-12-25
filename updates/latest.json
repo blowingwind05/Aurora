@@ -1,26 +1,33 @@
 {
-  "tag_name": "v0.8.2",
+  "tag_name": "v0.8.3",
   "draft": false,
   "prerelease": false,
-  "body": "- Windows 增量更新现在可以一并更新被控服务、隐私屏保和驱动。\n- 修复 macOS 更新窗口按钮显示为英文的问题。安装 0.8.2 后生效。\n- Windows、Android 和 iOS 改用静态版本清单，检查更新不再占用 GitHub API 额度。\n\n首次安装 Windows 版请下载 `Aurora-0.8.2-Setup.exe`。Intel Mac 和 iOS 仍为测试版，iOS 需自行签名。\n\n[使用指南](https://github.com/blowingwind05/Aurora#readme) · [反馈问题](https://github.com/blowingwind05/Aurora/issues)",
+  "body": "- 支持 GitHub 和 CNB 双源检查更新，Windows 和 Android 下载时自动选择更快的源。\n- Android 新增增量更新。从 0.8.2 升到本版仍需下载完整 APK，后续版本可使用增量包。\n- Windows 下载增量包失败时，不再自动改下完整安装包。\n\n首次安装 Windows 版请下载 `Aurora-0.8.3-Setup.exe`。Intel Mac 和 iOS 仍为测试版，iOS 需自行签名。",
   "assets": [
     {
-      "name": "Aurora-0.8.1-to-0.8.2-Patch.exe",
-      "size": 50308696,
-      "digest": "sha256:a1437375f58bffde68f787146b810b39940c6bf78b0c697dc7b4531d3d6510b2",
-      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.2/Aurora-0.8.1-to-0.8.2-Patch.exe"
+      "name": "Aurora-0.8.2-to-0.8.3-Patch.exe",
+      "size": 63872254,
+      "digest": "sha256:aa3d9a67b2068bc73a4abfd1c42b4f0af31281d7995257fa86dc56b544984667",
+      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.3/Aurora-0.8.2-to-0.8.3-Patch.exe"
     },
     {
-      "name": "Aurora-0.8.2-Setup.exe",
-      "size": 145770076,
-      "digest": "sha256:4463fbe3a47ae8730c0947cc3dae9acc1d164e027595f3a21afddbe954a8fc68",
-      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.2/Aurora-0.8.2-Setup.exe"
+      "name": "Aurora-0.8.3-Setup.exe",
+      "size": 145773933,
+      "digest": "sha256:6035e45f76f6de9adce6334d60e6c5f384384efd5589f24bf1e55e99083608f4",
+      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.3/Aurora-0.8.3-Setup.exe"
     },
     {
-      "name": "Aurora-Android-0.8.2.apk",
-      "size": 68941833,
-      "digest": "sha256:fc4b4185895839fc15e3e0dd30638bc00a985bf0fca7c28f9d22f1b02af02ea2",
-      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.2/Aurora-Android-0.8.2.apk"
+      "name": "Aurora-Android-0.8.2-to-0.8.3.apk.zst",
+      "size": 6347589,
+      "digest": "sha256:ac628cfaa15c9fbcef2ff4d4800095ffd06045457ea10cb50b2bf936480c95fc",
+      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.3/Aurora-Android-0.8.2-to-0.8.3.apk.zst",
+      "base_digest": "sha256:fc4b4185895839fc15e3e0dd30638bc00a985bf0fca7c28f9d22f1b02af02ea2"
+    },
+    {
+      "name": "Aurora-Android-0.8.3.apk",
+      "size": 70327882,
+      "digest": "sha256:9bfeb375f641dbad0c04ac1794cbb23d999de725cf980a36a976e67aacba6064",
+      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.3/Aurora-Android-0.8.3.apk"
     }
   ]
 }

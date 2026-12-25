@@ -3,15 +3,15 @@
     <channel>
         <title>Aurora</title>
         <item>
-            <title>0.8.2</title>
-            <pubDate>Thu, 24 Dec 2026 13:37:35 +0000</pubDate>
-            <sparkle:version>0.8.2</sparkle:version>
-            <sparkle:shortVersionString>0.8.2</sparkle:shortVersionString>
+            <title>0.8.3</title>
+            <pubDate>Fri, 25 Dec 2026 04:01:19 +0000</pubDate>
+            <sparkle:version>0.8.3</sparkle:version>
+            <sparkle:shortVersionString>0.8.3</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.2/Aurora-0.8.2-macOS-x64.dmg" length="113778461" type="application/octet-stream" sparkle:edSignature="ow340GZiQN+gahaF1/HZ3AzsGJxSWtNnHoP/ggpFpCr0rh99XQ5pzRmylhoaBoOUveEZ2gsfwXM5W8s3EFS0Dw==" />
+            <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.3/Aurora-0.8.3-macOS-x64.dmg" length="113773414" type="application/octet-stream" sparkle:edSignature="lEsmUU/5siLSM7zhwcREnCHXJPR7zHTS0ETWOvzPOA8hFAVn/QhrlVuLJmeBzgyks3sHKxpfUyo1C/ySXnvoAg==" />
             <sparkle:deltas>
-                <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.2/Aurora-0.8.1-to-0.8.2-macOS-x64.delta" sparkle:deltaFrom="0.8.1" length="252446" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="979024" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Z1uUQpr95YbxIGNIFEVtB9qk7lxjN+k+XpBV0X1g842RISmL0IvQ9YVhxdHx89cVSUj+42WE2WQn1BXmENl/Dw==" />
+                <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.3/Aurora-0.8.2-to-0.8.3-macOS-x64.delta" sparkle:deltaFrom="0.8.2" length="295266" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="979024" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="HtkMNCJwcENcs2usX+6ghfFfuVaGjdJfN8BTrWvrqknZbm3Gop/+N82naB9yO3zbkxW7qomgF9FimARFbyB1Cw==" />
             </sparkle:deltas>
-        <description sparkle:format="plain-text">修复了更新窗口的按钮显示为英文的问题。安装 0.8.2 后，下次检查更新时即可看到中文按钮。</description></item>
+        <description sparkle:format="plain-text">支持 GitHub 和 CNB 双源检查更新，自动选择先响应的可用更新源。</description></item>
     </channel>
 </rss>
