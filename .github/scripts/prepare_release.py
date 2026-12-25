@@ -7,7 +7,6 @@ import re
 import runpy
 import subprocess
 import sys
-import tempfile
 import xml.etree.ElementTree as ET
 
 from sync_cnb import ROOT, FEEDS, check, sha256
@@ -31,10 +30,9 @@ def target(root):
 
 def description(public, notes):
     public, notes = [x.replace("\\n", "\n").strip() for x in (public, notes)]
-    check(public and notes and "--" not in notes, "Provide release text and plain update notes without --")
-    text = f"{public}\n\n<!-- aurora-update-notes\n{notes}\n-->"
-    check(export["release_notes"](text) == (public, notes), "Invalid update notes")
-    return text
+    check(public and notes and not any(ord(c) < 32 and c not in "\n\t" for c in notes),
+          "Provide release text and plain update notes")
+    return public, notes
 
 
 def collect(root, version, window):
@@ -73,7 +71,7 @@ def collect(root, version, window):
     return files
 
 
-def verify(root, version, body):
+def verify(root, version, body, notes):
     import release_updates as feeds
     from verify_mobile import verify_android, verify_ios
 
@@ -84,15 +82,18 @@ def verify(root, version, body):
     tag = "v" + version
     assets = [dict(name=n, size=p.stat().st_size, digest="sha256:" + sha256(p),
                    state="uploaded", browser_download_url=export["DOWNLOADS"] + tag + "/" + n)
-              for n, p in sorted(files.items())]
+              for n, p in sorted(files.items()) if n not in FEEDS]
     preview = dict(tag_name=tag, draft=False, prerelease=False, assets=assets, body=body)
     previous = json.loads((ROOT / "updates/latest.json").read_bytes())
-    with tempfile.TemporaryDirectory(dir=root) as tmp:
-        feeds.generate(preview, previous, export["release_notes"](body)[1], files, Path(tmp),
-                       local_xml=True)
-        referenced = {e.attrib["url"].split("/")[-1] for n in FEEDS[1:]
-                      for e in ET.parse(Path(tmp) / n).iter("enclosure")}
-        check(referenced == {n for n in files if n.endswith((".dmg", ".delta"))}, "Unreferenced Mac package")
+    pending = root / "pending"
+    pending.mkdir(exist_ok=True)
+    feeds.generate(preview, previous, notes, files, pending)
+    referenced = {e.attrib["url"].split("/")[-1] for n in FEEDS[1:]
+                  for e in ET.parse(pending / n).iter("enclosure")}
+    check(referenced == {n for n in files if n.endswith((".dmg", ".delta"))}, "Unreferenced Mac package")
+    receipt = {"tag": tag, "sha": os.environ["GITHUB_SHA"],
+               "files": {a["name"]: a["digest"] for a in assets}}
+    (pending / "receipt.json").write_text(json.dumps(receipt), encoding="utf8")
     return preview
 
 
@@ -135,7 +136,7 @@ def draft(root, planned, sha):
                    "--input", str(files[name]))
         check(asset["digest"] == expected["digest"], f"Upload mismatch: {name}")
     check(not compare(gh(f"{api}/releases/{rid}"), planned, sha), "Incomplete draft")
-    return release.get("html_url") or f"https://github.com/{REPO}/releases"
+    return rid, release.get("html_url") or f"https://github.com/{REPO}/releases"
 
 
 def main():
@@ -147,11 +148,13 @@ def main():
         root = Path(sys.argv[2])
         planned = json.loads((root / "verified.json").read_bytes())
         check(planned["tag_name"] == "v" + version, "Unexpected version")
-        link = draft(root, planned, os.environ["GITHUB_SHA"])
+        rid, link = draft(root, planned, os.environ["GITHUB_SHA"])
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as output:
+            print(f"artifact=Aurora-feeds-{rid}", file=output)
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf8") as summary:
             print(f"[Review Aurora {version} draft]({link})", file=summary)
         return
-    body = description(os.environ["RELEASE_NOTES"], os.environ["UPDATE_NOTES"])
+    body, notes = description(os.environ["RELEASE_NOTES"], os.environ["UPDATE_NOTES"])
     if action == "plan":
         last = json.loads((ROOT / "updates/latest.json").read_bytes())["tag_name"].removeprefix("v")
         check(tuple(map(int, version.split("."))) > tuple(map(int, last.split("."))),
@@ -161,7 +164,7 @@ def main():
         return
     check(action == "verify", "Unknown operation")
     root = Path(sys.argv[2])
-    release = verify(root, version, body)
+    release = verify(root, version, body, notes)
     (root / "verified.json").write_text(json.dumps(release), encoding="utf8")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf8") as summary:
         print(f"### Aurora {version} · {os.environ['GITHUB_SHA']}\n", file=summary)

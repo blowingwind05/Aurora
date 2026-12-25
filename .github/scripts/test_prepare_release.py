@@ -30,7 +30,7 @@ class DraftTests(unittest.TestCase):
                 if name.endswith(".exe"):
                     file.with_name(name + ".sha256").write_text(p.sha256(file) + "  " + name)
         self.files = p.collect(self.root, "1.0.1", self.window)
-        self.plan = dict(tag_name="v1.0.1", body=p.description("Public", "In-app"),
+        self.plan = dict(tag_name="v1.0.1", body="Public",
                          assets=[dict(name=name, size=file.stat().st_size, state="uploaded",
                                       digest="sha256:" + p.sha256(file)) for name, file in self.files.items()])
         self.sha = "1" * 40
@@ -67,7 +67,7 @@ class DraftTests(unittest.TestCase):
             p.draft(self.root, self.plan, self.sha)
         self.interrupt = False
         for _ in range(2):
-            self.assertEqual(p.draft(self.root, self.plan, self.sha), "review")
+            self.assertEqual(p.draft(self.root, self.plan, self.sha), (5, "review"))
         self.assertEqual(len(self.drafts), 1)
         self.assertEqual(set(self.uploaded), set(self.files))
         self.assertTrue(self.drafts[0]["draft"])
@@ -102,8 +102,8 @@ class DraftTests(unittest.TestCase):
 
     def test_release_and_dialog_text(self):
         text = p.description("**Public**", r"line 1\nline 2")
-        self.assertEqual(p.export["release_notes"](text), ("**Public**", "line 1\nline 2"))
-        for notes in [" ", "bad -->", "<!-- aurora-update-notes"]:
+        self.assertEqual(text, ("**Public**", "line 1\nline 2"))
+        for notes in [" ", "\x00"]:
             with self.assertRaises(ValueError):
                 p.description("Public", notes)
 

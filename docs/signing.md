@@ -3,9 +3,9 @@
 ## 从 GitHub 准备发布
 
 1. 在同一提交中更新桌面、Android 和 iOS 版本，将改动推送至 main。版本号应高于 `updates/latest.json`。同一次发布的各平台使用相同的源代码提交。
-2. 在 [Actions → Prepare release](https://github.com/blowingwind05/Aurora/actions/workflows/prepare-release.yml) 选择 main，填写公开说明 `release_notes` 和应用内纯文本 `update_notes`。单行输入框中可以用 `\n` 换行。不必手写隐藏注释。勾选 `dry_run` 只构建和校验。
-3. Windows、两个 Mac 架构、Android、iOS 在云端并行构建。检查 Windows 校验文件、Android 签名和差分还原、iOS 真机包、Mac 签名和 Sparkle 清单。汇总任务仅上传正式安装文件、可用差分和两个 XML，便携 ZIP、模拟器包、调试文件不进入草稿。
-4. 在运行摘要中核对版本、提交、附件大小和 SHA-256，打开草稿。确认后在 GitHub 网页点击 **Publish release**。由 [清单和镜像工作流](../.github/scripts/CNB.md) 更新 main 与 CNB。
+2. 在 [Actions → Prepare release](https://github.com/blowingwind05/Aurora/actions/workflows/prepare-release.yml) 选择 main，填写公开说明 `release_notes` 和应用内纯文本 `update_notes`。单行输入框中可以用 `\n` 换行。两份文案独立保存。勾选 `dry_run` 只构建和校验。
+3. Windows、两个 Mac 架构、Android、iOS 在云端并行构建。检查 Windows 校验文件、Android 签名和差分还原、iOS 真机包、Mac 签名和 Sparkle 清单。草稿只包含正式安装文件和可用差分。工作流将三份待发布清单、基线索引和校验记录保存到 Actions Artifact `Aurora-feeds-<Release ID>`，保留期跟随仓库设置。
+4. 等整个 Prepare release 工作流成功后，在运行摘要中核对版本、提交、附件大小和 SHA-256，打开草稿。确认后在 GitHub 网页点击 **Publish release**。由 [清单和镜像工作流](../.github/scripts/CNB.md) 更新 main 与 CNB。
 
 单个任务失败时使用 **Re-run failed jobs**，已通过的构建可以复用。草稿上传失败时重新运行汇总任务，已存在且校验一致的附件会跳过。遇到正文、来源提交或附件内容冲突时，先在 GitHub 核对草稿。工作流不会覆盖已发布版本。若构建期间 main 已变化，按新提交重新准备。
 
@@ -50,7 +50,7 @@ Mac 客户端通过 Sparkle 检查更新。Apple Silicon 和 Intel 分别使用 
 
 Windows、Android 和 iOS 从 `updates/latest.json` 读取版本，macOS 使用分架构的 Sparkle 清单。客户端检查更新无需访问 GitHub REST API。
 
-正式版发布前，上传两个架构的签名 XML、对应的安装包和增量包。在 GitHub Release 正文末尾单独填写应用内更新说明，格式见 [发布与镜像同步](../.github/scripts/CNB.md)。工作流核验安装包与 Sparkle 签名后，将三份客户端清单和基线索引作为同一次提交写入 main，并直接同步 CNB。修改公开文案不需要重新签名。
+发布最新正式版时，工作流按 Release ID 找到对应的 [待发布清单](../.github/scripts/CNB.md)，核对构建来源、标签指向的提交和每个附件的摘要。工作流核验安装包与 Sparkle 签名后，将三份客户端清单和基线索引作为同一次提交写入 main，并直接同步 CNB。修改公开文案不需要重新签名。
 
 需要手动生成时，保存该 Release 的 JSON 响应为 `published.json`，将 Windows 和 Android 更新弹窗文案单独写入 UTF-8 纯文本文件 `notes.txt`，每行一条。运行 `python desktop/packaging/Write-UpdateManifest.py published.json --notes-file notes.txt`。核对版本及文件名，将 `updates/latest.json` 和对应的 Sparkle 清单一同提交到 main。草稿、预发布版及不完整的附件不会写入清单。
 

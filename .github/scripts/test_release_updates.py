@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import io
+import zipfile
 import json
 import tempfile
 import unittest
@@ -25,7 +26,7 @@ class ReleaseTests(unittest.TestCase):
         self.tag = "v1.1.0"
         self.release = dict(id=42, tag_name=self.tag, published_at="2026-01-02T00:00:00Z",
                             name="Test", draft=False, prerelease=False, assets=[],
-                            body="Public\n<!-- aurora-update-notes\r\nA & B\r\n第二行\r\n-->")
+                            body="Public")
         self.event = dict(action="published", release=self.release.copy())
         self.key = Ed25519PrivateKey.generate()
         self.data = {}
@@ -54,6 +55,16 @@ class ReleaseTests(unittest.TestCase):
         self.head = "old"
         self.date = "2026-01-01T00:00:00Z"
         self.writes = []
+        self.pending = self.enterContext(patch.object(r, "pending_feeds", side_effect=self.build_pending))
+
+    def build_pending(self, release, folder):
+        packages = {}
+        for asset in release["assets"]:
+            path = self.root / asset["name"]
+            path.write_bytes(self.data[asset["browser_download_url"]])
+            packages[path.name] = path
+        r.generate(release, json.loads((self.updates / "latest.json").read_bytes()),
+                   "A & B\n第二行", packages, folder)
 
     def current(self, tag):
         (self.updates / "latest.json").write_text(json.dumps({"tag_name": tag, "assets": []}))
@@ -108,9 +119,11 @@ class ReleaseTests(unittest.TestCase):
         self.reconcile()
         self.assertEqual(len(self.writes), 1)
         self.event["action"] = "edited"
-        self.release["body"] = self.release["body"].replace("第二行", "订正")
+        self.release["body"] = "Edited public Markdown"
         self.reconcile()
-        self.assertEqual(len(self.writes), 2)
+        self.assertEqual(len(self.writes), 1)
+        self.assertEqual(self.mirror.sync.call_args.args[0]["body"], "Edited public Markdown")
+        self.pending.assert_called_once()
 
     def test_three_sparkle_bases_stay_in_one_container(self):
         for arch in ("arm64", "x64"):
@@ -154,11 +167,11 @@ class ReleaseTests(unittest.TestCase):
         for path, data in self.writes[0].items():
             (self.root / path).write_bytes(data)
         self.event["action"] = "edited"
-        self.release["body"] = self.release["body"].replace("第二行", "订正")
+        self.release["body"] = "Edited public Markdown"
         asset = self.release["assets"][0]
         self.data[asset["browser_download_url"]] = b"x" * asset["size"]
         asset["digest"] = "sha256:" + hashlib.sha256(b"x" * asset["size"]).hexdigest()
-        with self.assertRaisesRegex(ValueError, "cannot change"):
+        with self.assertRaises(ValueError):
             self.reconcile()
         self.assertEqual(len(self.writes), 1)
         self.mirror.sync.assert_not_called()
@@ -182,11 +195,21 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(self.writes)
         self.mirror.sync.assert_not_called()
 
-    def test_missing_notes(self):
-        self.release["body"] = "Public"
-        self.reconcile()
+    def test_no_artifact_does_not_publish(self):
+        self.pending.side_effect = ValueError("expired")
+        with self.assertRaisesRegex(ValueError, "expired"):
+            self.reconcile()
         self.assertFalse(self.writes)
         self.mirror.sync.assert_not_called()
+
+    def test_mutated_pending_feed(self):
+        def altered(release, folder):
+            self.build_pending(release, folder)
+            (folder / "baselines.json").write_bytes(b"{}")
+        self.pending.side_effect = altered
+        with self.assertRaisesRegex(ValueError, "Pending feed"):
+            self.reconcile()
+        self.assertFalse(self.writes)
 
     def test_withdrawal_during_download(self):
         original = r.generate
@@ -253,6 +276,43 @@ class ReleaseTests(unittest.TestCase):
                 asset["digest"] = "sha256:" + hashlib.sha256(original).hexdigest()
         self.assertFalse(self.writes)
         self.mirror.sync.assert_not_called()
+
+
+class PendingArtifactTests(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.folder = Path(root.name)
+        self.release = dict(id=23, tag_name="v1.2.3", assets=[dict(name="app", digest="test")])
+        self.run = dict(path=".github/workflows/prepare-release.yml", head_sha="abc", head_branch="main",
+                        head_repository=dict(full_name=r.REPO), event="workflow_dispatch", conclusion="success")
+        self.artifact = dict(name="Aurora-feeds-23", id=111, expired=False, workflow_run=dict(id=7))
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive:
+            archive.writestr("receipt.json", json.dumps(dict(tag="v1.2.3", sha="abc", files=dict(app="test"))))
+            for name in r.OUTPUTS:
+                archive.writestr(name, b"verified")
+        self.artifact["digest"] = "sha256:" + hashlib.sha256(buf.getvalue()).hexdigest()
+        self.enterContext(patch.dict(r.os.environ, GH_TOKEN="fake"))
+        self.enterContext(patch.object(r, "api", side_effect={
+            "commits/v1.2.3": dict(sha="abc"),
+            "actions/artifacts?name=Aurora-feeds-23": dict(artifacts=[self.artifact]),
+            "actions/runs/7": self.run,
+        }.__getitem__))
+        self.enterContext(patch.object(r, "urlopen", side_effect=lambda *a, **kw: io.BytesIO(buf.getvalue())))
+
+    def test_exact_artifact(self):
+        r.pending_feeds(self.release, self.folder)
+        self.assertEqual({p.name for p in self.folder.iterdir()}, set(r.OUTPUTS))
+
+    def test_untrusted_or_expired(self):
+        for obj, change in [(self.artifact, dict(expired=True)), (self.artifact, dict(digest="tampered")),
+                            (self.run, dict(head_sha="changed")), (self.run, dict(event="pull_request")),
+                            (self.run, dict(conclusion="failure")), (self.run, dict(path="other.yml")),
+                            (self.release, dict(assets=[]))]:
+            with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(ValueError):
+                r.pending_feeds(self.release, self.folder)
+        self.assertFalse(list(self.folder.iterdir()))
 
 
 if __name__ == "__main__":

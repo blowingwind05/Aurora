@@ -44,7 +44,10 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(downloaded, {"Aurora-Windows-release", "Aurora-Android-release",
                                       "Aurora-iOS-arm64-test-unsigned", "Aurora-macOS-arm64-sparkle",
                                       "Aurora-macOS-x64-sparkle"})
+        self.assertIn("!inputs.dry_run", steps[-2]["if"])
         self.assertIn("!inputs.dry_run", steps[-1]["if"])
+        self.assertEqual(steps[-1]["with"]["name"], "${{ steps.draft.outputs.artifact }}")
+        self.assertTrue(steps[-1]["with"]["path"].endswith("/pending/"))
         self.assertNotIn("secrets.", str(jobs["draft"]))
 
     def test_mobile(self):

@@ -131,7 +131,16 @@ jobs:
           python -B -m unittest discover -s .github/scripts
           python -B .github/scripts/prepare_release.py verify "$RUNNER_TEMP/release"
       - name: Create or complete draft
+        id: draft
         if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -B .github/scripts/prepare_release.py draft "$RUNNER_TEMP/release"
+      - name: Keep pending feeds for the publication event
+        if: ${{ !inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.draft.outputs.artifact }}
+          path: ${{ runner.temp }}/release/pending/
+          overwrite: true
+          if-no-files-found: error

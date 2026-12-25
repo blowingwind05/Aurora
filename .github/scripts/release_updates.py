@@ -2,6 +2,8 @@
 import base64
 import hashlib
 import json
+import io
+import zipfile
 import os
 import plistlib
 import re
@@ -99,7 +101,7 @@ def public_key():
     return Ed25519PublicKey.from_public_bytes(base64.b64decode(public, validate=True))
 
 
-def generate(release, previous, notes, packages, folder, *, local_xml=False):
+def generate(release, previous, notes, packages, folder):
     tag = release["tag_name"]
     window = export["read_window"](ROOT / "updates/baselines.json")
     manifest = export["manifest"](release, previous, notes=notes, baselines=window["releases"])
@@ -109,18 +111,8 @@ def generate(release, previous, notes, packages, folder, *, local_xml=False):
     feeds = {"latest.json": (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()}
     for arch in ("arm64", "x64"):
         name = f"macos-{arch}.xml"
-        asset = next((a for a in release["assets"] if a["name"] == name), None)
-        check(asset, f"Attach signed {name} to {tag} and rerun publication")
-        url = export["DOWNLOADS"] + tag + "/" + name
-        check(asset["state"] == "uploaded" and asset["browser_download_url"] == url
-              and 0 < asset["size"] <= 262144, f"Invalid {name}")
-        if local_xml:
-            raw = packages[name].read_bytes()
-        else:
-            with urlopen(url, timeout=60) as response:
-                raw = response.read(262145)
-        check(len(raw) == asset["size"] and asset["digest"] == "sha256:" + hashlib.sha256(raw).hexdigest(),
-              f"Digest mismatch: {name}")
+        check(name in packages, f"Missing {name}")
+        raw = packages[name].read_bytes()
         feeds[name] = appcast(raw, arch, tag, notes, packages, key)
     advanced = export["advance_window"](release, window)
     feeds["baselines.json"] = (json.dumps(advanced, indent=2) + "\n").encode()
@@ -179,12 +171,42 @@ def verify_removal(event):
               "Release still published or recreated")
 
 
+def pending_feeds(release, folder):
+    # Bind the pending feeds to the draft ID, tagged commit and every public package.
+    name = f"Aurora-feeds-{int(release['id'])}"
+    tag = release["tag_name"]
+    sha = api("commits/" + tag)["sha"]
+    candidates = api("actions/artifacts?name=" + name)["artifacts"]
+    for item in sorted(candidates, key=lambda row: row["id"], reverse=True):
+        if item["expired"] or item["name"] != name:
+            continue
+        run = api(f"actions/runs/{int(item['workflow_run']['id'])}")
+        if not (run["path"] == ".github/workflows/prepare-release.yml" and run["head_sha"] == sha
+                and run["head_repository"]["full_name"] == REPO and run["head_branch"] == "main"
+                and run["event"] == "workflow_dispatch" and run["conclusion"] == "success"):
+            continue
+        req = Request(f"https://api.github.com/repos/{REPO}/actions/artifacts/{int(item['id'])}/zip")
+        req.add_unredirected_header("Authorization", "Bearer " + os.environ["GH_TOKEN"])
+        with urlopen(req, timeout=60) as stream:
+            raw = stream.read(2**21 + 1)
+        check(len(raw) <= 2**21 and "sha256:" + hashlib.sha256(raw).hexdigest() == item["digest"],
+              "Invalid pending feed archive")
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            check(sorted(archive.namelist()) == sorted((*OUTPUTS, "receipt.json"))
+                  and all(f.file_size <= 2**20 for f in archive.infolist()), "Unexpected pending files")
+            receipt = json.loads(archive.read("receipt.json"))
+            check(receipt == {"tag": tag, "sha": sha,
+                              "files": {a["name"]: a["digest"] for a in release["assets"]}},
+                  "Pending feeds do not match the published packages")
+            for file in OUTPUTS:
+                (folder / file).write_bytes(archive.read(file))
+        return
+    raise ValueError(f"No successful {name} artifact for {tag}; check retention or publish feeds manually")
+
+
 def should_generate(action, release, previous, head):
     tag = release["tag_name"]
     current = previous["tag_name"]
-    if current == tag:
-        # Public-only edits and retries must leave hand-authored feeds intact.
-        return previous.get("body") != export["release_notes"](release.get("body"))[1]
     if action != "published" or version(tag[1:]) <= version(current[1:]):
         return False
     # A manual rollback after publication wins even over reruns of the original event.
@@ -227,8 +249,7 @@ def run(event, kind, head, folder, repo, dry):
         check(kind == "workflow_dispatch" and current == release["tag_name"], "Check main feeds first")
 
     tag = release["tag_name"]
-    public, notes = export["release_notes"](release.get("body"))
-    auto = kind == "release" and notes and should_generate(action, release, previous, head)
+    auto = kind == "release" and should_generate(action, release, previous, head)
     if not auto and current != tag:
         print("No automatic advance. Waiting for a matching main feed push.")
         return
@@ -250,7 +271,16 @@ def run(event, kind, head, folder, repo, dry):
         feeds.mkdir()
         prefix = export["DOWNLOADS"] + tag + "/"
         packages = {a["name"]: download(a, prefix, local)[0] for a in assets if a["name"] not in FEEDS[1:]}
+        pending = folder / "pending"
+        pending.mkdir()
+        pending_feeds(release, pending)
+        notes = json.loads((pending / "latest.json").read_bytes())["body"]
+        check(isinstance(notes, str) and notes.strip(), "Empty pending update notes")
+        packages.update({name: pending / name for name in FEEDS[1:]})
         generate(release, previous, notes, packages, feeds)
+        for name in OUTPUTS:
+            check((feeds / name).read_bytes() == (pending / name).read_bytes(),
+                  "Pending feed does not match verified release: " + name)
 
     files = prepare(release, feeds, folder, REPO, local, repo)
     if not auto:
@@ -266,7 +296,7 @@ def run(event, kind, head, folder, repo, dry):
             print("Published main feeds", tag, head)
     if repo and not dry:
         mirror = Mirror(repo, os.environ["CNB_TOKEN"], guard)
-        mirror.sync(dict(release, body=public), files, latest=latest, allow_publish=action != "edited")
+        mirror.sync(release, files, latest=latest, allow_publish=action != "edited")
         mirror.check_public(tag, {k: v for k, v in files.items() if k not in FEEDS})
         mirror.publish_feeds(tag, files)
 
