@@ -1686,10 +1686,10 @@ public final class AuroraMobileStore: ObservableObject {
                     // Let any cancelled discovery fetch release its per-device slot.
                     await previousCoverTask?.value
                     guard !Task.isCancelled, self?.streamEpoch == epoch,
-                          self?.accountEpoch == companionEpoch, self?.activeAccount?.id == account,
+                          self?.companionEpoch == accountEpoch, self?.activeAccount?.id == account,
                           let preview = await coverCache.firstAfterAuthorization(target),
                           !Task.isCancelled, self?.streamEpoch == epoch,
-                          self?.accountEpoch == companionEpoch, self?.activeAccount?.id == account,
+                          self?.companionEpoch == accountEpoch, self?.activeAccount?.id == account,
                           self?.coverTargets.contains(where: { $0.key == target.key }) == true else { return }
                     self?.previews[target.key] = preview
                     self?.missingCovers.remove(target.key)

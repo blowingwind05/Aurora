@@ -140,11 +140,11 @@ final class CompanionProtocolTests: XCTestCase {
             return (200, jpeg)
         }
         XCTAssertEqual(granted?.revision, revision)
-        let retained = await firstCache.firstAfterAuthorization(versioned) { _, _, _ in
+        let retainedFirst = await firstCache.firstAfterAuthorization(versioned) { _, _, _ in
             XCTFail("Session startup must retain a cached first image")
             return nil
         }
-        XCTAssertEqual(retained?.revision, revision)
+        XCTAssertEqual(retainedFirst?.revision, revision)
         let concurrent = versioned
         let missing = await cold.refresh(versioned, revision: "", now: now + .seconds(601)) { _, _, query in
             _ = await cold.refresh(concurrent, revision: "", now: now + .seconds(601)) { _, _, _ in
