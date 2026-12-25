@@ -243,8 +243,10 @@ Item {
             click("controlCenter")
             tryCompare(lookup("streamPanel"), "height", 281)
             click("controlPage:quality")
-            tryVerify(function() { return lookup("streamPanel").height > 0 && lookup("streamPanel").height < 281 })
-            verify(lookup("adaptiveBitrate").visible)
+            // The current quality page can be as tall as the main menu.
+            tryVerify(function() { return lookup("adaptiveBitrate").visible })
+            const quality = lookup("streamPanel")
+            tryVerify(function() { return quality.preferredHeight > 0 && quality.height === quality.preferredHeight })
             keyClick(Qt.Key_Escape)
             tryCompare(lookup("streamPanel"), "height", 281)
             const disconnect = lookup("disconnectRemote")

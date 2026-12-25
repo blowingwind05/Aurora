@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "KnownDevices.h"
+#include "aurora_presence.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -129,6 +130,44 @@ KnownIdentities rememberKnownDevices(const QString &dataDirectory, const Network
             replaceIdentity(QDir(path).filePath(digest(it.key())), it.value());
     }
     return known;
+}
+
+bool forgetKnownDevice(const QString &dataDirectory, const NetworkSnapshot &network,
+                       const QString &peerId, const QUuid &expected, const QSet<QUuid> &online)
+{
+    const auto path = accountDirectory(dataDirectory, network);
+    if (path.isEmpty() || peerId.isEmpty() || expected.isNull() || QFileInfo(path).isSymLink() ||
+        QFileInfo(QFileInfo(path).absolutePath()).isSymLink())
+        return false;
+
+    const auto selectedFile = digest(peerId);
+    QHash<QUuid, int> tokens;
+    QVector<aurora_presence_candidate> candidates;
+    QStringList paths;
+    int selected = -1;
+    for (const auto &file : QDir(path).entryInfoList(QDir::Files | QDir::NoSymLinks)) {
+        const auto name = file.fileName().toLatin1();
+        if (name.size() != 64 || QByteArray::fromHex(name).toHex().toUpper() != name) continue;
+        const auto identity = readIdentity(file.absoluteFilePath());
+        if (identity.isNull()) continue;
+        if (file.fileName() == selectedFile) {
+            if (identity != expected) return false;
+            selected = candidates.size();
+        }
+        if (!tokens.contains(identity)) tokens.insert(identity, tokens.size() + 1);
+        candidates.append({tokens.value(identity), 0, true, online.contains(identity), false});
+        paths.append(file.absoluteFilePath());
+    }
+    if (selected < 0) return false;
+    QVector<int32_t> indices(candidates.size());
+    const auto count = aurora_presence_forget(candidates.constData(), candidates.size(), selected, indices.data());
+    if (!count) return false;
+    // Keep the selected file until the aliases are gone, so a failed removal can be retried.
+    for (size_t i = 0; i < count; ++i) {
+        const int index = indices.at(i);
+        if (index != selected && !QFile::remove(paths.at(index))) return false;
+    }
+    return QFile::remove(paths.at(selected));
 }
 
 QUuid readOrCreatePresenceIdentity(const QString &dataDirectory)

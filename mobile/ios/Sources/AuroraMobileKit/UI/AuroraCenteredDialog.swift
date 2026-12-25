@@ -15,6 +15,7 @@ struct CenteredDialog<BodyContent: View>: View {
     let title: String
     var back: (() -> Void)? = nil
     var passwordLayout = false
+    var focusClose = true
     @State private var passwordHeight: CGFloat = 0
     let dismiss: () -> Void
     @ViewBuilder let content: () -> BodyContent
@@ -68,7 +69,7 @@ struct CenteredDialog<BodyContent: View>: View {
         }
         .task(id: title) {
             scrollTop = 0
-            closeFocused = true
+            closeFocused = focusClose
             readingTitle = true
         }
     }

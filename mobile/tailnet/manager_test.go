@@ -23,6 +23,31 @@ import (
 	"tailscale.com/types/views"
 )
 
+func TestUDPRouteFollowsEligibleNetworkOnly(t *testing.T) {
+	s := mobileNetworkSnapshot{
+		DefaultInterface: "tun0", DefaultGateway: "10.0.0.1",
+		DirectHandle: 0x1234000000, DirectInterface: "wlan0", DirectGateway: "192.168.1.1",
+		Interfaces: []mobileNetInterface{{Name: "wlan0", Up: true, Addresses: []string{"192.168.1.10/24"}}},
+	}
+	if h, name, gateway := s.udpRoute(); h != s.DirectHandle || name != "wlan0" || gateway != s.DirectGateway {
+		t.Fatal("missing physical route")
+	}
+	for _, change := range []func(*mobileNetworkSnapshot){
+		func(n *mobileNetworkSnapshot) { n.DirectHandle = 0 },
+		func(n *mobileNetworkSnapshot) { n.DirectInterface = "gone" },
+		func(n *mobileNetworkSnapshot) { n.Interfaces[0].Up = false },
+		func(n *mobileNetworkSnapshot) { n.Interfaces[0].Loopback = true },
+		func(n *mobileNetworkSnapshot) { n.Interfaces[0].Addresses = nil },
+	} {
+		n := s
+		n.Interfaces = append([]mobileNetInterface(nil), s.Interfaces...)
+		change(&n)
+		if h, name, gateway := n.udpRoute(); h != 0 || name != s.DefaultInterface || gateway != s.DefaultGateway {
+			t.Fatal("an absent or stale route must use the system network")
+		}
+	}
+}
+
 func TestMobileMultiProfileLifecycle(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "tailnet-mobile")
 	mgr := &MobileTailnetManager{

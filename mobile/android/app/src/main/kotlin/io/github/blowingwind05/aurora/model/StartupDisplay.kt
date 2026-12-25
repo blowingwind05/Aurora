@@ -123,13 +123,23 @@ data class StartupDisplay(
 internal data class KnownDesktop(
     val presence: String, val name: String, val platform: String,
     val wallpaper: String, val coverKey: String?,
+    // For local alias removal only. Never restore this as a launch or pairing target.
+    val trustedHost: String? = null,
 ) {
     fun offline(peer: String) = AuroraDevice(
         id = peer, name = name, platform = platform, online = false, canStream = false,
-        tailnetPeerId = peer, hostUuid = presence, wallpaperId = wallpaper,
+        tailnetPeerId = peer, hostUuid = presence, presenceUuid = presence, wallpaperId = wallpaper,
     )
 
     companion object {
+        // Only a merged Aurora reply with a bound peer can create history.
+        fun fromReply(device: AuroraDevice, coverKey: String?, previous: KnownDesktop?): KnownDesktop? {
+            if (!device.online || device.tailnetPeerId.isNullOrBlank() || device.presenceUuid.isBlank()) return null
+            val same = previous?.takeIf { it.presence.equals(device.presenceUuid, true) }
+            return KnownDesktop(device.presenceUuid, device.name, device.platform, device.wallpaperId,
+                coverKey ?: same?.coverKey, same?.trustedHost)
+        }
+
         fun read(raw: String?): Map<String, KnownDesktop> =
             if (raw == null) emptyMap() else runCatching {
                 Json.decodeFromString<Map<String, KnownDesktop>>(raw)

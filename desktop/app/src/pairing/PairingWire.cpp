@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "PairingWire.h"
+#include "../platform/DirectNetwork.h"
 
 #include <QMessageAuthenticationCode>
-#include <QDeadlineTimer>
 #include <QtEndian>
 #include <QNetworkInterface>
 #include <QNetworkProxy>
@@ -51,24 +51,13 @@ QHostAddress addressFromBytes(const char *bytes, int length)
 
 bool globalIpv6(const QHostAddress &address)
 {
-    return address.protocol() == QAbstractSocket::IPv6Protocol && address.scopeId().isEmpty() &&
-        (address.toIPv6Address().c[0] & 0xe0) == 0x20;
+    return DirectNetwork::globalIpv6(address);
 }
 
 QList<QHostAddress> listeningPublicIpv6()
 {
-    QList<QHostAddress> addresses;
-    for (const auto &link : QNetworkInterface::allInterfaces()) {
-        const auto flags = link.flags();
-        if (!(flags & QNetworkInterface::IsUp) || !(flags & QNetworkInterface::IsRunning) ||
-            (flags & QNetworkInterface::IsLoopBack)) continue;
-        for (const auto &entry : link.addressEntries()) {
-            const auto ip = entry.ip();
-            if (globalIpv6(ip) && !addresses.contains(ip) &&
-                (!entry.isLifetimeKnown() || !entry.validityLifetime().hasExpired()))
-                addresses.append(ip);
-        }
-    }
+    const auto addresses = DirectNetwork::publicIpv6Addresses(
+        DirectNetwork::orderedLinks(QNetworkInterface::allInterfaces()));
     if (addresses.isEmpty()) return {};
     // Do not advertise an old IPv4-only host. Check only local listeners;
     // a public route still requires the controller's pinned HTTPS probes.
@@ -155,7 +144,8 @@ static HostRoutes toHostRoutes(const aurora_host_routes_t &wire)
     for (int i = 0; i < wire.ipv6_count; ++i) {
         Q_IPV6ADDR bytes{};
         std::memcpy(bytes.c, wire.public_ipv6[i], sizeof(bytes.c));
-        result.publicIpv6.append(QHostAddress(bytes));
+        const QHostAddress address(bytes);
+        if (globalIpv6(address)) result.publicIpv6.append(address);
     }
     return result;
 }

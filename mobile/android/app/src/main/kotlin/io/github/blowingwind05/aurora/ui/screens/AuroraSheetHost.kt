@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
@@ -52,6 +56,8 @@ import io.github.blowingwind05.aurora.ui.components.AuroraSwitch
 import io.github.blowingwind05.aurora.ui.icons.AuroraIcon
 import io.github.blowingwind05.aurora.ui.icons.AuroraIconKind
 import io.github.blowingwind05.aurora.ui.theme.AuroraColors
+import io.github.blowingwind05.aurora.viewmodel.DeviceRemoval
+import io.github.blowingwind05.aurora.viewmodel.removalTarget
 
 // Device tools are also accessible directly from the four-action card.
 @Suppress("UNUSED_PARAMETER")
@@ -64,6 +70,7 @@ fun AuroraSheetHost(
     onCopyAddress: (String) -> Unit,
     onRequestPower: (PowerActionKind) -> Unit,
     onConfirmPower: () -> Unit,
+    onConfirmRemoval: (DeviceRemoval) -> Unit,
     onSelectDraftWallpaper: (WallpaperChoice) -> Unit,
     onImportWallpaper: (List<android.net.Uri>) -> Unit,
     onRemovePicture: (WallpaperChoice) -> Unit,
@@ -81,8 +88,15 @@ fun AuroraSheetHost(
     val targetDevice = (state.activeSession?.device ?: state.selectedDevice)?.takeIf { it.id == deviceId }
     var addressesOpen by rememberSaveable(activeSheet, deviceId) { mutableStateOf(false) }
     val showAddresses = activeSheet == SheetKind.DeviceMore && addressesOpen
+    var removal by remember(activeSheet, deviceId) { mutableStateOf<DeviceRemoval?>(null) }
+    val pending = removal
+    val removable = state.removalTarget()?.takeIf { it.id == deviceId }
     val title = when (activeSheet) {
-        SheetKind.DeviceMore -> if (showAddresses) "复制 IP 地址" else targetDevice?.name ?: "设备工具"
+        SheetKind.DeviceMore -> when {
+            pending != null -> "要移除「${pending.name}」吗？"
+            showAddresses -> "复制 IP 地址"
+            else -> targetDevice?.name ?: "设备工具"
+        }
         SheetKind.DevicePower -> {
             val action = state.pendingPowerAction
             if (targetDevice != null && action != null) "要${action.label}「${targetDevice.name}」吗？" else "电源操作"
@@ -108,7 +122,13 @@ fun AuroraSheetHost(
     ) {
         when (activeSheet) {
             SheetKind.DeviceMore -> {
-                if (targetDevice == null) {
+                if (pending != null) {
+                    if (pending != removable) {
+                        SheetNote("设备状态已变化，请关闭后刷新。")
+                    } else {
+                        RemovalConfirmation(onDismiss, { onConfirmRemoval(pending) }, onOpenExternalUrl)
+                    }
+                } else if (targetDevice == null) {
                     SheetNote("设备已不在列表中，请关闭后刷新。")
                 } else {
                     val addresses = buildList {
@@ -163,6 +183,12 @@ fun AuroraSheetHost(
                         if (targetDevice.online && targetDevice.supportsPrivacy) {
                             AuroraSettingRow("隐私屏保壁纸", showChevron = true) {
                                 onOpenSheet(SheetKind.Screensaver, targetDevice.id)
+                            }
+                        }
+                        if (removable != null) {
+                            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AuroraColors.Line)
+                            AuroraSettingRow("移除设备", leadingIcon = AuroraIconKind.Trash, destructive = true) {
+                                removal = removable
                             }
                         }
                     }
@@ -300,6 +326,31 @@ fun AuroraSheetHost(
             )
         }
     }
+}
+
+@Composable
+private fun RemovalConfirmation(onCancel: () -> Unit, onConfirm: () -> Unit, openUrl: (String) -> Unit) {
+    Text(
+        "这台电脑再次上线时，会自动回到设备列表。",
+        Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp),
+        color = AuroraColors.Muted, fontSize = 14.sp, lineHeight = 20.sp,
+    )
+    Row(
+        Modifier.heightIn(min = 36.dp).clickable(role = Role.Button) {
+            openUrl("https://login.tailscale.com/admin/machines")
+        }.padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text("前往 Tailscale 管理设备", color = AuroraColors.Blue, fontSize = 14.sp)
+        AuroraIcon(AuroraIconKind.ExternalLink, AuroraColors.Blue, size = 14.dp)
+    }
+    val cancel = remember { FocusRequester() }
+    Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+        AuroraSecondaryButton("取消", onCancel, Modifier.focusRequester(cancel))
+        AuroraDangerButton("移除", onConfirm)
+    }
+    LaunchedEffect(cancel) { cancel.requestFocus() }
 }
 
 @Composable

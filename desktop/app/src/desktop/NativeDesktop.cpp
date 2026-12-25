@@ -1598,7 +1598,7 @@ void NativeDesktop::refreshAccountAvatar(const aurora::tailscale::Status &status
     accountAvatar->setContext(quint64(accountRevision), source, visible);
 }
 
-void NativeDesktop::updateDeviceCatalog(const aurora::tailscale::Status &status)
+void NativeDesktop::updateDeviceCatalog(const aurora::tailscale::Status &status, bool allowPreview)
 {
     const auto account = tailnetSwitch ? std::optional<aurora::tailscale::AccountIdentity>{} : status.account;
     if (!(catalogAccount == account)) {
@@ -1630,7 +1630,7 @@ void NativeDesktop::updateDeviceCatalog(const aurora::tailscale::Status &status)
         : signedOut ? QStringLiteral("signedOut") : QStringLiteral("loading"));
     snapshot.insert(QStringLiteral("devices"), rows);
     if (!tailnetSwitch) {
-        homePreview.project(status, embeddedSelected, !discoveryWarmup.hasExpired(), snapshot);
+        homePreview.project(status, embeddedSelected, allowPreview && !discoveryWarmup.hasExpired(), snapshot);
     } else {
         snapshot.insert(QStringLiteral("accountAvatar"), QString{});
         snapshot.insert(QStringLiteral("accountName"), QString{});
@@ -1688,6 +1688,22 @@ void NativeDesktop::handleRequest(const QJsonObject &request)
         return;
     if (handleHostAction(action))
         return;
+    if (action == QLatin1String("device-forget")) {
+        if (!localPresence || connection || devicePower || tailnetSwitch || tailnetConfirmation || tailnetVerification ||
+            !tailnetStatus.account || !(catalogAccount == tailnetStatus.account) ||
+            request.value(QStringLiteral("deviceEpoch")).toInt(-1) != deviceEpoch ||
+            snapshot.value(QStringLiteral("deviceAccess")).toString() != QLatin1String("ready"))
+            return;
+        if (!localPresence->forgetOfflineDevice(request.value(QStringLiteral("deviceId")).toString())) {
+            reportConnection(tr("未能移除设备，请刷新列表后重试。"), true);
+            return;
+        }
+        // Replace the startup snapshot even when the last offline card was removed during warmup.
+        updateDeviceCatalog(tailnetStatus, false);
+        emit stateChanged(snapshot);
+        refreshDeviceWallpapers();
+        return;
+    }
     if (handleDevicePower(action, request))
         return;
     if (handleConnectAction(action, request))

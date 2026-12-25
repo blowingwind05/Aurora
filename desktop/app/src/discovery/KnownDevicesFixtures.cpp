@@ -51,5 +51,22 @@ int main(int argc, char **argv)
     const auto ownIdentity = readOrCreatePresenceIdentity(data.path());
     if (ownIdentity.isNull() || ownIdentity != readOrCreatePresenceIdentity(data.path()))
         return 8;
+    Device alias = peer;
+    alias.id = QStringLiteral("old-node");
+    alias.address = QHostAddress(QStringLiteral("100.64.0.3"));
+    network.devices.append(alias);
+    const QList<PresentDevice> same{{replacement, alias.address, "old", "windows", true}};
+    rememberKnownDevices(data.path(), network, same);
+    auto second = network;
+    ++second.owner;
+    rememberKnownDevices(data.path(), second, same);
+    if (forgetKnownDevice(data.path(), network, peer.id, replacement, {replacement}) ||
+        forgetKnownDevice(data.path(), network, peer.id, ownIdentity, {})) return 9;
+    network.devices.removeLast();
+    if (!forgetKnownDevice(data.path(), network, peer.id, replacement, {})) return 10;
+    network.devices.append(alias);
+    if (!readKnownDevices(data.path(), network).isEmpty() ||
+        readKnownDevices(data.path(), second).value(alias.id) != replacement ||
+        readOrCreatePresenceIdentity(data.path()) != ownIdentity) return 11;
     return 0;
 }

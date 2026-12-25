@@ -16,12 +16,13 @@ internal suspend fun <T, R : Any> probeConcurrently(
     probe: suspend (Int, T) -> R?,
     publish: (Int, R) -> Unit,
 ) = coroutineScope {
-    probeAsReceived({ emit -> targets.forEach { emit(it) } }, probe, publish)
+    probeAsReceived({ emit -> targets.forEach { emit(it) } }, probe, publish = publish)
 }
 
 internal suspend fun <T, R : Any> probeAsReceived(
     scan: suspend (suspend (T) -> Unit) -> Unit,
     probe: suspend (Int, T) -> R?,
+    onReceived: (T) -> Unit = {},
     publish: (Int, R) -> Unit,
 ) = coroutineScope {
     val slots = Semaphore(8)
@@ -32,6 +33,8 @@ internal suspend fun <T, R : Any> probeAsReceived(
     }
     var count = 0
     for (target in hits) {
+        // A valid LAN announcement proves liveness even before a probe slot opens.
+        onReceived(target)
         val index = count++
         launch {
             val result = slots.withPermit { probe(index, target) } ?: return@launch

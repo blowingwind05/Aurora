@@ -2,6 +2,7 @@
 #include "NativeDevicePresence.h"
 #include "DesktopLog.h"
 #include "discovery/KnownDevices.h"
+#include "platform/DirectNetwork.h"
 
 #include <QHostInfo>
 #include <QNetworkInterface>
@@ -27,17 +28,25 @@ Platform localPlatform()
 QList<LanSubnet> localLinks()
 {
     QList<LanSubnet> result;
-    for (const auto &link : QNetworkInterface::allInterfaces()) {
-        if (!link.flags().testFlag(QNetworkInterface::IsUp) ||
-            (link.type() != QNetworkInterface::Ethernet && link.type() != QNetworkInterface::Wifi))
+    for (const auto &link : Aurora::DirectNetwork::orderedLinks(QNetworkInterface::allInterfaces())) {
+        if (!link.flags().testFlag(QNetworkInterface::CanBroadcast))
             continue;
         for (const auto &entry : link.addressEntries()) {
+            if (!Aurora::DirectNetwork::current(entry)) continue;
             const LanSubnet subnet{entry.ip(), entry.netmask()};
             if (subnet.isUsable() && !result.contains(subnet))
                 result.append(subnet);
         }
     }
     return result;
+}
+
+bool usableScan(const ScanResult &result)
+{
+    // A disappearing adapter or a rejected broadcast must not discard valid
+    // replies on the other links. Cancelled and stale requests stay invalid.
+    return result.status == ScanStatus::Complete ||
+        (result.status == ScanStatus::SocketError && !result.replies.isEmpty());
 }
 
 NetworkSnapshot networkFromStatus(const aurora::tailscale::Status &status)
@@ -117,7 +126,7 @@ void NativeDevicePresence::beginLanScan(const QList<LanSubnet> &links)
             if (request != catalogRequest) return;
             catalogRequest = 0;
             diagnostics.devices(true, result.status, result.replies.size());
-            if (sessionActive || result.status != ScanStatus::Complete) return;
+            if (sessionActive || !usableScan(result)) return;
             QList<PresentDevice> replies;
             for (const auto &reply : result.replies) {
                 const auto &a = reply.announcement;
@@ -493,6 +502,27 @@ void NativeDevicePresence::clearEmbeddedScan()
     embeddedDevices.clear();
 }
 
+bool NativeDevicePresence::forgetOfflineDevice(const QString &peerId)
+{
+    const auto identity = tailnetDevices.known.value(peerId);
+    if (sessionActive || identity.isNull() || !currentNetwork.isAuthenticated()) return false;
+    QSet<QUuid> online;
+    bool found = false;
+    for (const auto &device : visibleDevices(&currentNetwork, &lanDevices, &tailnetDevices)) {
+        if (device.id == peerId) found = true;
+        if (device.online || device.canConnect()) online.insert(tailnetDevices.known.value(device.id));
+    }
+    // Never erase an identity that replied while the confirmation was visible.
+    for (const auto &response : embeddedDevices) online.insert(response.id);
+    for (const auto &response : systemDevices) online.insert(response.id);
+    if (!found || !forgetKnownDevice(directory, currentNetwork, peerId, identity, online)) return false;
+    cancelPeerScans();
+    clearEmbeddedScan();
+    finishRouteSurvey(false);
+    tailnetDevices.known = readKnownDevices(directory, currentNetwork);
+    return true;
+}
+
 void NativeDevicePresence::setHosting(bool ready, const QByteArray &revision)
 {
     hosting = ready;
@@ -556,7 +586,7 @@ void NativeDevicePresence::receiveScan(quint64 request, const Aurora::Presence::
     const auto activePeer = lan ? std::exchange(sessionLanPeer, {}) : QString{};
     if (activePeer.isEmpty())
         diagnostics.devices(lan, result.status, result.replies.size());
-    if (result.status != ScanStatus::Complete || !currentNetwork.isAuthenticated()) {
+    if (!usableScan(result) || !currentNetwork.isAuthenticated()) {
         if (!activePeer.isEmpty())
             emit sessionLanProbed(request, {});
         return;

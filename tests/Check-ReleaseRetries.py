@@ -26,12 +26,16 @@ class RetryTests(unittest.TestCase):
         parent = workflow("prepare-release")
         self.assertEqual(list(parent["on"]), ["workflow_dispatch"])
         jobs = parent["jobs"]
-        self.assertEqual(set(jobs["draft"]["needs"]), {"mac", "windows", "mobile"})
+        self.assertEqual(set(jobs["draft"]["needs"]), {"plan", "mac", "windows", "mobile"})
+        self.assertIn("needs.plan.result == 'success'", jobs["draft"]["if"])
+        self.assertIn("reuse_run_id", parent["on"]["workflow_dispatch"]["inputs"])
+        self.assertIn("git merge-base --is-ancestor", str(jobs["plan"]["steps"]))
         self.assertEqual(jobs["mac"]["strategy"]["matrix"]["architecture"], ["arm64", "x64"])
         self.assertEqual(jobs["mac"]["strategy"]["fail-fast"], "false")
         for job in ("mac", "mobile", "windows"):
             caller = jobs[job]
             self.assertEqual(caller["needs"], "plan")
+            self.assertEqual(caller["if"], "inputs.reuse_run_id == ''")
             self.assertEqual(caller["permissions"]["contents"], "read")
             called = workflow(Path(caller["uses"]).stem)["on"]["workflow_call"]
             for kind, field in (("inputs", "with"), ("secrets", "secrets")):
@@ -43,7 +47,14 @@ class RetryTests(unittest.TestCase):
         downloaded = {s["with"]["name"] for s in steps if "download-artifact" in s.get("uses", "")}
         self.assertEqual(downloaded, {"Aurora-Windows-release", "Aurora-Android-release",
                                       "Aurora-iOS-arm64-test-unsigned", "Aurora-macOS-arm64-sparkle",
-                                      "Aurora-macOS-x64-sparkle"})
+                                      "Aurora-macOS-x64-sparkle", "Aurora-Windows-x64-integrated"})
+        for step in steps:
+            if "download-artifact" not in step.get("uses", ""):
+                continue
+            if step["with"]["name"] == "Aurora-Windows-x64-integrated":
+                self.assertEqual(step["if"], "inputs.reuse_run_id != ''")
+            else:
+                self.assertIn("inputs.reuse_run_id || github.run_id", step["with"]["run-id"])
         self.assertIn("!inputs.dry_run", steps[-2]["if"])
         self.assertIn("!inputs.dry_run", steps[-1]["if"])
         self.assertEqual(steps[-1]["with"]["name"], "${{ steps.draft.outputs.artifact }}")

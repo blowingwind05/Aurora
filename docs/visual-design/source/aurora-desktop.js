@@ -61,7 +61,7 @@
   }
 
   function navigate(page) {
-    closeDevicePowerConfirm();
+    closeDeviceConfirm();
     screens.forEach((screen) => { screen.hidden = screen.dataset.screen !== page; });
     find("[data-provider-demo]").hidden = macBuiltInPreview || page !== "account";
     closeProfileMenu();
@@ -118,51 +118,66 @@
   save.onclick = () => { demos.set(editingCard, {saved:true, enabled:auto.checked}); editor.close(); };
   erase.onclick = () => { demos.set(editingCard, {saved:false, enabled:false}); editor.close(); };
 
-  const devicePowerDialog = find("[data-device-power-confirm]");
-  const cancelDevicePower = find("[data-device-power-cancel]");
-  const applyDevicePower = find("[data-device-power-apply]");
-  let pendingDevicePower = null;
+  const deviceDialog = find("[data-device-power-confirm]");
+  const cancelDeviceAction = find("[data-device-power-cancel]");
+  const applyDeviceAction = find("[data-device-power-apply]");
+  const manageDevices = deviceDialog.querySelector(".device-management-link");
+  let pendingDeviceAction = null;
 
-  function openDevicePowerConfirm(command) {
+  function openDeviceConfirm(command) {
     if (!openDeviceMenu || !connected() || command.getAttribute("aria-disabled") === "true") return;
     const {button: opener} = openDeviceMenu;
-    const device = opener.closest(".device-card").dataset.deviceName;
+    const card = opener.closest(".device-card");
+    const device = card.dataset.deviceName;
+    const remove = command.hasAttribute("data-device-remove");
+    if (remove && !card.querySelector(".device-status.offline")) return;
     const shutdown = command.dataset.devicePower === "shutdown";
     const lock = command.dataset.devicePower === "lock";
-    const action = lock ? "锁屏" : shutdown ? "关机" : "重启";
-    pendingDevicePower = {device, action, opener};
+    const action = remove ? "移除" : lock ? "锁屏" : shutdown ? "关机" : "重启";
+    pendingDeviceAction = {device, action, opener, remove};
     closeDeviceMenu();
     find("[data-device-power-title]").textContent = shutdown ? "要将「" + device + "」关机吗？" : "要" + action + "「" + device + "」吗？";
-    find("[data-device-power-description]").textContent = lock
+    manageDevices.hidden = !remove;
+    find("[data-device-power-description]").textContent = remove
+      ? "这台电脑再次上线时，会自动回到设备列表。"
+      : lock
       ? "远端设备将进入锁屏状态。"
       : shutdown
       ? "关机将断开远程连接。请先保存这台设备上的工作，重新开机后才能连接。"
       : "重启将断开远程连接。请先保存这台设备上的工作。";
-    applyDevicePower.textContent = "确认" + action;
-    devicePowerDialog.hidden = false;
+    applyDeviceAction.textContent = remove ? action : "确认" + action;
+    deviceDialog.hidden = false;
     accountConfirmBackground.forEach((part) => { part.inert = true; });
-    cancelDevicePower.focus({preventScroll:true});
+    cancelDeviceAction.focus({preventScroll:true});
   }
 
-  function closeDevicePowerConfirm(restoreFocus = false) {
-    if (!pendingDevicePower) return;
-    const {opener} = pendingDevicePower;
-    pendingDevicePower = null;
-    devicePowerDialog.hidden = true;
+  function closeDeviceConfirm(restoreFocus = false) {
+    if (!pendingDeviceAction) return;
+    const {opener} = pendingDeviceAction;
+    pendingDeviceAction = null;
+    deviceDialog.hidden = true;
     accountConfirmBackground.forEach((part) => { part.inert = false; });
     if (restoreFocus) opener.focus({preventScroll:true});
   }
 
-  devicePowerDialog.addEventListener("keydown", (event) => {
+  deviceDialog.addEventListener("keydown", (event) => {
     if (event.key !== "Tab") return;
     event.preventDefault();
-    (event.target === cancelDevicePower ? applyDevicePower : cancelDevicePower).focus({preventScroll:true});
+    const controls = [manageDevices, cancelDeviceAction, applyDeviceAction].filter(node => !node.hidden);
+    const next = controls.indexOf(event.target) + (event.shiftKey ? -1 : 1);
+    controls[(next + controls.length) % controls.length].focus({preventScroll:true});
   });
-  cancelDevicePower.addEventListener("click", () => closeDevicePowerConfirm(true));
-  applyDevicePower.addEventListener("click", () => {
-    if (!pendingDevicePower) return;
-    const {device, action} = pendingDevicePower;
-    closeDevicePowerConfirm(true);
+  cancelDeviceAction.addEventListener("click", () => closeDeviceConfirm(true));
+  applyDeviceAction.addEventListener("click", () => {
+    if (!pendingDeviceAction) return;
+    const {device, action, opener, remove} = pendingDeviceAction;
+    closeDeviceConfirm(!remove);
+    if (remove) {
+      const card = opener.closest(".device-card");
+      if (card.querySelector(".device-status.offline")) card.hidden = true;
+      find('[data-result="device"]').focus({preventScroll:true});
+      return;
+    }
     showCenteredNotice("已发送「" + device + "」" + action + "请求 · 预览");
   });
 
@@ -203,9 +218,9 @@
       return;
     }
     if (event.key === "Escape") {
-      if (pendingDevicePower) {
+      if (pendingDeviceAction) {
         event.preventDefault();
-        closeDevicePowerConfirm(true);
+        closeDeviceConfirm(true);
         return;
       }
       closeDeviceMenu(true);
@@ -558,7 +573,7 @@
     });
     if (empty || !ready) {
       closeDeviceMenu();
-      closeDevicePowerConfirm();
+      closeDeviceConfirm();
     }
     find("[data-device-signin]").hidden = ready;
     find("[data-device-signin-detail]").textContent = state.network === "未登录"
@@ -1105,11 +1120,12 @@ document.querySelector('[data-export-logs]').addEventListener('click', () => {
         menu.hidden = false;
         button.setAttribute("aria-expanded", "true");
         menu.querySelector("button").focus({preventScroll:true});
+        if (menu.querySelector("[data-device-remove]")) menu.scrollIntoView({block:"nearest"});
       }
     }
     if (button.hasAttribute("data-device-unlock")) { openDevicePassword(button); return; }
-    if (button.dataset.devicePower) {
-      openDevicePowerConfirm(button);
+    if (button.dataset.devicePower || button.hasAttribute("data-device-remove")) {
+      openDeviceConfirm(button);
       return;
     }
     if (button.hasAttribute("data-device-copy-open")) showDeviceCopyOptions(true);
@@ -1318,6 +1334,15 @@ document.querySelector('[data-export-logs]').addEventListener('click', () => {
     navigate("settings");
     activateStreamTab(scenario.get("tab") === "input" ? 1 : 0);
     find(".icon-sheet")?.remove();
+    document.activeElement?.blur();
+  }
+
+  if (scene === "window" && scenario.get("device") === "living") {
+    const remove = find("[data-device-remove]");
+    const opener = remove.closest(".device-card").querySelector("[data-device-more]");
+    opener.scrollIntoView({block:"nearest"});
+    opener.click();
+    if (scenario.get("dialog") === "remove") remove.click();
     document.activeElement?.blur();
   }
 

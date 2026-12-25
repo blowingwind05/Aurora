@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.core
 
+import io.github.blowingwind05.aurora.diagnostics.TraceLog
+import io.github.blowingwind05.aurora.network.DirectSockets
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
@@ -309,6 +311,8 @@ object AuroraNative {
         hwHevc: Boolean,
     ): Int
     private external fun nativeBuildOpusHead(channels: Int, sampleRate: Int): ByteArray?
+    external fun nativeAllowNetwork(handle: Long)
+    private external fun nativeStreamBindings(): Int
     private external fun nativeStartMoonlightSession(
         address: String,
         appVersion: String,
@@ -316,6 +320,7 @@ object AuroraNative {
         rtspUrl: String,
         serverCodecSupport: Int,
         relayBasePort: Int,
+        directNetwork: Long,
         width: Int,
         height: Int,
         fps: Int,
@@ -594,12 +599,19 @@ object AuroraNative {
         listener: MoonlightSessionListener,
     ): Int {
         if (!jniLoaded) return -1
-        return nativeStartMoonlightSession(
-            address, appVersion, gfeVersion, rtspUrl, serverCodecSupport, relayBasePort,
+        val direct = DirectSockets.streamHandle(address, relayBasePort)
+        val result = nativeStartMoonlightSession(
+            address, appVersion, gfeVersion, rtspUrl, serverCodecSupport, relayBasePort, direct,
             width, height, fps, bitrateKbps, clientRefreshX100, supportedFormats,
             hdrEnabled, yuv444Enabled, fullColorRange, surround51, remoteStream,
             riAesKey16, riAesIv16, listener
         )
+        if (direct != 0L) {
+            val bindings = nativeStreamBindings()
+            TraceLog.event("network", "media", "bound" to (bindings and 1 != 0),
+                "fallback" to (bindings and 2 != 0))
+        }
+        return result
     }
 
     fun stopMoonlightSession() {
@@ -770,20 +782,30 @@ object AuroraNative {
     data class PresenceRow(val primary: Int, val lan: Int, val mesh: Int, val online: Boolean, val canStream: Boolean)
 
     private external fun nativeMergePresence(batch: IntArray): IntArray
+    private external fun nativeForgetPresence(batch: IntArray, selected: Int): IntArray
 
-    fun mergePresence(batch: List<PresenceCandidate>): List<PresenceRow> {
-        if (batch.isEmpty()) return emptyList()
-        val keys = HashMap<String, Int>()
-        fun token(value: String?): Int = if (value.isNullOrBlank()) 0 else keys.getOrPut(value) { keys.size + 1 }
+    private fun presenceTokens(batch: List<PresenceCandidate>): IntArray {
+        val identities = HashMap<String, Int>()
+        val hosts = HashMap<String, Int>()
+        fun token(keys: MutableMap<String, Int>, value: String?): Int =
+            if (value.isNullOrBlank()) 0 else keys.getOrPut(value.lowercase()) { keys.size + 1 }
         val input = IntArray(batch.size * 5)
         batch.forEachIndexed { i, item ->
-            input[5 * i] = token(item.identity)
-            input[5 * i + 1] = token(item.host?.lowercase())
+            input[5 * i] = token(identities, item.identity)
+            input[5 * i + 1] = token(hosts, item.host)
             input[5 * i + 2] = item.mesh.compareTo(false)
             input[5 * i + 3] = item.live.compareTo(false)
             input[5 * i + 4] = item.stream.compareTo(false)
         }
-        val rows = nativeMergePresence(input)
+        return input
+    }
+
+    fun forgetPresence(batch: List<PresenceCandidate>, selected: Int): IntArray =
+        nativeForgetPresence(presenceTokens(batch), selected)
+
+    fun mergePresence(batch: List<PresenceCandidate>): List<PresenceRow> {
+        if (batch.isEmpty()) return emptyList()
+        val rows = nativeMergePresence(presenceTokens(batch))
         return List(rows.size / 5) { i ->
             val p = i * 5
             PresenceRow(rows[p], rows[p + 1], rows[p + 2], rows[p + 3] != 0, rows[p + 4] != 0)

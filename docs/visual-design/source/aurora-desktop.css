@@ -190,7 +190,14 @@ a:is(:hover, :focus-visible) { text-decoration-line: underline; text-decoration-
   #aurora-unified .device-tool-menu .device-copy-back { font-weight:600; margin-block-end:3px; }
   #aurora-unified .device-tool-menu .device-copy-back .device-menu-icon { width:14px; height:14px; }
   #aurora-unified .device-power-actions { margin-block-start:6px; }
+  #aurora-unified .device-card:has(.device-tool-menu:not([hidden]) [data-device-remove]) { overflow:visible; z-index:3; }
+  #aurora-unified .device-card:has([data-device-remove]) .device-cover { border-radius:13px 13px 0 0; }
+  #aurora-unified .device-card:has([data-device-remove]) .device-footer { border-radius:0 0 13px 13px; }
+  #aurora-unified .device-remove-row { margin-top:4px; padding-top:4px; border-top:1px solid var(--divider); }
+  #aurora-unified .device-tool-menu [data-device-remove] { color:var(--password-danger); }
   #aurora-unified .device-power-dialog h2 { overflow-wrap:anywhere; }
+  #aurora-unified .device-management-link { display:inline-flex; align-items:center; gap:3px; margin-top:10px; color:var(--accent); font-size:14px; }
+  #aurora-unified .device-management-link i[data-lucide] { width:14px; height:14px; }
   @container device-card (max-width:325px) {
     #aurora-unified .device-footer > button { flex-direction:column; gap:2px; font-size:11px; }
   }

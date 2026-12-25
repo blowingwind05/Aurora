@@ -199,6 +199,15 @@ QList<Device> merge(const QList<Device> &peers, const LanSnapshot *lan, const Ta
             present.insert(addressKey(item.address));
             if (!item.hosting) unavailable.insert(addressKey(item.address));
         }
+        // A Tailscale re-registration may leave an older node in the roster.
+        // Pick a whole peer before assigning LAN routes. Never transfer trust,
+        // credentials or endpoints from the other node.
+        QHash<QUuid, int> preferred;
+        const auto rank = [&](int i) {
+            const auto &candidate = candidates.at(i);
+            return (candidate.live ? 4 : 0) + (candidate.stream ? 2 : 0) +
+                   (mesh.at(i - offset)->online ? 1 : 0);
+        };
         for (const auto &peer : peers) {
             const auto id = tailnet->known.value(peer.id);
             if (id.isNull()) continue;
@@ -209,8 +218,22 @@ QList<Device> merge(const QList<Device> &peers, const LanSnapshot *lan, const Ta
                 if (!route && !unavailable.contains(key)) route = tailnetRoutes.value(key);
                 live |= present.contains(key);
             }
+            const int index = candidates.size();
             mesh.append(&peer);
             append(id, route, true, live);
+            const int previous = preferred.value(id, -1);
+            if (previous >= 0) {
+                auto &old = candidates[previous];
+                auto &current = candidates[index];
+                // Clones can share a presence ID but serve different desktops.
+                if (old.host && current.host && old.host != current.host) continue;
+                if (rank(index) <= rank(previous)) {
+                    current.identity = 0;
+                    continue;
+                }
+                old.identity = 0;
+            }
+            preferred.insert(id, index);
         }
     }
 

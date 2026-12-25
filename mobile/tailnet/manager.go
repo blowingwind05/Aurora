@@ -74,6 +74,28 @@ type mobileNetInterface struct {
 	Addresses []string `json:"addresses"`
 }
 
+// Only Android supplies an OS-authorized physical network handle. It is
+// process-local, never persisted and never sent to a peer.
+type mobileNetworkSnapshot struct {
+	DefaultInterface string               `json:"defaultInterface"`
+	DefaultGateway   string               `json:"defaultGateway"`
+	Interfaces       []mobileNetInterface `json:"interfaces"`
+	DirectHandle     uint64               `json:"directNetworkHandle"`
+	DirectInterface  string               `json:"directInterface"`
+	DirectGateway    string               `json:"directGateway"`
+}
+
+func (s mobileNetworkSnapshot) udpRoute() (uint64, string, string) {
+	if s.DirectHandle != 0 && s.DirectInterface != "" {
+		for _, i := range s.Interfaces {
+			if i.Name == s.DirectInterface && i.Up && !i.Loopback && len(i.Addresses) > 0 {
+				return s.DirectHandle, s.DirectInterface, s.DirectGateway
+			}
+		}
+	}
+	return 0, s.DefaultInterface, s.DefaultGateway
+}
+
 type accountStoreIndex struct {
 	ActiveID string           `json:"activeId"`
 	Profiles []AccountProfile `json:"profiles"`
@@ -400,6 +422,9 @@ func (m *MobileTailnetManager) handleRPC(ctx context.Context, method string, par
 			"activeId": m.index.ActiveID, "profiles": slices.Clone(m.index.Profiles),
 			"peers": peers,
 		}
+		if binding := takeUDPBinding(); binding != "" {
+			status["udpEgress"] = binding
+		}
 		if m.events != nil {
 			if !m.events.ready.Load() && st.BackendState == ipn.Running.String() {
 				m.events.startup("startup_running", time.Time{})
@@ -503,21 +528,18 @@ func (m *MobileTailnetManager) handleRPC(ctx context.Context, method string, par
 		return map[string]any{"forwards": m.listPortForwards()}, nil
 
 	case "update-network":
-		var args struct {
-			DefaultInterface string               `json:"defaultInterface"`
-			DefaultGateway   string               `json:"defaultGateway"`
-			Interfaces       []mobileNetInterface `json:"interfaces"`
-		}
+		var args mobileNetworkSnapshot
 		if err := decodeParams(params, &args); err != nil {
 			return nil, err
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		updateAndroidNetworkState(args.Interfaces, args.DefaultInterface, args.DefaultGateway)
+		handle, name, gateway := args.udpRoute()
+		rebind := updateAndroidNetworkState(args.Interfaces, name, gateway, handle)
 		if n := m.activeNode; n != nil {
 			select {
 			case <-n.ready:
-				notifyNetworkChange(n)
+				notifyNetworkChange(n, rebind)
 			default:
 				// The initial ConnectivityManager callback can race LocalClient startup.
 				go func() {
@@ -525,7 +547,7 @@ func (m *MobileTailnetManager) handleRPC(ctx context.Context, method string, par
 					m.mu.RLock()
 					defer m.mu.RUnlock()
 					if m.activeNode == n {
-						notifyNetworkChange(n)
+						notifyNetworkChange(n, rebind)
 					}
 				}()
 			}
@@ -598,10 +620,18 @@ func (m *MobileTailnetManager) handleRPC(ctx context.Context, method string, par
 
 // Caller holds m.mu and has observed n.ready, so Sys is initialized and
 // cannot be torn down by a concurrent profile switch.
-func notifyNetworkChange(n *embeddedNode) {
+func notifyNetworkChange(n *embeddedNode, rebind bool) {
 	if n.startErr == nil {
 		if mon, ok := n.server.Sys().NetMon.GetOK(); ok {
 			mon.InjectEvent()
+		}
+		// Switching VPN policy or renewing a Network can leave both the
+		// interface name and addresses unchanged. netmon treats that as minor.
+		if rebind {
+			if conn, ok := n.server.Sys().MagicSock.GetOK(); ok {
+				conn.Rebind()
+				conn.ReSTUN("android-network-handle")
+			}
 		}
 	}
 }

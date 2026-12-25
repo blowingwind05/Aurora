@@ -85,6 +85,7 @@ Window {
     signal saveAutoUnlockRequested(string deviceId, bool enabled, string password)
     signal clearUnlockPasswordRequested(string deviceId)
     signal devicePowerRequested(string deviceId, string action, int epoch)
+    signal forgetDeviceRequested(string deviceId, int epoch)
 
     property int nextPowerConfirmationId: 0
     property var pendingDevicePower: null
@@ -99,12 +100,14 @@ Window {
     Connections {
         target: window.powerDevice
         function onPowerAvailableChanged() { window.invalidateDevicePower() }
+        function onRemovableChanged() { window.invalidateDevicePower() }
         function onDeviceIdChanged() { window.invalidateDevicePower() }
         function onDisplayNameChanged() { window.invalidateDevicePower() }
     }
 
     function devicePowerCurrent(request) {
-        return devicePowerContext && deviceEpoch === request.epoch && powerDevice && powerDevice.powerAvailable &&
+        return devicePowerContext && deviceEpoch === request.epoch && powerDevice &&
+            (request.action === "forget" ? powerDevice.removable : powerDevice.powerAvailable) &&
             powerDevice.deviceId === request.deviceId && powerDevice.displayName === request.displayName
     }
 
@@ -114,8 +117,10 @@ Window {
     }
 
     function confirmDevicePower(device, action, epoch, source) {
-        if (["lock", "restart", "shutdown"].indexOf(action) < 0) return
-        if (pendingDevicePower || !devicePowerContext || epoch !== deviceEpoch || !device.powerAvailable)
+        const forget = action === "forget"
+        if (!forget && ["lock", "restart", "shutdown"].indexOf(action) < 0) return
+        if (pendingDevicePower || !devicePowerContext || epoch !== deviceEpoch ||
+            !(forget ? device.removable : device.powerAvailable))
             return
         powerDevice = device
         powerFocus = source
@@ -126,12 +131,14 @@ Window {
             displayName: name,
             epoch: epoch,
             action: action,
-            title: action === "lock" ? qsTr("要锁定「%1」的屏幕吗？").arg(name)
+            title: forget ? qsTr("要移除「%1」吗？").arg(name)
+                  : action === "lock" ? qsTr("要锁定「%1」的屏幕吗？").arg(name)
                   : action === "restart" ? qsTr("要重启「%1」吗？").arg(name) : qsTr("要将「%1」关机吗？").arg(name),
-            body: action === "lock" ? qsTr("解锁后可继续使用这台电脑。")
+            body: forget ? qsTr("这台电脑再次上线时，会自动回到设备列表。")
+                 : action === "lock" ? qsTr("解锁后可继续使用这台电脑。")
                  : action === "restart" ? qsTr("重启将断开远程连接。请先保存这台设备上的工作。")
                           : qsTr("关机将断开远程连接。请先保存这台设备上的工作，重新开机后才能连接。"),
-            label: action === "lock" ? qsTr("确认锁屏") : action === "restart" ? qsTr("确认重启") : qsTr("确认关机"),
+            label: forget ? qsTr("移除") : action === "lock" ? qsTr("确认锁屏") : action === "restart" ? qsTr("确认重启") : qsTr("确认关机"),
             destructive: action !== "lock"
         }
     }
@@ -146,13 +153,18 @@ Window {
         objectName: "devicePowerConfirmation"
         confirmation: window.pendingDevicePower
         returnFocusItem: window.powerFocus
+        showManageDevices: !!confirmation && confirmation.action === "forget"
+        onManageDevicesRequested: window.moreRequested("manage-tailnet-devices")
         onDecision: function(id, approved) {
             const request = window.pendingDevicePower
             if (!request || id !== request.id)
                 return
             const send = approved && window.devicePowerCurrent(request)
             window.clearDevicePower()
-            if (send)
+            if (!send) return
+            if (request.action === "forget")
+                window.forgetDeviceRequested(request.deviceId, request.epoch)
+            else
                 window.devicePowerRequested(request.deviceId, request.action, request.epoch)
         }
     }

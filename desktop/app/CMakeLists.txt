@@ -107,7 +107,7 @@ if(AURORA_BUILD_DESKTOP_TESTS AND BUILD_TESTING)
         src/desktop/NativeDevicePresence.cpp src/desktop/NativeDevicePresence.h src/desktop/DesktopLog.cpp)
     set_target_properties(AuroraDevicePresenceFixtures PROPERTIES AUTOMOC ON)
     target_include_directories(AuroraDevicePresenceFixtures PRIVATE src)
-    target_link_libraries(AuroraDevicePresenceFixtures PRIVATE aurora_native_presence aurora_native_serverinfo
+    target_link_libraries(AuroraDevicePresenceFixtures PRIVATE aurora_native_pairing aurora_native_presence aurora_native_serverinfo
         AuroraNativeTailscale Aurora::HostLifecycle)
     add_test(NAME discovery-desktop-cold-lan COMMAND AuroraDevicePresenceFixtures)
     add_test(NAME AuroraNativeUi COMMAND Aurora --check-native "${CMAKE_CURRENT_SOURCE_DIR}/qml/Main.qml")

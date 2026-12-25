@@ -5,6 +5,16 @@ import Foundation
 import Network
 import Security
 
+extension NWParameters {
+    // Only for companion RPC and the local pairing socket. Leave interface
+    // selection, VPN policy and any necessary proxy fallback to the system.
+    static func auroraControl(tls: NWProtocolTLS.Options?) -> NWParameters {
+        let parameters = NWParameters(tls: tls)
+        parameters.preferNoProxies = true
+        return parameters
+    }
+}
+
 /// The digest is of the paired PC's leaf certificate, not its public key or a CA.
 struct AuroraHostPin: Equatable, Sendable {
     let hex: String
@@ -58,7 +68,7 @@ final class CompanionHandshake: @unchecked Sendable {
             presented = true
             complete(credential)
         }, queue)
-        return NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+        return NWParameters.auroraControl(tls: tls)
     }
 }
 

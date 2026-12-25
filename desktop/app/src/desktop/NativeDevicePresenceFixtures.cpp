@@ -84,6 +84,24 @@ public:
             Announcement{presence.localIdentity, {}, Platform::Windows, false}, UdpBindings{{}, {}});
     }
 
+    void forgetAndRediscover()
+    {
+        presence.update(status, embedded, false);
+        CHECK(visible().size() == 1 && !visible().first().online);
+        CHECK(!presence.forgetOfflineDevice("not-a-device"));
+        const auto late = quint64(101);
+        presence.peerRequests.insert(late);
+        CHECK(presence.forgetOfflineDevice("peer"));
+        presence.receiveScan(late, {ScanStatus::Complete, {{remoteAddress, reply.announcement}}});
+        presence.update(status, embedded, false);
+        CHECK(visible().isEmpty());
+        CHECK(readKnownDevices(root.path(), presence.network()).isEmpty());
+        presence.publishTailnetScan({{guid, remoteAddress, "desktop", "windows", true}});
+        CHECK(visible().size() == 1 && visible().first().online);
+        CHECK(!presence.forgetOfflineDevice("peer"));
+        CHECK(readKnownDevices(root.path(), presence.network()).value("peer") == guid);
+    }
+
     void beforeStatus()
     {
         first();
@@ -115,6 +133,32 @@ public:
         checkRevalidation();
         presence.receiveLan({{QUuid::createUuid(), nearAddress, "other", "windows", true}});
         CHECK(!visible().first().canConnect());
+    }
+
+    void partialScan(ScanStatus outcome)
+    {
+        presence.update(status, embedded, true);
+        presence.lanScanner->cancelScan(scan);
+        presence.lanScanner->scanFinished(scan, {outcome, {reply}});
+        const bool usable = outcome == ScanStatus::SocketError;
+        CHECK(bool(presence.lanBatch) == usable);
+        if (usable) {
+            CHECK(!visible().first().canConnect());
+            confirmRoute();
+            const auto device = visible().first();
+            CHECK(device.lan && device.lan->endpoint.address == nearAddress);
+        }
+
+        presence.setSessionActive(true);
+        QList<QHostAddress> candidates;
+        quint64 completed = 0;
+        QObject::connect(&presence, &NativeDevicePresence::sessionLanProbed,
+            [&](quint64 id, const QList<QHostAddress> &addresses) { completed = id; candidates = addresses; });
+        const auto request = presence.probeSessionLan("peer");
+        CHECK(request);
+        presence.receiveScan(request, {outcome, {reply}});
+        CHECK(completed == request);
+        CHECK(candidates == (usable ? QList<QHostAddress>{nearAddress} : QList<QHostAddress>{}));
     }
 
     void lateLan()
@@ -178,8 +222,11 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     try {
         for (bool embedded : {true, false}) {
+            NativeDevicePresenceFixtures(embedded).forgetAndRediscover();
             NativeDevicePresenceFixtures(embedded).beforeStatus();
             NativeDevicePresenceFixtures(embedded).afterStatus();
+            for (const auto outcome : {ScanStatus::SocketError, ScanStatus::Cancelled, ScanStatus::AccessChanged})
+                NativeDevicePresenceFixtures(embedded).partialScan(outcome);
             NativeDevicePresenceFixtures(embedded).lateLan();
             NativeDevicePresenceFixtures(embedded).delayedPeers();
             NativeDevicePresenceFixtures(embedded).accountChanged();

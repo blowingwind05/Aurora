@@ -33,6 +33,7 @@ FocusScope {
 
     readonly property bool ready: online && canConnect && deviceId !== ""
     readonly property bool powerAvailable: online && supportsPower && deviceId !== "" && deviceEpoch >= 0
+    readonly property bool removable: !online && !connectionPending && deviceId !== "" && deviceEpoch >= 0
     readonly property bool compactTools: width - 2 <= 325
     readonly property bool compactAddress: width - 18 <= 250
     readonly property real cardRadius: 14
@@ -419,7 +420,7 @@ FocusScope {
                     function activeRows() {
                         const list = copySubmenuOpen
                             ? [copyBack, copyLan, copyTailnet, copyIpv6]
-                            : [copyAddresses, autoUnlockItem, lockItem, restartItem, shutdownItem]
+                            : [copyAddresses, autoUnlockItem, lockItem, restartItem, shutdownItem, removeItem]
                         return list.filter(function(item) { return item && item.visible && item.enabled })
                     }
 
@@ -475,7 +476,7 @@ FocusScope {
                             return
                         if (choice.action === "autoUnlock")
                             card.autoUnlockRequested(card.deviceId, card.displayName, card.autoUnlockEnabled, card.hasSavedPassword)
-                        else if (card.powerAvailable)
+                        else if (choice.action === "forget" ? card.removable : card.powerAvailable)
                             card.powerConfirmationRequested(choice.action, choice.epoch, more)
                     }
 
@@ -569,7 +570,7 @@ FocusScope {
                             }
                             Text {
                                 objectName: "powerUnavailable-" + card.deviceId
-                                visible: text !== ""
+                                visible: text !== "" && !card.removable
                                 width: parent.width
                                 leftPadding: 8
                                 rightPadding: 8
@@ -583,6 +584,27 @@ FocusScope {
                                 wrapMode: Text.Wrap
                                 Accessible.role: Accessible.StaticText
                                 Accessible.name: text
+                            }
+                            Item {
+                                width: parent.width
+                                height: 9
+                                visible: card.removable
+                                Rectangle {
+                                    width: parent.width
+                                    height: 1
+                                    y: 4
+                                    color: AuroraTheme.divider
+                                }
+                            }
+                            DeviceToolRow {
+                                id: removeItem
+                                objectName: "forget-" + card.deviceId
+                                visible: card.removable
+                                enabled: card.removable
+                                text: qsTr("移除设备")
+                                icon.source: AuroraTheme.icon("trash")
+                                icon.color: AuroraTheme.danger
+                                onClicked: toolsMenu.choose("forget")
                             }
                         }
 

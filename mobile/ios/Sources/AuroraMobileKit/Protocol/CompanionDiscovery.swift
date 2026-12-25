@@ -225,8 +225,12 @@ struct CompanionBinding: Codable, Sendable, Equatable {
     let peerID: String
     let hostUUID: String
     let pin: String
-    let name: String
+    // Older inventories always have a name. Without discovery metadata the
+    // binding is still mandatory for pin/UUID checks, but cannot create a card.
+    var name: String?
     let platform: String
+    var presenceUUID: UUID? = nil
+    var hasHistory: Bool { name != nil }
 
     func matches(_ other: Self) -> Bool {
         peerID == other.peerID && hostUUID == other.hostUUID && pin == other.pin
@@ -234,7 +238,7 @@ struct CompanionBinding: Codable, Sendable, Equatable {
 }
 
 struct CompanionHost: Sendable {
-    let binding: CompanionBinding
+    var binding: CompanionBinding
     var device: AuroraDevice
     var lockState: AuroraAgentLockState?
     var announced = false
@@ -334,11 +338,18 @@ enum CompanionDiscovery {
                    let pin = AuroraHostPin(grant.pin), !Task.isCancelled {
                     var found = await capabilities(address: peer.ipv4, pin: pin.hex, peerID: peer.id,
                         platform: announcement.platform, info: grant.info, client: client)
+                    found.binding.presenceUUID = UUID(uuidString: announcement.uuid)
                     found.wallpaperRevision = announcement.wallpaperRevision
                     found.device.publicIPv6 = grant.publicIPv6
                     return (index, found)
                 }
-                guard let cached else { return (index, nil) }
+                guard var cached else { return (index, nil) }
+                if let reply {
+                    // A decoded reply establishes presence only, never streaming trust.
+                    if !cached.hasHistory { cached.name = reply.name }
+                    cached.presenceUUID = UUID(uuidString: reply.uuid)
+                }
+                guard cached.hasHistory else { return (index, nil) }
                 var knownHost = offline(cached, address: peer.ipv4)
                 knownHost.announced = reply != nil
                 knownHost.wallpaperRevision = reply?.wallpaperRevision ?? ""
@@ -361,7 +372,7 @@ enum CompanionDiscovery {
 
     static func offline(_ binding: CompanionBinding, address: String) -> CompanionHost {
         let kind = MobileAddressKind(address)
-        let device = AuroraDevice(id: "host-" + binding.hostUUID, name: binding.name, platform: binding.platform,
+        let device = AuroraDevice(id: "host-" + binding.hostUUID, name: binding.name ?? "", platform: binding.platform,
             online: false, canStream: false, lanAddress: kind == .lan ? address : nil,
             tailscaleAddress: kind == .tailnetNode ? address : nil, hostUuid: binding.hostUUID)
         return CompanionHost(binding: binding, device: device)
@@ -420,15 +431,25 @@ struct CompanionInventory: Codable, Sendable {
             .map { Data($0.utf8).base64EncodedString() }.joined(separator: ".")
     }
 
-    static func load(_ profile: AccountProfile) -> Self {
-        guard let data = UserDefaults.standard.data(forKey: key(profile)),
+    static func load(_ profile: AccountProfile, defaults: UserDefaults = .standard) -> Self {
+        guard let data = defaults.data(forKey: key(profile)),
               let inventory = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
         return inventory
     }
 
-    func save(_ profile: AccountProfile) {
-        if let data = try? JSONEncoder().encode(self) {
-            UserDefaults.standard.set(data, forKey: Self.key(profile))
+    @discardableResult
+    func save(_ profile: AccountProfile, defaults: UserDefaults = .standard) -> Bool {
+        guard let data = try? JSONEncoder().encode(self) else { return false }
+        defaults.set(data, forKey: Self.key(profile))
+        return true
+    }
+
+    mutating func recordMesh(_ mesh: [CompanionHost], members: Set<String>) {
+        for host in mesh where members.contains(host.binding.peerID) {
+            let peer = host.binding.peerID
+            if host.device.online || (host.announced && known[peer]?.matches(host.binding) == true) {
+                known[peer] = host.binding
+            }
         }
     }
 
@@ -443,8 +464,11 @@ struct CompanionInventory: Codable, Sendable {
         let address: String
         let binding: CompanionBinding
 
-        func sameEndpoint(_ other: Self) -> Bool {
-            address == other.address && binding.matches(other.binding)
+        func canReuse(_ previous: Self) -> Bool {
+            // Removing a card preserves the pin. A result from before that
+            // removal is still stale even if the roster repeats its LAN IP.
+            address == previous.address && binding.matches(previous.binding) &&
+                (binding.hasHistory || !previous.binding.hasHistory)
         }
     }
 
@@ -488,8 +512,15 @@ struct CompanionInventory: Codable, Sendable {
                  ready: @escaping LANReady = { _ in }) async -> LocalScan {
         let started = MobileMediaRoute.uptimeMs
         let routes = localRoutes(peers)
-        var scan = LocalScan(attempted: routes, verified: routes.compactMap { previous.host(for: $0) })
-        let remaining = routes.filter { route in !previous.attempted.contains(where: route.sameEndpoint) }
+        var scan = LocalScan(attempted: routes)
+        var remaining = [LocalRoute]()
+        for route in routes {
+            if previous.attempted.contains(where: route.canReuse) {
+                if let verified = previous.host(for: route) { scan.verified.append(verified) }
+            } else {
+                remaining.append(route)
+            }
+        }
         guard !remaining.isEmpty, !Task.isCancelled else { return scan }
         await withTaskGroup(of: CompanionHost?.self) { group in
             var todo = remaining.makeIterator()
@@ -498,7 +529,9 @@ struct CompanionInventory: Codable, Sendable {
                       info.uniqueId == route.binding.hostUUID.lowercased() else { return nil }
                 let verified = CompanionDiscovery.authenticated(address: route.address, pin: route.binding.pin,
                     peerID: route.binding.peerID, platform: route.binding.platform, info: info)
-                return CompanionHost(binding: route.binding, device: verified.device)
+                var binding = route.binding
+                if !binding.hasHistory { binding.name = info.hostname }
+                return CompanionHost(binding: binding, device: verified.device)
             }
             for _ in 0..<min(4, remaining.count) {
                 if let route = todo.next() { group.addTask { await check(route) } }
@@ -523,7 +556,10 @@ struct CompanionInventory: Codable, Sendable {
     mutating func merge(_ mesh: [CompanionHost], peers: [CompanionPeer], client: AuroraAgentClient,
                         previous: LocalScan = .init(), ready: @escaping LANReady = { _ in }) async -> [CompanionHost] {
         let members = Set(peers.filter(\.isNode).map(\.id))
-        let currentMesh = mesh.filter { members.contains($0.binding.peerID) }
+        let currentMesh = mesh.filter { host in
+            let peer = host.binding.peerID
+            return members.contains(peer) && (host.device.online || host.announced || known[peer]?.hasHistory == true)
+        }
         // A grant can add a binding or establish a better LAN hint. Recheck
         // membership and identity; probe only newly learned endpoints.
         let scan = await scanLAN(peers, previous: previous, ready: ready)
@@ -534,13 +570,15 @@ struct CompanionInventory: Codable, Sendable {
             guard !Task.isCancelled, let host = scan.host(for: route),
                   !currentMesh.contains(where: { $0.binding.peerID == binding.peerID && !$0.binding.matches(binding) }),
                   selected.insert(binding.peerID).inserted else { continue }
-            attach(route.address, to: binding)
+            // Prefer the current pass's mesh metadata over an earlier LAN
+            // probe. A verified LAN response can also restore a card alone.
+            attach(route.address, to: binding.hasHistory ? binding : host.binding)
             local.append(await CompanionDiscovery.enriched(host, address: route.address, client: client,
                 verified: currentMesh.first(where: { $0.binding.matches(binding) })))
         }
         for address in direct.keys.sorted() {
             guard let peer = direct[address], members.contains(peer), !selected.contains(peer),
-                  let binding = known[peer], binding.peerID == peer, MobileAddressKind(address) == .lan,
+                  let binding = known[peer], binding.hasHistory, binding.peerID == peer, MobileAddressKind(address) == .lan,
                   !currentMesh.contains(where: { $0.binding.peerID == peer && ($0.device.online || !$0.binding.matches(binding)) })
             else { continue }
             local.append(CompanionDiscovery.offline(binding, address: address))

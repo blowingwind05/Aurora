@@ -4,19 +4,52 @@
 
 package main
 
+/*
+#cgo LDFLAGS: -landroid
+#include <android/multinetwork.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+
+// Tailscale uses the same callback for its UDP transport and TCP dialers.
+// Leave control, login, DERP HTTPS and non-UDP sockets under system routing.
+static int bindTransportUDP(int fd, net_handle_t handle) {
+	int protocol = 0;
+	socklen_t len = sizeof(protocol);
+	if (getsockopt(fd, SOL_SOCKET, SO_PROTOCOL, &protocol, &len) || protocol != IPPROTO_UDP)
+		return 0;
+	return android_setsocknetwork(handle, fd) == 0 ? 1 : -1;
+}
+*/
+import "C"
+
 import (
 	"net"
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"tailscale.com/net/netmon"
+	"tailscale.com/net/netns"
 )
 
 var androidNetState struct {
 	mu         sync.RWMutex
 	interfaces []netmon.Interface
+	route      string
+	handle     atomic.Uint64
+	binding    atomic.Int32
+}
+
+func takeUDPBinding() string {
+	switch androidNetState.binding.Swap(0) {
+	case 1:
+		return "bound"
+	case -1:
+		return "system_fallback"
+	}
+	return ""
 }
 
 func init() {
@@ -26,9 +59,20 @@ func init() {
 	// backed by ConnectivityManager snapshots pushed from Kotlin, with an
 	// SELinux-safe UDP route-probe + loopback fallback.
 	netmon.RegisterInterfaceGetter(androidNetInterfaces)
+	netns.SetAndroidBindToNetworkFunc(func(fd int) error {
+		handle := androidNetState.handle.Load()
+		if handle != 0 {
+			if result := C.bindTransportUDP(C.int(fd), C.net_handle_t(handle)); result != 0 {
+				androidNetState.binding.Store(int32(result))
+			}
+		}
+		// Binding is optional; a rejected or stale handle leaves the socket
+		// on the system network. Do not fail node initialization.
+		return nil
+	})
 }
 
-func updateAndroidNetworkState(ifaces []mobileNetInterface, defaultIfName, defaultGateway string) {
+func updateAndroidNetworkState(ifaces []mobileNetInterface, defaultIfName, defaultGateway string, handle uint64) bool {
 	converted := make([]netmon.Interface, 0, len(ifaces))
 	nextIndex := 1
 	for _, raw := range ifaces {
@@ -103,10 +147,14 @@ func updateAndroidNetworkState(ifaces []mobileNetInterface, defaultIfName, defau
 	defaultGateway = strings.TrimSpace(defaultGateway)
 
 	androidNetState.mu.Lock()
+	previous := androidNetState.handle.Swap(handle)
+	rebind := previous != handle && androidNetState.route == defaultIfName
+	androidNetState.route = defaultIfName
 	androidNetState.interfaces = converted
 	netmon.UpdateLastKnownDefaultRouteInterface(defaultIfName)
 	netmon.UpdateLastKnownDefaultGateway(defaultGateway)
 	androidNetState.mu.Unlock()
+	return rebind
 }
 
 func androidNetInterfaces() ([]netmon.Interface, error) {

@@ -639,25 +639,40 @@ namespace nvhttp {
       if (!entry.enabled || entry.unpaired) {
         return result::revoked;
       }
-      if (matched || !same_certificate || (!entry.tailnet_scope.empty() && !same_scope)) {
+      // Two different existing clients must never be merged by a grant.
+      if (matched) {
         return result::conflict;
       }
       matched = &entry;
     }
 
     const auto until = std::chrono::steady_clock::now() + std::chrono::minutes {5};
-    if (matched) {
-      if (!matched->tailnet_scope.empty()) {
-        matched->tailnet_until = until;
-      }
+    if (matched && matched->tailnet_scope.empty()) {
+      // An exact manual pairing is independent of tailnet registration.
+      return result::accepted;
+    }
+    if (matched && matched->cert == pem && matched->tailnet_scope == scope) {
+      matched->tailnet_until = until;
       return result::accepted;
     }
 
+    // Only a fresh, verified ClientProof reaches here. A node re-registration
+    // or client reinstall may leave one half of an enabled automatic binding.
+    // Issue a new record and lease; never copy the old UUID or access flags.
     auto &clients = client_root.named_devices;
-    clients.push_back({std::string {name}, uuid_util::uuid_t::generate().string(), std::move(pem), true,
-      scope, false, until});
+    named_cert_t fresh {std::string {name}, uuid_util::uuid_t::generate().string(), std::move(pem), true,
+      scope, false, until};
+    if (matched) {
+      std::swap(*matched, fresh);
+    } else {
+      clients.push_back(std::move(fresh));
+    }
     if (!save_state()) {
-      clients.pop_back();
+      if (matched) {
+        std::swap(*matched, fresh);
+      } else {
+        clients.pop_back();
+      }
       return result::unavailable;
     }
     rebuild_client_cert_chain();

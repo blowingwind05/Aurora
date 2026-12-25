@@ -19,6 +19,8 @@ int aurora_tailnet_state(const char *state, size_t length) {
 int aurora_ipv4_kind(uint32_t ip) {
     const unsigned first = ip >> 24;
     if (!first || first == 127 || first >= 224) return AURORA_ADDRESS_OTHER;
+    // Benchmarking space is also used for proxy TUNs and synthetic DNS answers.
+    if ((ip & 0xfffe0000u) == 0xc6120000u) return AURORA_ADDRESS_OTHER;
     if ((ip & 0xffc00000u) != 0x64400000u) return AURORA_ADDRESS_LAN_V4;
     // Preserve the desktop discovery exclusions for Tailscale service ranges.
     const unsigned second = (ip >> 16) & 255, third = (ip >> 8) & 255;
@@ -34,6 +36,8 @@ int aurora_address_kind(const uint8_t *ip, size_t size) {
         return aurora_ipv4_kind((uint32_t)ip[0] << 24 | (uint32_t)ip[1] << 16 |
                                 (uint32_t)ip[2] << 8 | ip[3]);
     if (size != 16) return AURORA_ADDRESS_OTHER;
+    static const uint8_t benchmark[] = {0x20, 0x01, 0x00, 0x02, 0x00, 0x00};
+    if (!memcmp(ip, benchmark, sizeof(benchmark))) return AURORA_ADDRESS_OTHER;
     if ((ip[0] & 0xe0) == 0x20) return AURORA_ADDRESS_PUBLIC_V6;
     static const uint8_t dns[16] = {0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0, [15] = 0x53};
     if (memcmp(ip, dns, 6)) return AURORA_ADDRESS_OTHER;
@@ -58,6 +62,11 @@ bool aurora_lan_contains(uint32_t local, uint32_t mask, uint32_t peer) {
 int32_t aurora_presence_identity(int32_t first, int32_t alternate, int32_t saved) {
     if (first && alternate && first != alternate) return 0;
     return first ? first : (alternate ? alternate : saved);
+}
+
+static bool same_device(const aurora_presence_candidate *a, const aurora_presence_candidate *b) {
+    if (a->host && b->host) return a->host == b->host;
+    return a->identity > 0 && a->identity == b->identity;
 }
 
 static int presence_rank(const aurora_presence_candidate *item) {
@@ -122,17 +131,27 @@ size_t aurora_presence_merge(const aurora_presence_candidate *items, size_t coun
             size_t j = 0;
             for (; j < kept; ++j) {
                 const aurora_presence_candidate *previous = &items[rows[j].primary];
-                if (candidate->host && previous->host) {
-                    if (candidate->host == previous->host) break;
-                } else if (candidate->identity == previous->identity) {
-                    break;
-                }
+                if (same_device(candidate, previous)) break;
             }
             if (j == kept) rows[kept++] = rows[i];
             else if (presence_rank(&items[rows[i].primary]) > presence_rank(&items[rows[j].primary]))
                 rows[j] = rows[i];
         }
         used = kept;
+    }
+    return used;
+}
+
+size_t aurora_presence_forget(const aurora_presence_candidate *items, size_t count,
+                              size_t selected, int32_t *indices) {
+    if (!items || !indices || selected >= count || count > INT32_MAX) return 0;
+    const aurora_presence_candidate *target = &items[selected];
+    if (target->identity <= 0 && target->host <= 0) return 0;
+    size_t used = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (!same_device(target, &items[i])) continue;
+        if (items[i].live || items[i].stream) return 0;
+        indices[used++] = (int32_t)i;
     }
     return used;
 }

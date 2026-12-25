@@ -148,7 +148,7 @@ private:
     void resumeTailnetAfterRetirement();
     void publishTailnetStatus(const aurora::tailscale::Status &status, bool refreshing = false);
     void refreshAccountAvatar(const aurora::tailscale::Status &status);
-    void updateDeviceCatalog(const aurora::tailscale::Status &status);
+    void updateDeviceCatalog(const aurora::tailscale::Status &status, bool allowPreview = true);
     void refreshPreferences(const QJsonObject &request);
     void initializeCompanion();
     void initializePathObservation(const QString &directory);

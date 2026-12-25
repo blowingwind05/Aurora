@@ -34,6 +34,11 @@ import java.util.UUID
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
 import java.security.KeyStore
@@ -266,6 +271,27 @@ class AuroraAgentTlsTest {
                 assertTrue(worker.isCancelled)
                 assertEquals(-1, peer.input.read())
             }
+        }
+    }
+
+    @Test
+    fun agentDoesNotConsultSystemProxyEvenForLoopbackRelay() {
+        val previous = ProxySelector.getDefault()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        try {
+            ProxySelector.setDefault(object : ProxySelector() {
+                override fun select(uri: URI): List<Proxy> {
+                    calls.incrementAndGet()
+                    val type = if (uri.scheme == "socket") Proxy.Type.SOCKS else Proxy.Type.HTTP
+                    return listOf(Proxy(type, InetSocketAddress(loopback, 1)))
+                }
+                override fun connectFailed(uri: URI, sa: SocketAddress, ioe: IOException) = Unit
+            })
+            val state = exchange("system.lockState", """{"locked":true,"sessionStateKnown":true}""", client::queryLockState)
+            assertEquals(LockState.Locked, state)
+            assertEquals(0, calls.get())
+        } finally {
+            ProxySelector.setDefault(previous)
         }
     }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.protocol
 
+import io.github.blowingwind05.aurora.network.DirectSockets
 import io.github.blowingwind05.aurora.diagnostics.TraceLog
 import io.github.blowingwind05.aurora.core.AuroraNative
 import io.github.blowingwind05.aurora.model.AuroraDesktop
@@ -441,6 +442,7 @@ class AuroraProtocolClient(
             uniqueId = clientUniqueIdHex(identity),
             responseLimit = AuroraNative.serverInfoLimit(),
             onPinMismatch = onPinMismatch, launchTls = launchTls, onUnauthorized = onUnauthorized,
+            streamProbe = true,
         ) ?: return@withContext null
         val rttMs = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
         parseServerInfoXml(raw, httpPortFallback, httpsPort, rttMs, onUnauthorized).also {
@@ -457,7 +459,7 @@ class AuroraProtocolClient(
         val startNs = System.nanoTime()
         val formattedHost = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
         val url = URL("http://$formattedHost:$httpPort/serverinfo")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
+        val conn = (DirectSockets.open(url) as HttpURLConnection).apply {
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
             requestMethod = "GET"
@@ -831,6 +833,7 @@ class AuroraProtocolClient(
         onPinMismatch: (() -> Unit)? = null,
         launchTls: LaunchTls? = null,
         onUnauthorized: (() -> Unit)? = null,
+        streamProbe: Boolean = false,
     ): ByteArray? = runCatching {
         val identity = boundIdentity ?: identityStore.loadOrCreate()
         val operation = connectionOperation(path)
@@ -857,7 +860,15 @@ class AuroraProtocolClient(
             if (operation != null) TraceLog.event("https", "server_verified", "op" to operation,
                 "port" to httpsPort, "ms" to (TraceLog.now() - started))
         }
-        val conn = (url.openConnection(java.net.Proxy.NO_PROXY) as HttpsURLConnection).apply {
+        val streamRequest = when (path) {
+            "serverinfo" -> streamProbe
+            "launch", "resume", "cancel", "aurora-session-privacy",
+            "aurora-privacy-appearance", "aurora-video-bitrate-v2" -> true
+            else -> false
+        }
+        val connection = if (streamRequest) DirectSockets.open(url, java.net.Proxy.NO_PROXY)
+            else url.openConnection(java.net.Proxy.NO_PROXY)
+        val conn = (connection as HttpsURLConnection).apply {
             setRequestProperty("Connection", "close")
             sslSocketFactory = sslContext.socketFactory
             instanceFollowRedirects = false

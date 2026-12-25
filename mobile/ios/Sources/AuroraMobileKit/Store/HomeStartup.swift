@@ -59,6 +59,12 @@ struct HomeStartup {
 
     mutating func endLANScan() { liveLANKeys.removeAll() }
 
+    mutating func removeCards(_ coverKeys: Set<String>, for profile: AccountProfile) {
+        guard snapshot?.scope == CompanionInventory.key(profile) else { return }
+        snapshot?.cards.removeAll { card in card.coverKey.map(coverKeys.contains) ?? false }
+        save()
+    }
+
     var remainingCards: [Card] {
         guard phase == .discovering, !liveLANKeys.isEmpty else { return cards }
         let live = Set(liveLANKeys.values)

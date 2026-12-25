@@ -13,6 +13,8 @@ Popup {
     property Item priorFocus: null
     property bool hostBusy: false
     signal decision(int id, bool approved)
+    property bool showManageDevices: false
+    signal manageDevicesRequested()
 
     readonly property bool waiting: !!confirmation && confirmation.id === answeredId
     anchors.centerIn: Overlay.overlay
@@ -74,6 +76,48 @@ Popup {
             font.pixelSize: 13
         }
 
+        AbstractButton {
+            id: manage
+            objectName: "manageTailnetDevices"
+            visible: dialog.showManageDevices
+            enabled: visible && !dialog.waiting
+            text: qsTr("前往 Tailscale 管理设备")
+            focusPolicy: Qt.StrongFocus
+            hoverEnabled: true
+            implicitHeight: 26
+            implicitWidth: label.implicitWidth + 18
+            KeyNavigation.tab: cancel
+            KeyNavigation.backtab: approve
+            onClicked: dialog.manageDevicesRequested()
+            Keys.onReturnPressed: clicked()
+            background: Rectangle {
+                color: AuroraTheme.clear
+                radius: 4
+                border.width: manage.visualFocus ? 1 : 0
+                border.color: AuroraTheme.blue
+            }
+            contentItem: Row {
+                spacing: 3
+                Text {
+                    id: label
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: manage.text
+                    color: AuroraTheme.blue
+                    font.family: AuroraTheme.font
+                    font.pixelSize: 14
+                    font.underline: manage.hovered
+                }
+                AuroraGlyph {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 14
+                    height: 14
+                    rotation: -45
+                    icon.source: AuroraTheme.icon("arrow-right")
+                    icon.color: AuroraTheme.blue
+                }
+            }
+        }
+
         Row {
             anchors.right: parent.right
             spacing: 8
@@ -85,7 +129,7 @@ Popup {
                 width: Math.max(64, implicitWidth)
                 enabled: !dialog.waiting
                 KeyNavigation.tab: approve
-                KeyNavigation.backtab: approve
+                KeyNavigation.backtab: manage.visible ? manage : approve
                 onClicked: dialog.respond(false)
             }
             AuroraButton {
@@ -97,7 +141,7 @@ Popup {
                 width: Math.max(76, implicitWidth)
                 foreground: destructive ? AuroraTheme.danger : AuroraTheme.onAccent
                 enabled: !dialog.waiting
-                KeyNavigation.tab: cancel
+                KeyNavigation.tab: manage.visible ? manage : cancel
                 KeyNavigation.backtab: cancel
                 onClicked: dialog.respond(true)
 

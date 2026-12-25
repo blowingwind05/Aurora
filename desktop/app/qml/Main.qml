@@ -201,6 +201,10 @@ AuroraMainWindow {
     }
     onClearUnlockPasswordRequested: function(deviceId) { auroraBridge.clearUnlockPassword(deviceId, deviceEpoch) }
     onConnectRequested: function(deviceId) { auroraBridge.send("connect", deviceId, snapshot.deviceEpoch) }
+    onForgetDeviceRequested: function(deviceId, epoch) {
+        if (snapshot.deviceAccess === "ready" && snapshot.deviceEpoch === epoch && deviceId)
+            auroraBridge.send("device-forget", deviceId, epoch)
+    }
     onDevicePowerRequested: function(deviceId, action, epoch) {
         if (snapshot.deviceAccess !== "ready" || snapshot.deviceEpoch !== epoch || !deviceId)
             return

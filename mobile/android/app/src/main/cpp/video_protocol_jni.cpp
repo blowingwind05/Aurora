@@ -23,7 +23,7 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_addressKind(JNIEnv *env, j
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_io_github_blowingwind05_aurora_core_RoutePolicy_hasIpv6Route(JNIEnv *env, jobject, jstring literal) {
+Java_io_github_blowingwind05_aurora_core_RoutePolicy_hasSystemIpv6Route(JNIEnv *env, jobject, jstring literal) {
     if (!literal || env->GetStringLength(literal) > INET6_ADDRSTRLEN + 2) return false;
     const char *text = env->GetStringUTFChars(literal, nullptr);
     if (!text) return false;
@@ -790,20 +790,45 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_privacySaved(JNIEnv *, job
 
 #include <vector>
 
-extern "C" JNIEXPORT jintArray JNICALL
-Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeMergePresence(
-    JNIEnv *env, jobject, jintArray batch) {
+static bool read_presence_batch(JNIEnv *env, jintArray batch, std::vector<jint> &data,
+                                std::vector<aurora_presence_candidate> &items) {
     const jsize length = env->GetArrayLength(batch);
-    if (!length || length % 5) return env->NewIntArray(0);
-    std::vector<jint> data(length);
+    if (!length || length % 5) return false;
+    data.resize(length);
     env->GetIntArrayRegion(batch, 0, length, data.data());
-    if (env->ExceptionCheck()) return nullptr;
-    std::vector<aurora_presence_candidate> items(length / 5);
-    std::vector<aurora_presence_row> rows(items.size());
+    if (env->ExceptionCheck()) return false;
+    items.resize(length / 5);
     for (size_t i = 0; i < items.size(); ++i) {
         const auto *p = data.data() + i * 5;
         items[i] = {p[0], p[1], p[2] != 0, p[3] != 0, p[4] != 0};
     }
+    return true;
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeForgetPresence(
+    JNIEnv *env, jobject, jintArray batch, jint selected) {
+    std::vector<jint> data;
+    std::vector<aurora_presence_candidate> items;
+    if (!read_presence_batch(env, batch, data, items))
+        return env->ExceptionCheck() ? nullptr : env->NewIntArray(0);
+    std::vector<int32_t> indices(items.size());
+    const auto count = aurora_presence_forget(items.data(), items.size(), selected, indices.data());
+    for (size_t i = 0; i < count; ++i) data[i] = indices[i];
+    const auto size = static_cast<jsize>(count);
+    auto result = env->NewIntArray(size);
+    if (result) env->SetIntArrayRegion(result, 0, size, data.data());
+    return result;
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeMergePresence(
+    JNIEnv *env, jobject, jintArray batch) {
+    std::vector<jint> data;
+    std::vector<aurora_presence_candidate> items;
+    if (!read_presence_batch(env, batch, data, items))
+        return env->ExceptionCheck() ? nullptr : env->NewIntArray(0);
+    std::vector<aurora_presence_row> rows(items.size());
     const auto count = aurora_presence_merge(items.data(), items.size(), true, rows.data());
     for (size_t i = 0; i < count; ++i) {
         auto *p = data.data() + i * 5;

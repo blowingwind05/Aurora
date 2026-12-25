@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <jni.h>
 #include <android/log.h>
+#include <android/multinetwork.h>
+#include <atomic>
+#include <cerrno>
+#include <sys/socket.h>
 #include <dlfcn.h>
 #include <cstring>
 #include <mutex>
@@ -58,6 +62,8 @@ bool                    g_touchInit = false;
 
 /* --- Moonlight Session JNI Bridge State --- */
 std::mutex g_mlMutex;
+std::atomic<net_handle_t> g_allowedNetwork{0}, g_streamNetwork{0};
+std::atomic<int> g_streamBindings{0};
 jobject    g_mlListener = nullptr;
 jmethodID  g_midVideoSetup  = nullptr;
 jmethodID  g_midVideoFrame  = nullptr;
@@ -149,6 +155,7 @@ void jni_on_stage(void*, int stage, const char* stage_name, int error_code, bool
 }
 
 void jni_on_terminated(void*, int error_code) {
+    g_streamNetwork.store(0);
     ScopedEnv se;
     if (!se.env || !g_mlListener || !g_midTerminated) return;
     se.env->CallVoidMethod(g_mlListener, g_midTerminated, (jint)error_code);
@@ -336,6 +343,27 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeBuildOpusHead(
 }
 
 JNIEXPORT jint JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeStreamBindings(JNIEnv*, jobject) {
+    return g_streamBindings.load();
+}
+
+JNIEXPORT void JNICALL
+Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeAllowNetwork(JNIEnv*, jobject, jlong handle) {
+    g_allowedNetwork.store(static_cast<net_handle_t>(handle));
+}
+
+// Called only by the Android Moonlight and ENet targets before bind/connect.
+// No process binding, no DNS changes and no retargeting an old session to a new network.
+void aurora_android_bind_stream_socket(int fd, int family) {
+    const auto network = g_streamNetwork.load();
+    if (!network || fd < 0 || (family != AF_INET && family != AF_INET6)) return;
+    const int saved = errno;
+    const bool bound = network == g_allowedNetwork.load() && android_setsocknetwork(network, fd) == 0;
+    g_streamBindings.fetch_or(bound ? 1 : 2);
+    errno = saved;
+}
+
+JNIEXPORT jint JNICALL
 Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeStartMoonlightSession(
     JNIEnv* env, jobject,
     jstring address,
@@ -344,6 +372,7 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeStartMoonlightSessio
     jstring rtspUrl,
     jint serverCodecSupport,
     jint relayBasePort,
+    jlong directNetwork,
     jint width,
     jint height,
     jint fps,
@@ -432,7 +461,11 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeStartMoonlightSessio
     cbs.on_hdr_mode     = jni_on_hdr_mode;
     cbs.on_motion_state = jni_on_motion_state;
 
-    return (jint)aurora_ml_start_session(&cfg, &cbs, nullptr);
+    g_streamBindings.store(0);
+    g_streamNetwork.store(relayBasePort == 0 ? static_cast<net_handle_t>(directNetwork) : 0);
+    const int result = aurora_ml_start_session(&cfg, &cbs, nullptr);
+    if (result != 0) g_streamNetwork.store(0);
+    return result;
 }
 
 JNIEXPORT void JNICALL
@@ -441,6 +474,7 @@ Java_io_github_blowingwind05_aurora_core_AuroraNative_nativeStopMoonlightSession
 ) {
     aurora_ml_stop_session();
     std::lock_guard<std::mutex> lock(g_mlMutex);
+    g_streamNetwork.store(0);
     if (g_mlListener) {
         env->DeleteGlobalRef(g_mlListener);
         g_mlListener = nullptr;

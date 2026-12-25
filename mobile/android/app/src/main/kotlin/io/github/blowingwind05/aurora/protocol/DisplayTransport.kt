@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.blowingwind05.aurora.protocol
 
+import io.github.blowingwind05.aurora.network.DirectSockets
 import io.github.blowingwind05.aurora.diagnostics.TraceLog
 import io.github.blowingwind05.aurora.core.AuroraNative
 import java.net.URI
@@ -63,7 +64,7 @@ internal class DisplayTransport(
                 currentCoroutineContext().ensureActive()
                 val url = URI("https", null, host, httpsPort, "/$resource", parameters, null).toURL()
                 val start = TraceLog.now()
-                val conn = url.openConnection() as HttpsURLConnection
+                val conn = DirectSockets.open(url) as HttpsURLConnection
                 try {
                     conn.sslSocketFactory = tls.socketFactory
                     // The trust manager verifies the exact leaf pin, including on a local relay.

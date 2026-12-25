@@ -279,6 +279,9 @@
                         <button type="button" data-device-power="restart" aria-disabled="true" aria-label="重启（设备离线）" data-tooltip="设备离线"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg><span>重启</span></button>
                         <button type="button" data-device-power="shutdown" aria-disabled="true" aria-label="关机（设备离线）" data-tooltip="设备离线"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.77.04" /></svg><span>关机</span></button>
                       </div>
+                      <div class="device-remove-row">
+                        <button type="button" data-device-remove aria-haspopup="dialog"><svg aria-hidden="true" class="device-menu-icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M10 11v6" /> <path d="M14 11v6" /> <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /> <path d="M3 6h18" /> <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /> </svg><span>移除设备</span></button>
+                      </div>
                     </div>
                     <div id="aurora-device-tools-living-ip" data-device-copy-panel role="group" aria-label="复制 IP 地址" hidden>
                       <button type="button" class="device-copy-back" data-device-copy-back aria-label="返回更多工具"><svg class="device-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg><span>复制 IP 地址</span></button>
@@ -621,6 +624,7 @@
         aria-labelledby="aurora-device-power-title" aria-describedby="aurora-device-power-description">
         <h2 id="aurora-device-power-title" data-device-power-title></h2>
         <p id="aurora-device-power-description" data-device-power-description></p>
+        <a class="device-management-link" href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer" hidden>前往 Tailscale 管理设备<i data-lucide="arrow-up-right" aria-hidden="true"></i></a>
         <div class="account-confirm-actions">
           <button type="button" class="button" data-device-power-cancel>取消</button>
           <button type="button" class="button account-confirm-danger" data-device-power-apply></button>

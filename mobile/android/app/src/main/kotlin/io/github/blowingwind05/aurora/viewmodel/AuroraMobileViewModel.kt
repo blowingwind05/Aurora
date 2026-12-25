@@ -150,6 +150,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     private var pendingSwitch: String? = null
     private var accountObserver: Job? = null
     private var discoveryJob: Job? = null
+    private var discoveryReplies: List<DiscoveryReply> = emptyList()
     private var capabilityJob: Job? = null
     @Volatile private var resumed = false
     @Volatile private var streamWindowFocused = false
@@ -594,10 +595,53 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
         observeAccount()
     }
 
+    fun confirmDeviceRemoval(target: DeviceRemoval) {
+        val state = _uiState.value
+        if (accountAction?.isActive == true || state.removalTarget() != target) return
+        val key = "known:${target.owner}"
+        val catalog = KnownDesktop.read(homePrefs.getString(key, null))
+        val pending = if (discoveryJob?.isActive == true) discoveryReplies else emptyList()
+        val forgotten = state.forgetOffline(target, catalog, pending)
+        if (forgotten == null) {
+            closeSheet()
+            showToast("设备状态已变化，请刷新后重试")
+            return
+        }
+
+        // Discovery publishes on Main. Invalidate its captured catalog before writing both
+        // views of history in one edit. The next scan needs a new, nonce-checked reply.
+        discoveryJob?.cancel()
+        capabilityJob?.cancel()
+        coverPoller.pause()
+        homePrefs.edit()
+            .putString(key, KnownDesktop.encode(forgotten.catalog))
+            .putString("home", forgotten.state.startup.preview?.encode())
+            .apply()
+        _uiState.value = forgotten.state
+        covers.update { it - forgotten.ids }
+        coverPoller.refresh()
+        observeAccount()
+    }
+
     fun refreshAccountStatus() {
         TraceLog.event("login", "refresh")
         _uiState.update { it.copy(accountRefreshing = true) }
         observeAccount()
+    }
+
+    // Only a paired HTTPS response over this peer (or its verified grant) can bind
+    // two different announcements to the same host for removal. Never infer it from IP.
+    private fun rememberPairedHost(device: AuroraDevice, account: String?, route: LaunchRoute) {
+        val peer = GrantPeer.from(device, account) ?: return
+        if (route.endpoint.route.kind != 2 && route.authorization.grant == null) return
+        if (peer.account != accountBinding(_uiState.value.activeAccount) || device.presenceUuid.isBlank()) return
+        val key = "known:" + displayHash(peer.account)
+        val catalog = KnownDesktop.read(homePrefs.getString(key, null))
+        val known = catalog[peer.id]?.takeIf { it.presence.equals(device.presenceUuid, true) } ?: return
+        val host = route.authorization.info.uniqueId
+        if (known.trustedHost.equals(host, true)) return
+        val next = catalog + (peer.id to known.copy(trustedHost = host))
+        homePrefs.edit().putString(key, KnownDesktop.encode(next)).apply()
     }
 
     private suspend fun probeHostDevice(
@@ -685,8 +729,11 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
     ) {
         val scan = TraceLog.now()
         TraceLog.event("discovery", "begin", "scan" to scan, "onlinePeers" to status?.peers?.count { it.online })
-        val lan = sortedMapOf<Int, Pair<AuroraDevice, String>>()
-        val mesh = sortedMapOf<Int, Pair<AuroraDevice, String>>()
+        val context = kotlin.coroutines.coroutineContext
+        val observed = mutableListOf<DiscoveryReply>()
+        discoveryReplies = observed
+        val lan = sortedMapOf<Int, AuroraDevice>()
+        val mesh = sortedMapOf<Int, AuroraDevice>()
         val profile = _uiState.value.activeAccount
         val ownerKey = accountBinding(profile)?.takeIf { status?.running == true && status.activeId == profile?.id }
             ?.let { "known:" + displayHash(it) }
@@ -703,27 +750,28 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             status?.peers.orEmpty().asSequence().filter { it.online && it.id in catalog }.take(4).map { it.id }.toSet()
         } else emptySet()
         fun publish(final: Boolean): List<AuroraDevice> {
+            context.ensureActive()
+            if (accountBinding(_uiState.value.activeAccount) != accountBinding(profile)) throw CancellationException()
             val devices = mutableListOf<AuroraDevice>()
             val candidates = mutableListOf<AuroraNative.PresenceCandidate>()
-            fun collect(entry: Pair<AuroraDevice, String>, viaMesh: Boolean) {
-                val (device, presence) = entry
+            fun collect(device: AuroraDevice, viaMesh: Boolean) {
                 devices += device
                 val server = device.hostUuid.takeIf { !viaMesh && device.canStream }
                 candidates += AuroraNative.PresenceCandidate(
-                    "presence:${presence.lowercase()}", server, viaMesh, device.online, device.canStream,
+                    "presence:${device.presenceUuid.lowercase()}", server, viaMesh, device.online, device.canStream,
                 )
             }
             lan.values.forEach { entry ->
                 // While the first map loads, only a saved server UUID pin qualifies.
                 // The normal paired HTTPS check still runs before streaming.
-                val visible = entry.second.lowercase() !in departed ||
-                    mesh.values.any { it.second.equals(entry.second, true) } ||
-                    (provisional && entry.first.canStream && savedCertFor(entry.first.serverUuid, null) != null)
+                val visible = entry.presenceUuid.lowercase() !in departed ||
+                    mesh.values.any { it.presenceUuid.equals(entry.presenceUuid, true) } ||
+                    (provisional && entry.canStream && savedCertFor(entry.serverUuid, null) != null)
                 if (visible) collect(entry, false)
             }
             mesh.values.forEach { collect(it, true) }
-            catalog.missingDesktops(members, mesh.values.map { it.first }).forEach {
-                collect(it to it.hostUuid, true)
+            catalog.missingDesktops(members, mesh.values).forEach {
+                collect(it, true)
             }
             // Preserve other offline cards without creating any mesh candidates.
             val offline = if (provisional) catalog.filterValues { known ->
@@ -753,19 +801,15 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 status.activeId == state.activeAccount?.id) {
                 val owner = accountBinding(state.activeAccount)
                 val saved = prefs.all.filterKeys { it.startsWith("paired_cert_uuid_") }
-                val replies = mesh.values.associate { it.first.id to it.second }
                 val next = catalog.toMutableMap()
                 val keys = mutableMapOf<String, String>()
                 for (device in results) {
                     val peer = device.tailnetPeerId
-                    val presence = replies[peer] ?: catalog[peer]?.presence
-                    val previous = catalog[peer]?.takeIf { it.presence == presence }
+                    val previous = catalog[peer]?.takeIf { it.presence.equals(device.presenceUuid, true) }
                     val cover = owner?.let { coverTarget(device, it, saved)?.cache?.key }
                         ?: previous?.coverKey
                     if (cover != null) keys[device.id] = cover
-                    if (peer != null && presence != null && device.online) {
-                        next[peer] = KnownDesktop(presence, device.name, device.platform, device.wallpaperId, cover)
-                    }
+                    if (peer != null) KnownDesktop.fromReply(device, cover, previous)?.let { next[peer] = it }
                 }
                 if (final && ownerKey != null && accountBinding(state.activeAccount) == accountBinding(profile) &&
                     next != catalog) {
@@ -833,8 +877,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                         certSha256Hex = savedCertFor(hit.presenceUuid, hit.address),
                         wallpaperId = WallpaperChoice.BuiltInPresets[idx % WallpaperChoice.BuiltInPresets.size].id,
                     )
-                    device.copy(wallpaperRevision = hit.wallpaperRevision) to hit.presenceUuid
-                }) { idx, entry ->
+                    device.copy(wallpaperRevision = hit.wallpaperRevision, presenceUuid = hit.presenceUuid)
+                }, onReceived = { observed += DiscoveryReply(it.presenceUuid) }) { idx, entry ->
                     lan[idx] = entry
                     if (initial) publish(false)
                 }
@@ -855,14 +899,15 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                             "trace" to io.github.blowingwind05.aurora.network.presenceTrace(request))
                         return@probeConcurrently null
                     }
+                    observed += DiscoveryReply(hit.uuid, peer.id)
                     AuroraDevice(
                         id = peer.id, name = hit.name, platform = hit.platform,
                         online = true, canStream = hit.hosting,
-                        wallpaperRevision = hit.wallpaperRevision,
+                        wallpaperRevision = hit.wallpaperRevision, presenceUuid = hit.uuid,
                         tailscaleAddress = peer.ipv4, tailnetPeerId = peer.id,
                         hostUuid = hit.uuid, certSha256Hex = savedCertFor(hit.uuid, peer.ipv4),
                         wallpaperId = WallpaperChoice.BuiltInPresets[idx % WallpaperChoice.BuiltInPresets.size].id,
-                    ) to hit.uuid
+                    )
                 }) { idx, entry ->
                     mesh[idx] = entry
                     if (initial) publish(false)
@@ -1010,7 +1055,8 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                                 it.copy(hostProfile = it.hostProfile.copy(autoUnlockEnabled = false, hasSavedPassword = false),
                                     remoteLocked = false)
                             } else state.activeSession,
-                            activeSheet = if (changedAccount && state.activeSheet == SheetKind.UnlockPassword) null else state.activeSheet,
+                            activeSheet = if (changedAccount && (state.activeSheet == SheetKind.UnlockPassword ||
+                                state.activeSheet == SheetKind.DeviceMore)) null else state.activeSheet,
                             authUrlPending = url,
                             signingInTailscale = loginLinkDeadline != 0L,
                             browserLoginUrl = if (openBrowser) url else state.browserLoginUrl?.takeIf { it == url },
@@ -1451,6 +1497,7 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
             val effectiveProbed = route.authorization.info
             val certHex = route.authorization.pin
             val resolvedUuid = effectiveProbed.uniqueId
+            rememberPairedHost(device, account, route)
             val publicCandidates = route.publicCandidates
             TraceLog.event("route", "selected", "ms" to (TraceLog.now() - routeStarted),
                 "kind" to route.endpoint.route.kind, "relay" to (relayBasePort > 0))

@@ -104,6 +104,17 @@ void subnet()
     CHECK(!noMask.isUsable() && noMask.broadcastAddress().isNull());
     CHECK(!loopback.isUsable() && !tailnet.isUsable());
 
+    // A synthetic TUN address cannot be a broadcast source or a LAN peer,
+    // even when a wider real subnet covers the benchmarking range.
+    const LanSubnet wide{QHostAddress("198.17.0.1"), QHostAddress("255.0.0.0")};
+    for (const auto &literal : {"198.18.0.1", "198.19.255.254"}) {
+        const LanSubnet fake{QHostAddress(literal), link.mask};
+        CHECK(!fake.isUsable() && fake.broadcastAddress().isNull());
+        CHECK(!wide.contains(fake.address));
+    }
+    CHECK(!wide.contains(QHostAddress("::ffff:198.18.0.2")));
+    CHECK(wide.contains(QHostAddress("198.17.255.255")) && wide.contains(QHostAddress("198.20.0.0")));
+
     // Feed synthetic datagrams through the same per-link probe and source predicate.
     auto probe = DatagramProbe::lan(Local.id, [link](const QHostAddress &address) { return link.contains(address); });
     const auto valid = encodeReply(probe.request(), Remote);

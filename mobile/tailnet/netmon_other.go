@@ -4,4 +4,5 @@
 
 package main
 
-func updateAndroidNetworkState(_ []mobileNetInterface, _, _ string) {}
+func updateAndroidNetworkState(_ []mobileNetInterface, _, _ string, _ uint64) bool { return false }
+func takeUDPBinding() string                                                       { return "" }

@@ -181,7 +181,7 @@ namespace {
   }
 }  // namespace
 
-TEST_F(ClientAuthorizationTest, TailnetGrantBindsOneScopeAndRequiresRenewalAfterRestart) {
+TEST_F(ClientAuthorizationTest, TailnetGrantRequiresRenewalAfterRestart) {
   using enum nvhttp::tailnet_grant_result;
   const auto host = crypto::gen_creds("Aurora Host", 2048);
   const auto other_host = crypto::gen_creds("Other Host", 2048);
@@ -194,8 +194,8 @@ TEST_F(ClientAuthorizationTest, TailnetGrantBindsOneScopeAndRequiresRenewalAfter
 
   ASSERT_EQ(grant_fixture(client, host, 1, 2), accepted);
   ASSERT_TRUE(nvhttp::test_support::authorize_client_certificate(client.x509));
-  EXPECT_EQ(grant_fixture(client, host, 2, 3), conflict);
-  EXPECT_EQ(grant_fixture(other_client, host, 1, 4), conflict);
+  EXPECT_EQ(grant_fixture(client, host, 2, 3, true), invalid_proof);
+  EXPECT_EQ(grant_fixture(other_client, host, 1, 4, true), invalid_proof);
 
   nvhttp::test_support::reset_client_state();
   nvhttp::test_support::reload_client_state();
@@ -212,6 +212,57 @@ TEST_F(ClientAuthorizationTest, TailnetGrantBindsOneScopeAndRequiresRenewalAfter
   EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(client.x509));
 }
 
+TEST_F(ClientAuthorizationTest, ReinstallRequiresFreshProofAndNeverInheritsThePriorRecord) {
+  using enum nvhttp::tailnet_grant_result;
+  const auto host = crypto::gen_creds("Aurora Host", 2048);
+  const auto old_client = crypto::gen_creds("Before", 2048);
+  const auto new_client = crypto::gen_creds("After", 2048);
+  const auto other = crypto::gen_creds("Independent", 2048);
+  nvhttp::setup(host.pkey, host.x509);
+  ASSERT_EQ(grant_fixture(old_client, host, 1, 1), accepted);
+  const auto original = nvhttp::get_all_clients().at(0).at("uuid").get<std::string>();
+  // New mesh node, same certificate. No old device metadata is inherited.
+  ASSERT_EQ(grant_fixture(old_client, host, 2, 2), accepted);
+  ASSERT_EQ(nvhttp::get_all_clients().size(), 1);
+  EXPECT_TRUE(nvhttp::get_cert_by_uuid(original).empty());
+  ASSERT_EQ(grant_fixture(new_client, host, 2, 3), accepted);
+  EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(old_client.x509));
+  EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(new_client.x509));
+  // Both values new: a separate client may connect alongside the first one.
+  ASSERT_EQ(grant_fixture(other, host, 3, 4), accepted);
+  EXPECT_EQ(nvhttp::get_all_clients().size(), 2);
+  EXPECT_EQ(grant_fixture(other, host, 2, 5), conflict);
+  EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(new_client.x509));
+  EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(other.x509));
+  nvhttp::test_support::reset_client_state();
+  nvhttp::test_support::reload_client_state();
+  EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(new_client.x509));
+  ASSERT_EQ(grant_fixture(new_client, host, 2, 6), accepted);
+  EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(old_client.x509));
+  EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(new_client.x509));
+}
+
+TEST_F(ClientAuthorizationTest, FailedReinstallWriteKeepsExistingBinding) {
+  using enum nvhttp::tailnet_grant_result;
+  const auto host = crypto::gen_creds("Aurora Host", 2048);
+  const auto client = crypto::gen_creds("Existing", 2048);
+  const auto replacement = crypto::gen_creds("Reinstalled", 2048);
+  nvhttp::setup(host.pkey, host.x509);
+  ASSERT_EQ(grant_fixture(client, host, 1, 1), accepted);
+  const auto original = nvhttp::get_all_clients().at(0).at("uuid").get<std::string>();
+  const auto path = config::nvhttp.file_state;
+  // The saved JSON file is a regular file and cannot be a parent directory.
+  config::nvhttp.file_state = (fs::path {path} / "unwritable.json").string();
+  EXPECT_EQ(grant_fixture(replacement, host, 1, 2), unavailable);
+  config::nvhttp.file_state = path;
+  EXPECT_EQ(nvhttp::get_cert_by_uuid(original), client.x509);
+  EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(client.x509));
+  EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(replacement.x509));
+  nvhttp::test_support::reset_client_state();
+  nvhttp::test_support::reload_client_state();
+  EXPECT_EQ(nvhttp::get_cert_by_uuid(original), client.x509);
+}
+
 TEST_F(ClientAuthorizationTest, TailnetGrantCannotResurrectDisabledOrUnpairedDevice) {
   using enum nvhttp::tailnet_grant_result;
   const auto host = crypto::gen_creds("Aurora Host", 2048);
@@ -220,7 +271,10 @@ TEST_F(ClientAuthorizationTest, TailnetGrantCannotResurrectDisabledOrUnpairedDev
   ASSERT_EQ(grant_fixture(client, host, 1, 1), accepted);
   const auto id = nvhttp::get_all_clients().at(0).at("uuid").get<std::string>();
   ASSERT_TRUE(nvhttp::set_client_enabled(id, false));
+  const auto replacement = crypto::gen_creds("Replacement", 2048);
   EXPECT_EQ(grant_fixture(client, host, 1, 2), revoked);
+  EXPECT_EQ(grant_fixture(client, host, 2, 2), revoked);
+  EXPECT_EQ(grant_fixture(replacement, host, 1, 2), revoked);
   EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(client.x509));
 
   ASSERT_TRUE(nvhttp::set_client_enabled(id, true));
@@ -232,6 +286,8 @@ TEST_F(ClientAuthorizationTest, TailnetGrantCannotResurrectDisabledOrUnpairedDev
   nvhttp::test_support::reset_client_state();
   nvhttp::test_support::reload_client_state();
   EXPECT_EQ(grant_fixture(client, host, 1, 4), revoked);
+  EXPECT_EQ(grant_fixture(client, host, 2, 5), revoked);
+  EXPECT_EQ(grant_fixture(replacement, host, 1, 6), revoked);
   EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(client.x509));
 }
 #endif

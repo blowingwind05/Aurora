@@ -144,7 +144,7 @@ public enum AuroraTailnetGrant {
         guard let port = lease.localPort, port > 0, let endpoint = NWEndpoint.Port(rawValue: port) else {
             throw Failure.unavailable
         }
-        let connection = NWConnection(host: .ipv4(.loopback), port: endpoint, using: .tcp)
+        let connection = NWConnection(host: .ipv4(.loopback), port: endpoint, using: .auroraControl(tls: nil))
         let timeout = DispatchWorkItem { connection.cancel() }
         let queue = DispatchQueue(label: "io.github.blowingwind05.aurora.tailnet-grant")
         connection.start(queue: queue)

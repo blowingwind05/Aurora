@@ -605,6 +605,7 @@ public final class AuroraMobileStore: ObservableObject {
     }
 
     private func resetCompanions() {
+        if activeSheet == .deviceMore { closeSheet() }
         firstCoverTask?.cancel()
         firstCoverTask = nil
         lastGrant = nil
@@ -626,6 +627,34 @@ public final class AuroraMobileStore: ObservableObject {
         terminalLines = []
         filesTarget = nil
         remoteFiles = []
+    }
+
+    func offlineRemoval(for device: AuroraDevice) -> OfflineDeviceRemoval? {
+        guard currentView == .devices, activeSheet == .deviceMore, activeSession == nil,
+              switchingAccountId == nil, home.phase == .ready, let profile = confirmedHomeAccount,
+              selectedDeviceId == device.id, let target = coverTargets.first(where: { $0.id == device.id })
+        else { return nil }
+        return OfflineDeviceRemoval(device: device, binding: target.binding, profile: profile, epoch: companionEpoch)
+    }
+
+    func removeOfflineDevice(_ request: OfflineDeviceRemoval) {
+        guard let device = devices.first(where: { $0.id == request.deviceID }),
+              offlineRemoval(for: device) == request, !accountRefreshing, let profile = confirmedHomeAccount,
+              let removed = request.confirm(profile: profile, epoch: companionEpoch,
+                                            selectedID: selectedDeviceId, devices: devices) else { return }
+        // Invalidate in-flight LAN callbacks, mesh results and the polling
+        // batch before the next suspension can publish an older inventory.
+        stopDiscovery()
+        closeSheet()
+        let keys = Set(coverTargets.filter { removed.contains($0.id) }.map(\.key))
+        home.removeCards(keys, for: profile)
+        coverTargets.removeAll { removed.contains($0.id) }
+        previews = previews.filter { !keys.contains($0.key) }
+        missingCovers.subtract(keys)
+        companionLockStates = companionLockStates.filter { !removed.contains($0.key) }
+        devices.removeAll { removed.contains($0.id) }
+        selectedDeviceId = devices.first?.id ?? ""
+        restartCovers()
     }
 
     public func refreshDevices() {
@@ -736,9 +765,7 @@ public final class AuroraMobileStore: ObservableObject {
             }
             let roster = latest.peers ?? []
             let members = Set(roster.filter(\.isNode).map(\.id))
-            for host in mesh where host.device.online && members.contains(host.binding.peerID) {
-                inventory.known[host.binding.peerID] = host.binding
-            }
+            inventory.recordMesh(mesh, members: members)
             let revoked = Set(local.verified.filter { !members.contains($0.binding.peerID) }.map { $0.device.id })
             if !revoked.isEmpty {
                 let staged = home.liveLANKeys
@@ -809,24 +836,26 @@ public final class AuroraMobileStore: ObservableObject {
         var warmUntil = ContinuousClock.now.advanced(by: .seconds(8))
         var observedNetwork = networkRevision
         var observedProfile = activeAccount
+        var observedDiscovery = discoveryID
         while !Task.isCancelled {
-            if observedNetwork != networkRevision || observedProfile != activeAccount {
+            if observedNetwork != networkRevision || observedProfile != activeAccount || observedDiscovery != discoveryID {
                 observedNetwork = networkRevision
                 observedProfile = activeAccount
+                observedDiscovery = discoveryID
                 previous = nil
                 announcements = [:]
                 warmUntil = ContinuousClock.now.advanced(by: .seconds(8))
             }
             let warming = !devices.contains(where: { $0.online }) && ContinuousClock.now < warmUntil && activeSession == nil
             do { try await Task.sleep(for: .milliseconds(warming ? 400 : 3000)) } catch { return }
-            guard currentView == .devices, !devicesRefreshing, !accountRefreshing,
+            guard observedDiscovery == discoveryID, currentView == .devices, !devicesRefreshing, !accountRefreshing,
                   home.phase == .ready || home.phase == .discovering,
                   signedIn, let profile = activeAccount, activeSession == nil else { continue }
             let pollStart = MobileMediaRoute.uptimeMs
             let status = await Task.detached {
                 AuroraNativeBridge.shared.tailnetResult("account-status", id: 80, as: AccountStatus.self)
             }.value
-            guard !Task.isCancelled, activeAccount == profile, currentView == .devices,
+            guard !Task.isCancelled, observedDiscovery == discoveryID, activeAccount == profile, currentView == .devices,
                   !devicesRefreshing, !accountRefreshing else { continue }
             guard let status, status.activeId == profile.id, status.profiles.contains(profile),
                   status.state == .connected else {
@@ -852,10 +881,11 @@ public final class AuroraMobileStore: ObservableObject {
                 previous = peers
                 announcements = [:]
                 discover(profile, peers: peers)
+                observedDiscovery = discoveryID
                 continue
             }
             let current = await CompanionDiscovery.announcements(peers)
-            guard !Task.isCancelled, revision == networkRevision, currentView == .devices,
+            guard !Task.isCancelled, observedDiscovery == discoveryID, revision == networkRevision, currentView == .devices,
                   home.phase == .ready || home.phase == .discovering,
                   activeSession == nil, activeAccount == profile, !devicesRefreshing, !accountRefreshing else { continue }
             // Wallpaper changes alone must not issue fresh grants or probe capabilities.
@@ -868,6 +898,7 @@ public final class AuroraMobileStore: ObservableObject {
                 previous = peers
                 announcements = routing
                 discover(profile, peers: peers, replies: current)
+                observedDiscovery = discoveryID
             } else if confirmedHomeAccount == profile {
                 var changed = false
                 for index in coverTargets.indices {

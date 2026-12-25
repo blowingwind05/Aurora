@@ -2,6 +2,7 @@
 package io.github.blowingwind05.aurora.protocol
 
 import io.github.blowingwind05.aurora.diagnostics.TraceLog
+import io.github.blowingwind05.aurora.network.DirectSockets
 import java.net.URI
 import java.net.Proxy
 import java.io.IOException
@@ -40,6 +41,7 @@ internal class SessionSafetyTransport(
             val url = URI("https", null, host, port, "/${SafetyWire.PATH}", query, null).toURL()
             val started = AtomicBoolean()
             val client = OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
+                .apply { DirectSockets.configure(this, host) }
                 .sslSocketFactory(tls.context.socketFactory, tls.trust)
                 .hostnameVerifier { _, session -> session.peerCertificates.firstOrNull()?.let {
                     MessageDigest.isEqual(MessageDigest.getInstance("SHA-256").digest(it.encoded),
@@ -88,7 +90,7 @@ internal class SessionSafetyTransport(
         require(!query.endsWith("&action=sas"))
         try {
             val url = URI("https", null, host, port, "/${SafetyWire.PATH}", query, null).toURL()
-            val connection = url.openConnection() as HttpsURLConnection
+            val connection = DirectSockets.open(url) as HttpsURLConnection
             try {
                 connection.sslSocketFactory = tls.context.socketFactory
                 // LAN addresses and loopback relays aren't DNS names on the host certificate.

@@ -514,6 +514,9 @@
           <button class="setting-row" type="button" data-power="锁屏"><i class="icon lock" aria-hidden="true"></i><span>锁屏</span></button>
           <button class="setting-row" type="button" data-power="重启"><i class="icon rotate-ccw" aria-hidden="true"></i><span>重启</span></button>
           <button class="setting-row" type="button" data-power="关机"><i class="icon power" aria-hidden="true"></i><span>关机</span></button>
+          <div class="device-remove-row" hidden>
+            <button class="setting-row destructive" type="button" data-open="device-remove"><svg aria-hidden="true" class="device-menu-icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M10 11v6" /> <path d="M14 11v6" /> <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /> <path d="M3 6h18" /> <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /> </svg><span>移除设备</span></button>
+          </div>
         </section>
 
         <!-- In-place Drill-down: Copy IP Addresses (LAN / Tailscale / Public IPv6) -->
@@ -543,6 +546,12 @@
             <button class="destructive" type="button" data-clear-unlock>清除密码</button>
             <button class="primary" type="button" data-save-unlock disabled>保存</button>
           </div>
+        </section>
+
+        <section data-sheet-panel="device-remove" hidden>
+          <p class="sheet-note">这台电脑再次上线时，会自动回到设备列表。</p>
+          <a class="device-management-link" href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">前往 Tailscale 管理设备<i class="icon external" aria-hidden="true"></i></a>
+          <div class="sheet-actions"><button class="secondary" type="button" data-cancel>取消</button><button class="danger" type="button" data-remove-confirm>移除</button></div>
         </section>
 
         <section data-sheet-panel="device-power" hidden>

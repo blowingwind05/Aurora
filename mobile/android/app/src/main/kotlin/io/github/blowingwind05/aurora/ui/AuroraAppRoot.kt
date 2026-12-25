@@ -397,6 +397,7 @@ fun AuroraAppRoot(
             onCopyAddress = copyAddress,
             onRequestPower = vm::requestPowerConfirmation,
             onConfirmPower = vm::confirmPowerAction,
+            onConfirmRemoval = vm::confirmDeviceRemoval,
             onSelectDraftWallpaper = vm::selectDraftWallpaper,
             onImportWallpaper = vm::importCustomWallpapers,
             onRemovePicture = vm::removePicture,

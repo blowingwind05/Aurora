@@ -2,6 +2,7 @@
 package io.github.blowingwind05.aurora.protocol
 
 import io.github.blowingwind05.aurora.core.AuroraNative
+import io.github.blowingwind05.aurora.network.DirectSockets
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -58,6 +59,7 @@ internal suspend fun <T : Any> scanLanReplies(
             val hits = linkedMapOf<String, T>()
             try {
                 DatagramSocket(0, probe.local).use { socket ->
+                    DirectSockets.bindProbe(socket, probe.local, probe.target)
                     socket.broadcast = true
                     socket.send(DatagramPacket(request, request.size, probe.target, AuroraNative.PRESENCE_PORT))
                     val start = System.nanoTime()

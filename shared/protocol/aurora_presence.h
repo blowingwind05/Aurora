@@ -62,6 +62,12 @@ int32_t aurora_presence_identity(int32_t first, int32_t alternate, int32_t saved
 size_t aurora_presence_merge(const aurora_presence_candidate *items, size_t count,
                              bool unique_hosts, aurora_presence_row *rows);
 
+/* Single-account catalog, including all aliases. Return indices to forget,
+ * or zero for stale, online, or unidentified targets. Caller provides count
+ * slots and must discard results when the account or scan changes. */
+size_t aurora_presence_forget(const aurora_presence_candidate *items, size_t count,
+                              size_t selected, int32_t *indices);
+
 #define AURORA_SERVERINFO_MAX_BYTES 32768
 
 /* XML adapters supply writable, NUL-terminated values in field-name order.

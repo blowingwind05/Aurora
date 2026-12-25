@@ -1,5 +1,9 @@
 #include "Limelight-internal.h"
 
+#ifdef AURORA_ANDROID_STREAM_BIND
+extern void aurora_android_bind_stream_socket(int fd, int family);
+#endif
+
 #define TEST_PORT_TIMEOUT_SEC 3
 
 #define RCV_BUFFER_SIZE_MIN  32767
@@ -431,6 +435,10 @@ SOCKET createSocket(int addressFamily, int socketType, int protocol, bool nonBlo
         Limelog("socket() failed: %d\n", (int)LastSocketError());
         return INVALID_SOCKET;
     }
+
+#ifdef AURORA_ANDROID_STREAM_BIND
+    aurora_android_bind_stream_socket(s, addressFamily);
+#endif
 
 #ifdef LC_DARWIN
     {

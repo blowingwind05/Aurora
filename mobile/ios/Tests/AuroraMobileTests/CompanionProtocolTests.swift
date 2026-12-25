@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import CryptoKit
 import Foundation
+import Network
 import Security
 import XCTest
 import ImageIO
@@ -273,6 +274,22 @@ final class CompanionProtocolTests: XCTestCase {
                 Data(xml.utf8), host: "100.64.0.2", expectedUUID: hostID, rtt: 1))
             XCTAssertEqual(Action.resolve(currentGame: info.currentGame, appID: desktop.id), expected)
         }
+    }
+
+    func testControlPrefersDirectWithoutSelectingAnInterface() {
+        let pairing = NWParameters.auroraControl(tls: nil)
+        let companion = NWParameters.auroraControl(tls: NWProtocolTLS.Options())
+        let defaults = NWParameters.tcp
+        for parameters in [pairing, companion] {
+            XCTAssertTrue(parameters.preferNoProxies)
+            XCTAssertNil(parameters.requiredInterface)
+            XCTAssertEqual(parameters.requiredInterfaceType, defaults.requiredInterfaceType)
+            XCTAssertEqual(parameters.prohibitedInterfaceTypes, defaults.prohibitedInterfaceTypes)
+            XCTAssertEqual(parameters.multipathServiceType, defaults.multipathServiceType)
+        }
+        XCTAssertTrue(pairing.defaultProtocolStack.applicationProtocols.isEmpty)
+        XCTAssertEqual(companion.defaultProtocolStack.applicationProtocols.count, 1)
+        XCTAssertEqual(AuroraProtocolService.pinnedConfiguration(4).connectionProxyDictionary?.count, 0)
     }
 
     func testStrictLeafDigestAndLiteralEndpoint() throws {

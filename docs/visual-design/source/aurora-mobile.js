@@ -268,8 +268,13 @@ function showSheet(name) {
   const isSub = name === 'device-copy-ip' || (name === 'device-unlock' && app.dataset.view !== 'stream');
   sheetBack.hidden = !isSub;
 
+  if (name === 'device-remove') {
+    if (device.online) return;
+    title = '要移除「' + device.name + '」吗？';
+  }
   if (name === 'device-more') {
     title = device.name;
+    sheet.querySelector('.device-remove-row').hidden = device.online;
     const count = [device.lan, device.tailscale, device.ipv6].filter(Boolean).length;
     sheet.querySelector('[data-ip-count]').textContent = count + ' 个';
     sheet.querySelector('[data-unlock-state]').textContent = device.hasUnlock ? '已保存' : '未设置';
@@ -316,7 +321,8 @@ function showSheet(name) {
       heading.focus({preventScroll:true});
     }
   }
-  if (name === 'device-power') sheet.querySelector('[data-sheet-panel="device-power"] [data-cancel]').focus();
+  if (name === 'device-power' || name === 'device-remove')
+    sheet.querySelector('[data-sheet-panel="' + name + '"] [data-cancel]').focus();
 }
 
 // A modal dialog lives in the browser top layer, outside the device's clipping box.
@@ -1086,6 +1092,12 @@ sheet.querySelector('[data-clear-unlock]').addEventListener('click', () => {
   closeSheet();
   message('已清除密码并关闭自动解锁');
 });
+sheet.querySelector('[data-remove-confirm]').addEventListener('click', () => {
+  const opener = app.querySelector('[data-open="device-more"][data-device="' + selectedDevice + '"]');
+  closeSheet();
+  if (opener && !devices[selectedDevice].online) opener.closest('.device-card').hidden = true;
+  app.querySelector('[data-refresh]').focus({preventScroll:true});
+});
 sheet.querySelectorAll('[data-power]').forEach(button => button.addEventListener('click', () => {
   powerAction = button.dataset.power; showSheet('device-power');
 }));
@@ -1338,7 +1350,12 @@ function applyHash() {
   if (mode === '游戏键位' || mode === '虚拟手柄') setVirtualControls(mode);
   else if (mode) setStreamInputMode(mode);
   if (params.has('controls')) setVirtualControls(params.get('controls'));
-  if (params.get('sheet') && sheetPanels.some(panel => panel.dataset.sheetPanel === params.get('sheet'))) showSheet(params.get('sheet'));
+  if (params.get('sheet') === 'device-more' || params.get('sheet') === 'device-remove')
+    selectedDevice = params.get('device') === 'living' ? 'living' : 'study';
+  if (params.get('sheet') && sheetPanels.some(panel => panel.dataset.sheetPanel === params.get('sheet'))) {
+    showSheet(params.get('sheet'));
+    if (selectedDevice === 'living') document.activeElement?.blur();
+  }
 }
 applyHash();
 window.addEventListener('hashchange', applyHash);

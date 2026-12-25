@@ -3,6 +3,7 @@ package io.github.blowingwind05.aurora.protocol
 
 import io.github.blowingwind05.aurora.core.AuroraNative
 import io.github.blowingwind05.aurora.diagnostics.TraceLog
+import io.github.blowingwind05.aurora.network.DirectSockets
 import java.io.IOException
 import java.net.Proxy
 import java.net.URL
@@ -41,6 +42,7 @@ class LaunchTls internal constructor(
         require(bound === identity && pin.equals(expected, true) && !mismatch && url.protocol == "https")
         val request = Request.Builder().url(url).header("Accept-Encoding", "identity").build()
         val call = client.newBuilder()
+            .apply { DirectSockets.configure(this, url.host) }
             .connectTimeout(minOf(timeout, 5000).toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
             .callTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)

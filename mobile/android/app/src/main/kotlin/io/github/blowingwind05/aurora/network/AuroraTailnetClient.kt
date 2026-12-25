@@ -3,7 +3,6 @@ package io.github.blowingwind05.aurora.network
 
 import android.content.Context
 import android.net.ConnectivityManager
-import android.net.LinkProperties
 import android.net.Network
 import android.os.Build
 import android.util.Log
@@ -16,7 +15,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.coroutines.launch
@@ -39,7 +37,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
-import java.net.Inet4Address
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicLong
 
@@ -72,7 +69,10 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
         withTimeoutOrNull(timeoutMs) { routeChanges.receive(); true } ?: false
 
     private var lastNetworkSnapshot: JsonObject? = null
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val networkUpdates = Channel<Unit>(Channel.CONFLATED)
+    private val watch = AndroidNetworkWatch { networkUpdates.trySend(Unit) }
+    private var lastDecision: DirectDecision? = null
+    private val udpEgress = UdpEgressLog()
 
     @Serializable
     data class PeerNode(
@@ -183,8 +183,7 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
             val parsed = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
             val ok = parsed?.get("ok")?.jsonPrimitive?.booleanOrNull == true
             if (!ok) {
-                val err = parsed?.get("error")?.jsonPrimitive?.contentOrNull ?: raw.ifBlank { "未知初始化错误" }
-                logWarn("tailnetInit failed: $err")
+                logWarn("tailnetInit failed")
                 return@withLock false
             }
             TraceLog.event("network", "initialized")
@@ -203,38 +202,15 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
     }
 
     private fun registerAndroidNetworkCallback() {
-        val ctx = appContext
-        if (networkCallback != null) return
-        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        fun callback() = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                netScope.launch { pushAndroidNetworkSnapshot() }
-            }
-
-            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                netScope.launch { pushAndroidNetworkSnapshot() }
-            }
-
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                netScope.launch { pushAndroidNetworkSnapshot() }
-            }
-
-            override fun onLost(network: Network) {
-                netScope.launch { pushAndroidNetworkSnapshot() }
+        val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return
+        netScope.launch {
+            for (event in networkUpdates) {
+                runCatching { pushAndroidNetworkSnapshot() }.onFailure {
+                    TraceLog.fault("network", "snapshot_failed", it)
+                }
             }
         }
-        runCatching {
-            val cb = callback()
-            cm.registerDefaultNetworkCallback(cb)
-            networkCallback = cb
-            // The default can remain a VPN while its physical links change.
-            cm.registerNetworkCallback(NetworkRequest.Builder()
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                .build(), callback())
-        }.onFailure {
-            logWarn("registerDefaultNetworkCallback failed: ${it.message}")
-        }
+        runCatching { watch.register(cm) }.onFailure { TraceLog.fault("network", "watch_failed", it) }
     }
 
     @Suppress("DEPRECATION")
@@ -246,24 +222,22 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
             ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         }.getOrNull() ?: return
 
+        val access = watch.access()
         val activeNetwork = runCatching { cm.activeNetwork }.getOrNull()
+        val activeCaps = activeNetwork?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
+        val vpn = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
         val activeLp = activeNetwork?.let { runCatching { cm.getLinkProperties(it) }.getOrNull() }
         val defaultIf = activeLp?.interfaceName.orEmpty()
-        val defaultGateway = activeLp?.routes
-            ?.firstOrNull { route ->
-                route.isDefaultRoute && route.gateway is Inet4Address && route.gateway?.isAnyLocalAddress == false
-            }
-            ?.gateway
-            ?.hostAddress
-            .orEmpty()
+        val defaultGateway = activeLp?.gatewayV4().orEmpty()
 
         val networks = LinkedHashSet<Network>().apply {
             if (activeNetwork != null) add(activeNetwork)
             runCatching { cm.allNetworks }.getOrNull()?.forEach { add(it) }
+            addAll(access.physical)
         }
 
         // A cellular default alone does not rule out a concurrent local Wi-Fi link.
-        cellularOnly = activeNetwork != null && runCatching {
+        val systemCellular = activeNetwork != null && runCatching {
             networks.all { net ->
                 val caps = cm.getNetworkCapabilities(net) ?: return@all false
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
@@ -274,10 +248,19 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
         }.getOrDefault(false)
 
         val byName = LinkedHashMap<String, Pair<Int, MutableList<String>>>()
+        val physical = mutableMapOf<DirectLink, Network>()
+        var hasLan = false
         for (net in networks) {
             val lp = runCatching { cm.getLinkProperties(net) }.getOrNull() ?: continue
             val name = lp.interfaceName?.trim().orEmpty()
             if (name.isEmpty()) continue
+            if (vpn && net != activeNetwork && net in access.physical) {
+                val caps = runCatching { cm.getNetworkCapabilities(net) }.getOrNull()
+                if (caps != null) {
+                    if (caps.hasLan(lp)) hasLan = true
+                    net.physicalLink(caps, lp)?.let { physical[it] = net }
+                }
+            }
             val mtu = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && lp.mtu > 0) lp.mtu else 1500
             val addrs = byName.getOrPut(name) { mtu to mutableListOf() }.second
             for (la in lp.linkAddresses) {
@@ -320,12 +303,26 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
             }
         }
 
+        val direct = selectDirectNetwork(vpn, activeNetwork != null && activeNetwork == access.default,
+            activeCaps?.physicalTransports().orEmpty(), access.best?.networkHandle, physical.keys.toList()) {
+            physical.getValue(it).canBindDirect(it)
+        }
+        if (!watch.publish(access, physical[direct.link], direct.link)) return
+        val wasCellular = cellularOnly
+        cellularOnly = cellularDiscovery(systemCellular, direct.link, hasLan)
+        if (lastDecision != direct.decision || lastNetworkSnapshot == null ||
+            lastNetworkSnapshot?.get("directNetworkHandle")?.jsonPrimitive?.longOrNull != (direct.link?.handle ?: 0L)) {
+            TraceLog.event("network", "direct", "decision" to direct.decision, "type" to direct.link?.transport,
+                "candidates" to physical.size, "v6" to direct.link?.publicV6)
+            lastDecision = direct.decision
+        }
         val snapshot = buildJsonObject {
             put("defaultInterface", defaultIf)
             put("defaultGateway", defaultGateway)
             put("interfaces", interfacesJson)
+            direct.writeTo(this)
         }
-        if ((snapshot != lastNetworkSnapshot || activeNetwork != lastDefaultNetwork) &&
+        if ((snapshot != lastNetworkSnapshot || activeNetwork != lastDefaultNetwork || cellularOnly != wasCellular) &&
             rpc("update-network", snapshot) != null) {
             if (lastNetworkSnapshot != null) {
                 networkRevision++
@@ -342,6 +339,9 @@ class AuroraTailnetClient private constructor(private val appContext: Context) {
         if (!ensureInitialized()) return@withContext null
         rpc("account-status", buildJsonObject {})?.let { raw ->
             val status = json.decodeFromJsonElement<TailnetStatusSnapshot>(raw)
+            udpEgress.change(raw.jsonObject["udpEgress"])?.let {
+                TraceLog.event("network", "tsnet_udp", "binding" to it)
+            }
             val events = raw.jsonObject["pathEvents"] as? kotlinx.serialization.json.JsonArray
             events?.forEach {
                 val event = it.jsonObject

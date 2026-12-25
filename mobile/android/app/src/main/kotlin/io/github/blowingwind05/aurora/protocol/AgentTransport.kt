@@ -4,6 +4,7 @@ package io.github.blowingwind05.aurora.protocol
 import io.github.blowingwind05.aurora.core.AuroraNative
 import io.github.blowingwind05.aurora.core.MAX_PNG
 import io.github.blowingwind05.aurora.core.clipId
+import io.github.blowingwind05.aurora.network.DirectSockets
 import java.io.DataInputStream
 import java.io.IOException
 import java.net.Proxy
@@ -29,6 +30,7 @@ internal class AgentTransport(
         // A fresh context and no pooling: every connection must perform client auth.
         val tls = AuroraProtocolClient.pinnedTls(identity, pin)
         return base.newBuilder()
+            .apply { DirectSockets.configure(this, origin.host) }
             .sslSocketFactory(tls.context.socketFactory, tls.trust)
             .hostnameVerifier { _, session ->
                 try {

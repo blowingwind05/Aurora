@@ -22,6 +22,8 @@ struct HomeSheet: View {
     let addAccount: () -> Void
     @State private var addressesOpen = false
     @State private var unlockOpen = false
+    @State private var removal: OfflineDeviceRemoval?
+    @FocusState private var cancelFocused: Bool
 
     // A refresh can remove the original selection. Never act on the first other device.
     private var device: AuroraDevice? {
@@ -32,6 +34,7 @@ struct HomeSheet: View {
     private var title: String {
         switch kind {
         case .deviceMore:
+            if let removal { return "要移除「\(removal.name)」吗？" }
             if addressesOpen { return "复制 IP 地址" }
             if unlockOpen { return "自动解锁" }
             return device?.name ?? "设备不可用"
@@ -49,9 +52,18 @@ struct HomeSheet: View {
     var body: some View {
         CenteredDialog(title: title, back: backAction,
                        passwordLayout: unlockOpen || kind == .unlockPassword,
+                       focusClose: removal == nil,
                        dismiss: store.closeSheet) {
             sheetContent
         }
+        .onChange(of: removalTarget) { current in
+            if let removal, current != removal { store.closeSheet() }
+        }
+    }
+
+    private var removalTarget: OfflineDeviceRemoval? {
+        guard kind == .deviceMore, let device else { return nil }
+        return store.offlineRemoval(for: device)
     }
 
     private var backAction: (() -> Void)? {
@@ -128,6 +140,27 @@ struct HomeSheet: View {
             } else {
                 note("设备离线或不支持此电源操作。")
             }
+        } else if let removal {
+            Text("这台电脑再次上线时，会自动回到设备列表。")
+                .font(.system(size: 14)).foregroundStyle(AuroraPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 8).padding(.top, 4)
+            Button {
+                onOpenURL("https://login.tailscale.com/admin/machines")
+            } label: {
+                HStack(spacing: 3) {
+                    Text("前往 Tailscale 管理设备")
+                    HomeIcon.external.image(14).rotationEffect(.degrees(-45))
+                }
+                .font(.system(size: 14)).foregroundStyle(AuroraPalette.blue)
+                .padding(.horizontal, 8).frame(minHeight: 36).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isLink)
+            actions {
+                DangerModalButton(title: "移除") { store.removeOfflineDevice(removal) }
+                    .disabled(store.accountRefreshing || removalTarget != removal)
+            }
         } else if unlockOpen {
             if let key = store.unlockSecretKey(for: target) {
                 UnlockPasswordEditor(store: store, device: target, key: key, done: returnToTools)
@@ -183,6 +216,21 @@ struct HomeSheet: View {
             if target.online && !target.supportsPower {
                 note("此设备未提供电源控制。")
             }
+            if let request = removalTarget {
+                Rectangle().fill(AuroraPalette.line).frame(height: 1).padding(.vertical, 4)
+                Button {
+                    removal = request
+                } label: {
+                    HStack(spacing: 9) {
+                        StreamIcon(.trash, size: 18)
+                        Text("移除设备").font(.system(size: 14))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(AuroraPalette.destructiveText)
+                    .padding(.horizontal, 8).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 
@@ -203,6 +251,8 @@ struct HomeSheet: View {
         HStack(spacing: 8) {
             Spacer(minLength: 0)
             SecondaryModalButton(title: cancel, action: store.closeSheet)
+                .focused($cancelFocused)
+                .onAppear { if removal != nil { cancelFocused = true } }
             confirm()
         }
         .padding(8)

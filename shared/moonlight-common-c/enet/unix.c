@@ -368,6 +368,11 @@ enet_socket_create (int af, ENetSocketType type)
         return sock;
     }
 
+#ifdef AURORA_ANDROID_STREAM_BIND
+    extern void aurora_android_bind_stream_socket(int fd, int family);
+    aurora_android_bind_stream_socket(sock, af);
+#endif
+
 #ifdef IPV6_V6ONLY
     if (af == AF_INET6) {
         int off = 0;

@@ -190,21 +190,38 @@ void catalog()
     auto lower = peer("lower", "alpha", QHostAddress("100.64.4.3"));
     auto zulu = peer("zulu", "Zulu", QHostAddress("100.64.4.4"));
     auto early = peer("early", "aardvark", QHostAddress("100.64.4.5"));
-    const TailnetSnapshot ordered{{host(zulu.address, "online")}, {presence(StudioId, alphabet.address),
-        presence(StudioId, lower.address)}, {{early.id, OtherId}, {lower.id, OtherId},
-        {alphabet.id, OtherId}, {zulu.id, OtherId}}};
+    const auto alphaId = QUuid::createUuid();
+    const TailnetSnapshot ordered{{host(zulu.address, "online")}, {presence(alphaId, alphabet.address),
+        presence(StudioId, lower.address)}, {{early.id, OtherId}, {lower.id, StudioId},
+        {alphabet.id, alphaId}, {zulu.id, QUuid::createUuid()}}};
     devices = merge({early, lower, alphabet, zulu}, nullptr, &ordered, English);
     CHECK(devices.size() == 4);
     CHECK(devices[0].id == zulu.id && devices[1].id == lower.id && devices[2].id == alphabet.id);
     CHECK(devices[3].id == early.id && !devices[3].online);
 
-    // Two peers can remember the same presence UUID. One LAN reply belongs
-    // to the first matching peer only, even when both mesh peers report online.
+    // Both entries can remember the same desktop after a Tailscale re-login.
     const TailnetSnapshot aliases{{}, {}, {{lower.id, StudioId}, {alphabet.id, StudioId}}};
     const LanSnapshot sharedLan{{}, {localHost}, {presence(StudioId, Near)}};
     devices = merge({lower, alphabet}, &sharedLan, &aliases, English);
-    CHECK(devices.size() == 2 && devices[0].id == lower.id && devices[0].lan);
-    CHECK(devices[1].id == alphabet.id && !devices[1].online && !devices[1].lan);
+    CHECK(devices.size() == 1 && devices[0].id == lower.id && devices[0].lan);
+    lower.online = false;
+    const TailnetSnapshot current{{host(alphabet.address, "host-a")},
+        {presence(StudioId, alphabet.address)}, aliases.known};
+    for (auto roster : {QList<Device>{lower, alphabet}, QList<Device>{alphabet, lower}}) {
+        devices = merge(roster, &sharedLan, &current, English);
+        CHECK(devices.size() == 1 && devices[0].id == alphabet.id);
+        CHECK(devices[0].address == alphabet.address && devices[0].online);
+        CHECK(devices[0].lan && devices[0].tailnet && devices[0].canConnect());
+        devices = merge(roster, nullptr, &aliases, English);
+        CHECK(devices.size() == 1 && devices[0].id == alphabet.id && !devices[0].online);
+    }
+    lower.online = true;
+    TailnetSnapshot clones = current;
+    clones.devices.append(presence(StudioId, lower.address));
+    clones.hosts.append(host(lower.address, "HOST-B"));
+    devices = merge({lower, alphabet}, &sharedLan, &clones, English);
+    CHECK(devices.size() == 2 && devices[0].tailnet && devices[1].tailnet);
+    CHECK(bool(devices[0].lan) != bool(devices[1].lan));
 }
 
 void trust()

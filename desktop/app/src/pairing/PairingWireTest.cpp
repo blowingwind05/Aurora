@@ -1,10 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "PairingWire.h"
+#include "../platform/DirectNetwork.h"
 
 using namespace Aurora::Pairing;
 
 int main()
 {
+    using Link = QNetworkInterface;
+    using Aurora::DirectNetwork::linkPriority;
+    using Aurora::DirectNetwork::Priority;
+    const auto up = Link::IsUp | Link::IsRunning | Link::CanBroadcast;
+    if (linkPriority(Link::Ethernet, up, true) != Priority::Preferred ||
+        linkPriority(Link::Wifi, up, true) != Priority::Preferred ||
+        linkPriority(Link::Ethernet, up, false) != Priority::Fallback ||
+        linkPriority(Link::Virtual, up, false) != Priority::Excluded ||
+        linkPriority(Link::Ppp, up, false) != Priority::Excluded ||
+        linkPriority(Link::Ethernet, up | Link::IsPointToPoint, true) != Priority::Excluded ||
+        linkPriority(Link::Wifi, up | Link::IsLoopBack, true) != Priority::Excluded ||
+        linkPriority(Link::Wifi, Link::IsUp, true) != Priority::Excluded)
+        return 11;
+#ifdef Q_OS_MACOS
+    if (linkPriority(Link::Unknown, up, false) != Priority::Fallback) return 11;
+#else
+    if (linkPriority(Link::Unknown, up, false) != Priority::Excluded) return 11;
+#endif
+    QNetworkAddressEntry local;
+    local.setIp(QHostAddress("192.168.2.3"));
+    if (!Aurora::DirectNetwork::current(local) || !Aurora::DirectNetwork::lanAddress(local.ip()) ||
+        Aurora::DirectNetwork::lanAddress(QHostAddress("198.18.0.1")) ||
+        Aurora::DirectNetwork::lanAddress(QHostAddress("100.64.1.1"))) return 12;
+    local.setAddressLifetime(QDeadlineTimer(0), QDeadlineTimer(0));
+    if (Aurora::DirectNetwork::current(local)) return 12;
+
     const auto key = QByteArray::fromHex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
     const auto challenge = QByteArray::fromHex("1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100");
     if (requestFrame() != "AURORA/PAIR/1\n" || dialProof(key, challenge).toHex() !=
@@ -47,7 +74,8 @@ int main()
     auto scoped = global;
     scoped.setScopeId("7");
     const QList<QHostAddress> nonGlobal{QHostAddress::LocalHostIPv6, QHostAddress("fe80::1"),
-        QHostAddress("fd7a:115c:a1e0::21"), QHostAddress("192.0.2.10"), scoped};
+        QHostAddress("fd7a:115c:a1e0::21"), QHostAddress("192.0.2.10"), scoped,
+        QHostAddress("fdfe:dcba:9876::1"), QHostAddress("2001:2::7")};
     if (!globalIpv6(global))
         return 6;
     for (const auto &address : nonGlobal)
@@ -68,6 +96,13 @@ int main()
         modern->grantInstance != instance || instance == clientGrantInstance(QStringLiteral("new-launch")) ||
         routes->supportsClientGrant || !routes->grantInstance.isEmpty())
         return 9;
+    // An older peer may offer a benchmark address. Keep the valid address
+    // and grant extension, without treating the first slot as a public route.
+    auto legacy = hostRoutesFrame(key, {QHostAddress("2001:2:1::1"), global}, true, instance);
+    legacy[HostIdentityFrameSize + 1 + 5] = 0;
+    const auto filtered = parseHostRoutesFrame(legacy);
+    if (!filtered || filtered->publicIpv6 != QList<QHostAddress>{global} || filtered->grantInstance != instance)
+        return 13;
     const auto threeRoutes = parseHostRoutesFrame(hostRoutesFrame(key, {global, QHostAddress("2001:db8::2"),
         QHostAddress("2001:db8::3")}, true, instance));
     if (!threeRoutes || !threeRoutes->supportsClientGrant || threeRoutes->publicIpv6.size() != 3 ||

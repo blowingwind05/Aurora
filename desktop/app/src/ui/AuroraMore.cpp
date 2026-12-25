@@ -32,6 +32,7 @@ const auto repository = QStringLiteral("https://github.com/blowingwind05/Aurora"
 const QHash<QString, QUrl> &projectLinks()
 {
     static const QHash<QString, QUrl> links{
+        {QStringLiteral("manage-tailnet-devices"), QUrl(QStringLiteral("https://login.tailscale.com/admin/machines"))},
         {QStringLiteral("source"), QUrl(repository)},
         {QStringLiteral("help"), QUrl(repository + QStringLiteral("#开始使用"))},
         {QStringLiteral("mail"), QUrl(QStringLiteral("mailto:") + feedbackEmail)},

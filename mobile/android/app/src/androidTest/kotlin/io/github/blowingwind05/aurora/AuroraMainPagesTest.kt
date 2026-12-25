@@ -39,6 +39,11 @@ import androidx.compose.ui.unit.dp
 import io.github.blowingwind05.aurora.model.AccountProfile
 import io.github.blowingwind05.aurora.model.AuroraDevice
 import io.github.blowingwind05.aurora.model.AuroraUiState
+import io.github.blowingwind05.aurora.model.HomePreview
+import io.github.blowingwind05.aurora.model.StartupDisplay
+import io.github.blowingwind05.aurora.model.displayHash
+import io.github.blowingwind05.aurora.viewmodel.DeviceRemoval
+import io.github.blowingwind05.aurora.viewmodel.accountBinding
 import io.github.blowingwind05.aurora.model.PortForwardRuleItem
 import io.github.blowingwind05.aurora.ui.screens.MorePage
 import io.github.blowingwind05.aurora.model.SheetKind
@@ -236,7 +241,6 @@ class AuroraMainPagesTest {
         var copied: String? = null
         showTools(host.copy(online = false, macAddress = "02:00:00:00:00:01")) { copied = it }
         ui.onNodeWithText("远程开机").assertDoesNotExist()
-        ui.onNodeWithText("从列表移除").assertDoesNotExist()
         ui.onAllNodes(hasText("剪贴板", substring = true) or hasContentDescription("剪贴板", substring = true)).assertCountEquals(0)
         ui.onNodeWithText("重启").assertIsNotEnabled()
         ui.onNodeWithText("关机").assertIsNotEnabled()
@@ -250,6 +254,65 @@ class AuroraMainPagesTest {
         ui.onNodeWithText(host.tailscaleAddress!!).performClick()
         ui.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
         ui.runOnIdle { assertEquals(host.tailscaleAddress, copied) }
+    }
+
+    @Test
+    fun onlyOfflineToolsOfferLocalRemovalAndBrowserLinkIsIndependent() {
+        val account = AccountProfile("a", "甲", "one", "network", "")
+        val owner = displayHash(accountBinding(account)!!)
+        val device = host.copy(presenceUuid = "presence", tailnetPeerId = host.id)
+        val state = mutableStateOf(AuroraUiState(
+            signedIn = true, activeAccount = account, selectedDeviceId = device.id, devices = listOf(device),
+            startup = StartupDisplay(preview = HomePreview(owner, account.name, account.login, "", emptyList())),
+            activeSheet = SheetKind.DeviceMore,
+        ))
+        var url: String? = null
+        var removed: DeviceRemoval? = null
+        showTools(device, model = state, openUrl = { url = it }, remove = { removed = it }) {}
+        ui.onNodeWithText("移除设备").assertDoesNotExist()
+        ui.runOnIdle {
+            state.value = state.value.copy(devices = listOf(device.copy(online = false, canStream = false)))
+        }
+        val entry = ui.onNodeWithText("移除设备").performScrollTo()
+        val shutdown = ui.onNodeWithText("关机").assertIsNotEnabled()
+        assertEquals(true, entry.fetchSemanticsNode().boundsInRoot.top > shutdown.fetchSemanticsNode().boundsInRoot.bottom)
+        entry.performClick()
+        ui.onNodeWithText("要移除「工作站」吗？").assertIsDisplayed()
+        ui.onNodeWithText("这台电脑再次上线时，会自动回到设备列表。").assertIsDisplayed()
+        ui.onNodeWithText("前往 Tailscale 管理设备").performClick()
+        ui.runOnIdle {
+            assertEquals("https://login.tailscale.com/admin/machines", url)
+            assertNull(removed)
+        }
+        ui.onNodeWithText("取消").performClick()
+        ui.onNodeWithText("移除").assertDoesNotExist()
+        ui.runOnIdle {
+            assertNull(removed)
+            state.value = state.value.copy(activeSheet = SheetKind.DeviceMore)
+        }
+        ui.onNodeWithText("移除设备").performScrollTo().performClick()
+        ui.onNodeWithText("移除").performClick()
+        ui.runOnIdle {
+            assertEquals(device.id, removed?.id)
+            assertEquals(owner, removed?.owner)
+        }
+    }
+
+    @Test
+    fun removalDoesNotFollowADeviceBackOnline() {
+        val account = AccountProfile("a", "甲", "one", "network", "")
+        val owner = displayHash(accountBinding(account)!!)
+        val offline = host.copy(online = false, canStream = false, presenceUuid = "presence")
+        val state = mutableStateOf(AuroraUiState(
+            signedIn = true, activeAccount = account, selectedDeviceId = offline.id, devices = listOf(offline),
+            startup = StartupDisplay(preview = HomePreview(owner, account.name, account.login, "", emptyList())),
+            activeSheet = SheetKind.DeviceMore,
+        ))
+        showTools(offline, model = state) {}
+        ui.onNodeWithText("移除设备").performScrollTo().performClick()
+        ui.onNodeWithText("移除").assertExists()
+        ui.runOnIdle { state.value = state.value.copy(devices = listOf(host)) }
+        ui.onNodeWithText("移除").assertDoesNotExist()
     }
 
     @Test
@@ -550,6 +613,8 @@ class AuroraMainPagesTest {
         model: androidx.compose.runtime.MutableState<AuroraUiState> = mutableStateOf(AuroraUiState(
             devices = listOf(device), selectedDeviceId = selectedId, activeSheet = SheetKind.DeviceMore,
         )),
+        openUrl: (String) -> Unit = {},
+        remove: (DeviceRemoval) -> Unit = { error("unexpected device removal") },
         onCopy: (String) -> Unit,
     ) {
         var state by model
@@ -560,9 +625,9 @@ class AuroraMainPagesTest {
                     selectedDeviceId = id ?: state.selectedDeviceId) },
                 onNavigateTool = { _, _ -> }, onCopyAddress = onCopy,
                 onRequestPower = { state = state.copy(activeSheet = SheetKind.DevicePower, pendingPowerAction = it) },
-                onConfirmPower = {}, onSelectDraftWallpaper = {},
+                onConfirmPower = {}, onConfirmRemoval = remove, onSelectDraftWallpaper = {},
                 onImportWallpaper = {}, onRemovePicture = {}, onSaveWallpaper = {},
-                onConfirmDisconnect = {}, onConfirmAddAccount = {}, onConfirmLogout = {}, onOpenExternalUrl = {},
+                onConfirmDisconnect = {}, onConfirmAddAccount = {}, onConfirmLogout = {}, onOpenExternalUrl = openUrl,
             )
         }
     }

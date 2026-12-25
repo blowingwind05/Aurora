@@ -565,6 +565,24 @@ static void test_presence_catalog(void) {
     assert(rows[5].primary == 10 && rows[5].online && !rows[5].can_stream);
     assert(aurora_presence_merge(items, 11, true, rows) == 5);
     assert(rows[1].primary == 1 && rows[1].mesh == 4);
+
+    aurora_presence_candidate catalog[] = {
+        {1, 4, true, false, false}, {1, 0, true, false, false},
+        {2, 4, true, false, false}, {1, 5, true, true, true},
+        {0, 0, true, false, false}, {0, 7, true, false, false}
+    };
+    int32_t indices[6];
+    assert(aurora_presence_forget(catalog, 6, 0, indices) == 3);
+    assert(indices[0] == 0 && indices[1] == 1 && indices[2] == 2);
+    assert(!aurora_presence_forget(catalog, 6, 3, indices));
+    assert(!aurora_presence_forget(catalog, 6, 4, indices));
+    assert(!aurora_presence_forget(catalog, 6, 6, indices));
+    assert(aurora_presence_forget(catalog, 6, 5, indices) == 1 && indices[0] == 5);
+    catalog[1].live = true;
+    assert(!aurora_presence_forget(catalog, 6, 0, indices));
+    catalog[1].live = false;
+    catalog[2].stream = true;
+    assert(!aurora_presence_forget(catalog, 6, 0, indices));
 }
 
 static void test_route_planning(void) {
@@ -920,6 +938,11 @@ static void test_network_classification(void) {
     assert(aurora_ipv4_kind(0x64646464) == AURORA_ADDRESS_TAILNET_RESERVED);
     assert(aurora_ipv4_kind(0x64656667) == AURORA_ADDRESS_TAILNET_RESERVED);
     assert(aurora_ipv4_kind(0x7f000001) == AURORA_ADDRESS_OTHER);
+    assert(aurora_ipv4_kind(0xc6120001) == AURORA_ADDRESS_OTHER);
+    assert(aurora_ipv4_kind(0xc613ffff) == AURORA_ADDRESS_OTHER);
+    assert(aurora_ipv4_kind(0xc6140001) == AURORA_ADDRESS_LAN_V4);
+    assert(!aurora_lan_broadcast(0xc6120001, 0xffff0000));
+    assert(!aurora_lan_contains(0xc6120001, 0xffff0000, 0xc6120002));
     uint8_t v6[16] = {0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0};
     v6[15] = 1;
     assert(aurora_address_kind(v6, 16) == AURORA_ADDRESS_TAILNET_NODE);
@@ -927,6 +950,10 @@ static void test_network_classification(void) {
     assert(aurora_address_kind(v6, 16) == AURORA_ADDRESS_TAILNET_RESERVED);
     v6[0] = 0x20;
     assert(aurora_address_kind(v6, 16) == AURORA_ADDRESS_PUBLIC_V6);
+    uint8_t benchmark[16] = {0x20, 0x01, 0x00, 0x02};
+    assert(aurora_address_kind(benchmark, 16) == AURORA_ADDRESS_OTHER);
+    benchmark[5] = 1;
+    assert(aurora_address_kind(benchmark, 16) == AURORA_ADDRESS_PUBLIC_V6);
     const uint32_t local = 0xc0a80c41, mask = 0xffffffc0;
     assert(aurora_lan_broadcast(local, mask) == 0xc0a80c7f);
     assert(!aurora_lan_broadcast(0x64400001, mask));

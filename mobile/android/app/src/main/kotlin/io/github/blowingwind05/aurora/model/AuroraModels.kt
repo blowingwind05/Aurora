@@ -225,6 +225,8 @@ data class AuroraDevice(
     val displays: List<RemoteDisplay> = listOf(
         RemoteDisplay(id = "primary", name = "主显示器", width = 1920, height = 1080),
     ),
+    // hostUuid can change to the streaming server's UUID after a LAN probe or pairing.
+    val presenceUuid: String = "",
 ) {
     internal val hostPlatform = HostPlatform.from(platform)
     private val features get() = AuroraNative.videoFeatures(serverCodecModeSupport)

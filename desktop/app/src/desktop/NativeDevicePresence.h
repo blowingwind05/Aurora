@@ -37,6 +37,7 @@ public:
     const Aurora::Discovery::LanSnapshot &lan() const { return lanDevices; }
     const Aurora::Discovery::TailnetSnapshot &tailnet() const { return tailnetDevices; }
     Aurora::Discovery::ServerInfo::Client &routeClient() { return serverInfo; }
+    bool forgetOfflineDevice(const QString &peerId);
     void setSessionActive(bool active);
     quint64 probeSessionLan(const QString &peerId);
     void cancelSessionLanProbe(quint64 request);
