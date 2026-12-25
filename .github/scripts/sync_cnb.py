@@ -25,6 +25,31 @@ def check(condition, message):
         raise ValueError(message)
 
 
+def release_body(tag, files, body, origin):
+    """Render only complete installers. Keep the author's Markdown below the table."""
+    check(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag), "Unexpected version")
+    version = tag[1:]
+    packages = (
+        ("Windows x64", "下载安装程序", f"Aurora-{version}-Setup.exe"),
+        ("macOS · Apple 芯片", "下载 DMG", f"Aurora-{version}-macOS-arm64.dmg"),
+        ("macOS · Intel（测试版）", "下载 DMG", f"Aurora-{version}-macOS-x64.dmg"),
+        ("Android", "下载 APK", f"Aurora-Android-{version}.apk"),
+        ("iOS（测试版，需自行签名）", "下载 IPA", "Aurora-iOS-arm64-test-unsigned.ipa"),
+    )
+    rows = [f"| {platform} | [{label}]({origin}{tag}/{name}) |"
+            for platform, label, name in packages if name in files]
+    if not rows:
+        return body
+    header = "## 下载安装\n\n| 平台 | 安装包 |\n| --- | --- |\n"
+    notes = body.replace("\r\n", "\n")
+    if notes.startswith(header):
+        # Regenerate only the leading table, not other links in the release notes.
+        notes = notes[len(header):].partition("\n\n")[2]
+    if notes and not notes.startswith("#"):
+        notes = "## 更新内容\n\n" + notes
+    return header + "\n".join(rows) + ("\n\n" + notes if notes else "")
+
+
 def sha256(file):
     with file.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -220,20 +245,18 @@ class Mirror:
     def sync(self, source, files, latest=True, allow_publish=True):
         self.guard()
         tag = source["tag_name"]
+        notes = {"name": source["name"] or tag,
+                 "body": release_body(tag, files, source["body"] or "", self.public)}
         try:
             target = self.api("/tags/" + tag)
         except HTTPError as exc:
             if exc.code != 404 or not allow_publish:
                 raise
             target = self.api("", {"tag_name": tag, "target_commitish": "main",
-                                   "name": source["name"] or tag, "body": source["body"] or "",
-                                   "draft": True, "make_latest": "false"})
+                                   **notes, "draft": True, "make_latest": "false"})
         check(target["tag_name"] == tag and not target["prerelease"], "Unexpected CNB release")
         check(allow_publish or not target["draft"], "An edit cannot publish a draft")
         rid = "/" + str(target["id"])
-        notes = {"name": source["name"] or tag, "body": source["body"] or ""}
-        if any((target.get(k) or "") != v for k, v in notes.items()):
-            self.api(rid, notes, "PATCH")
         existing = {a["name"]: a for a in target.get("assets") or []}
         if "latest.json" not in files:
             for key in FEEDS:
@@ -243,10 +266,19 @@ class Mirror:
             # Versioned feed attachments are snapshots. The stable URLs track later edits.
             if target["draft"] or name not in FEEDS:
                 self.verify(tag, asset, *files[name])
+        missing = files.keys() - existing.keys()
         if not target["draft"]:
-            missing = files.keys() - existing.keys()
-            check(missing <= {"latest.json", "macos-arm64.xml", "macos-x64.xml"},
-                  "Published CNB release differs")
+            check(missing <= set(FEEDS), "Published CNB release differs")
+        if any((target.get(k) or "") != v for k, v in notes.items()):
+            self.guard()
+            self.api(rid, notes, "PATCH")
+            saved = self.api(rid)
+            check(all((saved.get(k) or "").replace("\r\n", "\n") == v for k, v in notes.items()),
+                  "CNB release notes mismatch")
+            print("Verified CNB release notes", tag)
+        if not allow_publish:
+            return
+        if not target["draft"]:
             for name in sorted(missing):
                 self.upload(rid, files[name][0])
             if missing:

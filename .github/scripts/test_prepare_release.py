@@ -116,6 +116,28 @@ class DraftTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing packages"):
             p.collect(self.root, "1.0.1", self.window)
 
+    def test_full_downloads_are_scoped_to_tag_and_do_not_change_dialog(self):
+        gh = p.export["DOWNLOADS"]
+        notes = "第一行\n\n- 第二行"
+        with patch("verify_mobile.verify_android"), patch("verify_mobile.verify_ios"), \
+                patch("release_updates.generate") as generate, patch.object(p, "FEEDS", ["latest.json"]), \
+                patch.dict(p.os.environ, GITHUB_SHA=self.sha):
+            # These fixtures are not Sparkle archives. Only check release text here.
+            with patch.object(p, "collect", return_value={k: v for k, v in self.files.items()
+                                                          if not k.endswith(".dmg")}):
+                partial = p.verify(self.root, "1.0.1", notes, "客户端文案")
+        self.assertTrue(partial["body"].startswith("## 下载安装"))
+        self.assertEqual(generate.call_args.args[2], "客户端文案")
+        files = set(self.files) | {"Aurora-1.0.0-to-1.0.1-Patch.exe", "Aurora-Android-1.0.0-to-1.0.1.apk.zst",
+                                   "Aurora-1.0.0-to-1.0.1-macOS-x64.delta", "Aurora-Android-1.0.0.apk"}
+        body = p.release_body("v1.0.1", files, notes, gh)
+        self.assertEqual(body.count(gh), 5)
+        for name in ("Aurora-1.0.1-Setup.exe", "Aurora-Android-1.0.1.apk", "Aurora-iOS-arm64-test-unsigned.ipa",
+                     "Aurora-1.0.1-macOS-arm64.dmg", "Aurora-1.0.1-macOS-x64.dmg"):
+            self.assertIn(f"({gh}v1.0.1/{name})", body)
+        self.assertTrue(body.endswith("## 更新内容\n\n" + notes))
+        self.assertEqual(body, p.release_body("v1.0.1", files, body, gh))
+
     def test_release_and_dialog_text(self):
         text = p.description("**Public**", r"line 1\nline 2")
         self.assertEqual(text, ("**Public**", "line 1\nline 2"))

@@ -120,7 +120,10 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(self.writes), 1)
         self.event["action"] = "edited"
         self.release["body"] = "Edited public Markdown"
+        self.mirror.reset_mock()
         self.reconcile()
+        self.mirror.publish_feeds.assert_not_called()
+        self.mirror.check_public.assert_not_called()
         self.assertEqual(len(self.writes), 1)
         self.assertEqual(self.mirror.sync.call_args.args[0]["body"], "Edited public Markdown")
         self.pending.assert_called_once()

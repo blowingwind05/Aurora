@@ -11,7 +11,7 @@ GitHub 是正式发布源。CNB 仓库只存放发布附件和更新清单，不
 
 ## 日常发布
 
-1. 运行 [Prepare release](../../docs/signing.md#从-github-准备发布)。公开 Markdown 写入 Release 正文，应用内纯文本写入更新清单。草稿仅上传安装包和差分。
+1. 运行 [Prepare release](../../docs/signing.md#从-github-准备发布)。公开 Markdown 填写更新内容即可。GitHub 草稿按本次实际附件自动生成完整包下载表，CNB 同步时改用本站直链。差分包只列在附件中。应用内纯文本单独写入更新清单。草稿仅上传安装包和差分。
 2. 等工作流成功，再在 GitHub 网页公开草稿。Sync CNB release 按 Release ID 从 Actions 读取 `Aurora-feeds-<Release ID>`。只接受本仓库 main 上成功的手动 Prepare release 任务，构建提交必须与发布标签匹配。
 3. 工作流检查 Artifact 摘要、发布附件、安装包和 Sparkle 签名。核验通过后一次提交三份清单和基线索引，并在同一次运行中同步 CNB。修改 Release 正文只更新公开说明。
 

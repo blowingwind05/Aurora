@@ -9,7 +9,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-from sync_cnb import ROOT, FEEDS, check, sha256
+from sync_cnb import ROOT, FEEDS, check, release_body, sha256
 
 REPO = "blowingwind05/Aurora"
 export = runpy.run_path(str(ROOT / "desktop/packaging/Write-UpdateManifest.py"))
@@ -83,7 +83,8 @@ def verify(root, version, body, notes):
     assets = [dict(name=n, size=p.stat().st_size, digest="sha256:" + sha256(p),
                    state="uploaded", browser_download_url=export["DOWNLOADS"] + tag + "/" + n)
               for n, p in sorted(files.items()) if n not in FEEDS]
-    preview = dict(tag_name=tag, draft=False, prerelease=False, assets=assets, body=body)
+    preview = dict(tag_name=tag, draft=False, prerelease=False, assets=assets,
+                   body=release_body(tag, files, body, export["DOWNLOADS"]))
     previous = json.loads((ROOT / "updates/latest.json").read_bytes())
     pending = root / "pending"
     pending.mkdir(exist_ok=True)

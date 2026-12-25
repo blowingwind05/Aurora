@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
-from sync_cnb import Mirror, prepare
+from sync_cnb import Mirror, prepare, release_body
 import json
 
 
@@ -54,8 +54,33 @@ class SyncTests(unittest.TestCase):
         self.mirror.upload.assert_called_once_with("/42", feed)
 
     def test_edited_notes(self):
-        self.sync(dict(self.target, draft=False, assets=[self.asset], body="old"), None, self.source)
+        self.sync(dict(self.target, draft=False, assets=[self.asset], body="old"), None, self.source, self.source)
         self.assertEqual(self.mirror.api.call_args_list[1].args, ("/42", {"name": "test", "body": ""}, "PATCH"))
+        self.mirror.upload.assert_not_called()
+
+    def test_download_table_mirror_and_edit(self):
+        tag = self.source["tag_name"]
+        gh = "https://github.com/example/aurora/releases/download/"
+        app = "Aurora-Android-1.2.3.apk"
+        path, digest = self.files["app.apk"]
+        self.files[app] = path, digest
+        notes = "## 修复\n\n[原始文档](" + gh + "v1.2.3/README)"
+        self.source["body"] = release_body(tag, self.files, notes, gh).replace("\n", "\r\n")
+        final = release_body(tag, self.files, self.source["body"], self.mirror.public)
+        self.assertEqual(final.count("## 下载安装"), 1)
+        self.assertEqual(final.count("下载 APK"), 1)
+        self.assertIn("(https://cnb.cool/example/aurora/-/releases/download/v1.2.3/" + app + ")", final)
+        self.assertNotIn(gh + tag + "/" + app, final)
+        self.assertTrue(final.endswith(notes))
+        self.assertNotIn("Windows", final)
+        target = dict(self.target, draft=False, assets=[self.asset, dict(self.asset, name=app)])
+        patched = dict(target, body=final)
+        self.mirror.api.side_effect = [target, None, patched, patched]
+        self.mirror.sync(self.source, self.files, allow_publish=False)
+        self.mirror.sync(self.source, self.files, allow_publish=False)
+        self.assertEqual(self.mirror.api.call_args_list[1].args,
+                         ("/42", {"name": "test", "body": final}, "PATCH"))
+        self.assertEqual(self.mirror.api.call_count, 4)
         self.mirror.upload.assert_not_called()
 
     def test_incomplete_feeds_never_advance(self):

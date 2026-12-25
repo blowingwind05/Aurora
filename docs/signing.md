@@ -3,7 +3,7 @@
 ## 从 GitHub 准备发布
 
 1. 在同一提交中更新桌面、Android 和 iOS 版本，将改动推送至 main。版本号应高于 `updates/latest.json`。同一次发布的各平台使用相同的源代码提交。
-2. 在 [Actions → Prepare release](https://github.com/blowingwind05/Aurora/actions/workflows/prepare-release.yml) 选择 main，填写公开说明 `release_notes` 和应用内纯文本 `update_notes`。单行输入框中可以用 `\n` 换行。两份文案独立保存。勾选 `dry_run` 只构建和校验。
+2. 在 [Actions → Prepare release](https://github.com/blowingwind05/Aurora/actions/workflows/prepare-release.yml) 选择 main，填写公开说明 `release_notes` 和应用内纯文本 `update_notes`。单行输入框中可以用 `\n` 换行。两份文案独立保存。GitHub 与 CNB 的完整包下载表按实际附件自动生成，无需在文案中填写链接。勾选 `dry_run` 只构建和校验。
 3. Windows、两个 Mac 架构、Android、iOS 在云端并行构建。检查 Windows 校验文件、Android 签名和差分还原、iOS 真机包、Mac 签名和 Sparkle 清单。草稿只包含正式安装文件和可用差分。工作流将三份待发布清单、基线索引和校验记录保存到 Actions Artifact `Aurora-feeds-<Release ID>`，保留期跟随仓库设置。
 4. 等整个 Prepare release 工作流成功后，在运行摘要中核对版本、提交、附件大小和 SHA-256，打开草稿。确认后在 GitHub 网页点击 **Publish release**。由 [清单和镜像工作流](../.github/scripts/CNB.md) 更新 main 与 CNB。
 

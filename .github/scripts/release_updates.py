@@ -297,6 +297,8 @@ def run(event, kind, head, folder, repo, dry):
     if repo and not dry:
         mirror = Mirror(repo, os.environ["CNB_TOKEN"], guard)
         mirror.sync(release, files, latest=latest, allow_publish=action != "edited")
+        if action == "edited":
+            return  # Metadata only. Do not upload attachments or rewrite client feeds.
         mirror.check_public(tag, {k: v for k, v in files.items() if k not in FEEDS})
         mirror.publish_feeds(tag, files)
 
