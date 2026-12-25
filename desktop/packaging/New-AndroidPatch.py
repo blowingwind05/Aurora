@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import tempfile
 
-LATEST = "https://api.github.com/repos/blowingwind05/Aurora/releases/latest"
+MANIFEST = Path(__file__).resolve().parents[2] / "updates/latest.json"
 DOWNLOAD = "https://github.com/blowingwind05/Aurora/releases/download/"
 PACKAGE = "io.github.blowingwind05.aurora"
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+"
@@ -37,7 +37,7 @@ def previous_asset(release):
     if len(assets) != 1:
         raise ValueError(f"Expected exactly one {name}")
     asset = assets[0]
-    if (asset.get("state") != "uploaded" or asset.get("browser_download_url") != DOWNLOAD + tag + "/" + name
+    if (asset.get("state", "uploaded") != "uploaded" or asset.get("browser_download_url") != DOWNLOAD + tag + "/" + name
             or type(asset.get("size")) is not int or not 0 < asset["size"] <= MAX_APK
             or not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", asset.get("digest") or "")):
         raise ValueError(f"Invalid GitHub asset metadata for {name}")
@@ -88,8 +88,7 @@ def stage(target, output, tools, release_json=None, base_apk=None):
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         work = Path(tmp)
         if release_json is None:
-            release_json = work / "latest.json"
-            fetch(LATEST, release_json, 4 * 1024 * 1024)
+            release_json = MANIFEST
         previous, asset = previous_asset(json.loads(release_json.read_text(encoding="utf-8-sig")))
         if base_apk is None:
             base_apk = work / asset["name"]

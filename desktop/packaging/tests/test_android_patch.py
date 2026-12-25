@@ -87,14 +87,18 @@ class AndroidPatchTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("zstd"), "zstd required for round trip")
     def test_release_fetch_and_real_round_trip(self):
         def public_fetch(url, dest, limit):
-            source = {android.LATEST: self.metadata, self.asset["browser_download_url"]: self.base}[url]
+            self.assertEqual(url, self.asset["browser_download_url"])
+            source = self.base
             self.assertLessEqual(source.stat().st_size, limit)
             shutil.copyfile(source, dest)
 
-        with patch.object(android, "fetch", side_effect=public_fetch) as fetch, \
+        self.asset.pop("state")
+        self.metadata.write_text(json.dumps(self.release), encoding="utf-8")
+        with patch.object(android, "MANIFEST", self.metadata), \
+                patch.object(android, "fetch", side_effect=public_fetch) as fetch, \
                 patch.object(android, "inspect_apk", side_effect=[self.old, self.new]):
             android.stage(self.target, self.output, Path("."))
-        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(fetch.call_count, 1)
         delta = self.output / "Aurora-Android-0.8.2-to-0.8.3.apk.zst"
         apk = self.output / "Aurora-Android-0.8.3.apk"
         self.assertEqual(set(self.output.iterdir()), {delta, apk})
