@@ -3,16 +3,18 @@
     <channel>
         <title>Aurora</title>
         <item>
-            <title>0.8.3</title>
-            <pubDate>Fri, 25 Dec 2026 03:58:27 +0000</pubDate>
-            <sparkle:version>0.8.3</sparkle:version>
-            <sparkle:shortVersionString>0.8.3</sparkle:shortVersionString>
+            <title>0.8.4</title>
+            <pubDate>Fri, 25 Dec 2026 05:11:57 +0000</pubDate>
+            <sparkle:version>0.8.4</sparkle:version>
+            <sparkle:shortVersionString>0.8.4</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.3/Aurora-0.8.3-macOS-arm64.dmg" length="110161806" type="application/octet-stream" sparkle:edSignature="OIpOAMdBdTAchs4HoxBekP3uaIAMudDeXjMkcqKk09NTL74MbrOrb8WG+TcNLyjnV+bNlRBIc9bz2PgZth8VBQ==" />
+            <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.4/Aurora-0.8.4-macOS-arm64.dmg" length="110164020" type="application/octet-stream" sparkle:edSignature="4ouraMTZsbyVhX7LxludOJuiIZ6xggeE2qhFN6qblfd8KB/bh3hH+8/phB+2bdpS1MfOTF4Mm7hrXYfv0kZqBg==" />
             <sparkle:deltas>
-                <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.3/Aurora-0.8.2-to-0.8.3-macOS-arm64.delta" sparkle:deltaFrom="0.8.2" length="279518" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="979024" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="VSo7ZMBjVzYI7d7As8sUPb+4vfsjiEpQ87Q/swzhrIJO3QPT+h+b7LbTdHlLLakNLpkL3MSkSs4sYJSMn3DcCA==" />
+                <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.4/Aurora-0.8.3-to-0.8.4-macOS-arm64.delta" length="278990" type="application/octet-stream" sparkle:edSignature="HeaLwc93zkqw+8QO2o59o4KmRDPl0K0jRj5bHJ/a3oiK/dFlyQC4ax01+VGMlqv1HOlWma2kzZdk/bfvsh0FAA==" sparkle:deltaFrom="0.8.3" sparkle:deltaFromSparkleExecutableSize="979024" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" />
             </sparkle:deltas>
-        <description sparkle:format="plain-text">支持 GitHub 和 CNB 双源检查更新，自动选择先响应的可用更新源。</description></item>
+            <description sparkle:format="plain-text">优化下载选源，网络中断后可自动换源重试。
+导出日志可查看实际下载来源、耗时和换源原因。</description>
+        </item>
     </channel>
 </rss>
