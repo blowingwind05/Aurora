@@ -4,6 +4,10 @@ run-name: Prepare Aurora release · ${{ github.sha }}
 on:
   workflow_dispatch:
     inputs:
+      reuse_run_id:
+        description: '可选：复用同一份客户端源码的 Prepare release 构建编号，只重新汇总和校验'
+        type: string
+        default: ''
       release_notes:
         description: 'Release 页面说明（Markdown，可用 \n 换行）'
         type: string
@@ -26,6 +30,9 @@ concurrency:
 
 jobs:
   plan:
+    permissions:
+      contents: read
+      actions: read
     if: github.repository == 'blowingwind05/Aurora' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
@@ -34,6 +41,31 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.reuse_run_id && '0' || '1' }}
+      - name: Check source and completed builds before reusing packages
+        if: inputs.reuse_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.reuse_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[1-9][0-9]+$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN"
+          sha=$(gh api "$api" | jq -er '
+            select(.head_repository.full_name == env.GITHUB_REPOSITORY and
+              .head_branch == "main" and .path == ".github/workflows/prepare-release.yml" and
+              .event == "workflow_dispatch" and .status == "completed") | .head_sha')
+          git merge-base --is-ancestor "$sha" "$GITHUB_SHA"
+          git diff --exit-code --no-renames --name-only "$sha" "$GITHUB_SHA" -- . \
+            ':(exclude).github/workflows/prepare-release.yml' \
+            ':(exclude).github/scripts/verify_mobile.py' \
+            ':(exclude).github/scripts/test_prepare_release.py'
+          gh api "$api/jobs?per_page=100" | jq -e '
+            [.jobs[] | select(.conclusion == "success") | .name] as $jobs |
+            (["windows / Windows x64", "mobile / android-release",
+              "mobile / iOS SwiftPM & Simulator Build",
+              "mac (arm64) / sparkle (arm64) / stage", "mac (x64) / sparkle (x64) / stage"] - $jobs) == []'
       - name: Verify versions and release notes
         id: plan
         env:
@@ -43,6 +75,7 @@ jobs:
 
   windows:
     needs: plan
+    if: inputs.reuse_run_id == ''
     permissions:
       contents: read
       actions: read
@@ -52,6 +85,7 @@ jobs:
 
   mac:
     needs: plan
+    if: inputs.reuse_run_id == ''
     strategy:
       fail-fast: false
       matrix:
@@ -74,6 +108,7 @@ jobs:
 
   mobile:
     needs: plan
+    if: inputs.reuse_run_id == ''
     permissions:
       contents: read
       actions: read
@@ -86,7 +121,11 @@ jobs:
       AURORA_ANDROID_DEBUG_STORE_BASE64: ${{ secrets.AURORA_ANDROID_DEBUG_STORE_BASE64 }}
 
   draft:
-    needs: [windows, mac, mobile]
+    needs: [plan, windows, mac, mobile]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (inputs.reuse_run_id != '' ||
+       (needs.windows.result == 'success' && needs.mac.result == 'success' && needs.mobile.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -105,24 +144,58 @@ jobs:
           packages: 'build-tools;36.0.0'
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.reuse_run_id || github.run_id }}
           name: Aurora-Windows-release
           path: ${{ runner.temp }}/release/Aurora-Windows-release
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.reuse_run_id || github.run_id }}
           name: Aurora-Android-release
           path: ${{ runner.temp }}/release/Aurora-Android-release
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.reuse_run_id || github.run_id }}
           name: Aurora-iOS-arm64-test-unsigned
           path: ${{ runner.temp }}/release/Aurora-iOS-arm64-test-unsigned
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.reuse_run_id || github.run_id }}
           name: Aurora-macOS-arm64-sparkle
           path: ${{ runner.temp }}/release/Aurora-macOS-arm64-sparkle
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.reuse_run_id || github.run_id }}
           name: Aurora-macOS-x64-sparkle
           path: ${{ runner.temp }}/release/Aurora-macOS-x64-sparkle
+      # The next Windows delta build looks up the tagged run's portable baseline.
+      - uses: actions/download-artifact@v4
+        if: inputs.reuse_run_id != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.reuse_run_id }}
+          name: Aurora-Windows-x64-integrated
+          path: ${{ runner.temp }}/windows-baseline
+      - name: Verify reused Windows baseline
+        if: inputs.reuse_run_id != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/windows-baseline"
+          sha256sum -c Aurora-Windows-x64-portable.zip.sha256
+          cmp Aurora-0.8-source-integrated-setup/Aurora-*-Setup.exe "$RUNNER_TEMP"/release/Aurora-Windows-release/Aurora-*-Setup.exe
+      - uses: actions/upload-artifact@v4
+        if: inputs.reuse_run_id != ''
+        with:
+          name: Aurora-Windows-x64-integrated
+          path: ${{ runner.temp }}/windows-baseline/
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
       - name: Verify packages and rehearse feed generation
         env:
           RELEASE_NOTES: ${{ inputs.release_notes }}
