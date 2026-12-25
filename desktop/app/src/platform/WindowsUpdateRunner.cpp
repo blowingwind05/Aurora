@@ -8,6 +8,21 @@
 #include <vector>
 
 namespace {
+void logLaunchFailure(DWORD error)
+{
+    const auto message = "[aurora.update.handoff] CreateProcessW failed win32 " + std::to_string(error) + "\r\n";
+    OutputDebugStringA(message.c_str());
+    wchar_t path[32768]{};
+    const auto length = GetEnvironmentVariableW(L"AURORA_DIAGNOSTICS_LOG", path, 32768);
+    if (!length || length >= 32768) return;
+    const auto log = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                 nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (log == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    WriteFile(log, message.data(), DWORD(message.size()), &written, nullptr);
+    CloseHandle(log);
+}
+
 bool verified(HANDLE file, const wchar_t *expected)
 {
     BCRYPT_ALG_HANDLE algorithm{};
@@ -90,13 +105,25 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     SetEnvironmentVariableW(L"AURORA_UPDATE_STAGE", folder.c_str());
     const auto launcher = dir + L"\\Aurora.exe";
     STARTUPINFOW startup{sizeof startup};
+    startup.dwFlags = STARTF_USESHOWWINDOW;
+    startup.wShowWindow = SW_SHOWNORMAL;
     PROCESS_INFORMATION child{};
-    const bool started = CreateProcessW(launcher.c_str(), nullptr, nullptr, nullptr, FALSE, 0,
-                                        nullptr, dir.c_str(), &startup, &child);
-    if (started) {
-        CloseHandle(child.hProcess);
-        CloseHandle(child.hThread);
+    // Antivirus and the installer may briefly retain a lock after Setup exits.
+    for (int attempt = 0; ; ++attempt) {
+        if (CreateProcessW(launcher.c_str(), nullptr, nullptr, nullptr, FALSE, 0,
+                           nullptr, dir.c_str(), &startup, &child)) {
+            CloseHandle(child.hProcess);
+            CloseHandle(child.hThread);
+            LocalFree(args);
+            return 0;
+        }
+        const DWORD error = GetLastError();
+        if (attempt >= 10 || (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED &&
+                              error != ERROR_LOCK_VIOLATION)) {
+            logLaunchFailure(error);
+            LocalFree(args);
+            return 5;
+        }
+        Sleep(200);
     }
-    LocalFree(args);
-    return started ? 0 : 5;
 }

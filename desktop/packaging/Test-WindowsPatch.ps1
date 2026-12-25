@@ -1,8 +1,8 @@
 #Requires -Version 7.3
-param([string] $Compiler = 'ISCC.exe')
+param([string] $Compiler = 'ISCC.exe', [string] $WorkParent = "$PSScriptRoot/../obj")
 $ErrorActionPreference = 'Stop'
 $desktop = Split-Path $PSScriptRoot
-$work = (New-Item -ItemType Directory -Path "$desktop/obj/patch-$([guid]::NewGuid().ToString('N').Substring(0,8))").FullName
+$work = (New-Item -ItemType Directory -Path "$WorkParent/patch-$([guid]::NewGuid().ToString('N').Substring(0,8))").FullName
 $base = "$work/base"
 $target = "$work/target"
 $env:TEMP = $env:TMP = $work
@@ -74,6 +74,12 @@ $wrapper = 'Components/Host/AuroraHostServiceProvisioner.exe'
 Write-Fixture $target '1.0.1'
 Assert-Delta -ChangedFile $wrapper
 Remove-Item -LiteralPath "$target/$wrapper"
+foreach ($file in 'Remove Virtual Display.exe','Components/VirtualDisplay/LICENSE.txt','Components/ViGEmBus/LICENSE.txt','Components/Host/licenses.txt') {
+    'metadata' | Set-Content "$target/$file"
+    Write-Fixture $target '1.0.1'
+    Assert-Delta -ChangedFile $file
+    Remove-Item -LiteralPath "$target/$file"
+}
 Write-Fixture $target '1.0.0'
 try { New-Delta; throw 'Equal versions accepted' } catch { if ($_ -notmatch 'must be newer') { throw } }
 Write-Fixture $target '1.0.1'
@@ -141,7 +147,8 @@ $source = $source -replace '\bExec\(', 'FixtureExec('
 $source = $source -creplace '(?m)^\[Code\](?=\r?$)', "[Code]`n$stubs`n"
 $privacy = (Get-Content "$PSScriptRoot/PrivacyOverlaySetup.issinc" -Raw) -replace $provision, "FixtureProvision('Privacy', Mode, Code)"
 $patch = (Get-Content "$PSScriptRoot/WindowsPatch.issinc" -Raw).Replace('  RememberUninstaller;', '')
-if (($source + $privacy + $patch) -match '\bExec(AndLogOutput)?\s*\(' -or
+# Only the embedded, pinned Zstd decoder runs in the isolated fixture.
+if (($source + $privacy + $patch.Replace('Exec(Decoder,', 'Decode(')) -match '\bExec(AndLogOutput)?\s*\(' -or
     $source -notmatch "FixtureProvision\('Host'" -or $privacy -notmatch "FixtureProvision\('Privacy'") {
     throw 'External process stubs incomplete'
 }
@@ -160,7 +167,9 @@ function New-IsolatedPatch {
 function Invoke-Fixture([int] $Expected, [string] $Location = $fixture, [string[]] $Calls = @()) {
     $argsList = @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES','/NOCLOSEAPPLICATIONS','/NORESTARTAPPLICATIONS',
         "/DIR=$Location","/LOG=$work/run.log")
+    $timer = [Diagnostics.Stopwatch]::StartNew()
     & "$work/isolated.exe" @argsList | Out-Null
+    Write-Host "Fixture $Expected $($timer.ElapsedMilliseconds) ms"
     if ($LASTEXITCODE -ne $Expected) { throw "Expected $Expected, got $LASTEXITCODE in $work/run.log" }
     $observed = foreach ($line in Get-Content "$work/run.log") {
         if ($line -match 'FixtureCall=(.+)$') { $Matches[1] }
@@ -179,8 +188,30 @@ if ((Get-Content "$fixture/Aurora.exe") -ne 'new') { throw 'Plain patch was not 
 
 foreach ($file in $changes.Keys) { 'different' | Set-Content "$target/$file" }
 Write-Fixture $target '1.0.1' 'b' 'e' 'f'
+$bytes = [byte[]]::new(256KB)
+[Random]::new(83).NextBytes($bytes)
+[IO.File]::WriteAllBytes("$base/ui/binary file.bin", $bytes)
+$bytes[4096] = $bytes[4096] -bxor 255
+[IO.File]::WriteAllBytes("$target/ui/binary file.bin", $bytes)
+Copy-Item "$target/ui/binary file.bin" "$target/ui/duplicate.bin"
+& "$PSScriptRoot/Artifact-Checksums.ps1" -Path $base | Out-Null
+& "$PSScriptRoot/Artifact-Checksums.ps1" -Path $target | Out-Null
 Assert-Delta Host,Privacy,Display,Gamepad
+if ((Get-Content "$work/AuroraRestore.iss" -Raw) -notmatch 'binary file.bin') { throw 'Zstd delta not selected' }
+if (@(Select-String -LiteralPath "$work/AuroraDelta.iss" -SimpleMatch '{tmp}\delta0.bin').Count -ne 2) {
+    throw 'Identical targets must share the restored file'
+}
 $fixture = "$work\isolated"
+$restore = Get-Content "$work/AuroraRestore.iss" -Raw
+($restore -replace "(RestoreDelta\(.*?, 'delta0', ')[A-F0-9]{64}", ('$1' + ('F' * 64))) | Set-Content "$work/AuroraRestore.iss"
+New-IsolatedPatch
+Remove-Item -LiteralPath "$fixture/Components/Host/portable-host-setup"
+Invoke-Fixture 42 -Calls 'Privacy.Prepare'
+if (!(Select-String -LiteralPath "$work/run.log" -SimpleMatch 'Could not restore and verify' -Quiet)) {
+    throw 'Corrupt reconstruction did not trigger full Setup fallback'
+}
+$restore | Set-Content "$work/AuroraRestore.iss"
+$fixture = "$work\accepted"
 New-IsolatedPatch
 Invoke-Fixture 42
 Remove-Item -LiteralPath "$fixture/Components/Host/portable-host-setup"
@@ -196,6 +227,8 @@ Remove-Item -LiteralPath "$fixture/ui/added.qml"
 Invoke-Fixture 42
 Copy-Item "$base/ui/same.qml" "$fixture/ui/same.qml"
 Invoke-Fixture 0 -Calls 'Privacy.Prepare','Privacy.Install','Host.Verify','Host.Install','Display.Install','Gamepad.Query'
+if ((Get-FileHash "$fixture/ui/binary file.bin").Hash -ne (Get-FileHash "$target/ui/binary file.bin").Hash) { throw 'Restored file mismatch' }
+if ((Get-FileHash "$fixture/ui/duplicate.bin").Hash -ne (Get-FileHash "$target/ui/duplicate.bin").Hash) { throw 'Duplicate file mismatch' }
 foreach ($file in $changes.Keys) {
     if ((Get-Content "$fixture/$file") -ne 'different') { throw "Component not updated: $file" }
 }

@@ -32,14 +32,9 @@ bool launchHandoff(const QString &setup, const QByteArray &digest, const QByteAr
 
 void startWindowsUpdates(AuroraMore &more, NativeDesktop &desktop)
 {
-    const auto result = qgetenv("AURORA_UPDATE_RESULT");
-    const auto retry = qgetenv("AURORA_UPDATE_FULL");
-    const auto stage = QDir::fromNativeSeparators(qEnvironmentVariable("AURORA_UPDATE_STAGE"));
-    qunsetenv("AURORA_UPDATE_RESULT");
-    qunsetenv("AURORA_UPDATE_FULL");
-    qunsetenv("AURORA_UPDATE_STAGE");
-    if (!result.isEmpty())
-        Aurora::cleanupUpdateStage(stage);
+    const auto handoff = Aurora::takeUpdateHandoff(Aurora::UpdateInstance::Primary);
+    const auto &result = handoff.result;
+    const auto &retry = handoff.retry;
     const auto root = QCoreApplication::applicationDirPath();
     QSettings pending(QSettings::IniFormat, QSettings::UserScope, "Aurora", "update");
     const auto previous = pending.value("full").toByteArray();
@@ -47,7 +42,12 @@ void startWindowsUpdates(AuroraMore &more, NativeDesktop &desktop)
     if (QDir(root + "/Installer").entryList({"unins*.exe"}, QDir::Files).size() > 0 &&
         !QFileInfo::exists(root + "/Components/Host/portable-host-setup")) {
         more.setInstaller([&desktop](const QString &setup, const QByteArray &hash, const QByteArray &fallback) {
-            if (desktop.updateBusy() || !launchHandoff(setup, hash, fallback)) return false;
+            if (desktop.updateBusy()) return false;
+            if (!launchHandoff(setup, hash, fallback)) {
+                qCInfo(Aurora::updateLog) << "runner launch failed";
+                return false;
+            }
+            qCInfo(Aurora::updateLog) << "runner started, requesting exit";
             QSettings state(QSettings::IniFormat, QSettings::UserScope, "Aurora", "update");
             if (!fallback.isEmpty()) state.setValue("full", fallback);
             state.sync();

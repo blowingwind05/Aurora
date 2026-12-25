@@ -5,8 +5,6 @@ import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageInstaller
-import android.net.Uri
-import android.provider.Settings
 import androidx.core.content.IntentCompat
 import io.github.blowingwind05.aurora.BuildConfig
 import io.github.blowingwind05.aurora.diagnostics.TraceLog
@@ -20,7 +18,7 @@ import kotlinx.serialization.json.Json
 data class UpdateUiState(
     val version: String = "", val notes: String = "", val size: Long = 0,
     val visible: Boolean = false, val checking: Boolean = false, val progress: Int = -1,
-    val installing: Boolean = false, val needsPermission: Boolean = false,
+    val installing: Boolean = false,
 )
 
 class AndroidUpdateController(
@@ -77,7 +75,6 @@ class AndroidUpdateController(
 
     fun resume() {
         foreground.value = true
-        if (readyId != null) ui.update { it.copy(needsPermission = !apk.canInstall()) }
     }
 
     fun pause() { foreground.value = false }
@@ -105,9 +102,17 @@ class AndroidUpdateController(
             try {
                 initialized.await()
                 val result = AuroraUpdateChecker.query(BuildConfig.VERSION_NAME)
+                val outcome = when {
+                    result.release != null -> "available"
+                    result.message == AuroraUpdateChecker.UP_TO_DATE -> "current"
+                    result.valid -> "ahead"
+                    result.message == AuroraUpdateChecker.TIMEOUT_ERROR -> "timeout"
+                    else -> "failed"
+                }
+                TraceLog.event("update", "check", "result" to outcome,
+                    "source" to (result.source ?: "none"), "ms" to result.elapsedMs)
                 lastCheck = System.currentTimeMillis()
                 val next = result.release?.let { apk.select(it) }
-                TraceLog.event("update", "check", "result" to result.message)
                 if (next != null || result.message == AuroraUpdateChecker.UP_TO_DATE) {
                     prefs.edit().putInt("build", BuildConfig.VERSION_CODE).putLong("checked", lastCheck)
                         .putString("release", next?.let { Json.encodeToString(it) }).apply()
@@ -139,10 +144,9 @@ class AndroidUpdateController(
             var staged: Int? = null
             try {
                 apk.stage(info, { staged = it }) { percent -> ui.update { it.copy(progress = percent) } }
-                val permission = !apk.canInstall()
                 readyId = staged
                 staged = null
-                ui.update { it.copy(progress = 100, needsPermission = permission) }
+                ui.update { it.copy(progress = 100) }
                 TraceLog.event("update", "verified", "version" to info.version)
             } catch (error: Exception) {
                 ui.update { it.copy(progress = -1) }
@@ -159,18 +163,13 @@ class AndroidUpdateController(
         transfer?.cancel()
         apk.cancelNetwork()
         if (!ui.value.installing) readyId?.let { apk.abandon(it); readyId = null }
-        if (!ui.value.installing) ui.update { it.copy(progress = -1, needsPermission = false) }
+        if (!ui.value.installing) ui.update { it.copy(progress = -1) }
     }
 
-    fun install(activity: Activity) {
+    fun install() {
         val id = readyId ?: return
         if (ui.value.installing || busy.value) return
-        if (!apk.canInstall()) {
-            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + activity.packageName))
-            runCatching { activity.startActivity(intent) }.onFailure { notify("请在系统设置中允许 Aurora 安装应用") }
-            return
-        }
-        ui.update { it.copy(installing = true, needsPermission = false) }
+        ui.update { it.copy(installing = true) }
         try {
             apk.commit(id)
         } catch (error: Exception) {
@@ -187,26 +186,43 @@ class AndroidUpdateController(
 
     suspend fun receiveResults(activity: Activity) {
         for (intent in UpdateStatusReceiver.results) {
-            if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != readyId) continue
+            if (!ui.value.installing || intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != readyId) continue
             val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
             TraceLog.event("update", "install", "status" to status)
-            when (status) {
-                PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+            handleInstallStatus(
+                status,
+                confirm = {
                     val confirmation = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
-                    runCatching { activity.startActivity(requireNotNull(confirmation)) }
-                        .onFailure { installationFailed("无法打开系统安装确认，请重试") }
-                }
-                PackageInstaller.STATUS_SUCCESS -> {
+                    activity.startActivity(requireNotNull(confirmation))
+                },
+                success = {
                     readyId = null
                     release = null
                     ui.value = UpdateUiState()
-                }
-                PackageInstaller.STATUS_FAILURE_ABORTED -> installationFailed("已取消安装")
-                PackageInstaller.STATUS_FAILURE_STORAGE -> installationFailed("存储空间不足")
-                PackageInstaller.STATUS_FAILURE_CONFLICT -> installationFailed("无法覆盖安装，请检查应用签名")
-                PackageInstaller.STATUS_FAILURE_BLOCKED -> installationFailed("系统阻止了安装，请检查安装权限")
-                else -> installationFailed("安装失败（$status），请重试")
-            }
+                },
+                failure = ::installationFailed,
+            )
         }
+    }
+}
+
+internal fun handleInstallStatus(
+    status: Int,
+    confirm: () -> Unit,
+    success: () -> Unit,
+    failure: (String) -> Unit,
+) {
+    when (status) {
+        PackageInstaller.STATUS_PENDING_USER_ACTION -> try {
+            confirm()
+        } catch (_: Exception) {
+            failure("无法打开系统安装确认，请重试")
+        }
+        PackageInstaller.STATUS_SUCCESS -> success()
+        PackageInstaller.STATUS_FAILURE_ABORTED -> failure("已取消安装")
+        PackageInstaller.STATUS_FAILURE_STORAGE -> failure("存储空间不足")
+        PackageInstaller.STATUS_FAILURE_CONFLICT -> failure("无法覆盖安装，请检查应用签名")
+        PackageInstaller.STATUS_FAILURE_BLOCKED -> failure("系统阻止了安装，请检查安装权限")
+        else -> failure("安装失败（$status），请重试")
     }
 }

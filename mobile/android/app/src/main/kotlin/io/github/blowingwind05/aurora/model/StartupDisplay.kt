@@ -48,7 +48,9 @@ data class StartupDisplay(
     val pendingIdentity get() = phase == HomePhase.Checking || phase == HomePhase.Reconnecting ||
         phase == HomePhase.Approval
 
-    internal fun withLanResults(devices: List<AuroraDevice>, owner: String?, pin: (String) -> String?): StartupDisplay {
+    internal fun withLanResults(devices: List<AuroraDevice>, owner: String?,
+                                coverKey: (AuroraDevice) -> String? = { null },
+                                pin: (String) -> String?): StartupDisplay {
         if (phase != HomePhase.Checking && phase != HomePhase.Reconnecting) return copy(earlyLanIds = emptySet())
         if (owner == null || (preview != null && preview.owner != owner)) return copy(earlyLanIds = emptySet())
         val ids = devices.mapNotNullTo(mutableSetOf()) { device ->
@@ -57,7 +59,11 @@ data class StartupDisplay(
                 device.tailscaleAddress == null && device.certSha256Hex != null &&
                 device.certSha256Hex.equals(pin(uuid), true)) device.id else null
         }
-        return copy(earlyLanIds = ids)
+        // A LAN reply may replace the preview before the first tailnet snapshot.
+        val keys = devices.filter { it.id in ids }.mapNotNull { device ->
+            coverKey(device)?.let { device.id to it }
+        }.toMap()
+        return copy(earlyLanIds = ids, coverKeys = keys)
     }
 
     internal fun remainingCards(live: List<AuroraDevice>): List<DevicePreview> {
@@ -83,6 +89,8 @@ data class StartupDisplay(
             if ((backend == "Starting" || backend == "NoState") && phase == HomePhase.Checking)
                 HomePhase.Checking else HomePhase.Reconnecting,
             preview?.takeIf { owner == null || it.owner == owner },
+            coverKeys = if (owner != null && (preview == null || preview.owner == owner))
+                coverKeys.filterKeys { it in earlyLanIds } else emptyMap(),
             earlyLanIds = if (owner != null && (preview == null || preview.owner == owner))
                 earlyLanIds else emptySet(),
         )

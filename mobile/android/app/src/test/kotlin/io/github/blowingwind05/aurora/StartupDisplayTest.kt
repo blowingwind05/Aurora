@@ -83,7 +83,14 @@ class StartupDisplayTest {
         val cache = saved.discovered(listOf(live, other), false).preview!!
         assertFalse(cache.encode().contains("server-a"))
         val initial = cold.copy(preview = cache)
-        val ready = initial.withLanResults(listOf(live, other), owner) { if (it == "server-a") "private-pin" else null }
+        val key = "A".repeat(64)
+        val ready = initial.withLanResults(listOf(live, other), owner, coverKey = { key }) {
+            if (it == "server-a") "private-pin" else null
+        }
+        assertEquals(mapOf(live.id to key), ready.coverKeys)
+        assertEquals(ready.coverKeys, ready.observe("Starting", account, owner).coverKeys)
+        assertEquals(ready.coverKeys, ready.observe("Running", account, owner, true).coverKeys)
+        assertTrue(ready.observe("Starting", account, "other").coverKeys.isEmpty())
         assertEquals(setOf(live.id), ready.earlyLanIds)
         assertEquals(listOf(cache.devices.last()), ready.remainingCards(listOf(live.copy(name = "Renamed"))))
         assertEquals(ready.earlyLanIds, ready.observe("Starting", account, owner).earlyLanIds)

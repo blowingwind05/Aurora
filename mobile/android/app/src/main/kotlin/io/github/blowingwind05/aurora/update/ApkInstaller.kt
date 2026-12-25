@@ -36,8 +36,6 @@ internal class ApkInstaller(private val context: Context) {
     private val installer get() = context.packageManager.packageInstaller
     private val downloader = AssetDownloader()
 
-    fun canInstall() = context.packageManager.canRequestPackageInstalls()
-
     fun abandon(id: Int) {
         runCatching { installer.abandonSession(id) }
             .onFailure { TraceLog.fault("update", "abandon", it) }
@@ -69,19 +67,24 @@ internal class ApkInstaller(private val context: Context) {
             val patch = release.patch
             val active = { ensureActive() }
             var partial: Int? = null
+            val transfer = ApkTransfer(release.size, release.sha256)
             fun writeSession(input: InputStream, report: (Int) -> Unit) {
                 active()
-                val params = SessionParams(SessionParams.MODE_FULL_INSTALL).apply {
-                    setAppPackageName(context.packageName)
-                    setSize(release.size)
-                    if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(SessionParams.USER_ACTION_REQUIRED)
+                val id = if (input.resumeOffset > 0) requireNotNull(partial) else {
+                    partial?.let { abandon(it); created(null) }
+                    val params = SessionParams(SessionParams.MODE_FULL_INSTALL).apply {
+                        setAppPackageName(context.packageName)
+                        setSize(release.size)
+                        if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(SessionParams.USER_ACTION_REQUIRED)
+                    }
+                    val id = installer.createSession(params)
+                    partial = id
+                    created(id)
+                    id
                 }
-                val id = installer.createSession(params)
-                partial = id
-                created(id)
                 installer.openSession(id).use { session ->
-                    session.openWrite("base.apk", 0, release.size).use { output ->
-                        transferApk(input, output, release.size, release.sha256, active, report)
+                    session.openWrite("base.apk", input.resumeOffset, release.size).use { output ->
+                        transfer.copy(input, output, active, report)
                         active()
                         session.fsync(output)
                     }
@@ -90,10 +93,6 @@ internal class ApkInstaller(private val context: Context) {
 
             if (patch == null) {
                 downloader.fetch(release, active) { input ->
-                    // Abandon the previous attempt only on retry. The controller
-                    // owns the last session on failure or cancellation.
-                    partial?.let { abandon(it); created(null) }
-                    partial = null
                     writeSession(input, progress)
                 }
             } else {

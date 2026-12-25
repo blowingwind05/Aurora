@@ -43,6 +43,21 @@ class TraceTest {
         assertEquals("版本\n", export(0))
     }
 
+    @Test fun manifestDescribesOnlyTheExportedRows() {
+        val archive = TraceArchive(temp.newFolder(), 50)
+        val latest = "2026-01-01T01:02:03Z [ERROR] update.download"
+        archive.append(listOf("old"))
+        archive.append(listOf(latest))
+        val out = ByteArrayOutputStream()
+        archive.export(out, "Aurora\n", 512L + 7 + latest.length + 1)
+        val text = out.toString("UTF-8")
+        assertTrue(text.contains("记录 1，错误 1"))
+        assertTrue(text.contains("已截断：是"))
+        assertTrue(text.contains("2026-01-01T01:02:03Z 至 2026-01-01T01:02:03Z"))
+        assertTrue(text.endsWith("\n\n$latest\n"))
+        assertFalse(text.contains("old"))
+    }
+
     @Test fun legacySegmentsCannotOverflowExport() {
         val archive = TraceArchive(temp.newFolder())
         val row = "x".repeat(999)

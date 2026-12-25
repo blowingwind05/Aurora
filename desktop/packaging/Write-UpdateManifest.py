@@ -10,6 +10,22 @@ ROOT = Path(__file__).resolve().parents[2]
 DOWNLOADS = "https://github.com/blowingwind05/Aurora/releases/download/"
 
 
+def release_notes(body):
+    """Return public Markdown and optional app text without any fallback."""
+    body = (body or "").replace("\r\n", "\n").replace("\r", "\n")
+    markers = list(re.finditer(r"<!--\s*aurora-update-notes\b", body, re.I))
+    if not markers:
+        return body, None
+    match = re.fullmatch(r"<!--\s*aurora-update-notes[ \t]*\n(.*?)-->(.*)",
+                         body[markers[0].start():], re.S)
+    if len(markers) != 1 or not match or not match[1].strip() or "<!--" in match[1]:
+        raise ValueError("Expected one non-empty aurora-update-notes comment")
+    notes = match[1].strip()
+    if any(ord(c) < 32 and c not in "\n\t" for c in notes):
+        raise ValueError("Invalid control character in update notes")
+    return (body[:markers[0].start()] + match[2]).strip(), notes
+
+
 def android_base(previous, version, delta, previous_delta_digest):
     if not previous or previous["draft"] or previous["prerelease"]:
         raise ValueError("Expected previous stable Android release")
@@ -68,15 +84,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path, help="GitHub release JSON saved after publishing")
     parser.add_argument("--base-release", type=Path, help="Previous release JSON or its update manifest")
-    parser.add_argument("--notes-file", type=Path, required=True,
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--release-notes", action="store_true", help="Read aurora-update-notes comment")
+    source.add_argument("--notes-file", type=Path,
                         help="UTF-8 plain text shown in the Windows and Android update dialogs")
     args = parser.parse_args()
-    notes = args.notes_file.read_text(encoding="utf-8-sig").strip()
+    release = json.loads(args.release.read_text(encoding="utf-8-sig"))
+    notes = (release_notes(release.get("body"))[1] if args.release_notes
+             else args.notes_file.read_text(encoding="utf-8-sig").strip())
     if not notes:
         parser.error("Provide in-app update notes")
     target = ROOT / "updates/latest.json"
     base = args.base_release or target
     previous = json.loads(base.read_text(encoding="utf-8-sig")) if base.exists() else None
-    data = manifest(json.loads(args.release.read_text(encoding="utf-8-sig")), previous, notes=notes)
+    data = manifest(release, previous, notes=notes)
     target.write_bytes((json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode())
     print(target, data["tag_name"])

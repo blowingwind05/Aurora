@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "MacUpdater.h"
 #include "MacUpdateSources.h"
+#include "../desktop/DesktopLog.h"
 
 #import <AppKit/AppKit.h>
 #include <QCoreApplication>
@@ -17,19 +18,39 @@
 @property(nonatomic, readonly) BOOL canCheckForUpdates;
 - (BOOL)startUpdater:(NSError **)error;
 - (void)checkForUpdateInformation;
+- (void)checkForUpdates;
+- (instancetype)initWithHostBundle:(NSBundle *)host applicationBundle:(NSBundle *)application
+                        userDriver:(id)driver delegate:(id)hooks;
 @end
 
 @protocol AuroraSparkleItem <NSObject>
 @property(nonatomic, readonly) NSString *displayVersionString;
 @property(nonatomic, readonly) NSString *versionString;
+@property(nonatomic, readonly) NSURL *fileURL;
+@property(nonatomic, readonly) uint64_t contentLength;
+@property(nonatomic, readonly, getter=isDeltaUpdate) BOOL deltaUpdate;
+@property(nonatomic, readonly, getter=isInformationOnlyUpdate) BOOL informationOnlyUpdate;
+@property(nonatomic, readonly) NSDictionary *propertiesDictionary;
 @end
 
-@protocol AuroraSparkleController <NSObject>
-@property(nonatomic, readonly) id<AuroraSparkleUpdater> updater;
-- (instancetype)initWithStartingUpdater:(BOOL)startingUpdater
-                        updaterDelegate:(id)updaterDelegate
-                     userDriverDelegate:(id)userDriverDelegate;
-- (void)checkForUpdates:(id)sender;
+@protocol AuroraAppcast <NSObject>
+@property(nonatomic, readonly) NSArray<id<AuroraSparkleItem>> *items;
+@end
+
+@protocol AuroraUpdateState <NSObject>
+@property(nonatomic, readonly) NSInteger stage;
+@end
+
+// SPUUserUpdateState.h (Sparkle 2.11), NS_ENUM(NSInteger, ...).
+constexpr NSInteger notDownloaded = 0;
+constexpr NSInteger installChoice = 1;
+typedef void (^UpdateReply)(NSInteger);
+
+@protocol AuroraStandardDriver <NSObject>
+- (instancetype)initWithHostBundle:(NSBundle *)host delegate:(id)hooks;
+- (void)showUpdateFoundWithAppcastItem:(id)item state:(id)state reply:(UpdateReply)reply;
+- (void)showUpdaterError:(NSError *)error acknowledgement:(void (^)(void))ack;
+- (void)dismissUpdateInstallation;
 @end
 
 static QString updateVersion(id<AuroraSparkleItem> item)
@@ -50,10 +71,147 @@ static QString updateVersion(id<AuroraSparkleItem> item)
     QString architecture;
     bool selecting;
     NSString *sessionFeed;
+    NSDictionary *currentManifest;
+    NSDictionary *approvedManifest;
+    NSDictionary *approvedItem;
+    MacUpdate::DownloadPlan plan;
+    MacUpdate::PackageRace *race;
+    void (^afterRace)(void);
+    QElapsedTimer downloadClock;
+    MacUpdate::Report report;
+    const char *failureReason;
+}
+@end
+
+static MacUpdate::Package packageFor(id<AuroraSparkleItem> item, const QString &arch)
+{
+    NSString *installed = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
+    return MacUpdate::package(QString::fromNSString(item.fileURL.absoluteString), arch,
+                              QString::fromNSString(item.versionString), QString::fromNSString(installed),
+                              item.contentLength, item.deltaUpdate);
+}
+
+// Compose the same public SPUUpdater + SPUStandardUserDriver pair as
+// SPUStandardUpdaterController. Forward all other UI (including cancellation,
+// authorization, extraction and relaunch) directly to the standard driver.
+@interface AuroraUserDriver : NSObject
+@property(nonatomic, strong) id<AuroraStandardDriver> standard;
+@property(nonatomic, strong) AuroraUpdateDelegate *hooks;
+@end
+
+@implementation AuroraUserDriver
+- (BOOL)respondsToSelector:(SEL)selector
+{
+    return [super respondsToSelector:selector] || [self.standard respondsToSelector:selector];
+}
+
+- (id)forwardingTargetForSelector:(SEL)selector
+{
+    return [self.standard respondsToSelector:selector] ? self.standard : [super forwardingTargetForSelector:selector];
+}
+
+- (void)showUpdateFoundWithAppcastItem:(id<AuroraSparkleItem>)item
+                                 state:(id<AuroraUpdateState>)state reply:(UpdateReply)reply
+{
+    AuroraUpdateDelegate *hooks = self.hooks;
+    const auto target = packageFor(item, hooks->architecture);
+    if (state.stage != notDownloaded || item.informationOnlyUpdate || !target) {
+        [self.standard showUpdateFoundWithAppcastItem:item state:state reply:reply];
+        return;
+    }
+
+    // Never carry consent across a changed feed, signature, delta or installation stage.
+    if (hooks->plan.retrying && [hooks->approvedManifest isEqual:hooks->currentManifest] &&
+        [hooks->approvedItem isEqual:item.propertiesDictionary] && target.path == hooks->plan.offered.path) {
+        [self.standard dismissUpdateInstallation]; // close the retry's checking window
+        reply(installChoice);
+        return;
+    }
+
+    hooks->approvedManifest = hooks->approvedItem = nil;
+    hooks->plan.offered = target;
+    hooks->race = new MacUpdate::PackageRace(*hooks->network, target, [hooks](bool cnb) {
+        hooks->plan.firstCNB = cnb;
+        hooks->race = nullptr;
+        void (^resume)(void) = hooks->afterRace;
+        hooks->afterRace = nil;
+        if (resume)
+            resume();
+    }, 4500, hooks->report);
+    // Race while the native offer is visible. Only an early Install reply waits.
+    [self.standard showUpdateFoundWithAppcastItem:item state:state reply:^(NSInteger choice) {
+        if (choice == installChoice) {
+            hooks->approvedManifest = hooks->currentManifest;
+            hooks->approvedItem = item.propertiesDictionary;
+            if (hooks->race) {
+                hooks->afterRace = ^{ reply(choice); };
+                return;
+            }
+        }
+        reply(choice);
+    }];
+}
+
+- (void)showUpdaterError:(NSError *)error acknowledgement:(void (^)(void))ack
+{
+    if (self.hooks->plan.pending) {
+        ack();
+    } else {
+        [self.standard showUpdaterError:error acknowledgement:ack];
+    }
 }
 @end
 
 @implementation AuroraUpdateDelegate
+- (void)updater:(id)updater didFinishLoadingAppcast:(id<AuroraAppcast>)appcast
+{
+    currentManifest = appcast.items.count == 1 ? appcast.items.firstObject.propertiesDictionary : nil;
+}
+
+- (void)updater:(id)updater willDownloadUpdate:(id<AuroraSparkleItem>)item
+     withRequest:(NSMutableURLRequest *)request
+{
+    const auto next = packageFor(item, architecture);
+    if (!approvedItem || ![request.URL isEqual:item.fileURL] || !plan.begin(next))
+        return;
+    // Sparkle falls back immediately, without another offer callback.
+    if (plan.offered.delta && !next.delta)
+        report("full", MacUpdate::source(plan.cnb()), "switch", downloadClock.elapsed(), "delta-fallback");
+    request.URL = [NSURL URLWithString:next.url(plan.cnb()).toNSString()];
+    downloadClock.start();
+    report(MacUpdate::stage(next.delta), MacUpdate::source(plan.cnb()), "download", 0,
+           plan.retrying ? "retry" : "sparkle");
+}
+
+- (void)updater:(id)updater didDownloadUpdate:(id)item
+{
+    if (plan.active)
+        report(MacUpdate::stage(plan.active.delta), MacUpdate::source(plan.cnb()), "downloaded",
+               downloadClock.elapsed(), "sparkle");
+}
+
+- (void)updater:(id)updater failedToDownloadUpdate:(id<AuroraSparkleItem>)item error:(NSError *)error
+{
+    // SPUDownloader owns NSURLSession and exposes no resume data or task.
+    // Its HTTP errors use SUDownloadError (SUErrors.h), with no HTTP status field.
+    const bool http = [error.domain isEqualToString:@"SUSparkleErrorDomain"] && error.code == 2001;
+    const bool transport = http || ([error.domain isEqualToString:NSURLErrorDomain] &&
+        ((error.code <= NSURLErrorTimedOut && error.code >= NSURLErrorNotConnectedToInternet) ||
+         error.code == NSURLErrorBadServerResponse || error.code == NSURLErrorCannotLoadFromNetwork));
+    failureReason = http ? "http" : !transport ? "other" :
+                    error.code == NSURLErrorTimedOut ? "timeout" : "network";
+    plan.failed(packageFor(item, architecture), transport, approvedManifest != nil);
+    if (plan.active)
+        report(MacUpdate::stage(plan.active.delta), MacUpdate::source(plan.cnb()), "failed",
+               downloadClock.elapsed(), failureReason);
+}
+
+- (void)userDidCancelDownload:(id)updater
+{
+    plan = {};
+    approvedManifest = nil;
+}
+
 - (NSString *)feedURLStringForUpdater:(id)updater
 {
     // nil outside an Aurora-initiated check leaves the packaged SUFeedURL intact.
@@ -89,6 +247,22 @@ static QString updateVersion(id<AuroraSparkleItem> item)
 - (void)updater:(id)updater didFinishUpdateCycleForUpdateCheck:(NSInteger)check
           error:(NSError *)error
 {
+    if (race) {
+        race->cancel();
+        race = nullptr;
+    }
+    afterRace = nil;
+    currentManifest = nil;
+    if (plan.retry()) {
+        report(MacUpdate::stage(plan.offered.delta), MacUpdate::source(plan.cnb()), "switch",
+               downloadClock.elapsed(), failureReason);
+        // Sparkle has dismissed the failed session. Re-fetch the same feed,
+        // retaining the original approval only for identical item metadata.
+        [(id<AuroraSparkleUpdater>)updater checkForUpdates];
+        return;
+    }
+    plan = {};
+    approvedManifest = approvedItem = nil;
     if (!probing) {
         sessionFeed = nil;
         return;
@@ -131,7 +305,7 @@ static QString updateVersion(id<AuroraSparkleItem> item)
 namespace {
 // Sparkle holds weak delegate references.
 AuroraUpdateDelegate *delegate = nil;
-id<AuroraSparkleController> controller = nil;
+id<AuroraSparkleUpdater> controller = nil;
 
 void selectMacFeed(bool manual)
 {
@@ -150,19 +324,20 @@ void selectMacFeed(bool manual)
             }
             return;
         }
-        if (controller.updater.sessionInProgress || (!requested && delegate->busy()))
+        if (controller.sessionInProgress || (!requested && delegate->busy()))
             return;
         delegate->sessionFeed = url.toNSString();
         delegate->probing = !requested;
         if (requested)
-            [controller checkForUpdates:nil];
+            [controller checkForUpdates];
         else
-            [controller.updater checkForUpdateInformation];
-    });
+            [controller checkForUpdateInformation];
+    }, MacUpdate::selectionTimeoutMs, delegate->report);
 }
 }
 
-bool startMacUpdater(std::function<bool()> busy, std::function<void(QString, bool)> available)
+bool startMacUpdater(std::function<bool()> busy, std::function<void(QString, bool)> available,
+                     DesktopLog *log)
 {
     @autoreleasepool {
         if (controller)
@@ -184,8 +359,9 @@ bool startMacUpdater(std::function<bool()> busy, std::function<void(QString, boo
             NSLog(@"Could not load the bundled Sparkle updater: %@", error.localizedDescription);
             return false;
         }
-        Class updaterClass = NSClassFromString(@"SPUStandardUpdaterController");
-        if (!updaterClass)
+        Class updaterClass = NSClassFromString(@"SPUUpdater");
+        Class driverClass = NSClassFromString(@"SPUStandardUserDriver");
+        if (!updaterClass || !driverClass)
             return false;
         AuroraUpdateDelegate *hooks = [AuroraUpdateDelegate new];
         const auto configured = QString::fromNSString(feed);
@@ -196,15 +372,25 @@ bool startMacUpdater(std::function<bool()> busy, std::function<void(QString, boo
 #endif
         if (configured != MacUpdate::feed(arch, false))
             return false;
+        hooks->report = [log](const char *stage, const char *source, const char *event,
+                              qint64 elapsed, const char *reason) {
+            if (log)
+                log->updateSource(stage, source, event, elapsed, reason, 0);
+        };
         hooks->architecture = arch;
         hooks->busy = std::move(busy);
         hooks->available = std::move(available);
-        id<AuroraSparkleController> candidate =
-            [[updaterClass alloc] initWithStartingUpdater:NO updaterDelegate:hooks userDriverDelegate:hooks];
+        AuroraUserDriver *driver = [AuroraUserDriver new];
+        driver.hooks = hooks;
+        driver.standard = [[driverClass alloc] initWithHostBundle:app delegate:hooks];
+        if (!driver.standard)
+            return false;
+        id<AuroraSparkleUpdater> candidate =
+            [[updaterClass alloc] initWithHostBundle:app applicationBundle:app userDriver:driver delegate:hooks];
         // Override any persisted automatic preferences from older builds before startup.
-        candidate.updater.automaticallyChecksForUpdates = NO;
-        candidate.updater.automaticallyDownloadsUpdates = NO;
-        if (![candidate.updater startUpdater:&error]) {
+        candidate.automaticallyChecksForUpdates = NO;
+        candidate.automaticallyDownloadsUpdates = NO;
+        if (![candidate startUpdater:&error]) {
             NSLog(@"Could not start Sparkle: %@", error.localizedDescription);
             return false;
         }
@@ -240,7 +426,7 @@ bool checkMacUpdatesInBackground()
 {
     @autoreleasepool {
         if (!controller || delegate->selecting || delegate->probing ||
-            controller.updater.sessionInProgress || delegate->busy())
+            controller.sessionInProgress || delegate->busy())
             return false;
         // Scheduled checks can present UI or leave a gentle reminder session open.
         selectMacFeed(false);
@@ -258,15 +444,15 @@ bool checkMacUpdates()
             return true;
         }
         // An active standard driver can bring an existing dialog back into focus.
-        if (controller.updater.sessionInProgress) {
-            if (controller.updater.canCheckForUpdates)
-                [controller checkForUpdates:nil];
+        if (controller.sessionInProgress) {
+            if (controller.canCheckForUpdates)
+                [controller checkForUpdates];
             return true;
         }
-        if (!controller.updater.canCheckForUpdates)
+        if (!controller.canCheckForUpdates)
             return false;
         if (delegate->sessionFeed)
-            [controller checkForUpdates:nil];
+            [controller checkForUpdates];
         else
             selectMacFeed(true);
         return true;

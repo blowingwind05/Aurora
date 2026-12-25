@@ -60,6 +60,16 @@ class UpdateManifestTests(unittest.TestCase):
         self.assertEqual(manifest(self.new, self.old)["body"], "")
         self.assertEqual(self.new["body"], "首次安装请下载 `Setup.exe`")
 
+    def test_release_comment(self):
+        parse = module["release_notes"]
+        comment = "<!-- aurora-update-notes\r\n更新更快。\r\n第二行\r\n-->"
+        self.assertEqual(parse("Public\n" + comment), ("Public", "更新更快。\n第二行"))
+        self.assertEqual(parse("Public"), ("Public", None))
+        for invalid in (comment * 2, comment[:-3], "<!-- aurora-update-notes\n -->",
+                        "<!-- aurora-update-notes <!-- nested --> -->"):
+            with self.assertRaises(ValueError):
+                parse(invalid)
+
     def test_invalid_delta(self):
         self.patch["browser_download_url"] = "https://example.com/file"
         with self.assertRaises(ValueError):

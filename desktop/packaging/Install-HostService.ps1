@@ -3,6 +3,8 @@ param(
     [Parameter(Mandatory)][ValidateSet('Verify', 'Install', 'Remove')][string] $Mode,
     [string] $Payload,
     [string] $PayloadHash,
+    [string] $SourceDirectory,
+    [switch] $ReuseInstalled,
     [string] $AppDirectory,
     [switch] $MigratePairs
 )
@@ -466,40 +468,81 @@ function Stop-HostService {
     finally { $controller.Dispose() }
 }
 
-function Expand-ServicePayload([string] $Destination) {
+function Expand-ServicePayload([string] $Destination, [switch] $CheckInstalled) {
     if ($PayloadHash -cnotmatch '^[A-F0-9]{64}$' -or -not $Payload) { throw 'The embedded service payload is missing.' }
-    $inputFile = [IO.File]::Open($Payload, 'Open', 'Read', 'Read')
+    if ($SourceDirectory -notmatch '^[A-Za-z]:\\') { throw 'Expected a local host source directory.' }
+    $seen = @{}
+    Add-MigrationReader
+    # Parse exactly the bytes authenticated by the embedded command.
+    $inputFile = [IO.MemoryStream]::new([IO.File]::ReadAllBytes($Payload), $false)
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
         $hash = [BitConverter]::ToString($sha.ComputeHash($inputFile)).Replace('-', '')
         if ($hash -cne $PayloadHash) { throw 'The embedded service payload failed SHA-256 verification.' }
         $inputFile.Position = 0
-        # The build creates this digest-bound archive from the staged host files.
         $archive = [IO.Compression.ZipArchive]::new($inputFile, 'Read', $true)
         try {
-            foreach ($entry in $archive.Entries) {
-                if ($entry.FullName -notmatch '^(AuroraHostService\.exe|AuroraHost\.exe|zlib1\.dll|assets/[^:\\]+)$') {
-                    throw 'The embedded service payload contains an unexpected file.'
+            if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -cne 'SHA256SUMS.txt') {
+                throw 'Unexpected service manifest.'
+            }
+            $reader = [IO.StreamReader]::new($archive.Entries[0].Open(), $utf8, $false)
+            try {
+              while ($null -ne ($line = $reader.ReadLine())) {
+                if ($line -cnotmatch '\A([A-F0-9]{64}) ([0-9]+) (AuroraHostService\.exe|AuroraHost\.exe|zlib1\.dll|assets/[^:\\]+)\z') {
+                    throw 'Invalid service manifest entry.'
                 }
-                if (($entry.FullName.Split('/') -contains '..') -or ($entry.FullName.Split('/') -contains '.') -or
-                    ($entry.FullName.Split('/') -contains '')) {
-                    throw 'The embedded service payload contains an unsafe path.'
+                $expected = $Matches[1]
+                $length = [int]$Matches[2]
+                $name = $Matches[3].Replace('/', '\')
+                if (($name.Split('\') -match '^$|[. ]$|^(CON|PRN|AUX|NUL|COM\d|LPT\d)(\.|$)').Count) {
+                    throw 'Unsafe service manifest path.'
                 }
-                $path = [IO.Path]::GetFullPath([IO.Path]::Combine($Destination, $entry.FullName))
+                $path = [IO.Path]::GetFullPath([IO.Path]::Combine($Destination, $name))
                 if (-not $path.StartsWith("$Destination\", [StringComparison]::OrdinalIgnoreCase)) {
-                    throw 'The embedded service payload contains an unsafe path.'
+                    throw 'Unsafe service manifest path.'
+                }
+                if ($seen.ContainsKey($name)) { throw 'Duplicate service manifest entry.' }
+                $seen[$name] = $true
+                if ($CheckInstalled) {
+                    # Check the protected live image, never the portable copy or a version stamp.
+                    $live = [AuroraMigrationReader]::Open($path, [int]::MaxValue, $true)
+                    if (!$live) { return $false }
+                    try {
+                        if ($live.Length -ne $length -or
+                            [BitConverter]::ToString($sha.ComputeHash($live)).Replace('-', '') -cne $expected) {
+                            return $false
+                        }
+                    } finally { $live.Dispose() }
+                    continue
                 }
                 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
-                $output = [IO.File]::Open($path, 'CreateNew', 'Write', 'None')
+                # Hold the checked, non-reparse source open through the copy.
+                $content = [AuroraMigrationReader]::Open([IO.Path]::Combine($SourceDirectory, $name), $length, $true)
+                if (!$content) { throw "Missing host file: $name" }
                 try {
-                    $content = $entry.Open()
-                    try { $content.CopyTo($output) } finally { $content.Dispose() }
-                } finally { $output.Dispose() }
-            }
+                    if ($content.Length -ne $length -or
+                        [BitConverter]::ToString($sha.ComputeHash($content)).Replace('-', '') -cne $expected) {
+                        throw "Host source failed verification: $name"
+                    }
+                    $content.Position = 0
+                    $output = [IO.File]::Open($path, 'CreateNew', 'ReadWrite', 'None')
+                    try {
+                        $content.CopyTo($output)
+                        $output.Position = 0
+                        if ([BitConverter]::ToString($sha.ComputeHash($output)).Replace('-', '') -cne $expected) {
+                            throw "Staged host file failed verification: $name"
+                        }
+                    } finally { $output.Dispose() }
+                } finally { $content.Dispose() }
+              }
+            } finally { $reader.Dispose() }
         } finally { $archive.Dispose() }
     } finally { $sha.Dispose(); $inputFile.Dispose() }
     foreach ($required in @("$service.exe", 'AuroraHost.exe', 'zlib1.dll', 'assets\apps.json', 'assets\box.png')) {
-        if (-not [IO.File]::Exists([IO.Path]::Combine($Destination, $required))) { throw 'The embedded service payload is incomplete.' }
+        if (!$seen.ContainsKey($required)) { throw 'The embedded service payload is incomplete.' }
+    }
+    if ($CheckInstalled) {
+        return [IO.Directory]::GetFiles($Destination, '*', 'AllDirectories').Length -eq $seen.Count
     }
 }
 
@@ -542,6 +585,9 @@ public static class AuroraMigrationReader {
     static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInfo info);
 
     public static FileStream Open(string file, int maximumBytes) {
+        return Open(file, maximumBytes, false);
+    }
+    public static FileStream Open(string file, int maximumBytes, bool allowEmpty) {
         string ntPath = @"\??\" + file;
         int length = checked(ntPath.Length * 2);
         IntPtr buffer = Marshal.StringToHGlobalUni(ntPath);
@@ -568,8 +614,8 @@ public static class AuroraMigrationReader {
             FileInfo info;
             if (!GetFileInformationByHandle(handle, out info)) throw new Win32Exception(Marshal.GetLastWin32Error());
             if ((info.Attributes & 0x410) != 0 || info.Links != 1 ||
-                info.SizeHigh != 0 || info.SizeLow == 0 || info.SizeLow > maximumBytes)
-                throw new IOException("A pairing migration file has an invalid type or size.");
+                info.SizeHigh != 0 || (!allowEmpty && info.SizeLow == 0) || info.SizeLow > maximumBytes)
+                throw new IOException("Invalid input file type or size.");
             var stream = new FileStream(handle, FileAccess.Read);
             handle = null;
             return stream;
@@ -935,6 +981,15 @@ try {
             Set-StageOwners $target.Root
         }
         Assert-Layout $target
+        # Only silent in-place updates may reuse a healthy installation.
+        # Interactive repair, migration and interrupted upgrades still run in full.
+        if ($ReuseInstalled -and !$MigratePairs -and !$moving -and $startup -eq 'demand' -and
+            $previousOwner -and !$newRoot -and !(Get-PlainDirectory $previousImage) -and
+            (Get-PlainDirectory $controlRoot) -and (Get-PlainDirectory $imageRoot) -and
+            (Expand-ServicePayload $imageRoot -CheckInstalled)) {
+            [Console]::WriteLine('Verified unchanged Aurora host service image.')
+            exit 0
+        }
         try { Install-HostService $sid.Value $startup $previousOwner }
         catch {
             if ($newRoot -and ![IO.File]::Exists($image) -and ![IO.Directory]::Exists($profile)) {

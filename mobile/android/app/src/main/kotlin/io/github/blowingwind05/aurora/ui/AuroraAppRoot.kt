@@ -8,7 +8,6 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -413,14 +412,13 @@ fun AuroraAppRoot(
         val toastText = state.toastMessage
         if (update.visible && update.version.isNotBlank() && !showingStream && pending == null && state.activeSheet == null) {
             androidx.compose.runtime.LaunchedEffect(update.version) { vm.updates.presented(update.version) }
-            val activity = LocalActivity.current
             AuroraUpdateSheet(
                 update = update,
                 message = toastText,
                 onDismiss = vm.updates::dismiss,
                 onDownload = vm.updates::download,
                 onCancel = vm.updates::cancel,
-                onInstall = { activity?.let { vm.updates.install(it) } },
+                onInstall = vm.updates::install,
             )
         } else if (!toastText.isNullOrBlank()) {
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()

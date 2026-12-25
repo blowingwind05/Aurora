@@ -41,13 +41,17 @@ Mac 客户端通过 Sparkle 检查更新。Apple Silicon 和 Intel 分别使用 
 
 Windows、Android 和 iOS 从 `updates/latest.json` 读取版本，macOS 使用分架构的 Sparkle 清单。客户端检查更新无需访问 GitHub REST API。
 
-正式发布且附件上传完毕后，保存该 Release 的 JSON 响应为 `published.json`，将 Windows 和 Android 更新弹窗文案单独写入 UTF-8 纯文本文件 `notes.txt`，每行一条。运行 `python desktop/packaging/Write-UpdateManifest.py published.json --notes-file notes.txt`。核对版本及文件名，将 `updates/latest.json` 和对应的 Sparkle 清单一同提交到 main。草稿、预发布版及不完整的附件不会写入清单。
+正式版发布前，上传两个架构的签名 XML、对应的安装包和增量包。在 GitHub Release 正文末尾单独填写应用内更新说明，格式见 [发布与镜像同步](../.github/scripts/CNB.md)。工作流核验安装包与 Sparkle 签名后，将三份清单作为同一次提交写入 main，并直接同步 CNB。修改公开文案不需要重新签名。
+
+需要手动生成时，保存该 Release 的 JSON 响应为 `published.json`，将 Windows 和 Android 更新弹窗文案单独写入 UTF-8 纯文本文件 `notes.txt`，每行一条。运行 `python desktop/packaging/Write-UpdateManifest.py published.json --notes-file notes.txt`。核对版本及文件名，将 `updates/latest.json` 和对应的 Sparkle 清单一同提交到 main。草稿、预发布版及不完整的附件不会写入清单。
 
 ## Android 增量更新
 
 用前后两个正式签名 APK 生成 `Aurora-Android-旧版本-to-新版本.apk.zst`，还原后核对完整 APK 的 SHA-256。将差分包和完整 APK 一起上传。生成更新清单时，脚本从上一版 `updates/latest.json` 读取旧 APK 的摘要，写入差分附件的 `base_digest`。跨版本重新生成时可用 `--base-release 旧版发布记录.json` 指定基线。
 
 从 0.8.3 起，已安装的单 APK 与基线匹配且差分包更小时才使用差分。0.8.2 升级到 0.8.3 仍下载完整 APK。下载失败时只换源重试同一文件，校验完成后由 Android 系统确认安装。
+
+Windows 和 Android 下载时同时请求 GitHub 和 CNB，同一文件先返回前 64 KiB 的源继续传输。中途断线时向另一源请求剩余字节。服务器忽略 Range 时从头下载同一文件，最终仍校验完整文件大小与 SHA-256。仅保留本次下载会话的进度。
 
 ## 桌面端增量更新
 
@@ -57,9 +61,9 @@ Windows、Android 和 iOS 从 `updates/latest.json` 读取版本，macOS 使用�
 
 1. 递增 `desktop/CMakeLists.txt` 的项目版本。运行 Build Aurora for Windows，首次构建不填 `base_run_id`。后续可填上个已发布 Windows 版本对应的 Actions 运行编号。若旧产物已过期则留空生成完整包。
 2. Windows 构建从此前的便携目录获取基线并校验。没有 `AuroraWindows.json` 的老版本使用完整安装包。本地构建可给 `Build-Windows.ps1 -Setup` 传 `-PatchBaseDirectory` 指向原始解压目录。
-3. 发布正式 GitHub Release，版本标签使用三段数字，可加 v。以 0.9.0 为例，上传单独的 `Aurora-0.9.0-Setup.exe`，如有增量包，一起上传 `Aurora-0.8.0-to-0.9.0-Patch.exe`，保留原始文件名。首次安装说明、文件名和测试版标注仅放在 Release 页面。客户端启动 12 秒后首次检查，串流期间推迟到会话结束。
-4. 安装版要求完整包可用，并核对 静态清单中的文件大小和 SHA-256。只有精确匹配的较小增量包才优先下载。校验基线失败时安装器以 42 退出，应用重启后核对之前确认的完整包摘要再回退。用户取消管理员授权不会触发自动重试。校验摘要依赖上游发布账号和 HTTPS，不能替代 Authenticode 签名。
-5. 安装期间只临时释放一个非管理员重启程序，负责等旧进程退出、校验安装文件、启动 Inno、按普通用户身份重启并回收缓存。增量包按文件替换，按组件部署被控服务、隐私屏保和驱动。0.8.1 及更早的基线只保存组合摘要，摘要变化时一起部署服务和屏保。0.8.2 起分别记录服务与屏保摘要。已有的手柄驱动沿用原安装器的归属规则。不得把打包的 SHA256SUMS.txt 当成允许删除用户文件的列表。
+3. 发布正式 GitHub Release，自动同步使用 v 加三段数字作为版本标签。以 0.9.0 为例，上传单独的 `Aurora-0.9.0-Setup.exe`，如有增量包，一起上传 `Aurora-0.8.0-to-0.9.0-Patch.exe`，保留原始文件名。首次安装说明、文件名和测试版标注仅放在 Release 页面。客户端启动 12 秒后首次检查，串流期间推迟到会话结束。
+4. 安装版要求完整包可用，并核对静态清单中的文件大小和 SHA-256。只有精确匹配的较小增量包才优先下载。校验基线失败时安装器以 42 退出，应用重启后核对之前确认的完整包摘要再回退。用户取消管理员授权不会触发自动重试。校验摘要依赖上游发布账号和 HTTPS，不能替代 Authenticode 签名。
+5. 安装期间只临时释放一个非管理员重启程序，负责等旧进程退出、校验安装文件、启动 Inno、按普通用户身份重启并回收缓存。增量包使用 Zstd 生成文件差分。新增文件、过小的文件和差分收益有限的文件直接打包。安装器在临时目录还原差分并逐个核对 SHA-256，全部通过后再替换文件。安装包和服务管理工具共用 Components/Host 下的文件，按内嵌清单验证后部署。补丁跳过未变化的被控服务、隐私屏保和驱动。0.8.1 及更早的基线只保存组合摘要，摘要变化时一起部署服务和屏保。0.8.2 起分别记录服务与屏保摘要。已有的手柄驱动沿用原安装器的归属规则。不得把打包的 SHA256SUMS.txt 当成允许删除用户文件的列表。
 
 ### macOS
 
@@ -78,9 +82,11 @@ Windows、Android 和 iOS 从 `updates/latest.json` 读取版本，macOS 使用�
 
 1. 解开 `Aurora-macOS-arm64-sparkle` 和 `Aurora-macOS-x64-sparkle` 两份 Actions 归档，核对 `macos-arm64.xml` 和 `macos-x64.xml` 分别指向 `Aurora-0.8.1-macOS-arm64.dmg` 和 `Aurora-0.8.1-macOS-x64.dmg`。两份 DMG 与本次构建相应的 integrated DMG 内容相同，可对照原始 SHA-256。
 2. 人工发布时，将这两份 DMG 同时用作手动安装包和 Sparkle 完整包，按原名上传到同一个 `v0.8.1` Release。清单引用的 `Aurora-0.8.0-to-0.8.1-macOS-<架构>.delta` 也一并上传。不要重新打包、重签或改名。
-3. 确认两份清单中的所有下载地址公开可访问，逐个下载并与 Actions 中对应文件按字节比对。最后再人工更新 `updates/macos-arm64.xml` 和 `updates/macos-x64.xml`。
+3. 确认两份清单中的所有下载地址公开可访问，逐个下载并与 Actions 中对应文件按字节比对。如需重试签名，在 Stage Sparkle from signed macOS DMG 工作流中指定原始构建编号和架构，复用已签名的 DMG。
 
 ## 移动端
+
+移动端工作流支持用 `platform` 单独选择 Android 或 iOS。发布 Android 正式版需启用 `android_release`。
 
 Android 每次回到前台时检查距上次查询是否已满一小时，串流中推迟检查。正式安装包命名为 `Aurora-Android-<版本号>.apk`，使用对应标签的 GitHub Release 下载地址。客户端核对文件大小和 SHA-256，直接写入系统安装会话。首次安装更新可能需要允许 Aurora 安装应用。
 

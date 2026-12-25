@@ -29,6 +29,9 @@ public:
     void beginPoll(const QString &stage);
     void exchange(quint64 id, int attempt, const char *kind, bool embedded, const char *status,
                   int code, qint64 channel, qint64 offer, qint64 reply, qint64 elapsed, qint64 total, int retry);
+    // Fixed labels only, never URLs, headers or error strings.
+    void updateSource(const char *stage, const char *source, const char *event,
+                      qint64 elapsedMs, const char *reason, qint64 offset = 0);
     void performance(const QVariantMap &metrics, bool poor);
 
     void account(bool embedded, const aurora::tailscale::StatusResult &result);

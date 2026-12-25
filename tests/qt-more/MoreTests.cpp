@@ -73,6 +73,12 @@ public:
         complete(302);
     }
 
+    void response(int status, const QByteArray &range)
+    {
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
+        if (!range.isEmpty()) setRawHeader("Content-Range", range);
+    }
+
     void announceLength(qint64 bytes)
     {
         setHeader(QNetworkRequest::ContentLengthHeader, bytes);
@@ -769,9 +775,83 @@ private slots:
         network.mirror->complete(0, QNetworkReply::RemoteHostClosedError);
         QCOMPARE(network.requests, 5);
         QVERIFY(network.reply->url().path().endsWith("-Patch.exe"));
-        network.reply->push(patch);
+        QCOMPARE(network.reply->request().rawHeader("Range"), QByteArray("bytes=65536-"));
+        network.reply->announceLength(patch.size());
+        network.reply->push(patch.left(32768));
+        QCOMPARE(more.updateProgress(), 25);
+        network.reply->push(patch.mid(32768));
         network.reply->complete(200);
         QCOMPARE(more.updateProgress(), 101);
+    }
+
+    void resumeAcrossHosts_data()
+    {
+        QTest::addColumn<QByteArray>("range");
+        QTest::addColumn<int>("length");
+        QTest::addColumn<bool>("corrupt");
+        QTest::addColumn<bool>("success");
+        const QByteArray valid("bytes 65536-131071/131072");
+        QTest::newRow("partial") << valid << 65536 << false << true;
+        QTest::newRow("chunked") << valid << -1 << false << true;
+        QTest::newRow("missing") << QByteArray() << 65536 << false << false;
+        QTest::newRow("start") << QByteArray("bytes 65535-131071/131072") << 65536 << false << false;
+        QTest::newRow("end") << QByteArray("bytes 65536-131070/131072") << 65536 << false << false;
+        QTest::newRow("total") << QByteArray("bytes 65536-131071/131073") << 65536 << false << false;
+        QTest::newRow("length") << valid << 131072 << false << false;
+        QTest::newRow("digest") << valid << 65536 << true << false;
+    }
+
+    void resumeAcrossHosts()
+    {
+        QFETCH(QByteArray, range);
+        QFETCH(int, length);
+        QFETCH(bool, corrupt);
+        QFETCH(bool, success);
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        DesktopLog log;
+        log.start(data.path(), "0.8.0");
+        OfflineNetwork network;
+        AuroraMore more(network, fakeOpen);
+        more.setLogExport(log, [](const QString &) { return QString(); });
+        more.setApplicationVersion("0.8.0");
+        more.watchSessions([] { return true; });
+        more.setInstaller([](const QString &, const QByteArray &, const QByteArray &) { return false; });
+        const QByteArray prefix(65536, 'a'), tail(65536, 'b');
+        more.request("checkUpdates");
+        network.reply->complete(503);
+        network.mirror->push(releaseWithFiles(prefix + tail));
+        network.mirror->complete(200);
+        more.request("installUpdate");
+        network.reply->push(prefix);
+        network.reply->complete(0, QNetworkReply::RemoteHostClosedError);
+        QCOMPARE(more.updateProgress(), 50);
+        QVERIFY(network.mirror->url().path().endsWith("-Patch.exe"));
+        QCOMPARE(network.mirror->request().rawHeader("Range"), QByteArray("bytes=65536-"));
+        network.mirror->redirect(QUrl("https://asset.cnb.cool/file?private-fixture"));
+        QCOMPARE(network.mirror->request().rawHeader("Range"), QByteArray("bytes=65536-"));
+        auto *reply = network.mirror;
+        reply->response(206, range);
+        if (length >= 0) reply->announceLength(length);
+        reply->push(tail.left(32768));
+        if (success) QCOMPARE(more.updateProgress(), 75);
+        if (!reply->aborted) {
+            reply->push(corrupt ? prefix.mid(32768) : tail.mid(32768));
+            reply->complete(206);
+        }
+        QCOMPARE(more.updateProgress(), success ? 101 : -1);
+        QCOMPARE(network.requests, 6);
+        QFile report(data.filePath("report.txt"));
+        QVERIFY(log.save(report.fileName()));
+        QVERIFY(report.open(QIODevice::ReadOnly));
+        const auto lines = report.readAll();
+        QVERIFY(lines.contains("stage=manifest source=github event=switch elapsedMs="));
+        QVERIFY(lines.contains("stage=manifest source=cnb event=selected elapsedMs="));
+        QVERIFY(lines.contains("stage=patch source=github event=selected elapsedMs="));
+        QVERIFY(lines.contains("stage=patch source=github event=switch elapsedMs="));
+        QVERIFY(lines.contains("reason=network offset=65536"));
+        if (success) QVERIFY(lines.contains("reason=resume offset=65536"));
+        QVERIFY(!lines.contains("private-fixture"));
     }
 
     void mirrorDownload_data()

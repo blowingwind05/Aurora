@@ -10,6 +10,11 @@ on:
       - 'desktop/Assets/Wallpapers/**'
   workflow_dispatch:
     inputs:
+      platform:
+        description: Platforms to build (Android release requires android or both)
+        type: choice
+        options: [both, android, ios]
+        default: both
       android_release:
         description: Stage signed Android APK and verified delta from latest GitHub release (main only)
         type: boolean
@@ -24,12 +29,23 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-${{ github.ref }}-${{ inputs.apple_runner || 'macos-15-intel' }}
+  group: mobile-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'push' }}
   cancel-in-progress: true
 
 jobs:
+  validate-release:
+    if: inputs.android_release && (inputs.platform == 'ios' || github.ref != 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::Android release requires main and platform android or both."
+          exit 1
+
   android:
+    if: inputs.platform != 'ios' && (!inputs.android_release || github.ref == 'refs/heads/main')
     name: C17 Core & Android APK
+    outputs:
+      apk_sha256: ${{ steps.apk.outputs.sha256 }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -158,33 +174,58 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/aurora-debug.keystore"
 
+      - name: Record tested APK digest
+        id: apk
+        working-directory: mobile/android/app/build/outputs/apk/debug
+        run: |
+          set -euo pipefail
+          sha256sum app-debug.apk | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@v4
         with:
           name: Aurora-Android-debug-apk
-          path: mobile/android/app/build/outputs/apk/debug/*.apk
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          compression-level: 0
 
-      # Only an explicit release build depends on the previous public release.
-      # Keep the existing debug artifact for normal builds and downstream tests.
-      - name: Verify and stage Android release files
-        if: github.event_name == 'workflow_dispatch' && inputs.android_release
+  android-release:
+    needs: android
+    if: github.event_name == 'workflow_dispatch' && inputs.android_release && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Aurora-Android-debug-apk
+          path: ${{ runner.temp }}/android-input
+      - name: Verify APK from the successful Android job
+        working-directory: ${{ runner.temp }}/android-input
+        env:
+          EXPECTED: ${{ needs.android.outputs.apk_sha256 }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
-            echo "::error::Select main for a signed Android release build."
-            exit 1
-          fi
+          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  app-debug.apk\n' "$EXPECTED" | sha256sum --check -
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;36.0.0'
+      - name: Verify and stage Android release files
+        run: |
+          set -euo pipefail
           if ! command -v zstd >/dev/null; then
             sudo apt-get update -qq
             sudo apt-get install -y zstd
           fi
           python3 -B -m unittest discover -s desktop/packaging/tests -p test_android_patch.py
           python3 -B desktop/packaging/New-AndroidPatch.py \
-            --target mobile/android/app/build/outputs/apk/debug/app-debug.apk \
+            --target "$RUNNER_TEMP/android-input/app-debug.apk" \
             --build-tools "$ANDROID_SDK_ROOT/build-tools/36.0.0" \
             --output "$RUNNER_TEMP/android-release"
 
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch' && inputs.android_release
         with:
           name: Aurora-Android-release
           path: ${{ runner.temp }}/android-release/
@@ -192,6 +233,7 @@ jobs:
           compression-level: 0
 
   ios:
+    if: inputs.platform != 'android' && (!inputs.android_release || (inputs.platform == 'both' && github.ref == 'refs/heads/main'))
     name: iOS SwiftPM & Simulator Build
     runs-on: ${{ inputs.apple_runner == 'macos-26' && 'macos-26' || 'macos-15-intel' }}
     timeout-minutes: 45

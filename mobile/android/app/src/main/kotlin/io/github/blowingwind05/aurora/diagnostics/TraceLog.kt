@@ -155,8 +155,9 @@ internal object TraceLog {
                 snapshot.outputStream().use {
                     val header = ("Aurora ${BuildConfig.VERSION_NAME}\n导出时间：${java.time.OffsetDateTime.now()}\n" +
                         "设备：${Build.MANUFACTURER} ${Build.MODEL}\n系统：Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
-                        "架构：${Build.SUPPORTED_ABIS.firstOrNull() ?: "未知"}\n\n").toByteArray(Charsets.UTF_8)
-                    archive.writeTo(it, header)
+                        "架构：${Build.SUPPORTED_ABIS.firstOrNull() ?: "未知"}\n" +
+                        "构建：${BuildConfig.VERSION_CODE}，${if (BuildConfig.DIAGNOSTICS) "诊断版" else "普通版"}\n")
+                    archive.export(it, header)
                 }
             }.get()
             check(snapshot.length() > 0)

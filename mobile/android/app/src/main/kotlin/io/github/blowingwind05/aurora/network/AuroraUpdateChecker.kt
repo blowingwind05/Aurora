@@ -42,6 +42,8 @@ object AuroraUpdateChecker {
         val message: String,
         val release: ReleaseInfo? = null,
         internal val valid: Boolean = release != null,
+        internal val source: String? = null,
+        internal val elapsedMs: Long = 0,
     )
 
     @kotlinx.serialization.Serializable
@@ -234,12 +236,14 @@ object AuroraUpdateChecker {
         http: OkHttpClient = client,
     ): UpdateResult {
         val current = parseVersion(currentVersion) ?: return UpdateResult(UNKNOWN_CURRENT_VERSION)
-        return withTimeoutOrNull(timeoutMs.toLong()) {
+        val start = System.nanoTime()
+        val result = withTimeoutOrNull(timeoutMs.toLong()) {
             if (endpoint != LATEST_RELEASE_URL) return@withTimeoutOrNull fetch(http, endpoint, current, requireApk)
             val results = Channel<UpdateResult>(2)
             val requests = listOf(endpoint, CNB_RELEASE_URL).map { url ->
                 launch(start = CoroutineStart.UNDISPATCHED) {
-                    results.send(fetch(http, url, current, requireApk))
+                    val candidate = fetch(http, url, current, requireApk)
+                    results.send(candidate.copy(source = if (url == CNB_RELEASE_URL) "cnb" else "github"))
                 }
             }
             try {
@@ -252,6 +256,8 @@ object AuroraUpdateChecker {
                 requests.forEach { it.cancel() }
             }
         } ?: UpdateResult(TIMEOUT_ERROR)
+        return if (endpoint == LATEST_RELEASE_URL) result.copy(elapsedMs = (System.nanoTime() - start) / 1_000_000)
+            else result
     }
 
     private suspend fun fetch(

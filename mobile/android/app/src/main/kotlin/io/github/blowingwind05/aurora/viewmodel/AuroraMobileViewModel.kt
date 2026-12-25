@@ -757,7 +757,11 @@ class AuroraMobileViewModel(application: Application) : AndroidViewModel(applica
                 if (final) display.discovered(results, SystemClock.elapsedRealtime() < settleUntil)
                 else display.copy(phase = HomePhase.Ready)
             } else if (status?.nodeState == AuroraNative.NODE_STARTING && profile?.id == status.activeId) {
-                state.startup.withLanResults(results, accountBinding(profile)?.let(::displayHash)) { uuid ->
+                val owner = accountBinding(profile)
+                val saved = prefs.all.filterKeys { it.startsWith("paired_cert_uuid_") }
+                state.startup.withLanResults(results, owner?.let(::displayHash), coverKey = { device ->
+                    owner?.let { coverTarget(device, it, saved)?.cache?.key }
+                }) { uuid ->
                     savedCertFor(uuid, null)
                 }
             } else state.startup.copy(earlyLanIds = emptySet())

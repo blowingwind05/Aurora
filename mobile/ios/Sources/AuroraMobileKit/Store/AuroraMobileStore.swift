@@ -1016,10 +1016,13 @@ public final class AuroraMobileStore: ObservableObject {
         guard !checkingUpdate else { return }
         checkingUpdate = true
         Task {
-            let message = await AuroraUpdateChecker.checkLatestRelease()
-            log.updateCheck(message)
+            let start = ContinuousClock.now
+            let result = await AuroraUpdateChecker.checkForUpdate()
+            let elapsed = start.duration(to: .now).components
+            log.updateCheck(result.message, source: result.source,
+                            elapsedMs: elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)
             checkingUpdate = false
-            showToast(message)
+            showToast(result.message)
         }
     }
 

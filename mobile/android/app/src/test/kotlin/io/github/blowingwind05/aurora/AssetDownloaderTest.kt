@@ -22,13 +22,19 @@ class AssetDownloaderTest {
     private val github = AuroraUpdateChecker.GITHUB_DOWNLOAD
     private val cnb = AuroraUpdateChecker.CNB_DOWNLOAD
     private val path = "v0.8.3/Aurora-Android-0.8.3.apk"
-    private val calls = CopyOnWriteArrayList<Call>()
-    private val timeouts = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     // Stop one stream just short of the threshold, even though its headers arrived first.
-    private fun race(size: Int, slowBytes: Int, failWinner: Boolean = false, awaitTimeout: Boolean = false) {
+    private fun race(size: Int, slowBytes: Int, failWinner: Boolean = false, awaitTimeout: Boolean = false,
+        range: String? = null, patch: Boolean = false, corrupt: Boolean = false,
+        cleanEof: Boolean = false, badLength: Boolean = false,
+    ) {
+        val calls = CopyOnWriteArrayList<Call>()
+        val timeouts = java.util.concurrent.ConcurrentHashMap<String, Int>()
         val expected = ByteArray(size) { it.toByte() }
-        val release = AuroraUpdateChecker.ReleaseInfo("0.8.3", "", size.toLong(), cnb + path, "a".repeat(64))
+        val hash = java.security.MessageDigest.getInstance("SHA-256").apply { update(expected) }.hexDigest()
+        val asset = if (patch) "v0.8.3/Aurora-Android-0.8.2-to-0.8.3.apk.zst" else path
+        val delta = if (patch) AuroraUpdateChecker.PatchInfo("0.8.2", size.toLong(), cnb + asset, hash, hash) else null
+        val release = AuroraUpdateChecker.ReleaseInfo("0.8.3", "", size.toLong(), cnb + path, hash, delta)
         val stalled = CountDownLatch(1)
         val client = AuroraUpdateChecker.updateClient(true).readTimeout(10, TimeUnit.SECONDS)
             .addInterceptor { chain ->
@@ -37,6 +43,14 @@ class AssetDownloaderTest {
                 val host = call.request().url.host
                 timeouts[host] = chain.readTimeoutMillis()
                 val slow = host == "github.com" && calls.count { it.request().url.host == host } == 1
+                if (call.request().header("Range") != null && range != null) {
+                    val tail = expected.copyOfRange(65536, size)
+                    if (corrupt) tail[0]++
+                    return@addInterceptor Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                        .code(206).message("partial").apply { if (range.isNotEmpty()) header("Content-Range", range) }
+                        .body(Buffer().write(tail).asResponseBody(contentLength = if (badLength) 1L else tail.size.toLong()))
+                        .build()
+                }
                 val source = object : Source {
                     var offset = 0
                     override fun timeout() = Timeout.NONE
@@ -55,7 +69,10 @@ class AssetDownloaderTest {
                                 if (!other.isCanceled()) throw IOException("first byte timeout missing")
                             }
                         }
-                        if (host == "cnb.cool" && failWinner && offset >= 65536) throw IOException("reset")
+                        if (host == "cnb.cool" && failWinner && offset >= 65536) {
+                            if (cleanEof) return -1
+                            throw IOException("reset")
+                        }
                         if (offset == size) return -1
                         val count = minOf(byteCount.toInt(), (if (slow) slowBytes else size) - offset)
                         sink.write(expected, offset, count)
@@ -66,18 +83,50 @@ class AssetDownloaderTest {
                 Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200)
                     .message("test").body(source.buffer().asResponseBody(contentLength = size.toLong())).build()
             }.build()
-        val consumed = mutableListOf<ByteArray>()
+        val consumed = java.io.ByteArrayOutputStream()
+        val transfer = ApkTransfer(size.toLong(), hash)
+        val offsets = mutableListOf<Long>()
         runBlocking {
-            AssetDownloader(client, if (awaitTimeout) 100 else 2000).fetch(release, {}) { input ->
-                assertTrue(calls.first { it.request().url.host == "github.com" }.isCanceled())
-                consumed.add(input.readBytes())
+            val downloader = AssetDownloader(client, if (awaitTimeout) 100 else 2000)
+            if (patch) {
+                withVerifiedPatch(temp.root, release, {}, {}, downloader::fetch) { consumed.write(it.readBytes()) }
+            } else {
+                downloader.fetch(release, {}) { input ->
+                    assertTrue(calls.first { it.request().url.host == "github.com" }.isCanceled())
+                    offsets.add(input.resumeOffset)
+                    if (input.resumeOffset == 0L) consumed.reset()
+                    transfer.copy(input, consumed, {}) {}
+                }
             }
         }
-        assertArrayEquals(expected, consumed.single())
+        if (failWinner) {
+            assertEquals("bytes=65536-", calls.last().request().header("Range"))
+            if (!patch) assertEquals(listOf(0L, if (range == null) 0L else 65536L), offsets)
+        }
+        assertArrayEquals(expected, consumed.toByteArray())
         assertEquals(mapOf("github.com" to 4000, "cnb.cool" to 10000), timeouts)
         assertEquals(if (failWinner) 3 else 2, calls.size)
-        assertEquals(setOf(github + path, cnb + path), calls.map { it.request().url.toString() }.toSet())
-        if (failWinner) assertEquals(github + path, calls.last().request().url.toString())
+        assertEquals(setOf(github + asset, cnb + asset), calls.map { it.request().url.toString() }.toSet())
+        if (failWinner) assertEquals(github + asset, calls.last().request().url.toString())
+    }
+
+    @get:org.junit.Rule val temp = org.junit.rules.TemporaryFolder()
+
+    @Test fun resumesApkAndPatchAndRestartsPatchOn200() {
+        race(100000, 42, true, range = "bytes 65536-99999/100000")
+        race(100000, 42, true, range = "bytes 65536-99999/100000", patch = true, cleanEof = true)
+        race(100000, 42, true, patch = true)
+        assertTrue(temp.root.listFiles()!!.isEmpty())
+    }
+
+    @Test fun rejectsMissingOrWrongRangeAndCorruption() {
+        for (range in listOf("", "bytes 0-99999/100000", "bytes 65536-99998/100000", "bytes 65536-99999/100001")) {
+            assertThrows(InvalidApk::class.java) { race(100000, 42, true, range = range) }
+        }
+        val valid = "bytes 65536-99999/100000"
+        assertThrows(InvalidApk::class.java) { race(100000, 42, true, range = valid, badLength = true) }
+        assertThrows(InvalidApk::class.java) { race(100000, 42, true, range = valid, corrupt = true, patch = true) }
+        assertTrue(temp.root.listFiles()!!.isEmpty())
     }
 
     @Test fun keepsBufferedPrefixAndContinuesSameResponse() = race(100000, 65535)

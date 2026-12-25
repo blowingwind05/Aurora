@@ -30,14 +30,31 @@ def sha256(file):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def download(asset, github, folder, local=None):
+    name = asset["name"]
+    check(re.fullmatch(r"Aurora[-.a-zA-Z0-9_]+", name) and asset["state"] == "uploaded"
+          and asset["browser_download_url"] == github + name, f"Invalid asset: {name}")
+    path = (local or folder) / name
+    if not local:
+        with urlopen(github + name, timeout=120) as response, path.open("wb") as out:
+            shutil.copyfileobj(response, out, 1024 * 1024)
+    digest = sha256(path)
+    check(path.stat().st_size == asset["size"] and "sha256:" + digest == asset["digest"],
+          f"GitHub digest mismatch: {name}")
+    print("Verified", name, flush=True)
+    return path, digest
+
+
 def prepare(release, updates, folder, repo, local=None, mirror_repo="", allow_pending=False):
     tag = release["tag_name"]
     check(re.fullmatch(r"v\d+\.\d+\.\d+", tag) and not release["draft"]
           and not release["prerelease"], "Expected a stable release")
     github = f"https://github.com/{repo}/releases/download/{tag}/"
-    assets = {a["name"]: a for a in release["assets"]}
+    # Release XML files are inputs. Only publish the rewritten feeds under these names.
+    assets = {a["name"]: a for a in release["assets"] if a["name"] not in FEEDS[1:]}
     feeds = {p.name: p for p in (updates / name for name in FEEDS)}
-    check(assets and len(assets) == len(release["assets"]) and not assets.keys() & feeds.keys(),
+    check(assets and len({a["name"] for a in release["assets"]}) == len(release["assets"])
+          and not assets.keys() & feeds.keys(),
           "Empty release or duplicate names")
     manifest = json.loads(feeds["latest.json"].read_bytes())
     if allow_pending and (manifest["tag_name"] != tag or any(
@@ -77,25 +94,14 @@ def prepare(release, updates, folder, repo, local=None, mirror_repo="", allow_pe
                 copy.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                                 encoding="utf-8")
             feeds[name] = copy
-    files = {}
-    for name, asset in assets.items():
-        check(re.fullmatch(r"Aurora[-.a-zA-Z0-9_]+", name) and asset["state"] == "uploaded"
-              and asset["browser_download_url"] == github + name, f"Invalid asset: {name}")
-        path = (local or folder) / name
-        if not local:
-            with urlopen(github + name, timeout=120) as response, path.open("wb") as out:
-                shutil.copyfileobj(response, out, 1024 * 1024)
-        digest = sha256(path)
-        check(path.stat().st_size == asset["size"] and "sha256:" + digest == asset["digest"],
-              f"GitHub digest mismatch: {name}")
-        files[name] = (path, digest)
-        print("Verified", name, flush=True)
+    files = {name: download(asset, github, folder, local) for name, asset in assets.items()}
     files.update({name: (path, sha256(path)) for name, path in feeds.items()})
     return files
 
 
 class Mirror:
-    def __init__(self, repo, token):
+    def __init__(self, repo, token, guard=lambda: None):
+        self.guard = guard
         check(re.fullmatch(r"[\w.-]+(?:/[\w.-]+)+", repo, re.ASCII)
               and not {".", ".."}.intersection(repo.split("/")) and token, "Set CNB_REPO and CNB_TOKEN")
         self.repo = repo
@@ -162,6 +168,7 @@ class Mirror:
             if git("diff", "--cached", "--name-only"):
                 git("-c", "user.name=Aurora", "-c", "user.email=blowingwind05@users.noreply.github.com",
                     "commit", "-qm", "Sync Aurora update feeds " + tag)
+                self.guard()
                 git("push", "origin", "HEAD:main")
         for name in FEEDS:
             url = f"{origin}/-/git/raw/main/updates/{name}"
@@ -206,20 +213,23 @@ class Mirror:
             raise
         check(release["tag_name"] == tag and not release["draft"] and not release["prerelease"],
               "Expected published CNB mirror")
+        self.guard()
         self.api("/" + str(release["id"]), method="DELETE")
         print("Withdrawn", tag)
 
-    def sync(self, source, files, latest=True):
+    def sync(self, source, files, latest=True, allow_publish=True):
+        self.guard()
         tag = source["tag_name"]
         try:
             target = self.api("/tags/" + tag)
         except HTTPError as exc:
-            if exc.code != 404:
+            if exc.code != 404 or not allow_publish:
                 raise
             target = self.api("", {"tag_name": tag, "target_commitish": "main",
                                    "name": source["name"] or tag, "body": source["body"] or "",
                                    "draft": True, "make_latest": "false"})
         check(target["tag_name"] == tag and not target["prerelease"], "Unexpected CNB release")
+        check(allow_publish or not target["draft"], "An edit cannot publish a draft")
         rid = "/" + str(target["id"])
         notes = {"name": source["name"] or tag, "body": source["body"] or ""}
         if any((target.get(k) or "") != v for k, v in notes.items()):
@@ -256,6 +266,7 @@ class Mirror:
         check(current["draft"] and uploaded.keys() == files.keys(), "Incomplete CNB draft")
         for name in uploaded.keys() - existing.keys():
             self.verify(tag, uploaded[name], *files[name])
+        self.guard()
         self.api(rid, {"draft": False, "make_latest": "true" if latest else "false"}, "PATCH")
         if latest:
             check(self.api("/latest")["tag_name"] == tag, "Check CNB latest release")

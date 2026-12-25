@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QObject>
 #include <QTemporaryDir>
@@ -73,12 +74,18 @@ private:
     struct Source {
         QNetworkReply *reply = nullptr;
         QTimer timer;
+        QElapsedTimer elapsed;
+        qint64 offset = 0;
+        bool validated = false;
         int redirects = 0;
     };
     void startRequest(int source, const QUrl &url);
     void startSource(int source);
     bool followRedirect(int source);
-    void sourceFailed(int source, const QString &message);
+    void sourceFailed(int source, const QString &message, const char *reason = "manifest");
+    void logSource(int source, const char *event, const char *reason);
+    bool validateDownload(int source);
+    bool resetDownload();
     void replyFinished(int source);
     void stopSource(int source);
     void finish(const QString &message);

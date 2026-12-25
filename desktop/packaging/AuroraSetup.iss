@@ -30,6 +30,8 @@ PrivilegesRequired=admin
 SetupLogging=yes
 OutputBaseFilename=AuroraHostServiceProvisioner
 Compression=lzma2/fast
+[Files]
+Source: "{#AuroraHostServicePayload}"; Flags: dontcopy
 #else
 [Setup]
 AppId={{2EBC707A-8C2F-45C4-9F9C-BAD150CB483B}
@@ -68,9 +70,18 @@ OutputBaseFilename=Aurora-{#AuroraVersion}-Setup
 #endif
 WizardStyle=modern
 Compression=lzma2/fast
+#ifdef AuroraPatchFrom
+; Temporary delta frames must be independently accessible before [Files].
+SolidCompression=no
+#else
 SolidCompression=yes
+#endif
 
 [Files]
+; Extract the host manifest without replaying the entire solid archive.
+#if defined(AuroraPatchHost) && defined(AuroraHostServicePayload)
+Source: "{#AuroraHostServicePayload}"; Flags: dontcopy
+#endif
 #ifdef AuroraPatchFrom
 Source: "{#AuroraPatchDir}\AuroraBase.txt"; Flags: dontcopy
 #endif
@@ -108,15 +119,6 @@ Name: "{autoprograms}\Aurora"; Filename: "{app}\Aurora.exe"; WorkingDir: "{app}"
 #endif
 #endif
 
-#ifdef AuroraPatchHost
-#ifdef AuroraHostServicePayload
-[Files]
-Source: "{#AuroraHostServicePayload}"; Flags: dontcopy
-
-
-#endif
-#endif
-
 [Code]
 const
   HostServiceKey = 'SYSTEM\CurrentControlSet\Services\AuroraHostService';
@@ -144,11 +146,13 @@ end;
 function RunHostSetup(const Mode: String; Migrate: Boolean): Boolean;
 var
   Code: Integer;
-  Payload, Consent, AppDirectory: String;
+  Payload, Consent, AppDirectory, HostSource, Reuse: String;
 begin
   Result := False;
   try
     Payload := '';
+    HostSource := '';
+    Reuse := '';
     Consent := '';
     AppDirectory := '';
 #ifndef AuroraPortableHostProvisioner
@@ -157,11 +161,19 @@ begin
     if Migrate then Consent := '1';
     if Mode = 'Install' then
     begin
+#ifdef AuroraPortableHostProvisioner
+      HostSource := ExpandConstant('{src}');
+#else
+      HostSource := ExpandConstant('{app}\Components\Host');
+      if WizardSilent then Reuse := '1';
+#endif
       ExtractTemporaryFile(HostPayloadName);
       Payload := ExpandConstant('{tmp}\' + HostPayloadName);
     end;
     if not SetHostSetupEnvironment('AURORA_HOST_SETUP_APP', AppDirectory) or
        not SetHostSetupEnvironment('AURORA_HOST_SETUP_MODE', Mode) or
+       not SetHostSetupEnvironment('AURORA_HOST_SETUP_SOURCE', HostSource) or
+       not SetHostSetupEnvironment('AURORA_HOST_SETUP_REUSE', Reuse) or
        not SetHostSetupEnvironment('AURORA_HOST_SETUP_PAYLOAD', Payload) or
        not SetHostSetupEnvironment('AURORA_HOST_SETUP_MIGRATE', Consent) then
       RaiseException('Could not prepare the Aurora host service installer environment.');
@@ -178,6 +190,8 @@ begin
   end;
   SetHostSetupEnvironment('AURORA_HOST_SETUP_APP', '');
   SetHostSetupEnvironment('AURORA_HOST_SETUP_MODE', '');
+  SetHostSetupEnvironment('AURORA_HOST_SETUP_SOURCE', '');
+  SetHostSetupEnvironment('AURORA_HOST_SETUP_REUSE', '');
   SetHostSetupEnvironment('AURORA_HOST_SETUP_PAYLOAD', '');
   SetHostSetupEnvironment('AURORA_HOST_SETUP_MIGRATE', '');
 end;
@@ -371,6 +385,8 @@ end;
 
 procedure InitializeWizard;
 begin
+  { Conflict notices are only displayed on the interactive Ready page. }
+  if WizardSilent then Exit;
 #ifdef AuroraPatchFrom
   Exit;
 #endif
@@ -468,7 +484,9 @@ begin
   VerifiedBase := False;
   try
     VerifiedBase := VerifyBase;
+    if VerifiedBase then RestoreUpdates;
   except
+    VerifiedBase := False;
     Log('Patch verification failed: ' + GetExceptionMessage);
   end;
   if not VerifiedBase then

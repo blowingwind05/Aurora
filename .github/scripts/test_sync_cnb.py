@@ -78,6 +78,20 @@ class SyncTests(unittest.TestCase):
         self.mirror.sync(self.source, self.files, latest=False)
         self.mirror.api.assert_called_once_with("/tags/v1.2.3")
 
+    def test_edit_never_creates_or_promotes(self):
+        self.mirror.api.side_effect = [HTTPError("", 404, "", None, None), self.target]
+        for error in (HTTPError, ValueError):
+            with self.assertRaises(error):
+                self.mirror.sync(self.source, self.files, allow_publish=False)
+        self.assertEqual(self.mirror.api.call_count, 2)
+        self.mirror.upload.assert_not_called()
+
+    def test_guard_before_publication(self):
+        self.mirror.guard = Mock(side_effect=[None, ValueError("withdrawn")])
+        with self.assertRaisesRegex(ValueError, "withdrawn"):
+            self.sync(self.target, dict(self.target, assets=[self.asset]))
+        self.assertEqual(self.mirror.api.call_count, 2)
+
     def test_conflict(self):
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             self.sync(dict(self.target, assets=[dict(self.asset, hash_value="bad")]))

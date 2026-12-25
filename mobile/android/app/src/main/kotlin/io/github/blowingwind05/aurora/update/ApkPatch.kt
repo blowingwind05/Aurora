@@ -58,10 +58,12 @@ internal suspend fun withVerifiedPatch(
 ) {
     val patch = requireNotNull(release.patch)
     val file = File.createTempFile("aurora-update-", ".zst", directory)
+    val transfer = ApkTransfer(patch.size, patch.sha256)
     try {
         fetch(release, active) { input ->
-            file.outputStream().use { output ->
-                transferApk(input, output, patch.size, patch.sha256, active) { progress(it * 75 / 100) }
+            if (input.resumeOffset > 0 && file.length() != input.resumeOffset) throw InvalidApk()
+            java.io.FileOutputStream(file, input.resumeOffset > 0).use { output ->
+                transfer.copy(input, output, active) { progress(it * 75 / 100) }
             }
         }
         active()

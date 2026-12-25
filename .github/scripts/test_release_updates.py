@@ -1,0 +1,227 @@
+import base64
+import hashlib
+import io
+import json
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest.mock import patch
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+import release_updates as r
+
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.updates = self.root / "updates"
+        self.updates.mkdir()
+        self.current("v1.0.0")
+        self.tag = "v1.1.0"
+        self.release = dict(id=42, tag_name=self.tag, published_at="2026-01-02T00:00:00Z",
+                            name="Test", draft=False, prerelease=False, assets=[],
+                            body="Public\n<!-- aurora-update-notes\r\nA & B\r\n第二行\r\n-->")
+        self.event = dict(action="published", release=self.release.copy())
+        self.key = Ed25519PrivateKey.generate()
+        self.data = {}
+        self.asset("Aurora-1.1.0-Setup.exe")
+        self.asset("Aurora-Android-1.1.0.apk")
+        for arch in ("arm64", "x64"):
+            full = self.enclosure(f"Aurora-1.1.0-macOS-{arch}.dmg")
+            delta = self.enclosure(f"Aurora-1.0.0-to-1.1.0-macOS-{arch}.delta",
+                                   'sparkle:deltaFrom="1.0.0"')
+            xml = f"""<rss xmlns:sparkle="{r.NS[1:-1]}"><channel><item>
+                <sparkle:version>1.1.0</sparkle:version>
+                <sparkle:shortVersionString>1.1.0</sparkle:shortVersionString>
+                <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
+                <sparkle:hardwareRequirements>{arch}</sparkle:hardwareRequirements>
+                {full}<sparkle:deltas>{delta}</sparkle:deltas>
+                <description>old</description></item></channel></rss>"""
+            if arch == "x64":
+                xml = xml.replace("<sparkle:hardwareRequirements>x64</sparkle:hardwareRequirements>", "")
+            self.asset(f"macos-{arch}.xml", xml.encode())
+        self.enterContext(patch.object(r, "ROOT", self.root))
+        self.enterContext(patch.object(r, "Ed25519PublicKey")).from_public_bytes.return_value = self.key.public_key()
+        for mod in ("release_updates", "sync_cnb"):
+            self.enterContext(patch(mod + ".urlopen", side_effect=lambda url, **kw: io.BytesIO(self.data[url])))
+        self.api = self.enterContext(patch.object(r, "api", side_effect=self.request))
+        self.mirror = self.enterContext(patch.object(r, "Mirror")).return_value
+        self.head = "old"
+        self.date = "2026-01-01T00:00:00Z"
+        self.writes = []
+
+    def current(self, tag):
+        (self.updates / "latest.json").write_text(json.dumps({"tag_name": tag, "assets": []}))
+
+    def asset(self, name, data=None):
+        url = r.export["DOWNLOADS"] + self.tag + "/" + name
+        self.data[url] = data = data or name.encode()
+        self.release["assets"].append(dict(name=name, id=len(self.data), state="uploaded",
+                                          browser_download_url=url, size=len(data),
+                                          digest="sha256:" + hashlib.sha256(data).hexdigest()))
+        return url
+
+    def enclosure(self, name, extra=""):
+        url = self.asset(name)
+        sig = base64.b64encode(self.key.sign(self.data[url])).decode()
+        return f'<enclosure url="{url}" length="{len(name)}" {extra} sparkle:edSignature="{sig}"/>'
+
+    def request(self, path, payload=None):
+        if path.startswith("releases/"):
+            return self.release
+        if path.startswith("commits?"):
+            return [{"commit": {"committer": {"date": self.date}}}]
+        if path == "git/ref/heads/main":
+            return {"object": {"sha": self.head}}
+        if path == "graphql":
+            change = payload["variables"]["input"]
+            self.assertEqual(change["expectedHeadOid"], self.head)
+            self.assertEqual(change["branch"]["branchName"], "main")
+            self.writes.append({a["path"]: base64.b64decode(a["contents"])
+                                for a in change["fileChanges"]["additions"]})
+            self.head = "new"
+            return {"data": {"createCommitOnBranch": {"commit": {"oid": self.head}}}}
+        self.fail(path)
+
+    def reconcile(self, repo="group/repo", dry=False, kind="release"):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(r.os.environ, CNB_TOKEN="fake"):
+            r.run(self.event, kind, self.head, Path(folder), repo, dry)
+
+    def test_atomic_and_repeat(self):
+        self.reconcile()
+        change, = self.writes
+        self.assertEqual(set(change), {"updates/" + f for f in r.FEEDS})
+        self.assertEqual(json.loads(change["updates/latest.json"])["body"], "A & B\n第二行")
+        for name in r.FEEDS[1:]:
+            item = ET.fromstring(change["updates/" + name]).find("channel/item")
+            self.assertEqual(item.findtext("description"), "A & B\n第二行")
+            self.assertEqual(len(list(item.iter("enclosure"))), 2)
+        self.assertEqual(self.mirror.sync.call_args.args[0]["body"], "Public")
+        self.mirror.publish_feeds.assert_called_once()
+        for path, data in change.items():
+            (self.root / path).write_bytes(data)
+        self.reconcile()
+        self.assertEqual(len(self.writes), 1)
+        self.event["action"] = "edited"
+        self.release["body"] = self.release["body"].replace("第二行", "订正")
+        self.reconcile()
+        self.assertEqual(len(self.writes), 2)
+
+    def test_no_cnb(self):
+        self.reconcile(repo="")
+        self.assertEqual(len(self.writes), 1)
+        self.mirror.sync.assert_not_called()
+
+    def test_edit_cannot_replace_packages(self):
+        self.reconcile(repo="")
+        for path, data in self.writes[0].items():
+            (self.root / path).write_bytes(data)
+        self.event["action"] = "edited"
+        self.release["body"] = self.release["body"].replace("第二行", "订正")
+        asset = self.release["assets"][0]
+        self.data[asset["browser_download_url"]] = b"x" * asset["size"]
+        asset["digest"] = "sha256:" + hashlib.sha256(b"x" * asset["size"]).hexdigest()
+        with self.assertRaisesRegex(ValueError, "cannot change"):
+            self.reconcile()
+        self.assertEqual(len(self.writes), 1)
+        self.mirror.sync.assert_not_called()
+
+    def test_dry(self):
+        self.reconcile(dry=True)
+        self.assertFalse(self.writes)
+        self.mirror.sync.assert_not_called()
+
+    def test_stale_events_and_rollback(self):
+        self.event["action"] = "edited"
+        self.reconcile()
+        self.event["action"] = "published"
+        self.date = "2026-01-03T00:00:00Z"
+        self.reconcile()
+        self.current("v1.10.0")
+        self.reconcile()
+        self.current(self.tag)
+        self.event["release"]["id"] += 1
+        self.reconcile()
+        self.assertFalse(self.writes)
+        self.mirror.sync.assert_not_called()
+
+    def test_missing_notes(self):
+        self.release["body"] = "Public"
+        self.reconcile()
+        self.assertFalse(self.writes)
+        self.mirror.sync.assert_not_called()
+
+    def test_withdrawal_during_download(self):
+        original = r.generate
+
+        def withdraw(*args):
+            original(*args)
+            self.api.side_effect = None
+            self.api.return_value = None
+
+        with patch.object(r, "generate", side_effect=withdraw), self.assertRaises(ValueError):
+            self.reconcile()
+        self.assertFalse(self.writes)
+        self.mirror.sync.assert_not_called()
+
+    def test_same_tag_recreated(self):
+        self.event["action"] = "deleted"
+        self.api.side_effect = [[], None, dict(self.release, id=43)]
+        with self.assertRaises(ValueError):
+            self.reconcile()
+        self.mirror.withdraw.assert_not_called()
+
+    def test_unpublished_never_reads_latest(self):
+        self.event["action"] = "unpublished"
+        self.api.side_effect = [[], dict(self.release, draft=True), None]
+        self.reconcile()
+        self.mirror.withdraw.assert_called_once_with(self.tag)
+        self.assertFalse(self.writes)
+
+    def test_missing_xml(self):
+        self.release["assets"].pop()
+        with self.assertRaisesRegex(ValueError, "macos-x64.xml"):
+            self.reconcile()
+        self.assertFalse(self.writes)
+        self.mirror.sync.assert_not_called()
+
+    def test_changed_main(self):
+        with self.assertRaisesRegex(ValueError, "main changed"):
+            r.verify_source("different", self.release, True)
+
+    def test_bad_xml(self):
+        asset = self.release["assets"][-1]
+        url = asset["browser_download_url"]
+        original = self.data[url]
+        for old, new in [(b"x64", b"arm"), (b"1.1.0", b"2.1.0"), (b"github.com", b"attacker.x"),
+                         (b'length="', b'length="9'), (b'From="1.0', b'From="2.0')]:
+            self.data[url] = original.replace(old, new)
+            asset["digest"] = "sha256:" + hashlib.sha256(self.data[url]).hexdigest()
+            asset["size"] = len(self.data[url])
+            with self.assertRaises(ValueError):
+                self.reconcile()
+        self.assertFalse(self.writes)
+        self.mirror.sync.assert_not_called()
+
+    def test_tampered_signed_files_even_with_matching_sha256(self):
+        for asset in self.release["assets"]:
+            if asset["name"].endswith((".delta", ".dmg")):
+                url = asset["browser_download_url"]
+                original = self.data[url]
+                self.data[url] = b"x" * len(original)
+                asset["digest"] = "sha256:" + hashlib.sha256(self.data[url]).hexdigest()
+                with self.assertRaises(InvalidSignature):
+                    self.reconcile()
+                self.data[url] = original
+                asset["digest"] = "sha256:" + hashlib.sha256(original).hexdigest()
+        self.assertFalse(self.writes)
+        self.mirror.sync.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

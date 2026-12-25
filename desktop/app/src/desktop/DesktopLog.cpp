@@ -411,6 +411,13 @@ void DesktopLog::host(const Aurora::Host::LifecycleController::State &state, boo
     append(details);
 }
 
+void DesktopLog::updateSource(const char *stage, const char *source, const char *event,
+                              qint64 elapsedMs, const char *reason, qint64 offset)
+{
+    append(QStringLiteral("update stage=%1 source=%2 event=%3 elapsedMs=%4 reason=%5 offset=%6")
+               .arg(stage, source, event).arg(elapsedMs).arg(reason).arg(offset));
+}
+
 void DesktopLog::stream(const char *stage, const char *result, std::optional<int> code)
 {
     auto line = QStringLiteral("stream stage=%1 result=%2").arg(stage, result);

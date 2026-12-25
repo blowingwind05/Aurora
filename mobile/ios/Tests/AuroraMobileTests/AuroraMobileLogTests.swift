@@ -155,6 +155,7 @@ final class AuroraMobileLogTests: XCTestCase {
         log.pathPoll("derp", elapsed: 3000)
         log.pathPoll("peer-relay", elapsed: 5)
         log.updateCheck(secret)
+        log.updateCheck(AuroraUpdateChecker.upToDate, source: .cnb, elapsedMs: 72)
         log.controlFailure(endpoint: secret, httpStatus: 418)
         log.controlFailure(endpoint: "aurora-session-displays-v2", error: URLError(.timedOut))
         log.controlFailure(endpoint: "launch", httpStatus: 503)
@@ -171,6 +172,7 @@ final class AuroraMobileLogTests: XCTestCase {
         log.displayPoll(.list, inventory, deadline: nil)
         log.safetyReply(.finish, .noResponse)
         let body = try await text(log)
+        XCTAssertTrue(body.contains("update.check result=ok state=current source=cnb elapsed_ms=72"))
         for expected in ["route=lan", "route=tailscale", "route=public_ipv6",
                          "path.poll result=failed reason=stale", "path.poll result=recovered path=peer_relay",
                          "reason=timeout stage=displays code=-1001", "reason=http_status stage=launch code=503",

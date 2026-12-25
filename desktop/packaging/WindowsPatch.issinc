@@ -76,3 +76,33 @@ begin
   if not PlainPath(Path) or (CompareText(GetSHA256OfFile(Path), Hash) <> 0) or
      not DeleteFile(Path) then RaiseException('Could not retire ' + Name);
 end;
+
+{ Reconstruct in Inno's private temporary directory before changing the installation.
+  The generated [Files] entries then participate in normal rollback/uninstall. }
+procedure PrepareDecoder(Expected: String);
+begin
+  ExtractTemporaryFile('AuroraZstd.exe');
+  if CompareText(GetSHA256OfFile(ExpandConstant('{tmp}\AuroraZstd.exe')), Expected) <> 0 then
+    RaiseException('Could not verify the delta decoder.');
+end;
+
+procedure RestoreDelta(Name, Id, Expected: String);
+var
+  Decoder, Base, Delta, Target: String;
+  Code: Integer;
+begin
+  Decoder := ExpandConstant('{tmp}\AuroraZstd.exe');
+  ExtractTemporaryFile(Id + '.zst');
+  Base := AddBackslash(WizardDirValue) + Name;
+  Delta := ExpandConstant('{tmp}\') + Id + '.zst';
+  Target := ExpandConstant('{tmp}\') + Id + '.bin';
+  if not Exec(Decoder, '-q -f -d --long=27 "--patch-from=' + Base + '" "' + Delta +
+      '" -o "' + Target + '"', ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code) or
+      (Code <> 0) or not FileExists(Target) or (CompareText(GetSHA256OfFile(Target), Expected) <> 0) then
+    RaiseException('Could not restore and verify ' + Name);
+end;
+
+procedure RestoreUpdates;
+begin
+#include AuroraPatchDir + "\AuroraRestore.iss"
+end;

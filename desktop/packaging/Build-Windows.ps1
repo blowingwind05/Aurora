@@ -191,10 +191,10 @@ function New-EmbeddedSetupCommand([string] $Source, [string] $Bootstrap, [string
     [IO.File]::WriteAllText($Include, '  Result := ' + ($chunks -join $separator) + ';', [Text.Encoding]::ASCII)
 }
 
-$hostSetupDefines = @()
-if ($Setup -or $includeHostService) {
+function New-HostSetup([string] $hostDirectory, [string] $build, [bool] $includeHostService,
+                       [string] $auroraVersion, [string] $InnoSetupCompiler, [string] $icon, [string] $packaging) {
+    $hostSetupDefines = @()
     $payloadHash = ''
-    $hostDirectory = Join-Path $output 'Components/Host'
     if ($includeHostService) {
         $payload = Join-Path $build 'AuroraHostServicePayload.zip'
         $archive = [IO.Compression.ZipFile]::Open($payload, 'Create')
@@ -203,18 +203,24 @@ if ($Setup -or $includeHostService) {
             $assetEntries = @(Get-Item -LiteralPath $assets -Force) + @(Get-ChildItem -LiteralPath $assets -Recurse -Force)
             $files = @(Get-Item -LiteralPath (Join-Path $hostDirectory 'AuroraHostService.exe'),
                 (Join-Path $hostDirectory 'AuroraHost.exe'), (Join-Path $hostDirectory 'zlib1.dll') -Force) + $assetEntries
-            foreach ($file in $files) {
+            $lines = foreach ($file in $files) {
                 if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) {
                     throw "The host service payload cannot contain a filesystem link: $($file.FullName)"
                 }
                 if ($file.PSIsContainer) { continue }
                 $entry = [IO.Path]::GetRelativePath($hostDirectory, $file.FullName).Replace('\', '/')
-                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry, 'NoCompression')
+                $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+                "$hash $($file.Length) $entry"
             }
+            # Setup binds the manifest. Components/Host carries the only copy of the files.
+            [Array]::Sort($lines, [StringComparer]::Ordinal)
+            $manifest = $archive.CreateEntry('SHA256SUMS.txt')
+            $manifest.LastWriteTime = [DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
+            $writer = [IO.StreamWriter]::new($manifest.Open(), [Text.UTF8Encoding]::new($false))
+            try { $writer.Write($lines -join "`n") } finally { $writer.Dispose() }
         } finally { $archive.Dispose() }
         $payloadHash = (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash
         $hostSetupDefines += "/DAuroraHostServicePayload=$payload"
-        Remove-Item -LiteralPath (Join-Path $hostDirectory 'AuroraHostService.exe')
     }
     $hostBootstrap = @'
 $ErrorActionPreference = 'Stop'
@@ -222,21 +228,28 @@ $data = [IO.MemoryStream]::new([Convert]::FromBase64String('__SCRIPT__'))
 $zip = [IO.Compression.GZipStream]::new($data, [IO.Compression.CompressionMode]::Decompress)
 $reader = [IO.StreamReader]::new($zip)
 try { $program = $reader.ReadToEnd() } finally { $reader.Dispose() }
-& ([scriptblock]::Create($program)) -Mode $env:AURORA_HOST_SETUP_MODE -AppDirectory $env:AURORA_HOST_SETUP_APP -Payload $env:AURORA_HOST_SETUP_PAYLOAD -PayloadHash '__HASH__' -MigratePairs:($env:AURORA_HOST_SETUP_MIGRATE -eq '1')
+& ([scriptblock]::Create($program)) -Mode $env:AURORA_HOST_SETUP_MODE -AppDirectory $env:AURORA_HOST_SETUP_APP -SourceDirectory $env:AURORA_HOST_SETUP_SOURCE -Payload $env:AURORA_HOST_SETUP_PAYLOAD -PayloadHash '__HASH__' -MigratePairs:($env:AURORA_HOST_SETUP_MIGRATE -eq '1') -ReuseInstalled:($env:AURORA_HOST_SETUP_REUSE -eq '1')
 '@
     $hostCommand = Join-Path $build 'HostServiceCommand.iss'
     $hostBootstrap = $hostBootstrap.Replace('__HASH__', $payloadHash)
-    New-EmbeddedSetupCommand (Join-Path $PSScriptRoot 'Install-HostService.ps1') $hostBootstrap $hostCommand
+    New-EmbeddedSetupCommand (Join-Path $packaging 'Install-HostService.ps1') $hostBootstrap $hostCommand
     $hostSetupDefines += "/DAuroraHostServiceCommandInclude=$hostCommand"
-    $icon = Join-Path $desktop 'Assets/Aurora.ico'
     if ($includeHostService) {
         $portableArgs = $hostSetupDefines + @(
             '/DAuroraPortableHostProvisioner=1', "/DAuroraIcon=$icon", "/DAuroraVersion=$auroraVersion", "/O$hostDirectory"
         )
-        & $InnoSetupCompiler @portableArgs (Join-Path $PSScriptRoot 'AuroraSetup.iss') | Out-Host
+        & $InnoSetupCompiler @portableArgs (Join-Path $packaging 'AuroraSetup.iss') | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "Compiling the bundled host service provisioner failed ($LASTEXITCODE)." }
         [IO.File]::WriteAllText((Join-Path $hostDirectory 'portable-host-setup'), '')
     }
+    return $hostSetupDefines
+}
+
+$hostSetupDefines = @()
+if ($Setup -or $includeHostService) {
+    $icon = Join-Path $desktop 'Assets/Aurora.ico'
+    $hostSetupDefines = @(New-HostSetup (Join-Path $output 'Components/Host') $build $includeHostService `
+        $auroraVersion $InnoSetupCompiler $icon $PSScriptRoot)
 }
 
 $checksums = Join-Path $PSScriptRoot 'Artifact-Checksums.ps1'

@@ -116,14 +116,8 @@ internal fun AuroraUpdateSheet(
 private fun UpdateActions(update: UpdateUiState, onDownload: () -> Unit, onCancel: () -> Unit, onInstall: () -> Unit) {
     val downloading = update.progress in 0..99
     val ready = update.progress == 100
-    val permission = ready && update.needsPermission
-    if (permission) {
-        Text("请在系统设置中允许 Aurora 安装未知应用，然后返回继续安装。",
-            Modifier.padding(bottom = 12.dp), color = AuroraColors.Muted, fontSize = 14.sp, lineHeight = 21.sp)
-    }
     val label = when {
         update.installing -> "正在准备安装…"
-        permission -> "前往授权"
         ready -> "安装更新"
         downloading -> "正在下载　${update.progress}%"
         else -> "下载更新"

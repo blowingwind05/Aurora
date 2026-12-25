@@ -51,20 +51,28 @@ extension AuroraMobileLog {
         }
     }
 
-    func updateCheck(_ message: String) {
+    func updateCheck(_ message: String, source: AuroraUpdateChecker.FeedSource? = nil, elapsedMs: Int64 = 0) {
+        let origin: StaticString
+        switch source {
+        case .github: origin = "github"
+        case .cnb: origin = "cnb"
+        case nil: origin = "none"
+        }
+        let feed = Field("source", origin)
+        let elapsed = Field("elapsed_ms", elapsedMs)
         switch message {
-        case AuroraUpdateChecker.upToDate: record("update.check", .ok, .init("state", "current"))
-        case AuroraUpdateChecker.timeoutError: record("update.check", .failed("timeout"))
-        case AuroraUpdateChecker.networkError: record("update.check", .failed("network"))
-        case AuroraUpdateChecker.notFoundRelease: record("update.check", .failed("http_status"), .init("code", 404))
+        case AuroraUpdateChecker.upToDate: record("update.check", .ok, .init("state", "current"), feed, elapsed)
+        case AuroraUpdateChecker.timeoutError: record("update.check", .failed("timeout"), feed, elapsed)
+        case AuroraUpdateChecker.networkError: record("update.check", .failed("network"), feed, elapsed)
+        case AuroraUpdateChecker.notFoundRelease: record("update.check", .failed("http_status"), .init("code", 404), feed, elapsed)
         default:
             if message.hasPrefix("发现新版本 ") || message.hasPrefix("当前版本高于已发布的正式版本 ") {
-                record("update.check", .ok, .init("state", message.hasPrefix("发现") ? "available" : "ahead"))
+                record("update.check", .ok, .init("state", message.hasPrefix("发现") ? "available" : "ahead"), feed, elapsed)
             } else if message.hasPrefix("无法检查更新。更新源返回 HTTP "),
                       let code = Int(message.dropLast().suffix(3)), (100...599).contains(code) {
-                record("update.check", .failed("http_status"), .init("code", code))
+                record("update.check", .failed("http_status"), .init("code", code), feed, elapsed)
             } else {
-                record("update.check", .failed("invalid_release"))
+                record("update.check", .failed("invalid_release"), feed, elapsed)
             }
         }
     }

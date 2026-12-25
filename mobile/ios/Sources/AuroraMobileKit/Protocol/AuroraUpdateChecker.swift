@@ -7,7 +7,7 @@ public enum AuroraUpdateChecker {
 
     public static let latestReleaseURL = "https://raw.githubusercontent.com/blowingwind05/Aurora/main/updates/latest.json"
     static let mirrorURL = "https://cnb.cool/Aurora_CNB/Aurora/-/git/raw/main/updates/latest.json"
-    public static let fallbackAppVersion = "0.8.3"
+    public static let fallbackAppVersion = "0.8.4"
     public static let responseLimit = 1024 * 1024
     public static let timeoutSeconds: TimeInterval = 8.0
 
@@ -70,7 +70,10 @@ public enum AuroraUpdateChecker {
         parse(body, current: current).message
     }
 
+    enum FeedSource: Sendable { case github, cnb }
+
     struct Check: Sendable {
+        var source: FeedSource?
         let message: String
         let valid: Bool
         init(_ message: String, valid: Bool = false) {
@@ -124,8 +127,16 @@ public enum AuroraUpdateChecker {
     ) async -> String {
         guard let current = parseVersion(currentVersion) else { return unknownCurrentVersion }
         if endpoint != latestReleaseURL { return await fetch(endpoint, current, timeout).message }
-        let result = await preferred(timeout: timeout) { await fetch($0, current, timeout) }
-        return result.message
+        return await checkFeeds(current, timeout: timeout).message
+    }
+
+    static func checkForUpdate() async -> Check {
+        guard let current = parseVersion(currentAppVersion()) else { return Check(unknownCurrentVersion) }
+        return await checkFeeds(current, timeout: timeoutSeconds)
+    }
+
+    private static func checkFeeds(_ current: AppVersion, timeout: TimeInterval) async -> Check {
+        await preferred(timeout: timeout) { await fetch($0, current, timeout) }
     }
 
     static func preferred(
@@ -137,7 +148,13 @@ public enum AuroraUpdateChecker {
         return await withTaskGroup(of: Check?.self) { group in
             defer { group.cancelAll() }
             for endpoint in [latestReleaseURL, mirrorURL] {
-                group.addTask { await load(endpoint) }
+                group.addTask {
+                    var response = await load(endpoint)
+                    if response.valid {
+                        response.source = endpoint == mirrorURL ? .cnb : .github
+                    }
+                    return response
+                }
             }
             // One deadline covers both requests, including body validation.
             group.addTask {

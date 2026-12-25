@@ -52,7 +52,7 @@ class AuroraUpdateCheckerTest {
         val github = checker.GITHUB_DOWNLOAD + suffix
         val cnb = checker.CNB_DOWNLOAD + suffix
         val cdn = "https://asset.cnb.cool/assets/t/example"
-        suspend fun query(winner: String?, asset: String): AuroraUpdateChecker.UpdateResult {
+        suspend fun query(winner: String?, asset: String, version: String = "0.8.1"): AuroraUpdateChecker.UpdateResult {
             val started = java.util.concurrent.CountDownLatch(2)
             val loser = AtomicReference<okhttp3.Call>()
             val client = checker.updateClient(false).addInterceptor { chain ->
@@ -73,12 +73,20 @@ class AuroraUpdateCheckerTest {
                     {"name":"$name","size":123,"digest":"sha256:${"a".repeat(64)}","browser_download_url":"$asset"}]}"""
                 response.code(200).body(json.toResponseBody()).build()
             }.build()
-            val result = checker.request("0.8.1", checker.LATEST_RELEASE_URL, 3000, true, client)
+            val result = checker.request(version, checker.LATEST_RELEASE_URL, 3000, true, client)
             if (winner != null) assertTrue(loser.get().isCanceled())
             return result
         }
         for ((source, asset) in listOf(checker.CNB_RELEASE_URL to cnb, checker.LATEST_RELEASE_URL to github)) {
-            val release = requireNotNull(query(source, asset).release)
+            val expected = if (source == checker.CNB_RELEASE_URL) "cnb" else "github"
+            val available = query(source, asset)
+            assertEquals(expected, available.source)
+            val current = query(source, asset, "0.8.2")
+            assertEquals(checker.UP_TO_DATE, current.message)
+            assertNull(current.release)
+            assertEquals(expected, current.source)
+            assertTrue(current.elapsedMs in 0L..3000L)
+            val release = requireNotNull(available.release)
             assertEquals(asset, release.url)
             assertEquals(listOf(github, cnb), downloadUrls(release))
         }

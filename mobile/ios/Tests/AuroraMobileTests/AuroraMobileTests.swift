@@ -38,6 +38,7 @@ final class AuroraMobileTests: XCTestCase {
             }
             let cancelled = await log.cancelled
             XCTAssertEqual(result.message, winner)
+            XCTAssertEqual(result.source, winner == Checker.mirrorURL ? .cnb : .github)
             XCTAssertEqual(cancelled, endpoints.subtracting([winner]))
         }
     }
@@ -55,6 +56,7 @@ final class AuroraMobileTests: XCTestCase {
         }
         let cancelled = await log.cancelled
         XCTAssertEqual(cancelled, [Checker.latestReleaseURL, Checker.mirrorURL])
+        XCTAssertNil(result.source)
         XCTAssertEqual(result.message, Checker.networkError)
     }
 

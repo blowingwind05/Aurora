@@ -7,6 +7,7 @@
 #endif
 #ifdef Q_OS_WIN
 #include "platform/WindowsWindowFrame.h"
+#include "platform/WindowsUpdateCleanup.h"
 #include <qt_windows.h>
 #endif
 #include "ui/AuroraMore.h"
@@ -59,7 +60,7 @@ void diagnosticsMessageHandler(QtMsgType type, const QMessageLogContext &context
         // Only these categories emit bounded, structured control diagnostics.
         const QLatin1String category(context.category ? context.category : "");
         if (category == QLatin1String("aurora.session.control") || category == QLatin1String("aurora.stream.control") ||
-            category == QLatin1String("aurora.session.unlock")) {
+            category == QLatin1String("aurora.session.unlock") || category == QLatin1String("aurora.update.handoff")) {
             const auto line = QStringLiteral("%1 [%2] %3\n")
                 .arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs), category, message);
             gDiagnosticsLogFile->write(line.toUtf8());
@@ -86,7 +87,7 @@ void installDiagnosticsLogIfRequested()
         gPreviousMessageHandler = qInstallMessageHandler(diagnosticsMessageHandler);
     }
     QLoggingCategory::setFilterRules(QStringLiteral("aurora.session.control.info=true\naurora.stream.control.info=true\n"
-                                                    "aurora.session.unlock.info=true"));
+                                                    "aurora.session.unlock.info=true\naurora.update.handoff.info=true"));
 }
 
 class ToolTipEnvironment final : public QObject
@@ -209,6 +210,11 @@ int main(int argc, char *argv[])
     if (!checkNative) {
         instance = std::make_unique<NativeInstance>(directory);
         const auto result = instance->start();
+#ifdef Q_OS_WIN
+        if (result != NativeInstance::Result::Primary)
+            Aurora::takeUpdateHandoff(result == NativeInstance::Result::Activated ?
+                Aurora::UpdateInstance::Activated : Aurora::UpdateInstance::Error);
+#endif
         if (result == NativeInstance::Result::Activated)
             return 0;
         if (result == NativeInstance::Result::Error) {
@@ -288,7 +294,7 @@ int main(int argc, char *argv[])
             if (startMacUpdater([&desktop] { return desktop.updateBusy(); },
                                 [&more](const QString &version, bool presented) {
                                     more.nativeUpdateAvailable(version, presented);
-                                }))
+                                }, &log))
                 more.setNativeUpdateCheck(&checkMacUpdates, &checkMacUpdatesInBackground);
             more.startChecks();
         }

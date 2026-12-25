@@ -22,6 +22,34 @@ internal class TraceArchive(private val folder: File, private val limit: Long = 
         files.first().appendBytes(bytes)
     }
 
+    // Count the actual retained rows after rotation and whole-line trimming.
+    fun export(output: OutputStream, header: String, maxBytes: Long = 2_000_000L) {
+        val prefix = header.encodeToByteArray()
+        val reserved = 512
+        val rows = java.io.ByteArrayOutputStream()
+        writeTo(rows, maxBytes = maxBytes - prefix.size - reserved)
+        val segments = files.filter { it.isFile }
+        val archived = segments.sumOf { it.length() }
+        var count = 0
+        var errors = 0
+        var first = "-"
+        var last = "-"
+        rows.toByteArray().inputStream().bufferedReader().forEachLine { row ->
+            val stamp = row.substringBefore(' ').takeIf { it.length <= 40 && it.endsWith('Z') } ?: "-"
+            if (count++ == 0) first = stamp
+            last = stamp
+            if ("[ERROR]" in row) errors++
+        }
+        val manifest = ("导出清单：应用日志（UTF-8），归档分段 ${segments.size}，记录 $count，错误 $errors\n" +
+            "记录范围（UTC）：$first 至 $last\n" +
+            "日志正文：${rows.size()} 字节，归档 $archived 字节，已截断：${if (archived > rows.size()) "是" else "否"}\n\n")
+            .encodeToByteArray()
+        check(manifest.size <= reserved)
+        output.write(prefix)
+        output.write(manifest)
+        rows.writeTo(output)
+    }
+
     // The export budget covers the entire UTF-8 file, including its header.
     // Old installations may already have three full 2 MiB segments.
     fun writeTo(output: OutputStream, header: ByteArray = byteArrayOf(), maxBytes: Long = 2_000_000L) {
