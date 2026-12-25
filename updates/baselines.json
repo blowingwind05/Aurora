@@ -1,6 +1,37 @@
 {
-  "mac_multi_delta_ready": false,
+  "mac_multi_delta_ready": true,
   "releases": [
+    {
+      "tag_name": "v0.8.6",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "Aurora-0.8.6-Setup.exe",
+          "size": 101031462,
+          "digest": "sha256:e4e3e40a833513b553450aa32d23fe013ccd66a3aed8a0f4c2e04a703ee5bea7",
+          "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-0.8.6-Setup.exe"
+        },
+        {
+          "name": "Aurora-0.8.6-macOS-arm64.dmg",
+          "size": 110152311,
+          "digest": "sha256:cb113a6226c7b2f64db9eda1112988432637174957c2e4c09750e67e185dec71",
+          "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-0.8.6-macOS-arm64.dmg"
+        },
+        {
+          "name": "Aurora-0.8.6-macOS-x64.dmg",
+          "size": 113853964,
+          "digest": "sha256:1bc7351cdd93c32bbd2c458b07f681f9740175f4c8b14321b09805eaa86a2ca1",
+          "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-0.8.6-macOS-x64.dmg"
+        },
+        {
+          "name": "Aurora-Android-0.8.6.apk",
+          "size": 70360650,
+          "digest": "sha256:14ef4d70d95bfa9c2d86d4cf680c0b9c7d0282b41289c1b766fe7a043e62225b",
+          "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-Android-0.8.6.apk"
+        }
+      ]
+    },
     {
       "tag_name": "v0.8.5",
       "draft": false,
@@ -64,38 +95,6 @@
         }
       ],
       "windows_run_id": 51728074040
-    },
-    {
-      "tag_name": "v0.8.3",
-      "draft": false,
-      "prerelease": false,
-      "assets": [
-        {
-          "name": "Aurora-0.8.3-Setup.exe",
-          "size": 145773933,
-          "digest": "sha256:6035e45f76f6de9adce6334d60e6c5f384384efd5589f24bf1e55e99083608f4",
-          "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.3/Aurora-0.8.3-Setup.exe"
-        },
-        {
-          "name": "Aurora-0.8.3-macOS-arm64.dmg",
-          "size": 110161806,
-          "digest": "sha256:b60ae8766b6497ce60c87e01c4ea108c72d48af516ae460c6aeafcf1c084ca5a",
-          "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.3/Aurora-0.8.3-macOS-arm64.dmg"
-        },
-        {
-          "name": "Aurora-0.8.3-macOS-x64.dmg",
-          "size": 113773414,
-          "digest": "sha256:6f8de07ba296fec32ef9f76a35b938865817bdf54ec240219f76994081180cfc",
-          "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.3/Aurora-0.8.3-macOS-x64.dmg"
-        },
-        {
-          "name": "Aurora-Android-0.8.3.apk",
-          "size": 70327882,
-          "digest": "sha256:9bfeb375f641dbad0c04ac1794cbb23d999de725cf980a36a976e67aacba6064",
-          "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.3/Aurora-Android-0.8.3.apk"
-        }
-      ],
-      "windows_run_id": 51716513867
     }
   ]
 }

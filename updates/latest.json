@@ -1,33 +1,59 @@
 {
-  "tag_name": "v0.8.5",
+  "tag_name": "v0.8.6",
   "draft": false,
   "prerelease": false,
-  "body": "桌面端可在「设置 → 输入」选择何时将系统快捷键发送到被控端，串流中也能切换。\n导出日志可查看更新包的实际下载来源和总耗时。",
+  "body": "首次连接新电脑时，后台加载真实壁纸，不耽误进入远程桌面。\n电脑更换壁纸后，设备卡片会更快显示新图。已有的壁纸不会重复下载。",
   "assets": [
     {
-      "name": "Aurora-0.8.4-to-0.8.5-Patch.exe",
-      "size": 3288362,
-      "digest": "sha256:3e5f52d1bee3674c27180fa6c6cd1795333930a67835fe7c9a17105bfdf6a7df",
-      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.5/Aurora-0.8.4-to-0.8.5-Patch.exe"
+      "name": "Aurora-0.8.3-to-0.8.6-Patch.exe",
+      "size": 4439313,
+      "digest": "sha256:7ee09eda6b76d81cfd45a2fcec5213cf783ac1facbf13ceeee98bb00e84eeab0",
+      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-0.8.3-to-0.8.6-Patch.exe"
     },
     {
-      "name": "Aurora-0.8.5-Setup.exe",
-      "size": 101022723,
-      "digest": "sha256:e9fbcf4af95d1a3c71f894b1d1ea35890d56252574181208a7cb4130d9703bed",
-      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.5/Aurora-0.8.5-Setup.exe"
+      "name": "Aurora-0.8.4-to-0.8.6-Patch.exe",
+      "size": 3530163,
+      "digest": "sha256:61da591d187c588da8bf5f9dacde6c9657236ad77205a2d1d5307b5ef1ef3356",
+      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-0.8.4-to-0.8.6-Patch.exe"
     },
     {
-      "name": "Aurora-Android-0.8.4-to-0.8.5.apk.zst",
-      "size": 1263337,
-      "digest": "sha256:aa37a9a44736311a3c6d288d263276a756d99312f3f4a5234994ab55a4bf4162",
-      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.5/Aurora-Android-0.8.4-to-0.8.5.apk.zst",
+      "name": "Aurora-0.8.5-to-0.8.6-Patch.exe",
+      "size": 3522387,
+      "digest": "sha256:e9263dace48925d42d1a458defa6d33cd74a201161de3f6b9e5f59ea454e07b0",
+      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-0.8.5-to-0.8.6-Patch.exe"
+    },
+    {
+      "name": "Aurora-0.8.6-Setup.exe",
+      "size": 101031462,
+      "digest": "sha256:e4e3e40a833513b553450aa32d23fe013ccd66a3aed8a0f4c2e04a703ee5bea7",
+      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-0.8.6-Setup.exe"
+    },
+    {
+      "name": "Aurora-Android-0.8.3-to-0.8.6.apk.zst",
+      "size": 5637458,
+      "digest": "sha256:0bdd58f9cb6a842e958c7385861618315984a8573310f6b1a48186b31167e496",
+      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-Android-0.8.3-to-0.8.6.apk.zst",
+      "base_digest": "sha256:9bfeb375f641dbad0c04ac1794cbb23d999de725cf980a36a976e67aacba6064"
+    },
+    {
+      "name": "Aurora-Android-0.8.4-to-0.8.6.apk.zst",
+      "size": 5572798,
+      "digest": "sha256:4782ff04c0990d8fa3d3593149a15677565ff9f19549cf4c93f79d90cc067595",
+      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-Android-0.8.4-to-0.8.6.apk.zst",
       "base_digest": "sha256:f14ed4fcff5a94fbb2dc11b99a9ff780497d0b18bf2d49e0e362cb088b465d57"
     },
     {
-      "name": "Aurora-Android-0.8.5.apk",
-      "size": 70344266,
-      "digest": "sha256:c4c64a98cf0ae7ca0ae7a7371155a85db36dfea5b7345d3322aecd272c50f084",
-      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.5/Aurora-Android-0.8.5.apk"
+      "name": "Aurora-Android-0.8.5-to-0.8.6.apk.zst",
+      "size": 5564266,
+      "digest": "sha256:3033f9fa051d6cbc5bd0e48bf209894954ba9cf1752a4e65ef857921c2cc569c",
+      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-Android-0.8.5-to-0.8.6.apk.zst",
+      "base_digest": "sha256:c4c64a98cf0ae7ca0ae7a7371155a85db36dfea5b7345d3322aecd272c50f084"
+    },
+    {
+      "name": "Aurora-Android-0.8.6.apk",
+      "size": 70360650,
+      "digest": "sha256:14ef4d70d95bfa9c2d86d4cf680c0b9c7d0282b41289c1b766fe7a043e62225b",
+      "browser_download_url": "https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-Android-0.8.6.apk"
     }
   ]
 }

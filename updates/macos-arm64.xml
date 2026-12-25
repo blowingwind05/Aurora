@@ -3,18 +3,18 @@
     <channel>
         <title>Aurora</title>
         <item>
-            <title>0.8.5</title>
-            <pubDate>Fri, 25 Dec 2026 05:54:51 +0000</pubDate>
-            <sparkle:version>0.8.5</sparkle:version>
-            <sparkle:shortVersionString>0.8.5</sparkle:shortVersionString>
+            <title>0.8.6</title>
+            <pubDate>Fri, 25 Dec 2026 10:17:54 +0000</pubDate>
+            <sparkle:version>0.8.6</sparkle:version>
+            <sparkle:shortVersionString>0.8.6</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.5/Aurora-0.8.5-macOS-arm64.dmg" length="110167249" type="application/octet-stream" sparkle:edSignature="9OgCfZ3CKiIOdD9T6bcB9jk3/6aOZL8ByhN0LFno90FEpKVe0/Rs7QY7BGPO6+ksuF9E01xXlwlmdIjmseMTBg==" />
+            <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-0.8.6-macOS-arm64.dmg" length="110152311" type="application/octet-stream" sparkle:edSignature="5R882WZAW9iAom4ZC1KL5cC4EHsHGQtbfOZB01mOltUAmOZ3ZFYXBSWOpstuAJXS3nPDpkP53bDsOM4ZLIeTCw==" />
             <sparkle:deltas>
-                <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.5/Aurora-0.8.4-to-0.8.5-macOS-arm64.delta" length="308486" type="application/octet-stream" sparkle:edSignature="fGIs9h6AQn3qZ8dL+b/lQBZaLCVl7CB1/MjABO47kG8HWakZ2KzB0XtTxOKqRVreU5J2QiYgk3R7jZd+3o6qDg==" sparkle:deltaFrom="0.8.4" sparkle:deltaFromSparkleExecutableSize="979024" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" />
+                <enclosure url="https://github.com/blowingwind05/Aurora/releases/download/v0.8.6/Aurora-0.8.5-to-0.8.6-macOS-arm64.delta" length="691446" type="application/octet-stream" sparkle:edSignature="GKO4t5cE8w4hnY8lyA6tw+OM8IrIPNjjW38I9cNVCYO+Z4QxPh8EV6yxFA3qOGbfPODF2xFOJ/SxwTmtTRkWAw==" sparkle:deltaFrom="0.8.5" sparkle:deltaFromSparkleExecutableSize="979024" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" />
             </sparkle:deltas>
-            <description sparkle:format="plain-text">桌面端可在「设置 → 输入」选择何时将系统快捷键发送到被控端，串流中也能切换。
-导出日志可查看更新包的实际下载来源和总耗时。</description>
+            <description sparkle:format="plain-text">首次连接新电脑时，后台加载真实壁纸，不耽误进入远程桌面。
+电脑更换壁纸后，设备卡片会更快显示新图。已有的壁纸不会重复下载。</description>
         </item>
     </channel>
 </rss>
